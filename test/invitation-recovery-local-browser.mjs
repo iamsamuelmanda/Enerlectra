@@ -135,7 +135,7 @@ try {
  const switchButton=page.getByRole('button',{name:'Switch account',exact:true});
  assert.ok((await switchButton.boundingBox()).width>200,'main recovery action must be visible and wide on mobile');
  await switchButton.click();
- await page.getByText('Sign in with the email address that received your workspace invitation.',{exact:false}).waitFor();
+ await page.getByText('Use the email address that received your workspace invitation.',{exact:false}).waitFor();
  assert.ok(!page.url().includes(token));
  await page.getByRole('button',{name:'Continue with Google',exact:true}).click();
  await page.getByText('invited@example.test',{exact:true}).waitFor();
@@ -189,6 +189,7 @@ try {
  assert.deepEqual(chatRequests,['/api/intelligence/ellie/conversations','/api/intelligence/ellie']);
  activeRole = 'OWNER';
  await page.goto(root+'/workspace/settings/people');
+ await page.getByRole('button',{name:'Invite a person',exact:true}).click();
  const inviteForm = page.locator('form').filter({has:page.getByRole('heading',{name:'Invite a person'})});
  await inviteForm.waitFor();
  const role = inviteForm.getByLabel('Access role');

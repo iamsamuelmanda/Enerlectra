@@ -3,6 +3,8 @@ import { supabase } from '@/lib/supabase';
 import { getActiveOrganizationId } from '@/lib/api';
 import { INVITABLE_WORKSPACE_ROLES, workspaceRoleDetails, ellieRoleAccessSummary } from '@/lib/workspace-role-presentation';
 import toast from 'react-hot-toast';
+import './people-management.css';
+import { subscribeToVisibleRecordReads } from '@/lib/visible-record-revalidation';
 import OrganizationTeamsSettings from './OrganizationTeamsSettings';
 import OrganizationWorkRoutingSettings from './OrganizationWorkRoutingSettings';
 
@@ -40,11 +42,25 @@ async function request<T>(scope: MembershipScope, path: string, init: RequestIni
   return body as T;
 }
 
+function isPendingInvitation(invitation:PendingInvitation) { return invitation.status==='PENDING' && Date.parse(invitation.expires_at)>Date.now(); }
+function dateLabel(value:string,withTime=false) { const date=new Date(value);return Number.isNaN(date.getTime())?'Date unavailable':withTime?date.toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):date.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}); }
+function humanStatus(value:string) {return value.toLowerCase().replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
+
 export default function PeopleTeamsSettings({ organizationId, userId }: MembershipScope) {
   const [members, setMembers] = useState<Member[]>([]);
   const [roleDefinitions, setRoleDefinitions] = useState<RoleDefinition[]>([]);
   const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
   const [busy, setBusy] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [roleError, setRoleError] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [teamsOpened, setTeamsOpened] = useState(false);
+  const [routingOpened, setRoutingOpened] = useState(false);
+  const [teamRevision, setTeamRevision] = useState(0);
+  const readVersion = useRef(0);
+  const activeRead = useRef(false);
+  const mutation = useRef(false);
   const [email, setEmail] = useState('');
   const [roleKey, setRoleKey] = useState('');
   const [saving, setSaving] = useState(false);
@@ -57,22 +73,36 @@ export default function PeopleTeamsSettings({ organizationId, userId }: Membersh
     request<T>({ organizationId, userId }, path, init), [organizationId, userId]);
 
   const load = useCallback(async () => {
-    setBusy(true);
-    try {
-      const [directory, pending] = await Promise.all([people<Directory>(''), people<{invitations:PendingInvitation[]}>('/invitations')]);
-      if (directory.organizationId !== organizationId) throw new Error('Could not confirm which workspace these members belong to.');
-      setMembers(directory.members || []); setInvitations(pending.invitations || []);
-    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not load members'); }
-    try { const catalogue = await people<{roles:RoleDefinition[]}>('/roles'); setRoleDefinitions(catalogue.roles || []); }
-    catch (error) { setRoleDefinitions([]); toast.error(error instanceof Error ? error.message : 'Could not load role permissions'); }
-    finally { setBusy(false); }
+    const version = ++readVersion.current;
+    activeRead.current = true;
+    setBusy(true); setLoadError(false); setRoleError(false);
+    const [current, catalogue] = await Promise.allSettled([
+      Promise.all([people<Directory>(''), people<{invitations:PendingInvitation[]}>('/invitations')]),
+      people<{roles:RoleDefinition[]}>('/roles'),
+    ]);
+    if (version !== readVersion.current || getActiveOrganizationId() !== organizationId) return;
+    if (current.status === 'fulfilled' && current.value[0].organizationId === organizationId && Array.isArray(current.value[0].members) && Array.isArray(current.value[1].invitations)) {
+      const [directory, pending] = current.value;
+      setMembers(directory.members || []); setInvitations(pending.invitations || []); setLoaded(true);
+      setIssued(previous => {
+        const saved = pending.invitations.find(item => item.id === previous?.invitation_id);
+        return previous && (Date.parse(previous.expires_at) <= Date.now() || (saved && !isPendingInvitation(saved))) ? null : previous;
+      });
+    } else setLoadError(true);
+    if (catalogue.status === 'fulfilled' && Array.isArray(catalogue.value.roles)) setRoleDefinitions(catalogue.value.roles);
+    else { setRoleDefinitions([]); setRoleError(true); }
+    activeRead.current = false; setBusy(false);
   }, [organizationId, people]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const unsubscribe = subscribeToVisibleRecordReads({document,window,read:load,isSafe:()=>!mutation.current&&!activeRead.current});
+    return () => { readVersion.current++; activeRead.current=false; unsubscribe(); };
+  }, [load]);
 
   const invite = async (event: FormEvent) => {
     event.preventDefault();
-    if (!workspaceRoleDetails(roleKey)) return;
-    setSaving(true); setIssued(null); setManualCopy(false);
+    if (!workspaceRoleDetails(roleKey) || mutation.current || !email.trim()) return;
+    mutation.current=true; setSaving(true); setIssued(null); setManualCopy(false);
     try {
       const result = await people<{ invitation: Invitation; delivery: string }>('/invitations', {
         method: 'POST', body: JSON.stringify({ email: email.trim(), roleKey }),
@@ -80,10 +110,11 @@ export default function PeopleTeamsSettings({ organizationId, userId }: Membersh
       setIssued(result.invitation); setEmail(''); setRoleKey(''); await load();
       toast.success('Invitation created. Email delivery is not configured.');
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not create invitation'); }
-    finally { setSaving(false); }
+    finally { mutation.current=false; setSaving(false); }
   };
 
   async function copyInvitation() {
+    if (!issued || Date.parse(issued.expires_at)<=Date.now() || loadError) return;
     try { await checkedSession({ organizationId, userId }); }
     catch (error) { toast.error(error instanceof Error ? error.message : 'Reopen People before copying the link.'); return; }
     try {
@@ -100,13 +131,18 @@ export default function PeopleTeamsSettings({ organizationId, userId }: Membersh
   }
 
   const revokeInvitation = async (invitation: PendingInvitation) => {
-    if (!window.confirm('Revoke the pending invitation for ' + invitation.email + '?')) return;
+    if (mutation.current || !window.confirm('Revoke the pending invitation for ' + invitation.email + '?')) return;
+    mutation.current=true; setSaving(true);
     try { await people('/invitations/' + encodeURIComponent(invitation.id) + '/revoke', { method: 'POST' }); setIssued(current=>current?.invitation_id === invitation.id ? null : current); toast.success('Invitation revoked.'); await load(); }
     catch (error) { toast.error(error instanceof Error ? error.message : 'Could not revoke invitation'); }
+    finally { mutation.current=false; setSaving(false); }
   };
 
   const update = async (member: Member, operation: string, nextRole?: string) => {
-    if (!window.confirm(operation === 'REVOKE' ? 'Revoke this membership? This cannot be undone from this screen.' : operation + ' this membership?')) return;
+    const person=member.name || member.email || 'this person';
+    const question=operation==='ROLE' ? 'Change '+person+' to '+workspaceRoleDetails(nextRole)?.label+'?' : operation==='SUSPEND' ? 'Suspend access for '+person+'?' : operation==='REACTIVATE' ? 'Restore access for '+person+'?' : 'Revoke access for '+person+'? This cannot be undone from this screen.';
+    if (mutation.current || !window.confirm(question)) return;
+    mutation.current=true; setSaving(true);
     try {
       await people('/' + encodeURIComponent(member.membershipId), {
         method: 'PATCH', body: JSON.stringify({ operation, ...(nextRole ? { roleKey: nextRole } : {}) }),
@@ -115,13 +151,55 @@ export default function PeopleTeamsSettings({ organizationId, userId }: Membersh
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not update membership'); }
   };
 
-  return <section className="panel people-settings">
+  async function shareInvitation() {
+    if (!issued || !navigator.share || loadError) return;
+    try {
+      await checkedSession({ organizationId, userId });
+      if (Date.parse(issued.expires_at)<=Date.now()) { setIssued(null); return; }
+      await navigator.share({title:'Invitation to Enerlectra',text:'Sign in with '+issued.email+' to accept your invitation.',url:invitationUrl});
+    } catch (error) {
+      if (error instanceof DOMException && error.name==='AbortError') return;
+      toast.error('Could not open sharing. Copy the invitation link instead.');
+    }
+  }
+  const pending = invitations.filter(isPendingInvitation);
+  const history = invitations.filter(item=>!isPendingInvitation(item));
+  const activeMembers = members.filter(member=>member.membershipStatus==='ACTIVE');
+  const otherMembers = members.filter(member=>member.membershipStatus!=='ACTIVE');
+  const invitationRow=(invitation:PendingInvitation)=><article className="member-row" key={invitation.id}>
+    <div><b>{invitation.email}</b><p className="muted">Created {dateLabel(invitation.created_at)} · Expires {dateLabel(invitation.expires_at,true)}</p></div>
+    <span className="muted">{invitation.status==='PENDING'&&!isPendingInvitation(invitation)?'Expired':humanStatus(invitation.status)}</span>
+    {isPendingInvitation(invitation)&&<button type="button" className="button button-light" disabled={saving||busy||loadError} onClick={()=>void revokeInvitation(invitation)}>Revoke invitation</button>}
+  </article>;
+  const memberRow=(member:Member)=>{
+    const owner=member.roles.some(role=>role.key==='OWNER');
+    const name=member.name || member.email || 'Organisation member';
+    const primary=member.roles.find(role=>role.primary)?.key || member.roles[0]?.key;
+    return <article className="member-row" key={member.membershipId}>
+      <div><b>{name}</b><p className="muted">{member.email && member.email!==name ? member.email+' · ' : ''}{member.roles.map(role=>role.name || role.key).join(', ') || 'No role'} · {humanStatus(member.membershipStatus)}</p></div>
+      {!owner&&member.membershipStatus==='ACTIVE'&&<details><summary>Manage access</summary><div className="member-actions">
+        <select aria-label={'Change role for '+(member.email || member.membershipId)} className="field" disabled={saving||busy||loadError} value={primary||''} onChange={e=>void update(member,'ROLE',e.target.value)}>
+          {!INVITABLE_WORKSPACE_ROLES.some(key=>key===primary)&&<option value={primary||''} disabled>Current role</option>}
+          {INVITABLE_WORKSPACE_ROLES.map(key=><option value={key} key={key}>{workspaceRoleDetails(key)?.label}</option>)}
+        </select>
+        <button type="button" className="button button-light" disabled={saving||busy||loadError} onClick={()=>void update(member,'SUSPEND')}>Suspend access</button>
+        <button type="button" className="button button-light" disabled={saving||busy||loadError} onClick={()=>void update(member,'REVOKE')}>Revoke access</button>
+      </div></details>}
+      {!owner&&['SUSPENDED','REVOKED'].includes(member.membershipStatus)&&<button type="button" className="button button-light" disabled={saving||busy||loadError} onClick={()=>void update(member,'REACTIVATE')}>Restore access</button>}
+      {owner&&<span className="muted">Owner · transfer separately</span>}
+    </article>;
+  };
+  return <section className="panel people-settings people-management">
     <p className="muted">Invite people and choose what each person can see and do.</p>
+    <div className="panel-head"><h3>People in this organisation</h3><button className="button button-dark" type="button" aria-expanded={inviteOpen} onClick={()=>setInviteOpen(value=>!value)}>{inviteOpen?'Close invitation':'Invite a person'}</button></div>
+    {loadError&&<div role="alert"><p>{loaded?'Could not check the latest member list. Showing the last successful read.':'Could not load your team.'}</p><button className="button button-light" type="button" onClick={()=>void load()}>Try again</button></div>}
+    {!loaded&&busy?<p role="status" className="muted">Loading members…</p>:loaded&&<><p className="muted">{activeMembers.length} active {activeMembers.length===1?'member':'members'}</p><div className="member-list">{activeMembers.map(memberRow)}</div>{otherMembers.length>0&&<details><summary>Inactive members ({otherMembers.length})</summary><div className="member-list">{otherMembers.map(memberRow)}</div></details>}</>}
+    {inviteOpen&&<>
     <form className="form-stack" onSubmit={invite}>
       <h3>Invite a person</h3>
       <div className="form-grid">
         <label className="field-wrap"><span className="field-label">Email address</span><input className="field" type="email" required maxLength={320} value={email} onChange={e=>setEmail(e.target.value)} placeholder="person@company.com"/></label>
-        <label className="field-wrap"><span className="field-label">Access role</span><select className="field" value={roleKey} required aria-describedby="invite-role-help" onChange={e=>setRoleKey(e.target.value)}><option value="" disabled>Choose a role</option>{INVITABLE_WORKSPACE_ROLES.map(key=><option key={key} value={key}>{workspaceRoleDetails(key)?.label}</option>)}</select></label>
+        <label className="field-wrap"><span className="field-label">Access role</span><select className="field" aria-label="Access role" value={roleKey} required aria-describedby="invite-role-help" onChange={e=>setRoleKey(e.target.value)}><option value="" disabled>Choose a role</option>{INVITABLE_WORKSPACE_ROLES.map(key=><option key={key} value={key}>{workspaceRoleDetails(key)?.label}</option>)}</select></label>
       </div>
       <div id="invite-role-help" className="muted" aria-live="polite">
         {roleKey ? <>
@@ -129,31 +207,20 @@ export default function PeopleTeamsSettings({ organizationId, userId }: Membersh
           <p>{busy && !roleDefinitions.length ? 'Checking Ellie access for this role…' : ellieRoleAccessSummary(roleDefinitions.find(role=>role.key === roleKey)?.permissions)}</p>
         </> : <p>Choose the role that fits the work this person needs to do.</p>}
       </div>
-      <button className="button button-dark" disabled={saving || !roleKey}>{saving ? 'Creating invitation…' : 'Create invitation'}</button>
+      <button className="button button-dark" disabled={saving || !roleKey || !email.trim()}>{saving ? 'Creating invitation…' : 'Create invitation'}</button>
     </form>
-    {issued && <div className="notice invitation-result"><b>{workspaceRoleDetails(issued.role_key)?.label ? workspaceRoleDetails(issued.role_key)?.label + ' invitation created. Not emailed.' : 'Invitation created. Not emailed.'}</b><p className="muted">Email delivery is not configured. Share this one-time link privately with {issued.email}. They need to sign in with that address. It expires {new Date(issued.expires_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}.</p><label className="field-wrap"><span className="field-label">Invitation link</span><input className="field" ref={linkField} value={invitationUrl} readOnly autoComplete="off" spellCheck={false} /></label><button type="button" className="button button-light" onClick={()=>void copyInvitation()}>Copy invitation link</button>{manualCopy&&<p className="muted" role="status">Couldn’t copy automatically. Copy the selected link, then share it privately.</p>}</div>}
-    <div className="panel-head"><div><h3>Invitations awaiting acceptance</h3></div><span className="muted">{invitations.filter(item=>item.status==='PENDING' && new Date(item.expires_at).getTime()>Date.now()).length} active</span></div>
-    {invitations.length===0 ? <p className="muted">No invitations have been issued.</p> : <div className="member-list">{invitations.map(invitation=>{const expired=invitation.status==='PENDING' && new Date(invitation.expires_at).getTime()<=Date.now();const status=expired?'EXPIRED':invitation.status;return <article className="member-row" key={invitation.id}><div><b>{invitation.email}</b><p className="muted">Created {new Date(invitation.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})} · Expires {new Date(invitation.expires_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p></div><span className="muted">{status}</span>{invitation.status==='PENDING' && !expired && <button type="button" className="button button-light" onClick={()=>void revokeInvitation(invitation)}>Revoke invitation</button>}</article>;})}</div>}
-    <div className="panel-head"><div><h3>Role permissions</h3><p className="muted">What each role can see and do. You choose a role when you invite someone.</p></div></div>
-    {roleDefinitions.length ? <div className="role-permission-grid">{roleDefinitions.map(role=><article className="role-permission-card" key={role.key}>
-      <h4>{role.name}</h4><p className="muted">{role.description || role.key}</p><span className="muted">{role.permissions.length} permissions</span>
-      <details><summary>View permissions</summary><ul>{role.permissions.map(permission=><li key={permission.key}><b>{permission.key}</b>{permission.description ? <small className="muted"> — {permission.description}</small> : null}</li>)}</ul></details>
-    </article>)}</div> : <p className="muted">No role definitions were returned.</p>}
-    <div className="panel-head"><div><h3>People in this organisation</h3></div><button type="button" className="button button-light" onClick={()=>void load()} disabled={busy}>Refresh</button></div>
-    {busy ? <p className="muted">Loading members…</p> : members.length === 0 ? <p className="muted">No memberships were returned for this organization.</p> : <div className="member-list">{members.map(member=>{
-      const owner=member.roles.some(role=>role.key==='OWNER');
-      return <article className="member-row" key={member.membershipId}>
-        <div><b>{member.name || member.email || 'Organization member'}</b><p className="muted">{member.email || 'No email recorded'} · {member.roles.map(role=>role.name || role.key).join(', ') || 'No role'} · {member.membershipStatus}</p></div>
-        {!owner && member.membershipStatus==='ACTIVE' && <div className="member-actions">
-          <select aria-label={'Change role for '+(member.email || member.membershipId)} className="field" value={member.roles.find(role=>role.primary)?.key || member.roles[0]?.key || 'OPERATOR'} onChange={e=>void update(member,'ROLE',e.target.value)}><option value="OPERATOR">Operator</option><option value="TECHNICIAN">Technician</option><option value="FINANCE">Finance</option><option value="VIEWER">Viewer</option></select>
-          <button type="button" className="button button-light" onClick={()=>void update(member,'SUSPEND')}>Suspend</button>
-          <button type="button" className="button button-light" onClick={()=>void update(member,'REVOKE')}>Revoke</button>
-        </div>}
-        {!owner && ['SUSPENDED','REVOKED'].includes(member.membershipStatus) && <button type="button" className="button button-light" onClick={()=>void update(member,'REACTIVATE')}>Reactivate membership</button>}
-        {owner && <span className="muted">Owner · transfer separately</span>}
-      </article>;
-    })}</div>}
-    <OrganizationTeamsSettings />
-    <OrganizationWorkRoutingSettings />
+    </>}
+    {issued && <div className="notice invitation-result"><b>{workspaceRoleDetails(issued.role_key)?.label ? workspaceRoleDetails(issued.role_key)?.label + ' invitation created. Not emailed.' : 'Invitation created. Not emailed.'}</b><p className="muted">Email delivery is not configured. Share this one-time link privately with {issued.email}. They need to sign in with that address. It expires {new Date(issued.expires_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}.</p><label className="field-wrap"><span className="field-label">Invitation link</span><input className="field" ref={linkField} value={invitationUrl} readOnly autoComplete="off" spellCheck={false} /></label>{typeof navigator.share==='function'&&<button type="button" className="button button-dark" onClick={()=>void shareInvitation()}>Share invitation</button>}<button type="button" className="button button-light" onClick={()=>void copyInvitation()}>Copy invitation link</button>{manualCopy&&<p className="muted" role="status">Couldn’t copy automatically. Copy the selected link, then share it privately.</p>}</div>}
+
+    <div className="panel-head"><h3>Invitations awaiting acceptance</h3>{loaded&&<span className="muted">{pending.length} pending</span>}</div>
+    {loaded&&(pending.length===0?<p className="muted">No pending invitations.</p>:<div className="member-list">{pending.map(invitationRow)}</div>)}
+    {history.length>0&&<details><summary>Invitation history ({history.length})</summary><div className="member-list">{history.map(invitationRow)}</div></details>}
+    <details><summary>Role permissions</summary><p className="muted">What each role can see and do. Choose the right access when inviting somebody.</p>
+      {roleError?<p role="alert">Could not check role permissions. <button type="button" className="button button-light" onClick={()=>void load()}>Try again</button></p>:busy&&!roleDefinitions.length?<p role="status">Checking role permissions…</p>:roleDefinitions.length?<div className="role-permission-grid">{roleDefinitions.map(role=><article className="role-permission-card" key={role.key}>
+        <h4>{role.name}</h4><p className="muted">{role.description || role.key}</p><details><summary>View permissions</summary><ul>{role.permissions.map(permission=><li key={permission.key}><b>{permission.key}</b>{permission.description?<small className="muted"> · {permission.description}</small>:null}</li>)}</ul></details>
+      </article>)}</div>:<p className="muted">No role definitions were returned.</p>}
+    </details>
+    <details onToggle={event=>{if(event.currentTarget.open)setTeamsOpened(true);}}><summary>Teams</summary>{teamsOpened&&<OrganizationTeamsSettings onChanged={()=>setTeamRevision(value=>value+1)}/>}</details>
+    <details onToggle={event=>{if(event.currentTarget.open)setRoutingOpened(true);}}><summary>Automatic work routing</summary>{routingOpened&&<OrganizationWorkRoutingSettings refreshRevision={teamRevision}/>}</details>
   </section>;
 }

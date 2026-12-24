@@ -34,6 +34,7 @@ try {
     'scripts/ci/customer-record-browser-check.mjs',
     'scripts/ci/home-order-browser-check.mjs',
     'scripts/ci/settings-access-browser-check.mjs',
+    'scripts/ci/team-settings-browser-check.mjs',
     'scripts/ci/connection-recovery-browser-check.mjs',
     'scripts/ci/google-sheet-workspace-browser-check.mjs',
     'scripts/ci/google-sheets-picker-browser-check.mjs',

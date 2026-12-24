@@ -58,7 +58,7 @@ try {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   const settings = section => origin + '/workspace/settings/' + section;
-  const people = page.getByRole('heading', {name:'Invite a person'});
+  const people = page.getByRole('button', {name:'Invite a person',exact:true});
   const denied = page.getByText('You don’t have access to these settings.', {exact:false});
   await page.goto(settings('people'), { waitUntil:'domcontentloaded' });
   await page.getByText('Checking your settings access…').waitFor();

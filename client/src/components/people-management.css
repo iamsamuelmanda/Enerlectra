@@ -1,0 +1,15 @@
+/* Keep the common staff tasks visible and the administrative detail discoverable. */
+.people-management { display:grid; gap:12px; }
+.people-management > details { min-width:0; border-top:1px solid var(--line); padding:3px 0; }
+.people-management details > summary { cursor:pointer; min-height:44px; padding:12px 0; font-weight:600; }
+.people-management .member-row { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:flex-start; justify-content:space-between; min-width:0; }
+.people-management .member-row > div { min-width:0; overflow-wrap:anywhere; }
+.people-management .member-actions { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 12px; }
+.people-management .member-actions .field { width:auto; max-width:100%; }
+.people-management .invitation-result { display:grid; }
+.people-management > .panel-head { flex-wrap:wrap; }
+@media(max-width:640px) {
+  .people-management .member-row > div { flex:1 0 100%; }
+  .people-management .member-actions .field { width:100%; }
+  .people-management .member-row > details { width:100%; }
+}
