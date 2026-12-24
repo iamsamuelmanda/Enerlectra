@@ -8,6 +8,7 @@ import { computeGoogleRoute } from '../services/googleRoutes.js';
 import {normalizeCustomerFields} from '../services/customerFields.js';
 import {customerImportBatchId,customerImportFailure,normalizeCustomerImportRow} from '../services/customerImport.js';
 import { fieldVisitAssigneeScope } from '../services/fieldVisitAccess.js';
+import { loadEquipmentLifecycle } from '../services/equipmentLifecycle.js';
 
 const OPERATION_HISTORY_SOURCES: Array<{ key:string; table:string; field?:string; customerField?:string; assetField?:string; eventField?:string; permission:string }> = [
   { key:'CUSTOMER_MANAGEMENT', table:'customer_relationship_operations', customerField:'customer_id', permission:'customer.read' },
@@ -680,6 +681,23 @@ export function createResourcesRouter(db: SupabaseClient): Router {
     } catch (error) {
       if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
       return res.status(500).json({ error: 'Failed to update equipment', code: 'ASSET_UPDATE_FAILED' });
+    }
+  });
+
+  // One unit of equipment through installation, commissioning, monitoring, maintenance, warranty,
+  // service and replacement, with the next step. Each part is shown only to people who may read it.
+  router.get('/assets/:assetId/lifecycle', async (req, res) => {
+    try {
+      const t = await tenant(req);
+      if (!t.permissions.includes('asset.read')) return res.status(403).json({ error: 'Forbidden', permission: 'asset.read' });
+      const assetId = req.params.assetId;
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(assetId)) return res.status(404).json({ error: 'Equipment not found', code: 'EQUIPMENT_NOT_FOUND' });
+      const lifecycle = await loadEquipmentLifecycle(db, t, assetId);
+      if (!lifecycle) return res.status(404).json({ error: 'Equipment not found', code: 'EQUIPMENT_NOT_FOUND' });
+      return res.json({ ...lifecycle, organizationId: t.organizationId });
+    } catch (error) {
+      if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
+      return res.status(500).json({ error: 'Could not load this equipment', code: 'EQUIPMENT_LIFECYCLE_FAILED' });
     }
   });
 

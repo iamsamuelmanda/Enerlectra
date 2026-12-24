@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { ApiRequestError, getActiveOrganizationId } from '@/lib/api';
+import EquipmentLifecycle from './EquipmentLifecycle';
 import { getOperationHistory, listAssets, listSites, type Asset, type OperationHistoryRecord, type Site } from '@/lib/operational-api';
 
 const historyLabels:Record<string,string> = {
@@ -93,6 +94,7 @@ export default function WorkspaceResourceRecord({kind,recordId,permissions,organ
             {exactRecord.record.customer_id&&permissions.includes('customer.read')&&<Link className="button button-light" to={'/workspace/customers/'+encodeURIComponent(exactRecord.record.customer_id)}>Open customer</Link>}
             {exactRecord.kind==='asset'&&exactRecord.record.site_id&&permissions.includes('site.read')&&<Link className="button button-light" to={directoryPath+'?siteId='+encodeURIComponent(exactRecord.record.site_id)}>Open site</Link>}
           </div>
+          {exactRecord.kind==='asset'&&organizationId&&<EquipmentLifecycle assetId={exactRecord.record.id} organizationId={organizationId} permissions={permissions}/>}
           <h3>Recent activity</h3>
           {history.phase==='loading'?<p role="status">Loading activity…</p>
             :history.phase==='error'?<div role="alert"><p>Could not load activity.</p><button className="button button-light" type="button" onClick={()=>setHistoryRetry(value=>value+1)}>Try activity again</button></div>

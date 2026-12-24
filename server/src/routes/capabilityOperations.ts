@@ -99,7 +99,15 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
  router.use('/service-cases/:capability/:sourceId/visits',createServiceCaseVisitsRouter(authDb,serviceDb));
  router.use('/field-service/:visitId/reports',createFieldServiceReportsRouter(authDb,serviceDb));
  async function ctx(req:Request){return resolver.resolve({accessToken:bearer(req),organizationId:req.header('x-organization-id')||undefined,correlationId:req.header('x-correlation-id')||crypto.randomUUID(),requestId:req.header('x-request-id')||crypto.randomUUID(),source:'api'});}
- const keyOf=(s:string)=>keys.includes(s as Key)?s as Key:null;
+ const equipmentEventErrors:Array<[string,number,string]>=[
+ ['EQUIPMENT_EVENT_FROM_FUTURE',422,'The reading time is in the future. Check the device clock.'],
+ ['EQUIPMENT_EVENT_IDENTITY_CONFLICT',409,'The serial number does not match this equipment record.'],
+ ['EQUIPMENT_EVENT_SITE_CONFLICT',409,'This equipment is recorded at a different site.'],
+ ['EQUIPMENT_EVENT_ASSET_NOT_FOUND',404,'Equipment not found in this workspace.'],
+ ['EQUIPMENT_EVENT_SITE_NOT_FOUND',404,'Site not found in this workspace.'],
+ ['EQUIPMENT_EVENT_INVALID',422,'Monitoring event requires source identity, alert code, title, valid severity and observedAt'],
+];
+const keyOf=(s:string)=>keys.includes(s as Key)?s as Key:null;
  function gate(t:Awaited<ReturnType<typeof ctx>>,k:Key,mode:'read'|'write',res:Response){if(!t.operatingContext.capabilities.includes(k)){err(res,409,'Capability is not enabled','CAPABILITY_NOT_ENABLED');return false;}const p=D[k][mode];if(!t.permissions.includes(p)){err(res,403,'Required permission is missing','MISSING_PERMISSION');return false;}return true;}
  // One reviewed intake contract for any quote source. This links evidence
  // to existing native work, never creates a new quote, terms, assets or Work.
@@ -590,7 +598,80 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    return err(res,503,'Monitoring alerts are temporarily unavailable','MONITORING_ATTENTION_UNAVAILABLE');
   }
  });
- router.post('/monitoring/events',async(req,res)=>{try{const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;const b=req.body;if(!object(b)||typeof b.sourceKey!=='string'||!b.sourceKey.trim()||b.sourceKey.length>120||typeof b.sourceEventId!=='string'||!b.sourceEventId.trim()||b.sourceEventId.length>200||typeof b.alertCode!=='string'||!b.alertCode.trim()||b.alertCode.length>120||typeof b.title!=='string'||!b.title.trim()||b.title.length>250||typeof b.severity!=='string'||!['INFO','LOW','MEDIUM','HIGH','CRITICAL'].includes(b.severity.toUpperCase())||typeof b.observedAt!=='string'||!Number.isFinite(Date.parse(b.observedAt)))return err(res,422,'Monitoring event requires source identity, alert code, title, valid severity and observedAt','MONITORING_EVENT_INVALID');if(b.details!==undefined&&!object(b.details))return err(res,400,'details must be an object','MONITORING_EVENT_INVALID');for(const f of Object.keys(b))if(!['sourceKey','sourceEventId','alertCode','title','severity','observedAt','siteId','assetId','details'].includes(f))return err(res,400,'Unsupported monitoring event field: '+f,'MONITORING_EVENT_FIELD_NOT_ALLOWED');for(const [field,table] of [['siteId','sites'],['assetId','assets']] as const)if(!await validateTenantResource(t,table,b[field],field,res))return;if(!await validateResourceLinks(t,b,res))return;const row={organization_id:t.organizationId,source_key:b.sourceKey.trim(),source_event_id:b.sourceEventId.trim(),alert_code:b.alertCode.trim(),title:b.title.trim(),severity:b.severity.toUpperCase(),observed_at:new Date(b.observedAt).toISOString(),site_id:b.siteId??null,asset_id:b.assetId??null,details:b.details??{},created_by:t.actorId,last_actor_id:t.actorId};const inserted=await serviceDb.from('monitoring_alerts').upsert(row,{onConflict:'organization_id,source_key,source_event_id',ignoreDuplicates:true}).select('*').maybeSingle();if(inserted.error)throw inserted.error;if(inserted.data)return res.status(201).json({capability:'MONITORING',duplicate:false,alert:inserted.data});const existing=await serviceDb.from('monitoring_alerts').select('*').eq('organization_id',t.organizationId).eq('source_key',row.source_key).eq('source_event_id',row.source_event_id).maybeSingle();if(existing.error)throw existing.error;if(!existing.data)return err(res,503,'Monitoring event was not persisted; retry with the same source event ID','MONITORING_EVENT_PERSISTENCE_UNCONFIRMED');return res.status(200).json({capability:'MONITORING',duplicate:true,alert:existing.data});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not ingest monitoring event','MONITORING_EVENT_INGEST_FAILED');}});
+ router.post('/monitoring/events',async(req,res)=>{try{const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;const b=req.body;if(!object(b)||typeof b.sourceKey!=='string'||!b.sourceKey.trim()||b.sourceKey.length>120||typeof b.sourceEventId!=='string'||!b.sourceEventId.trim()||b.sourceEventId.length>200||typeof b.alertCode!=='string'||!b.alertCode.trim()||b.alertCode.length>120||typeof b.title!=='string'||!b.title.trim()||b.title.length>250||typeof b.severity!=='string'||!['INFO','LOW','MEDIUM','HIGH','CRITICAL'].includes(b.severity.toUpperCase())||typeof b.observedAt!=='string'||!Number.isFinite(Date.parse(b.observedAt)))return err(res,422,'Monitoring event requires source identity, alert code, title, valid severity and observedAt','MONITORING_EVENT_INVALID');if(b.details!==undefined&&!object(b.details))return err(res,400,'details must be an object','MONITORING_EVENT_INVALID');for(const f of Object.keys(b))if(!['sourceKey','sourceEventId','alertCode','title','severity','observedAt','siteId','assetId','details','manufacturer','serialNumber','evidenceClass','channel'].includes(f))return err(res,400,'Unsupported monitoring event field: '+f,'MONITORING_EVENT_FIELD_NOT_ALLOWED');for(const f of ['manufacturer','serialNumber'] as const)if(b[f]!==undefined&&b[f]!==null&&(typeof b[f]!=='string'||!b[f].trim()||b[f].length>120))return err(res,422,'Manufacturer and serial number must be 1-120 characters','MONITORING_EVENT_INVALID');
+ // A signed-in person can record what they saw or what a customer told them. Only an authorized
+ // connection can deliver verified readings, so that claim is never accepted here.
+ const evidenceClass=b.evidenceClass===undefined?'STAFF_OBSERVATION':b.evidenceClass;if(evidenceClass==='VERIFIED_TELEMETRY')return err(res,422,'Verified readings can only come from a connected monitoring system','EQUIPMENT_TELEMETRY_REQUIRES_CONNECTION');if(typeof evidenceClass!=='string'||!['STAFF_OBSERVATION','CUSTOMER_REPORT'].includes(evidenceClass))return err(res,422,'Choose who observed this: staff or the customer','MONITORING_EVENT_INVALID');const channel=b.channel===undefined?'MANUAL':b.channel;if(typeof channel!=='string'||!['MANUAL','WHATSAPP'].includes(channel))return err(res,422,'Choose how this report arrived','MONITORING_EVENT_INVALID');
+ for(const [field,table] of [['siteId','sites'],['assetId','assets']] as const)if(!await validateTenantResource(t,table,b[field],field,res))return;if(!await validateResourceLinks(t,b,res))return;
+ const {data,error}=await serviceDb.rpc('record_equipment_event',{p_organization_id:t.organizationId,p_actor_id:t.actorId,p_channel:channel,p_evidence_class:evidenceClass,p_connection_id:null,p_source_key:b.sourceKey.trim(),p_source_event_id:b.sourceEventId.trim(),p_alert_code:b.alertCode.trim(),p_title:b.title.trim(),p_severity:b.severity.toUpperCase(),p_observed_at:new Date(b.observedAt).toISOString(),p_asset_id:b.assetId??null,p_manufacturer:b.manufacturer??null,p_serial:b.serialNumber??null,p_site_id:b.siteId??null,p_details:b.details??{}});
+ if(error){const known=equipmentEventErrors.find(([code])=>String(error.message??'').includes(code));if(known)return err(res,known[1],known[2],known[0]);throw error;}
+ const result=data as {duplicate?:boolean;alert?:unknown}|null;if(!result?.alert)return err(res,503,'Monitoring event was not persisted; retry with the same source event ID','MONITORING_EVENT_PERSISTENCE_UNCONFIRMED');
+ return res.status(result.duplicate?200:201).json({capability:'MONITORING',duplicate:!!result.duplicate,alert:result.alert});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not ingest monitoring event','MONITORING_EVENT_INGEST_FAILED');}});
+ // From an equipment fault to the next record, without typing anything again. Each step links back
+ // to the fault, reuses a record that is already open for this equipment, and never touches the unit.
+ async function loadFault(t:Awaited<ReturnType<typeof ctx>>,id:string,res:Response){
+  if(!UUID.test(id)){err(res,404,'Fault not found','MONITORING_FAULT_NOT_FOUND');return null;}
+  const {data,error}=await serviceDb.from('monitoring_alerts').select('*').eq('organization_id',t.organizationId).eq('id',id).maybeSingle();if(error)throw error;
+  if(!data){err(res,404,'Fault not found','MONITORING_FAULT_NOT_FOUND');return null;}
+  if(!data.asset_id){err(res,409,'Link this report to its equipment first','EQUIPMENT_FAULT_UNLINKED');return null;}
+  const asset=await serviceDb.from('assets').select('id,site_id,customer_id,manufacturer,model,serial_number').eq('organization_id',t.organizationId).eq('id',data.asset_id).maybeSingle();if(asset.error)throw asset.error;
+  if(!asset.data){err(res,409,'Link this report to its equipment first','EQUIPMENT_FAULT_UNLINKED');return null;}
+  return {alert:data,asset:asset.data};
+ }
+ async function linkToFault(t:Awaited<ReturnType<typeof ctx>>,alert:any,patch:Record<string,string>){
+  const {error}=await serviceDb.from('monitoring_alerts').update({details:{...(object(alert.details)?alert.details:{}),...patch},last_actor_id:t.actorId}).eq('organization_id',t.organizationId).eq('id',alert.id).eq('updated_at',alert.updated_at);
+  if(error)throw error;
+ }
+ router.post('/monitoring/records/:id/case',async(req,res)=>{try{
+  const t=await ctx(req);if(!gate(t,'MONITORING','read',res)||!gate(t,'CUSTOMER_SUPPORT','write',res))return;
+  const fault=await loadFault(t,req.params.id,res);if(!fault)return;const {alert,asset}=fault;
+  const linked=typeof alert.details?.caseId==='string'?await serviceDb.from('customer_support_cases').select('*').eq('organization_id',t.organizationId).eq('id',alert.details.caseId).maybeSingle():{data:null,error:null};if(linked.error)throw linked.error;
+  if(linked.data)return res.json({duplicate:true,case:linked.data});
+  const open=await serviceDb.from('customer_support_cases').select('*').eq('organization_id',t.organizationId).eq('asset_id',asset.id).in('status',['OPEN','ASSIGNED','IN_PROGRESS','WAITING_CUSTOMER']).order('created_at',{ascending:false}).limit(1);if(open.error)throw open.error;
+  if(open.data?.[0]){await linkToFault(t,alert,{caseId:open.data[0].id});return res.json({duplicate:true,case:open.data[0]});}
+  if(!asset.customer_id)return err(res,409,'This equipment has no customer. Add the customer to the equipment first.','EQUIPMENT_CUSTOMER_REQUIRED');
+  const priority=alert.severity==='CRITICAL'?'URGENT':alert.severity==='HIGH'?'HIGH':alert.severity==='INFO'?'LOW':'NORMAL';
+  const {data,error}=await serviceDb.from('customer_support_cases').insert({organization_id:t.organizationId,customer_id:asset.customer_id,site_id:asset.site_id??alert.site_id??null,asset_id:asset.id,category:'Equipment fault',priority,title:('Equipment fault: '+alert.title).slice(0,250),details:{monitoringAlertId:alert.id,evidenceClass:alert.evidence_class??'STAFF_OBSERVATION',observedAt:alert.observed_at},created_by:t.actorId,last_actor_id:t.actorId}).select('*').single();if(error)throw error;
+  await linkToFault(t,alert,{caseId:data.id});
+  return res.status(201).json({duplicate:false,case:data});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not open a case for this fault','EQUIPMENT_FAULT_CASE_FAILED');}});
+ router.post('/monitoring/records/:id/warranty-claim',async(req,res)=>{try{
+  const t=await ctx(req);if(!gate(t,'MONITORING','read',res)||!gate(t,'WARRANTY','write',res))return;
+  if(!t.permissions.includes('asset.read'))return err(res,403,'Equipment access is required to check warranty coverage','MISSING_PERMISSION');
+  const fault=await loadFault(t,req.params.id,res);if(!fault)return;const {alert,asset}=fault;
+  const open=await serviceDb.from('warranty_claims').select('*').eq('organization_id',t.organizationId).eq('asset_id',asset.id).in('status',['OPEN','UNDER_REVIEW','APPROVED','IN_REPAIR']).order('created_at',{ascending:false}).limit(1);if(open.error)throw open.error;
+  if(open.data?.[0]){await linkToFault(t,alert,{warrantyClaimId:open.data[0].id});return res.json({duplicate:true,claim:open.data[0]});}
+  // Eligibility is judged on the day the fault happened.
+  const day=String(alert.observed_at).slice(0,10);
+  const cover=await serviceDb.from('asset_warranty_coverages').select('policy_reference,starts_on,ends_on').eq('organization_id',t.organizationId).eq('asset_id',asset.id).eq('status','ACTIVE').lte('starts_on',day).gte('ends_on',day).limit(1);if(cover.error)throw cover.error;
+  const coverage=cover.data?.[0];if(!coverage)return err(res,409,'No saved warranty covers this equipment on the day of the fault','WARRANTY_NOT_COVERED');
+  const {data,error}=await serviceDb.from('warranty_claims').insert({organization_id:t.organizationId,customer_id:asset.customer_id,site_id:asset.site_id??alert.site_id??null,asset_id:asset.id,defect_description:(alert.title+' (reported '+day+')').slice(0,2000),title:('Warranty: '+alert.title).slice(0,250),details:{monitoringAlertId:alert.id,manufacturer:asset.manufacturer,model:asset.model,serialNumber:asset.serial_number,policyReference:coverage.policy_reference,coverageEndsOn:coverage.ends_on,caseId:typeof alert.details?.caseId==='string'?alert.details.caseId:null},created_by:t.actorId,last_actor_id:t.actorId}).select('*').single();if(error)throw error;
+  await linkToFault(t,alert,{warrantyClaimId:data.id});
+  return res.status(201).json({duplicate:false,claim:data});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not raise the warranty claim','EQUIPMENT_FAULT_CLAIM_FAILED');}});
+ router.post('/monitoring/records/:id/resolution',async(req,res)=>{try{
+  const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;
+  const b=req.body;if(!object(b)||Object.keys(b).some(f=>!['outcome','evidence','cost'].includes(f))||typeof b.outcome!=='string'||!b.outcome.trim()||b.outcome.trim().length>2000||!Array.isArray(b.evidence)||!b.evidence.length||b.evidence.length>10||b.evidence.some((x:unknown)=>!object(x)||typeof x.type!=='string'||!x.type.trim()||typeof x.reference!=='string'||!x.reference.trim()||x.reference.length>300))return err(res,422,'Say what fixed it and add evidence','EQUIPMENT_RESOLUTION_INVALID');
+  let cost: {amount:number;currency:string;borneBy:string}|null=null;
+  const suppliedCost=b.cost;
+  if(suppliedCost!==null&&suppliedCost!==undefined){
+   if(!object(suppliedCost)||Object.keys(suppliedCost).some(f=>!['amount','currency','borneBy'].includes(f))||typeof suppliedCost.amount!=='number'||!Number.isFinite(suppliedCost.amount)||suppliedCost.amount<0||suppliedCost.amount>=1e12||Number(suppliedCost.amount.toFixed(2))!==suppliedCost.amount||typeof suppliedCost.currency!=='string'||!/^[A-Z]{3}$/.test(suppliedCost.currency)||typeof suppliedCost.borneBy!=='string'||!['WARRANTY','CUSTOMER','COMPANY'].includes(suppliedCost.borneBy))return err(res,422,'Enter the cost, its currency and who paid','EQUIPMENT_RESOLUTION_COST_INVALID');
+   cost={amount:suppliedCost.amount,currency:suppliedCost.currency,borneBy:suppliedCost.borneBy};
+  }
+  const {data:alert,error}=await serviceDb.from('monitoring_alerts').select('*').eq('organization_id',t.organizationId).eq('id',req.params.id).maybeSingle();if(error)throw error;
+  if(!UUID.test(req.params.id)||!alert)return err(res,404,'Fault not found','MONITORING_FAULT_NOT_FOUND');
+  if(alert.owner_id&&alert.owner_id!==t.actorId&&!t.permissions.includes('work.assign'))return err(res,403,'Only the alert owner or an authorised manager can update this alert','MONITORING_OWNER_REQUIRED');
+  if(!['OPEN','ACKNOWLEDGED','INVESTIGATING','ESCALATED'].includes(alert.status))return err(res,409,'This fault is already closed','EQUIPMENT_FAULT_CLOSED');
+  if(cost?.borneBy==='WARRANTY'){
+   if(!alert.asset_id)return err(res,409,'Link this report to its equipment first','EQUIPMENT_FAULT_UNLINKED');
+   const claim=await serviceDb.from('warranty_claims').select('id').eq('organization_id',t.organizationId).eq('asset_id',alert.asset_id).in('status',['APPROVED','IN_REPAIR','RESOLVED','CLOSED']).limit(1);if(claim.error)throw claim.error;
+   if(!claim.data?.length)return err(res,409,'Record the warranty decision before saying the warranty paid','WARRANTY_DECISION_REQUIRED');
+  }
+  const now=new Date().toISOString();
+  const updated=await serviceDb.from('monitoring_alerts').update({status:'RESOLVED',outcome:b.outcome.trim(),evidence:b.evidence.map((x:any)=>({type:x.type.trim(),reference:x.reference.trim()})),resolved_at:now,resolution_cost:cost?.amount??null,resolution_currency:cost?.currency??null,cost_borne_by:cost?.borneBy??null,last_actor_id:t.actorId}).eq('organization_id',t.organizationId).eq('id',alert.id).eq('status',alert.status).select('*').maybeSingle();if(updated.error)throw updated.error;
+  if(!updated.data)return err(res,409,'This fault changed while you were recording it. Reload and try again.','CAPABILITY_CONCURRENT_UPDATE');
+  return res.json({record:updated.data});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not record the fix','EQUIPMENT_RESOLUTION_FAILED');}});
  router.post('/monitoring/records/:id/work',async(req,res)=>{try{
   const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;
   if(!UUID.test(req.params.id))return err(res,400,'Invalid monitoring alert ID','MONITORING_ALERT_ID_INVALID');
