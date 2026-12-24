@@ -119,7 +119,9 @@ try {
         const list = page.getByRole('search', { name: 'Customers and contacts' });
         await list.getByLabel('Find a customer or contact').fill('Mwansa');
         await list.getByRole('button', { name: 'Search', exact: true }).click();
+        await page.waitForURL(url => url.searchParams.get('q') === 'Mwansa');
         await list.getByRole('combobox', { name: 'Show' }).selectOption('CUSTOMER');
+        await page.waitForURL(url => url.searchParams.get('q') === 'Mwansa' && url.searchParams.get('show') === 'CUSTOMER');
         await page.getByRole('button', { name: /Mwansa Banda/ }).first().click();
         await page.getByRole('heading', { name: 'Mwansa Banda', level: 1 }).waitFor();
         partySearches.length = 0;
