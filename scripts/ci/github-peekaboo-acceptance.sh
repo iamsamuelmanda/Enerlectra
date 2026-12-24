@@ -102,7 +102,7 @@ env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
   test/v2-tenant-context.test.mjs test/v2-runtime-boundary.test.mjs \
   test/v2-ellie-context-builder.test.mjs test/ellie-inference-boundary.test.mjs \
   test/ellie-learning-retrieval.test.mjs test/customer-operational-issue.test.mjs test/v2-ellie-tenant-isolation.test.mjs | tee /tmp/peekaboo-main.tap
-if grep -qi "# skip" /tmp/peekaboo-main.tap; then echo "Required signed-in check skipped" >&2; exit 1; fi
+node scripts/ci/assert-complete-tap.mjs /tmp/peekaboo-main.tap
 
 # Migration 203 tenant-access hardening acceptance and the Ellie generation
 # authorisation boundary. Both suites are credential-gated, create only
@@ -123,11 +123,7 @@ env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
   node --test-concurrency=1 --import tsx --test-reporter=tap --test \
   test/migration-203-tenant-access-hardening.live.test.mjs \
   test/v2-ellie-generation-authorization.live.test.mjs | tee /tmp/m203-authenticated.tap
-skip_count="$(grep -c '# SKIP' /tmp/m203-authenticated.tap || true)"
-if [ "$skip_count" != "0" ]; then
-  echo "Authenticated verification skipped ${skip_count} test(s). A skipped suite is not a passing verification." >&2
-  exit 1
-fi
+node scripts/ci/assert-complete-tap.mjs /tmp/m203-authenticated.tap
 for evidence in \
   'check 1' \
   'check 8' \
@@ -148,7 +144,7 @@ if [ -f test/party-relationship-api.live.test.mjs ]; then
     SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
     REQUIRE_PARTY_RELATIONSHIP_TESTS=true ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
     node --import tsx --test-reporter=tap --test test/party-relationship-api.live.test.mjs | tee /tmp/peekaboo-party.tap
-  if grep -qi "# skip" /tmp/peekaboo-party.tap; then echo "Required party check skipped" >&2; exit 1; fi
+  node scripts/ci/assert-complete-tap.mjs /tmp/peekaboo-party.tap
 fi
 
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]

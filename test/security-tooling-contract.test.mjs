@@ -168,7 +168,10 @@ test('GitHub protected acceptance only releases isolated test secrets after exac
   assert.match(script, /redirect: 'error'/);
   assert.doesNotMatch(gate, /VITE_[A-Z_]*SERVICE_ROLE/);
   assert.doesNotMatch(gate.split('      - name: Verify the exact candidate')[0], /secrets\.PEEKABOO/);
-  assert.match(script, /Required signed-in check skipped/);
+  for (const suite of ['peekaboo-main', 'm203-authenticated', 'peekaboo-party']) {
+    assert.ok(script.includes('node scripts/ci/assert-complete-tap.mjs /tmp/' + suite + '.tap'));
+  }
+  assert.doesNotMatch(script, /grep -qi? ["']# skip/i);
   assert.match(script, /m203-authenticated\.tap/);
 });
 
@@ -189,5 +192,33 @@ test('frontend gate blocks an opaque Supabase server secret but allows the publi
     assert.equal(result.status,1);
     assert.match(result.stderr,/Supabase server secret key pattern/);
     assert.doesNotMatch(result.stderr,/fixturefixture/);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+
+test('protected TAP verifier rejects real skips and incomplete output, but accepts zero skips', () => {
+  const root=mkdtempSync(join(tmpdir(), 'tap-gate-fixture-'));
+  try {
+    const path=join(root,'fixture.test.mjs'), tapPath=join(root,'result.tap');
+    const check=new URL('../scripts/ci/assert-complete-tap.mjs', import.meta.url).pathname;
+    const verify=tap=>{ writeFileSync(tapPath,tap); return spawnSync(process.execPath,[check,tapPath],{encoding:'utf8'}); };
+    const run=source=>{
+      writeFileSync(path,source);
+      const env={...process.env}; delete env.NODE_TEST_CONTEXT;
+      const result=spawnSync(process.execPath,['--test','--test-reporter=tap',path],{encoding:'utf8',env});
+      assert.ok(result.stdout, result.stderr || 'missing TAP output');
+      return result.stdout;
+    };
+    const passing=run(`import test from 'node:test'; test('runs',()=>{});`);
+    assert.match(passing, /^# skipped 0$/m);
+    assert.equal(verify(passing).status,0);
+    const skipped=run(`import test from 'node:test'; test('runs',()=>{}); test('skips',{skip:true},()=>{});`);
+    assert.match(skipped, /^# skipped 1$/m);
+    assert.equal(verify(skipped).status,1);
+    assert.equal(verify(passing.replace(/^# skipped 0$/m,'')).status,1);
+    assert.equal(verify(passing.replace(/^ok 1.*$/m,'ok 1 - runs # SKIP actual directive')).status,1);
+    assert.equal(verify(passing.replace(/^# pass 1$/m,'# pass 0')).status,1);
+    const todo=run(`import test from 'node:test'; test('not complete',{todo:true},()=>{});`);
+    assert.equal(verify(todo).status,1);
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
