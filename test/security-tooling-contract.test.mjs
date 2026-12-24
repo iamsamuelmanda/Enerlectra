@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { canProvisionProtectedBrowser } from './helpers/native-support-browser.mjs';
+import { canProvisionProtectedBrowser, waitForWorkspaceSignInForm } from './helpers/native-support-browser.mjs';
 
 const ci = readFileSync(new URL('../.gitlab-ci.yml', import.meta.url), 'utf8');
 const gitleaks = readFileSync(new URL('../.gitleaks.toml', import.meta.url), 'utf8');
@@ -162,4 +162,22 @@ test('GitHub protected acceptance only releases isolated test secrets after exac
   assert.match(script, /claims\.role !== 'service_role'/);
   assert.match(script, /Required signed-in check skipped/);
   assert.match(script, /m203-authenticated\.tap/);
+});
+
+test('protected workspace browser waits for actual sign-in controls rather than window load', async () => {
+  const waits=[], events=[];
+  const control=name=>({waitFor:async options=>waits.push([name,options])});
+  const page={
+    on:(name)=>events.push('on:'+name),off:(name)=>events.push('off:'+name),
+    goto:async (url,options)=>{assert.equal(url,'http://127.0.0.1:1111/signin');assert.equal(options.waitUntil,'commit');return {ok:()=>true};},
+    getByLabel:(name,options)=>{assert.equal(options.exact,true);return control(name);},
+    getByRole:(role,options)=>{assert.equal(role,'button');assert.equal(options.exact,true);return control(options.name);},
+  };
+  const result=await waitForWorkspaceSignInForm(page,'http://127.0.0.1:1111');
+  assert.deepEqual(Object.keys(result),['email','password','submit']);
+  assert.deepEqual(waits.map(x=>x[0]),['Email','Password','Sign in']);
+  assert.ok(waits.every(x=>x[1].state==='visible'));
+  assert.deepEqual(events,['on:requestfailed','off:requestfailed']);
+  await assert.rejects(()=>waitForWorkspaceSignInForm({...page,goto:async()=>({ok:()=>false})},'http://127.0.0.1:1111'),/Sign-in form was not usable/);
+  await assert.rejects(()=>waitForWorkspaceSignInForm({...page,getByLabel:()=>({waitFor:async()=>{throw new Error('not visible');}})},'http://127.0.0.1:1111'),/Sign-in form was not usable/);
 });
