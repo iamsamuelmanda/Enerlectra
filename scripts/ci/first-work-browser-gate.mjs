@@ -47,6 +47,7 @@ try {
     'scripts/ci/workspace-messages-browser-check.mjs',
     'scripts/ci/gmail-sync-outcome-browser-check.mjs',
     'scripts/ci/workspace-search-browser-check.mjs',
+    'scripts/ci/site-context-browser-check.mjs',
     'test/focused-field-visit-browser.mjs',
     'test/connected-message-support-cases-local-browser.mjs',
     'test/support-evidence-review-local-browser.mjs',

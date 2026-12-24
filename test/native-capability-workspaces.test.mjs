@@ -239,7 +239,8 @@ test('Sites exposes pin capture and saved-site search without loading any third-
   assert.equal((ui.match(/<SitePinPicker/g)??[]).length,2);
   assert.match(ui,/onSubmit=\{savePin\}/);
   assert.match(ui,/onSubmit=\{submitSite\}/);
-  assert.match(ui,/Search saved sites/);
+  assert.match(ui,/siteSearchPending/);
+  assert.match(ui,/setSiteSearch\(siteSearchInput\.trim\(\)\)/);
   assert.match(ui,/Where is the site\?/);
   assert.match(picker,/Find a place in Google Maps/);
   assert.ok(ui.includes('updateSiteLocation(editingPin.id,pin.latitude,pin.longitude)'));

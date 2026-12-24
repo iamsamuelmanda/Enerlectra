@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { ApiRequestError, getActiveOrganizationId } from '@/lib/api';
 import { getOperationHistory, listAssets, listSites, type Asset, type OperationHistoryRecord, type Site } from '@/lib/operational-api';
+import {SiteDetailsActions,SiteEquipment} from './SiteRecordActions';
 
 const historyLabels:Record<string,string> = {
   WORK:'Work', SITE_MANAGEMENT:'Site inspection', INSTALLATION:'Installation', COMMISSIONING:'Commissioning',
@@ -24,8 +25,9 @@ function formatDate(value:string) {
   return Number.isNaN(date.getTime())?'Date unavailable':date.toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
 }
 
-export default function WorkspaceResourceRecord({kind,recordId,permissions,organizationId}:{
-  kind:'site'|'asset'; recordId:string; permissions:string[]; organizationId:string|null;
+
+export default function WorkspaceResourceRecord({kind,recordId,permissions,organizationId,canEdit=false}:{
+  kind:'site'|'asset'; recordId:string; permissions:string[]; organizationId:string|null; canEdit?:boolean;
 }) {
   const [record,setRecord]=useState<RecordState|null>(null);
   const [recordPhase,setRecordPhase]=useState<'loading'|'ready'|'missing'|'denied'|'error'>('loading');
@@ -89,6 +91,8 @@ export default function WorkspaceResourceRecord({kind,recordId,permissions,organ
               :<><div><dt>Equipment type</dt><dd>{exactRecord.record.asset_type}</dd></div><div><dt>Serial number</dt><dd>{exactRecord.record.serial_number||'Not recorded'}</dd></div></>}
             <div><dt>Status</dt><dd>{displayStatus(exactRecord.record.status)}</dd></div>
           </dl>
+          {exactRecord.kind==='site'&&<><SiteDetailsActions site={exactRecord.record} permissions={permissions} canEdit={canEdit} onSaved={site=>setRecord({kind:'site',record:site})}/>
+            {permissions.includes('asset.read')&&<SiteEquipment site={exactRecord.record}/>}</>}
           <div className="button-row">
             {exactRecord.record.customer_id&&permissions.includes('customer.read')&&<Link className="button button-light" to={'/workspace/customers/'+encodeURIComponent(exactRecord.record.customer_id)}>Open customer</Link>}
             {exactRecord.kind==='asset'&&exactRecord.record.site_id&&permissions.includes('site.read')&&<Link className="button button-light" to={directoryPath+'?siteId='+encodeURIComponent(exactRecord.record.site_id)}>Open site</Link>}
