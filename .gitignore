@@ -54,6 +54,8 @@ gasReporterOutput.json
 .vercel
 node_modules/
 *.txt
+# Public machine-readable discovery files are intentionally tracked.
+!website/llms.txt
 scripts/debug-*.ts
 backup_/
 *.backup*
@@ -64,5 +66,14 @@ axioma-audit.json
 $null
 ersAdministratorEnerlectraTrade*
 
+# Local worktree dependency symlinks
+/node_modules
+/enerlectra-core/node_modules
+.opencode/opencode.json
+
+# Locally generated Graphify CI artifact
+/.ci-graphify/
+
 # Local development state
 .local/
+.opencode/

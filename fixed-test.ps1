@@ -4,8 +4,9 @@ Write-Host "=" * 60
 $baseUrl = "http://localhost:3000"
 
 # Use the correct admin key from your .env file
-$ADMIN_API_KEY = "enerlectra_prod_20251203"
-Write-Host "Using Admin Key: $ADMIN_API_KEY" -ForegroundColor Yellow
+$ADMIN_API_KEY = $env:ADMIN_API_KEY
+if (-not $ADMIN_API_KEY) { Write-Error "Set ADMIN_API_KEY in the environment; do not hard-code it."; exit 1 }
+Write-Host "Admin key loaded from environment." -ForegroundColor Yellow
 
 # 1. Health Check
 Write-Host "`n1. 🏥 HEALTH CHECK" -ForegroundColor Yellow

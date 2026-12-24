@@ -1,5 +1,3 @@
-// enerlectra-core/src/core/eventing/event-types.ts
-
 export type EventMetadata = {
   eventId: string;
   timestamp: string;
@@ -9,79 +7,16 @@ export type EventMetadata = {
 };
 
 export enum EventType {
-  PAYMENT_RECEIVED = 'money.payment_received',
-  TOKEN_GENERATED = 'energy.token_generated',
-  NOTIFICATION_DISPATCHED = 'communications.notification_dispatched',
-  MESSAGE_RECEIVED = 'customer.message_received',
-  NOTIFICATION_REQUESTED = 'communication.notification_requested',
+  OPERATIONAL_EVENT_RECORDED = 'operational.event_recorded',
+  ELLIE_RECOMMENDATION_CREATED = 'ellie.recommendation_created',
+  SITUATION_UPDATED = 'situation.updated',
+  WORK_ITEM_UPDATED = 'work_item.updated',
 }
 
 export interface BaseDomainEvent {
   type: EventType;
   metadata: EventMetadata;
-  payload: Record<string, any>;
+  payload: Record<string, unknown>;
 }
 
-export interface PaymentReceivedEvent extends BaseDomainEvent {
-  type: EventType.PAYMENT_RECEIVED;
-  payload: {
-    transactionId: string;
-    gateway: 'mtn' | 'airtel' | 'zamtel';
-    amount: number;
-    currency: 'ZMW';
-    senderPhoneNumber: string;
-    meterSerialNumber: string;
-  };
-}
-
-export interface TokenGeneratedEvent extends BaseDomainEvent {
-  type: EventType.TOKEN_GENERATED;
-  payload: {
-    tokenId: string;
-    associatedPaymentId: string;
-    meterSerialNumber: string;
-    tokenCode: string;
-    kilowattHours: number;
-  };
-}
-
-export interface NotificationDispatchedEvent extends BaseDomainEvent {
-  type: EventType.NOTIFICATION_DISPATCHED;
-  payload: {
-    recipientPhoneNumber: string;
-    channel: 'whatsapp' | 'sms';
-    messageBody: string;
-    deliveryStatus: 'pending' | 'sent';
-  };
-}
-
-// 4. Customer sends a message via any channel
-export interface MessageReceivedEvent extends BaseDomainEvent {
-  type: EventType.MESSAGE_RECEIVED;
-  payload: {
-    messageId: string;
-    fromNumber: string;
-    body: string;
-    channel: 'whatsapp' | 'telegram';
-    receivedAt: string;
-  };
-}
-
-// 5. A domain service requests an outbound notification
-export interface NotificationRequestedEvent extends BaseDomainEvent {
-  type: EventType.NOTIFICATION_REQUESTED;
-  payload: {
-    recipientPhoneNumber: string;
-    channel: 'whatsapp' | 'telegram' | 'sms';
-    messageBody: string;
-    templateId?: string;
-  };
-}
-
-// Union type — use this everywhere instead of BaseDomainEvent
-export type DomainEvent =
-  | PaymentReceivedEvent
-  | TokenGeneratedEvent
-  | NotificationDispatchedEvent
-  | MessageReceivedEvent
-  | NotificationRequestedEvent;
+export type DomainEvent = BaseDomainEvent;

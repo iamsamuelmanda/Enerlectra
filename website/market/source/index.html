@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17251d">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Ask Ellie to source equipment | Enerlectra Market</title>
+<link rel="icon" href="/brand-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/detail-pages.css">
+<link rel="stylesheet" href="/market/market.css">
+<link rel="stylesheet" href="/market/source/source.css">
+<script src="/market/source/source.js" type="module"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header"><div class="wrap navrow">
+<a class="brand" href="/" aria-label="Enerlectra home"><span class="mark"><img src="/brand-mark.svg" alt=""></span><b>ENERLECTRA</b></a>
+<nav id="nav" aria-label="Main navigation"><a href="/market/">Market</a></nav>
+</div></header>
+<main id="main">
+<section class="detail-hero"><div class="wrap detail-copy market-hero">
+<div class="eyebrow">ENERLECTRA MARKET / SOURCING</div>
+<h1>Tell Ellie what you need. <em>She finds who can supply it.</em></h1>
+<p>Ellie, our AI sourcing assistant, checks the suppliers she is allowed to read, shows you who she would ask and why, and emails them only after you approve. You get a delivered price and date you can act on, or a clear answer that nobody could meet it. No account needed.</p>
+</div></section>
+<section class="wrap market-inner" data-sourcing-root>
+<p class="market-follow-status" role="status" aria-live="polite" data-sourcing-status>Loading…</p>
+<form class="market-sourcing-form" data-sourcing-form hidden novalidate>
+<label>Exact item or model<input name="item_model" required maxlength="200" placeholder="e.g. Pylontech US3000C"></label>
+<label>Also acceptable (optional)<input name="alternatives" maxlength="200" placeholder="e.g. Pylontech US5000"></label>
+<label>Quantity<input name="quantity" type="number" min="1" max="100000" required inputmode="numeric"></label>
+<label>Deliver to (town or city)<input name="destination_city" required maxlength="120" placeholder="Lusaka"></label>
+<label>Country<input name="destination_country" required maxlength="120" value="Zambia"></label>
+<label>Needed by<input name="need_by" type="date" required></label>
+<label>Your email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@company.com"></label>
+<label class="market-hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+<p class="market-follow-consent" data-sourcing-consent></p>
+<button type="submit" class="btn dark">Ask Ellie</button>
+</form>
+<div data-sourcing-request hidden></div>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Gitleaks configuration for the Enerlectra repository.
+#
+# The rules are the upstream defaults plus one Enerlectra-specific rule. They
+# are not relaxed: there is no allowlist and no per-path exclusion, because a
+# path or commit allowlist could hide a future leak.
+#
+# CI runs two scans with this configuration and the same pinned scanner:
+#
+#   secret-history-scan    the repository baseline. It scans the commits the
+#                          pipeline introduced and, when that range cannot be
+#                          derived, the full reachable history. It fails on any
+#                          finding, including the historical SEC-001/SEC-012/
+#                          SEC-013 exposure that remains in the history.
+#
+#   secret-candidate-scan  the candidate-introduced exposure. It always scans
+#                          exactly the commits the candidate adds.
+#
+# The historical findings are resolved by rotating every exposed credential and
+# purging the history, not by weakening this configuration. See
+# docs/security/CREDENTIAL-EXPOSURE-ASSESSMENT.md.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "enerlectra-hardcoded-admin-key"
+description = "Hard-coded Enerlectra admin API key"
+regex = '''enerlectra[_-](prod|admin)[_-][A-Za-z0-9]{8,}'''
+tags = ["key", "enerlectra"]

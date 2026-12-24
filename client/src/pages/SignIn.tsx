@@ -1,88 +1,158 @@
 import { useState } from 'react';
+import AppLoading from '@/components/AppLoading';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
-import { Card } from '../components/ui/Card';
-import { Mail, Lock, LogIn } from 'lucide-react';
+import { getPasswordPolicyError, MIN_PASSWORD_LENGTH } from '../lib/password-policy';
+import { ArrowLeft, Lock, LogIn, Mail, ShieldCheck } from 'lucide-react';
 import { GoogleSignIn } from '../features/auth/components/GoogleSignIn';
-import { TruthHeader } from '../components/layout/TruthHeader';
+import ProtectedRoute from '../components/ProtectedRoute';
+import { useAuth } from '../hooks/useAuth';
+import { INVITATION_PATH } from '../lib/invitation-recovery';
+import { visitProviderReturnPath } from '../lib/service-visit-recovery';
 
-const signInSchema = z.object({
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+const credentialsSchema = z.object({
+  email: z.string().trim().email('Enter a valid work email address'),
+  password: z.string().min(1, 'Enter your password'),
 });
+type Credentials = z.infer<typeof credentialsSchema>;
 
-type SignInFormData = z.infer<typeof signInSchema>;
+export function AuthGate({ children }: { children: React.ReactNode }) {
+  return <ProtectedRoute>{children}</ProtectedRoute>;
+}
 
 export default function SignIn() {
-  const [loading, setLoading] = useState(false);
+  const [params] = useSearchParams();
+  const mode = params.get('mode') === 'signup' ? 'signup' : 'signin';
+  return <AccountForm key={mode} params={params} mode={mode} />;
+}
+
+function AccountForm({ params, mode }: { params: URLSearchParams; mode: 'signin' | 'signup' }) {
+  const { user, isLoading, checkFailed, retry } = useAuth();
+  const signingUp = mode === 'signup';
+  const otherMode = new URLSearchParams(params);
+  if (signingUp) otherMode.delete('mode');
+  else otherMode.set('mode', 'signup');
+  const otherPage = { pathname: '/signin', search: otherMode.toString() };
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const returnTo = params.get('redirect');
+  const visitReturnTo = visitProviderReturnPath(returnTo);
+  const invitationSignIn = returnTo === INVITATION_PATH;
+  const reauth = params.get('reauth') === '1';
+  const safeReturnTo = returnTo && returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/workspace';
 
-  const { register, handleSubmit, formState: { errors } } = useForm<SignInFormData>({
-    resolver: zodResolver(signInSchema),
+  const { register, handleSubmit, watch, formState: { errors } } = useForm<Credentials>({
+    resolver: zodResolver(credentialsSchema),
+    defaultValues: { email: '', password: '' },
   });
+  const email = watch('email');
 
-  const onSubmit = async (data: SignInFormData) => {
-    setLoading(true);
-    setError(null);
+  const submit = async ({ email, password }: Credentials) => {
+    setBusy(true); setError(null); setNotice(null);
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: data.email,
-        password: data.password,
-      });
-      if (error) throw error;
-      navigate('/');
-    } catch (err: any) {
-      setError(err.message || 'Failed to sign in');
-    } finally {
-      setLoading(false);
-    }
+      if (signingUp) {
+        const passwordPolicyError = getPasswordPolicyError(password);
+        if (passwordPolicyError) throw new Error(passwordPolicyError);
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: window.location.origin },
+        });
+        if (error) throw error;
+        if (data.session) navigate(safeReturnTo, { replace: true });
+        else setNotice('Check your email to confirm your address, then sign in.');
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        navigate(safeReturnTo, { replace: true });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Authentication could not be completed.');
+    } finally { setBusy(false); }
   };
 
+  const resetPassword = async () => {
+    if (!email || !z.string().email().safeParse(email).success) {
+      setError('Enter your account email address first.');
+      return;
+    }
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin + '/reset-password',
+      });
+      if (error) throw error;
+      setNotice('If the account exists, a password-reset email will arrive shortly.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not request a password reset.');
+    } finally { setBusy(false); }
+  };
+
+  if (checkFailed) return <main className="loading-screen"><p role="alert">We couldn’t check your sign-in. Check your connection and try again.</p><button type="button" className="button button-dark" onClick={retry}>Retry sign-in check</button></main>;
+  if (isLoading) return <AppLoading/>;
+  if (user && !reauth) return <Navigate to={safeReturnTo} replace />;
+
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-12 bg-[#0a0a0c]">
-      <div className="w-full max-w-md">
-        <TruthHeader />
-        <Card variant="glass" padding="lg" className="w-full rounded-t-none border-t-0 border-white/10">
-          <div className="text-center mb-6">
-            <h1 className="text-3xl font-bold bg-gradient-to-r from-purple-400 to-indigo-400 bg-clip-text text-transparent">Welcome Back</h1>
-          </div>
+    <div className="auth-page auth-signin-page">
+      <header className="auth-top">
+        <a href="https://enerlectra.com/" className="brand" aria-label="Enerlectra home">
+          <span className="brand-mark"><img src="/enerlectra-mark.svg" alt="" /></span>
+          <span>ENERLECTRA</span>
+        </a>
+        <a href="https://enerlectra.com/" className="text-link"><ArrowLeft size={14} /> Back to home</a>
+      </header>
 
-          <GoogleSignIn />
+      <main className="auth-grid">
+        <section className="auth-form-side">
+          <div className="auth-form-box">
+            <h1>{signingUp ? 'Create your account' : 'Sign in'}</h1>
+            <p>{signingUp ? 'Use Google, or your email and a password.' : 'Open your workspace.'}</p>
 
-          <div className="relative mb-6">
-            <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-white/10"></div></div>
-            <div className="relative flex justify-center text-[10px] uppercase"><span className="bg-[#121216] px-2 text-gray-500 font-mono">Secure Email Login</span></div>
-          </div>
-
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            <div>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-300" />
-                <input {...register('email')} type="email" className="w-full bg-white/5 border border-white/10 rounded-lg pl-10 pr-4 py-2.5 text-white focus:ring-2 focus:ring-purple-500 outline-none" placeholder="Email address" disabled={loading} />
-              </div>
+            {invitationSignIn && <p className="auth-notice">Use the email address that received your workspace invitation. If the invitation doesn’t reopen after sign-in, open the original link again in this browser.</p>}
+            <div className="auth-provider">
+              <GoogleSignIn visitReturnTo={visitReturnTo} chooseAccount={invitationSignIn} />
+              <div className="auth-divider"><span>or use your email</span></div>
             </div>
-            <div>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-300" />
-                <input {...register('password')} type="password" className="w-full bg-white/5 border border-white/10 rounded-lg pl-10 pr-4 py-2.5 text-white focus:ring-2 focus:ring-purple-500 outline-none" placeholder="Password" disabled={loading} />
+
+            <form onSubmit={handleSubmit(submit)} className="form-stack auth-credentials">
+              <label className="field-wrap">
+                <span className="field-label">Email</span>
+                <span className="auth-input-wrap"><Mail size={16} aria-hidden="true"/><input {...register('email')} type="email" autoComplete="email" className="field auth-input" placeholder="you@example.com" disabled={busy}/></span>
+                {errors.email && <span className="field-error">{errors.email.message}</span>}
+              </label>
+              <div className="field-wrap">
+                <label htmlFor="auth-password" className="field-label">{signingUp ? 'Create password' : 'Password'}</label>
+                <span className="auth-input-wrap"><Lock size={16} aria-hidden="true"/><input id="auth-password" {...register('password')} type="password" autoComplete={signingUp ? 'new-password' : 'current-password'} className="field auth-input" placeholder={signingUp ? undefined : 'Enter your password'} aria-describedby={signingUp ? 'signup-password-help' : undefined} disabled={busy}/></span>
+                {signingUp && <span id="signup-password-help" className="auth-password-help">Use at least {MIN_PASSWORD_LENGTH} characters, with upper- and lowercase letters, a number and a symbol.</span>}
+                {errors.password && <span className="field-error">{errors.password.message}</span>}
               </div>
-            </div>
-            {errors.email && <p className="text-xs text-rose-300">{errors.email.message}</p>}
-            {errors.password && <p className="text-xs text-rose-300">{errors.password.message}</p>}
-            {error && <p className="text-xs text-rose-300">{error}</p>}
-            <button type="submit" disabled={loading} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2">
-              <LogIn className="w-4 h-4" /> {loading ? 'Processing...' : 'Access Grid'}
-            </button>
-          </form>
-          <div className="mt-6 text-center text-sm">
-            <Link to="/signup" className="text-purple-400 hover:text-purple-300">Create new borderless account</Link>
+              {error && <p className="auth-error" role="alert">{error}</p>}
+              {notice && <p className="auth-notice" role="status">{notice}</p>}
+              <button type="submit" disabled={busy} className="button button-dark full-button auth-submit"><LogIn size={16} aria-hidden="true"/> {busy ? 'Please wait…' : signingUp ? 'Create account' : 'Sign in'}</button>
+            </form>
+            {!signingUp && <button type="button" className="auth-text-action" onClick={resetPassword} disabled={busy}>Forgot your password?</button>}
+            {!reauth && <p className="auth-signup">{signingUp ? 'Already have an account?' : 'New to Enerlectra?'}{' '}<Link to={otherPage}>{signingUp ? 'Sign in' : 'Create an account'}</Link></p>}
+            <p className="fine-print">Only people you invite can see your business.</p>
+            <nav className="legal-auth-links" aria-label="Legal information"><Link to="/legal/privacy">Privacy Policy</Link><Link to="/legal/terms">Terms of Use</Link></nav>
           </div>
-        </Card>
-      </div>
+        </section>
+
+        <aside className="auth-aside">
+          <div>
+            <div className="auth-aside-content">
+              <span className="aside-icon"><img src="/enerlectra-mark.svg" alt="" /></span>
+              <h2>Run your energy business from one place.</h2>
+              <p>Customers, payments, site visits and WhatsApp messages, together on your phone.</p>
+            </div>
+          </div>
+          <div className="auth-aside-foot"><ShieldCheck size={15}/> Only people you invite can see your business.</div>
+        </aside>
+      </main>
     </div>
   );
 }

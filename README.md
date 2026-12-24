@@ -24,7 +24,7 @@ Market is a separate product for energy industry participants. Its purpose is to
 
 The current Platform uses React, TypeScript and Vite for the web application; Node.js and Express for the API; and Supabase Auth and PostgreSQL for identity and data. The public website and application are hosted on Vercel, with the API hosted on Render.
 
-The current production source is maintained in [Enerlectra on GitLab](https://gitlab.com/iamsamuelmanda/Enerlectra). This GitHub repository is being reconciled with that source. Its existing code is an older snapshot, not the version serving production. Do not deploy it.
+The current production source is maintained in [Enerlectra on GitLab](https://gitlab.com/iamsamuelmanda/Enerlectra). This transition candidate is based on that source with separately reviewed repository cleanup. Do not deploy the candidate until the release checks and protected acceptance pass.
 
 ## Product and engineering principles
 

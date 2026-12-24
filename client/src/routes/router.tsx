@@ -1,42 +1,25 @@
-import { Routes, Route, Outlet } from "react-router-dom";
-import { MainLayout } from "@/components/layout/MainLayout";
-import Dashboard from "@/pages/Dashboard";
-import ClusterDetailPage from "@/pages/ClusterDetailPage";
-import LaunchClusterPage from "@/pages/LaunchClusterPage";
-import EnergyWalletPage from "@/pages/EnergyWalletPage";
-import TradingPage from "@/pages/TradingPage";
-import Admin from "@/pages/Admin";
-import SignIn from "@/pages/SignIn";
-import SignUp from "@/pages/SignUp";
-import ForgotPassword from "@/pages/ForgotPassword";
-import ResetPassword from "@/pages/ResetPassword";
-import PilotDashboard from "@/features/admin/pages/PilotDashboard";
-import TransactionsPage from "@/pages/TransactionsPage";
-import ProtectedRoute from "@/components/ProtectedRoute";
+import { Suspense } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import SignIn, { AuthGate } from '@/pages/SignIn';
+import Workspace from '@/pages/Workspace';
+import { lazyScreen } from '@/lib/lazy-screen';
+import AppLoading from '@/components/AppLoading';
+
+// Pages most people rarely open download only when they are opened.
+const Onboarding = lazyScreen(() => import('@/pages/Onboarding'));
+const PasswordReset = lazyScreen(() => import('@/pages/PasswordReset'));
+const Legal = lazyScreen(() => import('@/pages/Legal'));
+const AcceptOrganizationInvitation = lazyScreen(() => import('@/pages/AcceptOrganizationInvitation'));
 
 export default function Router() {
-  return (
-    <Routes>
-      <Route element={<MainLayout><Outlet /></MainLayout>}>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/clusters/new" element={<LaunchClusterPage />} />
-        <Route path="/clusters/:id" element={<ClusterDetailPage />} />
-      </Route>
-
-      <Route element={<ProtectedRoute />}>
-        <Route element={<MainLayout><Outlet /></MainLayout>}>
-          <Route path="/wallet" element={<EnergyWalletPage />} />
-          <Route path="/transactions" element={<TransactionsPage />} />
-          <Route path="/trading" element={<TradingPage />} />
-          <Route path="/admin" element={<Admin />} />
-          <Route path="/admin/pilot" element={<PilotDashboard />} />
-        </Route>
-      </Route>
-
-      <Route path="/signin" element={<SignIn />} />
-      <Route path="/signup" element={<SignUp />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
-    </Routes>
-  );
+  return <Suspense fallback={<AppLoading/>}><Routes>
+    <Route path="/" element={<Navigate to="/workspace" replace />} />
+    <Route path="/signin" element={<SignIn />} />
+    <Route path="/legal/:kind" element={<Legal />} />
+    <Route path="/reset-password" element={<PasswordReset />} />
+    <Route path="/onboarding" element={<AuthGate><Onboarding /></AuthGate>} />
+    <Route path="/invitations/accept" element={<AcceptOrganizationInvitation />} />
+    <Route path="/workspace/*" element={<AuthGate><Workspace /></AuthGate>} />
+    <Route path="*" element={<Navigate to="/" replace />} />
+  </Routes></Suspense>;
 }

@@ -1,10 +1,32 @@
-# GitLab CI alternative for Enerlectra.
-# This does not replace GitHub Actions or deploy to production.
-# No production secrets are required by these verification jobs.
-
+spec:
+  inputs:
+    pipeline_mode:
+      type: string
+      options: ["standard", "protected_candidate"]
+      default: "standard"
+      description: "Protected candidate-only retest; regular checks must already have passed on the exact MR head."
+    inventory_fixture_run_id:
+      type: string
+      default: "off"
+      regex: '\A(off|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\z'
+      description: "Exact UUID of a staged, isolated Peekaboo Inventory fixture; protected candidate pipelines only."
+    inventory_fixture_suite:
+      type: string
+      options: ["inventory", "after_sales"]
+      default: "inventory"
+      description: "Optional signed-in fixture suite; only the selected disposable process receives pilot flags."
+---
 workflow:
   rules:
+    # Candidate-only pipelines are an explicit protected-main API operation.
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && "$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "docs/agentic-operating-model-architecture-review"'
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "main"'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "push"'
     - when: never
 
@@ -14,40 +36,730 @@ stages:
 
 default:
   image: node:24-bookworm-slim
-  cache:
-    key:
-      files:
-        - package-lock.json
-        - client/package-lock.json
-    paths:
-      - .npm/
-    policy: pull-push
-  before_script:
-    - node --version
-    - npm --version
-    - npm config set cache .npm --global
+  tags:
+    - enerlectra-ec2
 
+# One EC2 runner handles these CPU/memory-heavy tasks. A full root suite
+# competing with Chromium has repeatedly timed out document navigation.
+# Serialize the heavy work across pipelines, not the test assertions.
 root-tests:
+  resource_group: enerlectra-heavy-verification
   stage: test
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - when: on_success
   script:
     - npm ci
     - npm test
-    - npm run typecheck:server
+    # Scope the larger V8 heap to the full server typecheck on the small runner.
+    - NODE_OPTIONS=--max-old-space-size=1280 npm run typecheck:server
+
+core-checks:
+  stage: test
+  needs: ["root-tests"]
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - when: on_success
+  script:
+    - npm --prefix enerlectra-core ci
+    - npm --prefix enerlectra-core run build
 
 client-checks:
+  resource_group: enerlectra-heavy-verification
   stage: test
+  needs: ["core-checks"]
+  # Compile the full browser application without using production credentials.
+  # Render builds its own deployment with its configured public browser values.
+  variables:
+    VITE_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+    VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_ci_compile_fixture_only"
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - when: on_success
   script:
     - npm ci
     - npm --prefix client ci
     - npm run typecheck:client
     - npm run build:client
+    - node scripts/ci/frontend-security-gate.mjs client/dist client/src
+    - node --import tsx scripts/ci/frontend-workspace-gate.mjs client/dist
+    - npx --no-install playwright install --with-deps chromium
+    - node scripts/ci/google-website-sign-in-browser-check.mjs
+    - node scripts/ci/first-work-browser-gate.mjs
+    # Enerlectra Market on phone and desktop: open opportunities apart from the news, ways to start, empty and closing states.
+    - node scripts/ci/market-live-browser-check.mjs
+
+# pawaPay sandbox end-to-end check. Manual and advisory: it needs a pawaPay
+# SANDBOX token in the masked and hidden CI variable PAWAPAY_SANDBOX_API_TOKEN
+# scoped to the pawapay-sandbox environment (not the default * scope), and it
+# only ever calls api.sandbox.pawapay.io (test money). It never receives a
+# production token. Set E2E_APP_URL, E2E_ACCESS_TOKEN, E2E_ORGANIZATION_ID and
+# E2E_CONNECTION_ID as well to include the callback check through a deployed app.
+pawapay-sandbox-e2e:
+  stage: test
+  needs: []
+  allow_failure: true
+  timeout: 20m
+  environment:
+    name: pawapay-sandbox
+    action: verify
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+      when: manual
+    - when: never
+  script:
+    - test -n "${PAWAPAY_SANDBOX_API_TOKEN:-}" || { echo "Set the masked CI variable PAWAPAY_SANDBOX_API_TOKEN to a pawaPay sandbox token." >&2; exit 2; }
+    - env -u PAWAPAY_SANDBOX_API_TOKEN -u E2E_ACCESS_TOKEN npm ci
+    - node --import tsx scripts/pawapay-sandbox-e2e.mjs
+
+# Africa's Talking sandbox SMS check. Manual and advisory; never runs automatically or on protected main.
+africas-talking-sandbox-smoke:
+  stage: test
+  needs: []
+  allow_failure: true
+  timeout: 10m
+  environment:
+    name: africas-talking-sandbox
+    action: verify
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: manual
+    - when: never
+  script:
+    - env -u AFRICAS_TALKING_SANDBOX_API_KEY -u AFRICAS_TALKING_SANDBOX_RECIPIENT npm ci
+    - node --import tsx scripts/africas-talking-sandbox-smoke.mjs
+
+# Architecture map only; never a substitute for application or security tests.
+graphify-code-map:
+  stage: test
+  needs: []
+  image: python:3.12-bookworm
+  allow_failure: true
+  timeout: 10m
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - 'python -m pip install --disable-pip-version-check --only-binary=:all: graphifyy==0.9.128'
+    - sh scripts/ci/graphify-code-map.sh
+  artifacts:
+    access: developer
+    expire_in: 7 days
+    paths:
+      - .ci-graphify/graph.json
+      - .ci-graphify/commit.txt
 
 security-audit:
   stage: security
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - when: on_success
   script:
     - npm ci
-    - npm audit --audit-level=high
     - npm --prefix client ci
-    - npm --prefix client audit --audit-level=high
-    - npm --prefix integrations/enerlectra-bot ci
-    - npm --prefix integrations/enerlectra-bot audit --audit-level=high
+    - npm --prefix enerlectra-core ci
+    - node scripts/ci/npm-audit-gate.mjs
+
+# Pinned free/OSS scanners. Images are pinned by tag and digest; provenance is
+# the upstream maintainer's official image. No scanner receives application
+# secrets or production credentials.
+#
+# Two secret scans run, and they answer different questions.
+#
+#   secret-history-scan    the repository baseline. It scans the commits the
+#                          pipeline introduced and, when that range cannot be
+#                          derived, the full reachable history. It fails on any
+#                          finding, including the historical SEC-001/SEC-012/
+#                          SEC-013 exposure that is still in the history and is
+#                          still awaiting rotation and remediation.
+#
+#   secret-candidate-scan  the candidate-introduced exposure. It always scans
+#                          exactly the commits the candidate adds, including on
+#                          a newly created branch where no before-SHA exists.
+#                          It is additive: it never replaces or relaxes the
+#                          baseline scan, and it uses the same pinned scanner
+#                          and the same configuration.
+#
+# Neither scan is allowed to fail open, and neither carries an allowlist. The
+# historical findings are resolved by rotating the credentials and purging the
+# history, not by suppressing the scan.
+secret-history-scan:
+  stage: security
+  image:
+    name: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      set -eu
+      # Coverage:
+      #  - merge request: every source commit since the target base
+      #  - direct push (existing branch): every pushed commit
+      #  - new branch / unknown before-SHA: full reachable history, because the
+      #    pushed range cannot be derived reliably. Full history is slower but
+      #    fails safe rather than scanning only the last commit.
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        range="${CI_MERGE_REQUEST_DIFF_BASE_SHA}..${CI_COMMIT_SHA}"
+        log_opts="--log-opts=${range}"
+      elif [ -n "${CI_COMMIT_BEFORE_SHA:-}" ] && [ "${CI_COMMIT_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+        range="${CI_COMMIT_BEFORE_SHA}..${CI_COMMIT_SHA}"
+        log_opts="--log-opts=${range}"
+      else
+        range="full reachable history"
+        log_opts=""
+      fi
+      echo "Scanning ${range}"
+      if [ -n "$log_opts" ]; then
+        gitleaks detect --source . --config .gitleaks.toml --redact --no-banner "$log_opts" --verbose
+      else
+        gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
+      fi
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+secret-candidate-scan:
+  stage: security
+  image:
+    name: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      set -eu
+      # The candidate range is always derivable. On a newly created branch the
+      # merge base against the target branch is used, because a branch-creation
+      # push has no before-SHA. This job reports whether the candidate itself
+      # introduces a secret. It does not assert that the repository history is
+      # clean; that remains the job of secret-history-scan above, and it is
+      # still blocking.
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        base="${CI_MERGE_REQUEST_DIFF_BASE_SHA}"
+      elif [ -n "${CI_COMMIT_BEFORE_SHA:-}" ] && [ "${CI_COMMIT_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+        base="${CI_COMMIT_BEFORE_SHA}"
+      else
+        target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-main}"
+        git fetch --no-tags origin "$target"
+        base="$(git merge-base "origin/${target}" "${CI_COMMIT_SHA}")"
+      fi
+      range="${base}..${CI_COMMIT_SHA}"
+      echo "Scanning candidate range ${range}"
+      gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --log-opts="${range}" --verbose
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+sast-semgrep:
+  stage: security
+  image:
+    name: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+    entrypoint: [""]
+  script:
+    - semgrep --version
+    - >
+      semgrep scan --config p/default --config p/secrets --severity ERROR --error --quiet
+      --exclude node_modules --exclude client/node_modules --exclude enerlectra-core/node_modules
+      --exclude client/dist --exclude dist --exclude .git
+      --exclude test-production.js .
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+dependency-vulnerability-scan:
+  stage: security
+  image:
+    name: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    entrypoint: [""]
+  # Serialize this project's Trivy downloads to avoid overlapping unpacked DBs.
+  # npm audit remains the required dependency gate; Trivy's result is separate.
+  resource_group: enerlectra-trivy-db
+  allow_failure: true
+  script:
+    - sh scripts/ci/trivy-dependency-scan.sh
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+# DAST is manual and only against the designated non-production environment.
+# It deliberately does not run on feature branches, where protected credentials
+# and the approved target URL are unavailable.
+dast-zap-baseline:
+  stage: security
+  image:
+    name: zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+    entrypoint: [""]
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "main"'
+      when: manual
+    - when: never
+  # Advisory until the first triaged baseline; do not weaken existing gates.
+  allow_failure: true
+  script:
+    - |
+      set -eu
+      target="${DAST_TARGET_URL:?Missing protected CI variable DAST_TARGET_URL}"
+      allowed="${DAST_ALLOWED_HOST:?Missing protected CI variable DAST_ALLOWED_HOST}"
+      host=$(python3 -c 'import sys, urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$target")
+      case "$host" in
+        enerlectra.com|www.enerlectra.com|app.enerlectra.com|enerlectra.onrender.com)
+          echo "Refusing to scan a production host: $host" >&2
+          exit 1
+          ;;
+      esac
+      if [ "$host" != "$(printf '%s' "$allowed" | tr '[:upper:]' '[:lower:]')" ]; then
+        echo "Refusing target '$host': DAST_ALLOWED_HOST must name the single approved non-production host." >&2
+        exit 1
+      fi
+      zap-baseline.py -t "$target" -m 5 -I -r "$CI_PROJECT_DIR/zap-report.html"
+  artifacts:
+    when: always
+    paths:
+      - zap-report.html
+
+# Authenticated integration gates run manually from main, where protected Peekaboo
+# credentials are available. Feature-branch MRs run the standard CI suite without
+# requiring temporary branch-protection changes.
+# Peekaboo is the single shared non-production verification environment.
+# The signed-in gates also drive Chromium, so they share the heavy-work group: they never run
+# together, and never alongside root-tests or client-checks on the one EC2 runner.
+authenticated-live-gates:
+  resource_group: enerlectra-heavy-verification
+  stage: test
+  rules:
+    - if: '"$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "main"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "docs/agentic-operating-model-architecture-review"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "feat/ellie-follow-up-work-action"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "security/ellie-resource-permission-mainline"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "docs/agentic-operating-model-architecture-review"'
+      when: manual
+    - when: never
+  allow_failure: false
+  variables:
+    CONTRACT_DEADLINE_NOTIFICATIONS_ENABLED: "true"
+    REQUIRE_LIVE_INTEGRATION: "true"
+    REQUIRE_ONBOARDING_TEST_INTEGRATION: "true"
+    PORT: "4173"
+    ONBOARDING_TEST_API_URL: "http://127.0.0.1:4173"
+  script:
+    - |
+      set -euo pipefail
+      test_url="${SUPABASE_TEST_URL:?Missing protected CI variable SUPABASE_TEST_URL}"
+      test_anon="${SUPABASE_TEST_ANON_KEY:?Missing protected CI variable SUPABASE_TEST_ANON_KEY}"
+      test_service="${SUPABASE_TEST_SERVICE_ROLE_KEY:?Missing protected CI variable SUPABASE_TEST_SERVICE_ROLE_KEY}"
+      test_ref="${SUPABASE_TEST_PROJECT_REF:?Missing protected CI variable SUPABASE_TEST_PROJECT_REF}"
+      unset SUPABASE_TEST_URL SUPABASE_TEST_ANON_KEY SUPABASE_TEST_SERVICE_ROLE_KEY SUPABASE_TEST_PROJECT_REF
+      unset SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ALLOW_PRODUCTION_ONBOARDING_TESTS
+
+      SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" SUPABASE_TEST_PROJECT_REF="$test_ref" node --input-type=module <<'NODE'
+      const url = process.env.SUPABASE_TEST_URL;
+      const anon = process.env.SUPABASE_TEST_ANON_KEY;
+      const parsed = new URL(url);
+      const ref = parsed.hostname.split('.')[0];
+      if (parsed.origin !== 'https://nbtsjtemfvnrnohmbzie.supabase.co' || parsed.username || parsed.password) throw new Error('Expected the canonical Peekaboo URL.');
+      if (ref !== process.env.SUPABASE_TEST_PROJECT_REF || ref !== 'nbtsjtemfvnrnohmbzie') throw new Error('Live gates must use the canonical Peekaboo project.');
+      const parts = anon.split('.');
+      if (parts.length === 3) {
+        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+        if (claims.ref && claims.ref !== ref) throw new Error('Test anon key belongs to another project.');
+      }
+      NODE
+
+      npm install --package-lock-only --ignore-scripts
+      npm ci
+      SUPABASE_URL="$test_url" SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" ELLIE_NOTIFICATIONS_ENABLED=true PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED=true AGREEMENT_OPERATING_RELATIONSHIPS_ENABLED=true DISABLE_AGENT_WORKER=true DISABLE_INTEGRATION_EVENT_WORKER=true \
+        node --import tsx -r tsconfig-paths/register ./server/src/index.ts > /tmp/enerlectra-live-test-server.log 2>&1 &
+      server_pid=$!
+      trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+      ready=0
+      for attempt in $(seq 1 45); do
+        if node --input-type=module -e "const r = await fetch('http://127.0.0.1:4173/api/health'); process.exit(r.ok ? 0 : 1)" >/dev/null 2>&1; then ready=1; break; fi
+        sleep 2
+      done
+      if [ "$ready" -ne 1 ]; then cat /tmp/enerlectra-live-test-server.log; exit 1; fi
+    - &peekaboo-auth-preflight |
+      # Probe immediately before fixtures. Never retry onboarding writes or test assertions.
+      AUTH_PROBE_URL="$test_url" AUTH_PROBE_ANON="$test_anon" node --input-type=module <<'NODE'
+      const url = new URL('/auth/v1/settings', process.env.AUTH_PROBE_URL);
+      const waits = [1000, 2000];
+      for (let i = 0; ; i++) {
+        let response;
+        let reason = 'connection or timeout';
+        try {
+          response = await fetch(url, {
+            headers: { apikey: process.env.AUTH_PROBE_ANON }, redirect: 'manual', signal: AbortSignal.timeout(8000)
+          });
+        } catch (error) {
+          if (!(error instanceof TypeError || error.name === 'TimeoutError')) throw error;
+        }
+        if (response) {
+          await response.body?.cancel().catch(() => {});
+          if (response.ok) { console.log('Peekaboo Auth reachable; starting signed-in tests.'); break; }
+          reason = 'HTTP ' + response.status;
+          if (response.status !== 429 && response.status < 500) {
+            throw new Error('Peekaboo Auth configuration failure (' + reason + '); no fixtures started.');
+          }
+        }
+        if (i >= waits.length) {
+          throw new Error('Peekaboo Auth unavailable (' + reason + '); no fixtures started.');
+        }
+        console.warn('Peekaboo Auth probe ' + (i + 1) + ' failed (' + reason + '); retrying the read-only probe.');
+        await new Promise(resolve => setTimeout(resolve, waits[i]));
+      }
+      NODE
+    - |
+
+      env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+        SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
+        SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
+        REQUIRE_LIVE_INTEGRATION=true REQUIRE_ONBOARDING_TEST_INTEGRATION=true \
+        ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
+        REQUIRE_AGENT_TENANT_TESTS=true node --test-concurrency=1 --import tsx --test test/v2-live-authenticated.test.mjs \
+        test/agent-automation-tenant-isolation.live.test.mjs \
+        test/onboarding-server-boundary.test.mjs test/tenant-context-client-contract.test.mjs \
+        test/v2-tenant-context.test.mjs test/v2-runtime-boundary.test.mjs \
+        test/v2-ellie-context-builder.test.mjs test/ellie-inference-boundary.test.mjs \
+        test/ellie-learning-retrieval.test.mjs test/customer-operational-issue.test.mjs test/v2-ellie-tenant-isolation.test.mjs
+
+      # Migration 203 tenant-access hardening acceptance and the Ellie generation
+      # authorisation boundary. Both suites are credential-gated, create only
+      # synthetic identities and organisations inside the isolated Peekaboo
+      # project, and remove every fixture afterwards. The migration 203 suite
+      # drives PostgREST directly with real user tokens, because the bypass that
+      # migration closes was reachable only through PostgREST.
+      #
+      # The suites identify their target project explicitly and read only the
+      # SUPABASE_TEST_* variables, so a generic application credential can never
+      # redirect a destructive test to another project. The TAP output is
+      # captured and inspected afterwards: a skipped suite is never reported as
+      # a successful authenticated verification.
+      env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+        SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_TEST_PROJECT_REF="$test_ref" \
+        REQUIRE_MIGRATION_203_TESTS=true \
+        REQUIRE_ELLIE_GENERATION_AUTHORIZATION_TESTS=true \
+        node --test-concurrency=1 --import tsx --test-reporter=tap --test \
+        test/migration-203-tenant-access-hardening.live.test.mjs \
+        test/v2-ellie-generation-authorization.live.test.mjs | tee /tmp/m203-authenticated.tap
+      skip_count="$(grep -c '# SKIP' /tmp/m203-authenticated.tap || true)"
+      if [ "$skip_count" != "0" ]; then
+        echo "Authenticated verification skipped ${skip_count} test(s). A skipped suite is not a passing verification." >&2
+        exit 1
+      fi
+      for evidence in \
+        'check 1' \
+        'check 8' \
+        'an authorised generation saves both conversation turns without shared writes' \
+        'a VIEWER actor holds recommendation.read but cannot generate' \
+        'the denial occurs before inference, recommendation persistence and conversation writes'
+      do
+        grep -qE "^[[:space:]]*ok [0-9]+ - .*${evidence}" /tmp/m203-authenticated.tap || {
+          echo "Authenticated verification did not report a passing test matching '${evidence}'." >&2
+          exit 1
+        }
+      done
+
+      # Optional domain-specific live suites run only for candidates that carry them.
+      if [ -f test/party-relationship-api.live.test.mjs ]; then
+        env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+          SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
+          SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
+          REQUIRE_PARTY_RELATIONSHIP_TESTS=true ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
+          node --import tsx --test test/party-relationship-api.live.test.mjs
+      fi
+
+
+# Run an exact MR head from a protected main pipeline. The job's protected
+# Peekaboo credentials are never exposed to feature-branch pipelines.
+#
+# This job is the authenticated verification gate for a merge candidate, so it
+# is not allowed to fail open: `allow_failure` is false, a skipped suite fails
+# the job, and the evidence is bound to the exact candidate SHA that was
+# checked out.
+authenticated-candidate-gates:
+  resource_group: enerlectra-heavy-verification
+  stage: test
+  inputs:
+    candidate_mr_iid:
+      type: string
+      default: ""
+      description: "Open merge request IID targeting main."
+    candidate_sha:
+      type: string
+      default: ""
+      description: "Exact immutable source-head SHA to verify."
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && "$[[ inputs.pipeline_mode ]]" == "protected_candidate"'
+      when: manual
+      allow_failure: false
+      variables:
+        PEEKABOO_INVENTORY_FIXTURE_INPUT: "$[[ inputs.inventory_fixture_run_id ]]"
+        PEEKABOO_INVENTORY_FIXTURE_SUITE: "$[[ inputs.inventory_fixture_suite ]]"
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "main"'
+      when: manual
+    - when: never
+  allow_failure: false
+  variables:
+    GIT_DEPTH: "0"
+    GIT_STRATEGY: fetch
+    CONTRACT_DEADLINE_NOTIFICATIONS_ENABLED: "true"
+    REQUIRE_LIVE_INTEGRATION: "true"
+    REQUIRE_ONBOARDING_TEST_INTEGRATION: "true"
+    PORT: "4173"
+    ONBOARDING_TEST_API_URL: "http://127.0.0.1:4173"
+  script:
+    - |
+      set -euo pipefail
+      CANDIDATE_MR_IID='${{ job.inputs.candidate_mr_iid }}'
+      CANDIDATE_SHA='${{ job.inputs.candidate_sha }}'
+      CANDIDATE_MR_IID="${CANDIDATE_MR_IID:-${CANDIDATE_MR_IID_INPUT:-}}"
+      CANDIDATE_SHA="${CANDIDATE_SHA:-${CANDIDATE_SHA_INPUT:-}}"
+      : "${CANDIDATE_MR_IID:?Provide candidate_mr_iid as a job input}"
+      : "${CANDIDATE_SHA:?Provide candidate_sha as a job input}"
+      test "${CANDIDATE_MR_IID}" -gt 0
+      echo "Validating MR !${CANDIDATE_MR_IID} candidate ${CANDIDATE_SHA}"
+
+      # Confirm the exact requested SHA is the current GitLab merge-request head ref.
+      # The MR metadata (open state, same-project source, target=main) is checked
+      # by the protected operator before launching this job; CI_JOB_TOKEN does not
+      # authorize the Merge Requests API endpoint on this project.
+      if ! command -v git >/dev/null 2>&1; then
+        apt-get update
+        apt-get install -y --no-install-recommends ca-certificates git
+      fi
+      mr_ref="refs/merge-requests/${CANDIDATE_MR_IID}/head"
+      # GitLab DNS can briefly fail inside the runner container. Retry resolution
+      # and transport failures, but fail closed if the exact MR head cannot be read.
+      mr_sha=""
+      for attempt in 1 2 3 4 5; do
+        mr_sha="$(git ls-remote origin "$mr_ref" 2>/tmp/mr-ls-remote.err | awk 'NR == 1 { print $1 }')" && [ -n "$mr_sha" ] && break
+        echo "GitLab MR ref lookup attempt $attempt failed: $(cat /tmp/mr-ls-remote.err)" >&2
+        sleep $((attempt * 5))
+      done
+      test -n "$mr_sha" || { echo "GitLab did not expose the requested merge-request head ref after retries." >&2; exit 1; }
+      test "$mr_sha" = "$CANDIDATE_SHA" || { echo "Candidate SHA is not the current head of the specified MR." >&2; exit 1; }
+
+      # Fetch and check out the exact immutable SHA, not the main pipeline's checkout.
+      fetched=0
+      for attempt in 1 2 3 4 5; do
+        if git fetch --no-tags origin "$CANDIDATE_SHA"; then fetched=1; break; fi
+        echo "Candidate fetch attempt $attempt failed; retrying." >&2
+        sleep $((attempt * 5))
+      done
+      test "$fetched" -eq 1 || { echo "Could not fetch exact candidate SHA after retries." >&2; exit 1; }
+      git checkout --detach "$CANDIDATE_SHA"
+      test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      # Keep release gates and the application server on normal feature settings.
+      # The selected signed-in fixture starts its own loopback route server.
+      export INVENTORY_FIXTURE_RUN_ID="${PEEKABOO_INVENTORY_FIXTURE_INPUT:-off}"
+      fixture_suite="${PEEKABOO_INVENTORY_FIXTURE_SUITE:-inventory}"
+      unset PEEKABOO_INVENTORY_FIXTURE_INPUT PEEKABOO_INVENTORY_FIXTURE_SUITE
+      export REQUIRE_INVENTORY_PILOT_LIVE=false REQUIRE_AFTER_SALES_PILOT_LIVE=false
+      export ENERLECTRA_INVENTORY_PILOT_ENABLED=false ENERLECTRA_AFTER_SALES_PILOT_ENABLED=false
+      if [ "${INVENTORY_FIXTURE_RUN_ID}" != "off" ]; then
+        test "$CI_PIPELINE_SOURCE" = api
+        test "$CI_COMMIT_BRANCH" = main
+        test "$CI_COMMIT_REF_PROTECTED" = true
+        test '$[[ inputs.pipeline_mode ]]' = protected_candidate
+        [[ "$INVENTORY_FIXTURE_RUN_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]
+        case "$fixture_suite" in
+          inventory) test -f test/native-inventory-pilot.live.test.mjs ;;
+          after_sales) test -f test/native-after-sales-pilot.live.test.mjs ;;
+          *) echo "Unknown fixture suite" >&2; exit 1 ;;
+        esac
+      elif [ "$fixture_suite" != inventory ]; then
+        echo "An after-sales suite requires an explicit fixture run ID" >&2; exit 1
+      fi
+
+      test_url="${SUPABASE_TEST_URL:?Missing protected CI variable SUPABASE_TEST_URL}"
+      test_anon="${SUPABASE_TEST_ANON_KEY:?Missing protected CI variable SUPABASE_TEST_ANON_KEY}"
+      test_service="${SUPABASE_TEST_SERVICE_ROLE_KEY:?Missing protected CI variable SUPABASE_TEST_SERVICE_ROLE_KEY}"
+      test_ref="${SUPABASE_TEST_PROJECT_REF:?Missing protected CI variable SUPABASE_TEST_PROJECT_REF}"
+      unset SUPABASE_TEST_URL SUPABASE_TEST_ANON_KEY SUPABASE_TEST_SERVICE_ROLE_KEY SUPABASE_TEST_PROJECT_REF
+      unset SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ALLOW_PRODUCTION_ONBOARDING_TESTS
+
+      SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" SUPABASE_TEST_PROJECT_REF="$test_ref" node --input-type=module <<'NODE'
+      const url = process.env.SUPABASE_TEST_URL;
+      const anon = process.env.SUPABASE_TEST_ANON_KEY;
+      const parsed = new URL(url);
+      const ref = parsed.hostname.split('.')[0];
+      if (parsed.origin !== 'https://nbtsjtemfvnrnohmbzie.supabase.co' || parsed.username || parsed.password) throw new Error('Expected the canonical Peekaboo URL.');
+      if (ref !== process.env.SUPABASE_TEST_PROJECT_REF || ref !== 'nbtsjtemfvnrnohmbzie') throw new Error('Candidate gates must use the canonical Peekaboo project.');
+      const parts = anon.split('.');
+      if (parts.length === 3) {
+        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+        if (claims.ref && claims.ref !== ref) throw new Error('Test anon key belongs to another project.');
+      }
+      NODE
+
+      npm install --package-lock-only --ignore-scripts
+      npm ci
+      SUPABASE_URL="$test_url" SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" ELLIE_NOTIFICATIONS_ENABLED=true PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED=true AGREEMENT_OPERATING_RELATIONSHIPS_ENABLED=true DISABLE_AGENT_WORKER=true DISABLE_INTEGRATION_EVENT_WORKER=true \
+        node --import tsx -r tsconfig-paths/register ./server/src/index.ts > /tmp/enerlectra-candidate-test-server.log 2>&1 &
+      server_pid=$!
+      trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+      ready=0
+      for attempt in $(seq 1 45); do
+        if node --input-type=module -e "const r = await fetch('http://127.0.0.1:4173/api/health'); process.exit(r.ok ? 0 : 1)" >/dev/null 2>&1; then ready=1; break; fi
+        sleep 2
+      done
+      if [ "$ready" -ne 1 ]; then cat /tmp/enerlectra-candidate-test-server.log; exit 1; fi
+    - *peekaboo-auth-preflight
+    - |
+
+      env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+        SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
+        SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
+        REQUIRE_LIVE_INTEGRATION=true REQUIRE_ONBOARDING_TEST_INTEGRATION=true \
+        ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
+        REQUIRE_AGENT_TENANT_TESTS=true node --import tsx --test test/v2-live-authenticated.test.mjs \
+        test/agent-automation-tenant-isolation.live.test.mjs \
+        test/onboarding-server-boundary.test.mjs test/tenant-context-client-contract.test.mjs \
+        test/v2-tenant-context.test.mjs test/v2-runtime-boundary.test.mjs \
+        test/v2-ellie-context-builder.test.mjs test/ellie-inference-boundary.test.mjs \
+        test/ellie-learning-retrieval.test.mjs test/customer-operational-issue.test.mjs
+
+      # The candidate MR head must clear the same migration 203 acceptance gate
+      # as main before it can be merged.
+      #
+      # The suites identify their target project explicitly and read only the
+      # SUPABASE_TEST_* variables, so a generic application credential can never
+      # redirect a destructive test to another project. The TAP output is
+      # captured and inspected afterwards: a skipped suite is never reported as
+      # a successful authenticated verification.
+      env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+        SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_TEST_PROJECT_REF="$test_ref" \
+        REQUIRE_MIGRATION_203_TESTS=true \
+        REQUIRE_ELLIE_GENERATION_AUTHORIZATION_TESTS=true \
+        node --test-concurrency=1 --import tsx --test-reporter=tap --test \
+        test/migration-203-tenant-access-hardening.live.test.mjs \
+        test/v2-ellie-generation-authorization.live.test.mjs | tee /tmp/m203-candidate-authenticated.tap
+      skip_count="$(grep -c '# SKIP' /tmp/m203-candidate-authenticated.tap || true)"
+      if [ "$skip_count" != "0" ]; then
+        echo "Authenticated candidate verification skipped ${skip_count} test(s). A skipped suite is not a passing verification." >&2
+        exit 1
+      fi
+      for evidence in \
+        'check 1' \
+        'check 8' \
+        'an authorised generation saves both conversation turns without shared writes' \
+        'a VIEWER actor holds recommendation.read but cannot generate' \
+        'the denial occurs before inference, recommendation persistence and conversation writes'
+      do
+        grep -qE "^[[:space:]]*ok [0-9]+ - .*${evidence}" /tmp/m203-candidate-authenticated.tap || {
+          echo "Authenticated candidate verification did not report a passing test matching '${evidence}'." >&2
+          exit 1
+        }
+      done
+
+      # The authenticated evidence is bound to the exact candidate revision that
+      # was checked out above. The migration state of the tested project is not
+      # asserted here: it is established by the suites themselves, whose
+      # negative controls fail if the organisation-status join or the frozen
+      # action metadata is absent from the tested database.
+      {
+        echo "candidate_mr_iid=${CANDIDATE_MR_IID}"
+        echo "candidate_sha=${CANDIDATE_SHA}"
+        echo "checked_out_sha=$(git rev-parse HEAD)"
+        echo "tested_project_ref=${test_ref}"
+        echo "suites=test/migration-203-tenant-access-hardening.live.test.mjs,test/v2-ellie-generation-authorization.live.test.mjs"
+      } > /tmp/m203-candidate-evidence.txt
+      cat /tmp/m203-candidate-evidence.txt
+      test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      # Candidate-only domain integration: run against isolated Peekaboo credentials.
+      if [ -f test/party-relationship-api.live.test.mjs ]; then
+        env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+          SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
+          SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
+          REQUIRE_PARTY_RELATIONSHIP_TESTS=true ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
+          node --import tsx --test test/party-relationship-api.live.test.mjs
+      fi
+
+      if [ "$INVENTORY_FIXTURE_RUN_ID" != off ]; then
+        case "$fixture_suite" in
+          inventory)
+            env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+              SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" \
+              ENERLECTRA_INVENTORY_PILOT_ENABLED=true REQUIRE_INVENTORY_PILOT_LIVE=true \
+              node --import tsx --test test/native-inventory-pilot.live.test.mjs ;;
+          after_sales)
+            env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+              SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" \
+              ENERLECTRA_INVENTORY_PILOT_ENABLED=true ENERLECTRA_AFTER_SALES_PILOT_ENABLED=true REQUIRE_AFTER_SALES_PILOT_LIVE=true \
+              node --import tsx --test test/native-after-sales-pilot.live.test.mjs ;;
+          *) exit 1 ;;
+        esac
+      fi
+
+
+dependency-maintenance-export:
+  stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "docs/agentic-operating-model-architecture-review"'
+    - when: never
+  script:
+    - set -euo pipefail
+    - npm uninstall uuid @types/uuid multer --package-lock-only
+    - npm --prefix client install --package-lock-only --ignore-scripts
+    - if npm audit fix --package-lock-only; then echo "Non-breaking dependency remediation completed."; else audit_status=$?; echo "Non-breaking remediation left audit findings (exit ${audit_status}); continuing with clean-install and test validation." >&2; fi
+    - npm ci
+    - npm test
+    - npm run typecheck:server
+    - npm --prefix client ci
+    - npm --prefix client run typecheck
+    - npm --prefix client run build
+    - npm audit --audit-level=moderate
+    - npm --prefix client audit --audit-level=moderate
+    - npm audit --json > /tmp/root-audit.json || true
+    - npm --prefix client audit --json > /tmp/client-audit.json || true
+    - echo "ROOT_LOCKFILE_BASE64_BEGIN"
+    - base64 -w 76 package-lock.json
+    - echo
+    - echo "ROOT_LOCKFILE_BASE64_END"
+    - echo "CLIENT_LOCKFILE_BASE64_BEGIN"
+    - base64 -w 76 client/package-lock.json
+    - echo
+    - echo "CLIENT_LOCKFILE_BASE64_END"
+    - node -e "for (const p of ['/tmp/root-audit.json','/tmp/client-audit.json']) { const a=require(p); console.log(p, JSON.stringify(a.metadata?.vulnerabilities || {})); }"
+    - |
+      set -euo pipefail
+      apt-get update
+      apt-get install -y --no-install-recommends ca-certificates git
+      git config user.name "Enerlectra CI"
+      git config user.email "enerlectra-ci@users.noreply.gitlab.com"
+      git add package-lock.json client/package-lock.json
+      if ! git diff --cached --quiet; then
+        git commit -m "chore: reconcile npm dependency lockfiles"
+        git -c http.extraHeader="JOB-TOKEN: ${CI_JOB_TOKEN}" push origin "HEAD:${CI_COMMIT_REF_NAME}"
+        echo "Committed and pushed regenerated lockfiles to ${CI_COMMIT_REF_NAME}."
+      else
+        echo "Dependency lockfiles are already current; no commit required."
+      fi

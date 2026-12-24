@@ -1,3 +1,5 @@
+> **Historical prototype (retired).** This is not current Enerlectra deployment guidance or a description of available capabilities. Wallet, blockchain and peer-to-peer energy trading features are discontinued. Do not run the old commands. Current product guidance is in README.md and docs/product/.
+
 # Enerlectra → Innerlectra: Architecture Evolution
 
 ## Current Enerlectra Platform (Implemented)

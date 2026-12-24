@@ -1,0 +1,140 @@
+import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
+import {Link} from 'react-router-dom';
+import {getActiveOrganizationId} from '@/lib/api';
+import {useAuth} from '@/hooks/useAuth';
+import {
+  listNativeCapabilityRecords,listSites,transitionNativeCapabilityRecord,
+  type NativeCapabilityRecord,type Site
+} from '@/lib/operational-api';
+import FieldServiceReport from './FieldServiceReport';
+import './field-visit-activity.css';
+
+type Props={record:NativeCapabilityRecord;actorId:string;canWrite:boolean;canManage:boolean;sites:Site[];activity:ReactNode;onChanged:()=>void};
+const evidenceType='TECHNICIAN_ATTESTATION';
+const stages:Record<string,{status:string;label:string;statement:string;noteLabel:string}>={
+  DISPATCHED:{status:'ACCEPTED',label:'Accept dispatch',statement:'I accepted this dispatch.',noteLabel:'What do you need to confirm about the dispatch?'},
+  ACCEPTED:{status:'EN_ROUTE',label:'Record departure',statement:'I left for the site.',noteLabel:'Departure note'},
+  EN_ROUTE:{status:'ON_SITE',label:'Record arrival',statement:'I arrived at the site.',noteLabel:'Arrival note'},
+  ON_SITE:{status:'IN_PROGRESS',label:'Start work on site',statement:'I started work on site.',noteLabel:'What work did you start?'},
+};
+const failed={status:'FAILED',label:'Record unsuccessful visit',statement:'I could not carry out or finish this visit.',noteLabel:'What prevented the visit from proceeding?'};
+const terminal=new Set(['COMPLETED','FAILED','CANCELLED']);
+
+function inspectServiceRequest(record:NativeCapabilityRecord){
+  const details=record.details;
+  if(!details||typeof details!=='object'||!('serviceRequest' in details))return null;
+  const request=details.serviceRequest;
+  return request&&typeof request==='object'&&'purpose' in request&&typeof request.purpose==='string'?request.purpose:null;
+}
+type Progress={status:string;outcome:string;evidence:Array<{type:string;reference:string}>};
+function savedMatchingProgress(record:NativeCapabilityRecord,progress:Progress,actorId:string){
+  return record.status===progress.status&&record.last_actor_id===actorId&&record.outcome===progress.outcome&&
+    Array.isArray(record.evidence)&&record.evidence.some(item=>item?.type===evidenceType&&item.reference===progress.evidence[0].reference);
+}
+
+export default function FocusedFieldVisit({record,actorId,canWrite,canManage,sites,activity,onChanged}:Props){
+  const {user}=useAuth();
+  const organization=useRef(getActiveOrganizationId()),alive=useRef(true),busy=useRef(false);
+  const [visit,setVisit]=useState(record),[site,setSite]=useState<Site|null>(null);
+  const [isCurrent,setIsCurrent]=useState(true),[saving,setSaving]=useState(false),[failure,setFailure]=useState(false);
+  const [note,setNote]=useState(''),[message,setMessage]=useState(''),[error,setError]=useState('');
+  const [pending,setPending]=useState<Progress|null>(null);
+  const current=()=>alive.current&&organization.current===getActiveOrganizationId();
+  useEffect(()=>{
+    alive.current=true;
+    const changed=()=>{setIsCurrent(false);setPending(null);setNote('');};
+    window.addEventListener('enerlectra:organization-changed',changed);
+    return()=>{alive.current=false;window.removeEventListener('enerlectra:organization-changed',changed);};
+  },[]);
+  // Never let a stale parent request replace a just-confirmed transition.
+  useEffect(()=>{
+    setVisit(previous=>typeof previous.updated_at==='string'&&typeof record.updated_at==='string'
+      &&Date.parse(previous.updated_at)>Date.parse(record.updated_at)?previous:record);
+  },[record]);
+  const siteId=typeof visit.site_id==='string'?visit.site_id:'';
+  const loadedSite=sites.find(entry=>entry.id===siteId&&entry.organization_id===organization.current);
+  useEffect(()=>{
+    if(!siteId||loadedSite)return;
+    let active=true;
+    void listSites({recordId:siteId,page:1,pageSize:1}).then(result=>{
+      if(active&&current()&&result.organizationId===organization.current)setSite(result.sites.find(entry=>entry.id===siteId&&entry.organization_id===organization.current)??null);
+    }).catch(()=>{/* A missing address must not be replaced by an inferred location. */});
+    return()=>{active=false;};
+  },[siteId,loadedSite]);
+  const displayedSite=loadedSite??(site?.id===siteId?site:null);
+  const assigned=Boolean(actorId&&visit.assigned_to===actorId);
+  const allowedFailure=['EN_ROUTE','ON_SITE','IN_PROGRESS'].includes(visit.status);
+  const step=failure&&allowedFailure?failed:stages[visit.status];
+
+  const save=async(event:FormEvent)=>{
+    event.preventDefault();
+    if(!isCurrent||!current()||busy.current||!step||!assigned||!canWrite||!user||!organization.current||!note.trim()||pending)return;
+    const progress={status:step.status,outcome:step.statement,evidence:[{type:evidenceType,reference:note.trim()}]};
+    busy.current=true;setSaving(true);setError('');setMessage('');
+    try{
+      const result=await transitionNativeCapabilityRecord('FIELD_SERVICE',visit.id,progress,{userId:user.id,organizationId:organization.current,timeoutMs:15000});
+      if(!current())return;
+      if(result.record.id!==visit.id||result.record.organization_id!==organization.current||!savedMatchingProgress(result.record,progress,actorId))throw new Error('Visit progress was not confirmed.');
+      setVisit({...visit,...result.record});setNote('');setFailure(false);setMessage('Visit progress saved.');onChanged();
+    }catch{
+      if(current()){setPending(progress);setError('The update wasn’t confirmed. Check the saved visit before trying again.');}
+    }finally{busy.current=false;if(current())setSaving(false);}
+  };
+  const recheck=async()=>{
+    if(!isCurrent||!current()||busy.current||!pending)return;
+    busy.current=true;setSaving(true);setError('');
+    try{
+      const result=await listNativeCapabilityRecords('FIELD_SERVICE',{recordId:visit.id,page:1,pageSize:1});
+      if(!current())return;
+      const saved=result.records.find(row=>row.id===visit.id&&row.organization_id===organization.current);
+      if(!saved||result.actorId!==actorId){setIsCurrent(false);return;}
+      const matched=savedMatchingProgress(saved,pending,actorId);
+      const unchanged=saved.status===visit.status&&saved.assigned_to===visit.assigned_to;
+      setVisit(saved);setPending(null);
+      // An unchanged read confirms it is safe to retry the same action, not to switch actions.
+      if(matched||!unchanged){setFailure(false);setNote('');}
+      setMessage(matched?'Your update was saved.':unchanged?'The visit still shows the earlier status. Review your note before trying again.':'This visit changed. Review the saved status before taking another step.');
+      onChanged();
+    }catch{if(current())setError('Could not check the saved visit. Your note is still here.');}
+    finally{busy.current=false;if(current())setSaving(false);}
+  };
+  if(!isCurrent)return <section className="native-capability-section"><p role="alert">This visit is no longer available in this workspace.</p><Link className="tap-link" to="/workspace">Back to Home</Link></section>;
+  const purpose=inspectServiceRequest(visit);
+  const failureNotes=visit.status==='FAILED'&&Array.isArray(visit.evidence) ? visit.evidence.flatMap(item => item?.type===evidenceType&&typeof item.reference==='string'&&item.reference.trim()?[item.reference]:[]) : [];
+  const date=(value:unknown)=>typeof value==='string'&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):null;
+  const start=date(visit.scheduled_start),end=date(visit.scheduled_end);
+  return <section className="native-capability-section form-stack cp-field-visit" aria-labelledby="focused-visit-title">
+    <nav aria-label="Visit navigation" className="button-row"><Link className="tap-link" to="/workspace">Back to Home</Link><Link className="tap-link" to="/workspace/capabilities/FIELD_SERVICE">All visits</Link>{canManage&&<Link to={'/workspace/capabilities/FIELD_SERVICE?recordId='+encodeURIComponent(visit.id)+'&manageVisit=1'}>Manage visit details</Link>}</nav>
+    <div>
+      <p className="muted">Site visit{assigned?' · Assigned to you':''}</p>
+      <h2 id="focused-visit-title">{visit.title}</h2>
+      <p>Status: {(s=>s.charAt(0).toUpperCase()+s.slice(1))(visit.status.replaceAll('_',' ').toLowerCase())}</p>
+      <p><strong>Site:</strong> {displayedSite?<Link className="tap-link" to={'/workspace/capabilities/SITE_MANAGEMENT?siteId='+encodeURIComponent(displayedSite.id)}>{displayedSite.name}</Link>:(siteId?'Saved site details unavailable':'No site recorded')}{displayedSite?.address?' · '+displayedSite.address:''}</p>
+      <p><strong>Appointment:</strong> {start&&end?(start.split(', ')[0]===end.split(', ')[0]&&end.includes(', ')?start+'–'+end.split(', ').slice(1).join(', '):start+' to '+end):'No appointment set yet'}</p>
+      {purpose&&<p><strong>Visit purpose:</strong> {purpose}</p>}
+      {visit.status==='FAILED'&&<div aria-label="Saved visit outcome">
+        {visit.outcome&&<p><strong>Recorded outcome:</strong> {visit.outcome}</p>}
+        {failureNotes.map((entry,index)=><p key={index}><strong>Technician’s note:</strong> {entry}</p>)}
+      </div>}
+    </div>
+    <div className="cp-field-visit-layout"><div className="cp-field-visit-action">
+    {message&&<p role="status">{message}</p>}
+    {error&&<p role="alert">{error}</p>}
+    {assigned&&canWrite&&step&&<form className="panel form-stack" onSubmit={event=>void save(event)}>
+      <h3>{step.label}</h3>
+      <p>{step.statement} Record this only if it happened. This is your statement, not an independent check.</p>
+      <label className="field-wrap"><span className="field-label">{step.noteLabel} *</span>
+        <textarea className="field" rows={2} required maxLength={1000} value={note} disabled={saving||!!pending} onChange={event=>setNote(event.target.value)}/>
+      </label>
+      <div className="button-row">
+        {pending?<button className="button button-light" type="button" disabled={saving} onClick={()=>void recheck()}>{saving?'Checking…':'Check saved status'}</button>
+        :<button className="button button-dark" disabled={saving||!user||!note.trim()}>{saving?'Saving…':step.label}</button>}
+        {allowedFailure&&<button type="button" className="button button-light" disabled={saving||!!pending} onClick={()=>{setFailure(value=>!value);setNote('');}}>{failure?'Back to next step':'Could not complete the visit'}</button>}
+      </div>
+    </form>}
+    {!step&&assigned&&canWrite&&allowedFailure&&<button type="button" className="button button-light" disabled={saving} onClick={()=>{setFailure(true);setNote('');}}>Could not complete the visit</button>}
+    {visit.status==='OPEN'&&<p className="muted">This visit is waiting for dispatch.</p>}
+    {(visit.status==='IN_PROGRESS'||terminal.has(visit.status))&&<FieldServiceReport visit={visit} onChanged={onChanged}/>}
+    </div>{activity}</div>
+  </section>;
+}

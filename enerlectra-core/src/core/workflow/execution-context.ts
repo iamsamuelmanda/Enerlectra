@@ -1,22 +1,21 @@
-// src/core/workflow/execution-context.ts
-import { SupabaseClient } from '@supabase/supabase-js';
+export interface CanonicalEllieExecutionContext {
+  actorId: string;
+  organizationId: string;
+  [key: string]: unknown;
+}
+
+export interface CoreLogger {
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
 
 export interface ExecutionContext {
-  // Identities
   actorId: string;
   organizationId: string;
   correlationId: string;
-  
-  // Infrastructure
-  supabase: SupabaseClient;
-  logger: any; // Logger instance
-  posthog: any; // Telemetry client
-  
-  // State / Capabilities
-  transaction?: any; // For DB transactions
-  featureFlags?: Record<string, boolean>;
-  aiContext?: Record<string, any>;
+  logger: CoreLogger;
+  ellieContext?: CanonicalEllieExecutionContext;
 }
 
-// Keep the alias so CommandRouter doesn't break
 export type WorkflowContext = ExecutionContext;

@@ -1,0 +1,223 @@
+.ellie-page.ellie-dispatch {
+  --ellie-surface: var(--cp-surface, #f6f7f1);
+  --ellie-line: var(--cp-line, #dbe2d8);
+  --ellie-ink: var(--cp-ink, #17251f);
+  --ellie-muted: var(--cp-muted, #506059);
+  --ellie-evergreen: var(--cp-evergreen, #102f27);
+  --ellie-lime: var(--cp-lime, #baf365);
+  color: var(--ellie-ink);
+  max-width: 76rem;
+}
+
+.ellie-dispatch.ellie-page .ellie-dialog {
+  height: auto;
+  min-height: min(38rem, 76dvh);
+  max-height: none;
+  overflow: visible;
+}
+.ellie-dispatch.ellie-page .ellie-dialog-header {
+  align-items: center;
+  border-color: var(--ellie-line);
+  padding: 0 0 14px;
+  gap: 10px 16px;
+}
+.ellie-dispatch.ellie-page .ellie-dialog-header .ellie-chat-identity {gap: 12px; flex-wrap: wrap;}
+.ellie-dispatch.ellie-page .ellie-dialog-header h1 {
+  font-size: clamp(1.65rem, 1.25rem + 1.2vw, 2.25rem);
+  letter-spacing: -.045em;
+  line-height: 1;
+}
+.ellie-dispatch .ellie-chat-identity p {margin: 5px 0 0; color: var(--ellie-muted); font-size: .8125rem;}
+.ellie-dispatch-mark {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--ellie-evergreen);
+}
+.ellie-dispatch-mark .ellie-chat-flowmark {width: 35px; height: 35px;}
+.ellie-dispatch .ellie-activity-signal>a {text-decoration: none;}
+.ellie-dispatch .ellie-activity-signal>a:hover {text-decoration: underline;}
+.ellie-dispatch .ellie-activity-signal {min-width: 0; flex-shrink: 1;}
+.ellie-dispatch.ellie-page .ellie-dialog-toolbar .ellie-type-button,
+.ellie-dispatch.ellie-page .ellie-voice-picker select,
+.ellie-dispatch .ellie-dialog-actions .ellie-type-button,
+.ellie-dispatch .ellie-dialog-error .ellie-type-button,
+.ellie-dispatch .ellie-read-only a {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 7px 10px;
+  background: transparent;
+  color: var(--ellie-ink);
+  border: 1px solid var(--ellie-line);
+  border-radius: 7px;
+  font: inherit;
+  font-size: .8125rem;
+  font-weight: 620;
+}
+.ellie-dispatch .ellie-type-button,
+.ellie-dispatch .ellie-read-only a {display: inline-flex; align-items: center; justify-content: center; gap: 6px;}
+.ellie-dispatch .ellie-type-button:enabled:hover,
+.ellie-dispatch details > summary:hover {background: #e8ede5;}
+.ellie-dispatch .ellie-type-button:disabled {opacity: .55; cursor: not-allowed;}
+.ellie-dispatch :is(button,select,textarea,a,summary):focus-visible {outline: 2px solid #207451; outline-offset: 2px;}
+.ellie-dispatch.ellie-page .ellie-dialog-body {
+  padding: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ellie-dispatch-thread {width: min(100%, 54rem); margin-inline: auto;}
+.ellie-dispatch.ellie-page .ellie-dialog-answer {
+  padding: clamp(12px, 1.6vw, 20px);
+  margin: 0;
+  max-width: 44rem;
+  background: #e9eee7;
+  border-radius: 3px 10px 10px 10px;
+}
+.ellie-dispatch.ellie-page .ellie-dialog-answer+.ellie-dialog-answer {margin-block-start: 16px;}
+.ellie-dispatch.ellie-page .ellie-dialog-user-message {
+  margin-inline-start: auto;
+  max-width: min(82%, 38rem);
+  background: #dce7dd;
+  border-radius: 10px 3px 10px 10px;
+}
+.ellie-dispatch .ellie-dialog-answer header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ellie-evergreen);
+  font-weight: 700;
+  font-size: .8125rem;
+}
+.ellie-dispatch .ellie-dialog-answer header img {width: 23px; height: 23px;}
+.ellie-dispatch.ellie-page .ellie-dialog-answer>p {
+  color: var(--ellie-ink);
+  font-size: .9375rem;
+  line-height: 1.63;
+  margin: 6px 0 0;
+}
+.ellie-dispatch .ellie-dialog-empty {
+  text-align: left;
+  margin: clamp(22px, 7dvh, 74px) 0 32px;
+  max-width: 35rem;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid #53785f;
+}
+.ellie-dispatch .ellie-empty-flowmark {width: 44px; height: 36px; margin: 0 0 8px;}
+.ellie-dispatch .ellie-dialog-empty h2 {margin: 0; font-size: clamp(1.2rem, 2.7vw, 1.8rem); letter-spacing: -.03em;}
+.ellie-dispatch .ellie-dialog-empty p {margin: 6px 0 0; color: var(--ellie-muted); font-size: .9375rem;}
+.ellie-dispatch :is(.ellie-dispatch-context,.ellie-dispatch-evidence)>summary {
+  color: var(--ellie-evergreen);
+  display: flex;
+  list-style: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 5px 8px;
+  cursor: pointer;
+  font-size: .8125rem;
+  font-weight: 650;
+}
+.ellie-dispatch summary::-webkit-details-marker {display: none;}
+.ellie-dispatch summary svg {flex: none;}
+.ellie-dispatch details[open]>summary svg:last-child {transform: rotate(180deg);}
+.ellie-dispatch .ellie-dispatch-context {margin-block-start: 4px;}
+.ellie-dispatch .ellie-dispatch-context:not([open]) {align-self: flex-end;}
+.ellie-dispatch .ellie-dispatch-evidence {margin-top: 8px; border-top: 1px solid #c7d4ca;}
+.ellie-dispatch .ellie-source-links a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  color: var(--ellie-evergreen);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ellie-dispatch .ellie-dialog-actions {gap: 6px;}
+.ellie-dispatch .ellie-action-review {border-radius: 6px; border-color: #c7d4ca;}
+.ellie-dispatch.ellie-page .ellie-dialog-working {margin: 12px 0; padding: 4px 0; color: var(--ellie-muted);}
+.ellie-dispatch .ellie-dialog-error {
+  max-width: 54rem;
+  width: 100%;
+  border-radius: 6px;
+  background: #f8e9e4;
+  color: #842f22;
+}
+.ellie-dispatch .ellie-dialog-error p {margin: 0 0 3px;}
+.ellie-dispatch.ellie-page .ellie-dialog-composer {
+  position: relative;
+  width: min(100%, 54rem);
+  margin: 16px auto 0;
+  padding: 0 8px 8px;
+  border: 1px solid var(--ellie-line);
+  border-radius: 9px;
+  background: #fff;
+}
+.ellie-dispatch .ellie-dialog-composer textarea {
+  resize: vertical;
+  min-height: 52px;
+  padding: 10px 6px;
+  margin: 4px 0 0;
+  border: 0;
+  border-radius: 4px;
+  box-shadow: none;
+  font-size: 16px;
+}
+.ellie-dispatch.ellie-page .ellie-dialog-composer .ellie-chat-controls {
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+.ellie-dispatch .ellie-dialog-composer :is(button,.ellie-attach-button) {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 6px;
+  padding: 7px 10px;
+  gap: 6px;
+  font-size: .8125rem;
+}
+.ellie-dispatch .ellie-dialog-composer .ellie-type-button {background: transparent; color: var(--ellie-ink);}
+.ellie-dispatch .ellie-dialog-composer button[type="submit"] {background: var(--ellie-lime); color: #132619;}
+.ellie-dispatch .ellie-read-only {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0 0;
+  color: var(--ellie-muted);
+  font-size: .875rem;
+  border-color: var(--ellie-line);
+}
+.ellie-dispatch .ellie-read-only p {margin: 0;}
+@media (max-width: 620px) {
+  .ellie-dispatch.ellie-page .ellie-dialog {min-height: min(32rem, calc(100dvh - 160px));}
+  .ellie-dispatch.ellie-page .ellie-dialog-header {padding-block-end: 8px;}
+  .ellie-dispatch.ellie-page .ellie-dialog-toolbar {justify-content: flex-start;}
+  .ellie-dispatch.ellie-page .ellie-voice-picker select {max-width: min(52vw, 16rem);}
+  .ellie-dispatch .ellie-dialog-empty {margin-block-start: 30px;}
+}
+@media (min-width: 1050px) {
+  .ellie-dispatch.ellie-page .ellie-dialog-body {padding-inline: clamp(0px, 4vw, 52px);}
+}
+
+/* Conversation fills the screen; the thread scrolls and the message box stays at the bottom. */
+.ellie-dispatch.ellie-page .ellie-dialog {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 140px);
+  min-height: 26rem;
+  overflow: hidden;
+}
+.ellie-dispatch.ellie-page .ellie-dialog-header {flex: none;}
+.ellie-dispatch.ellie-page .ellie-dialog-body {flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 8px;}
+.ellie-dispatch-thread {width: min(100%, 58rem); flex: 1 0 auto;}
+.ellie-dispatch.ellie-page .ellie-dialog-composer {flex: none; width: min(100%, 58rem); margin: 8px auto 0; padding: 2px 8px 6px;}
+.ellie-dispatch .ellie-dialog-composer textarea {resize: none; min-height: 40px; max-height: 180px; padding: 9px 6px; line-height: 1.4;}
+.ellie-dispatch.ellie-page .ellie-dialog-composer .ellie-chat-controls {margin-top: 0;}
+.ellie-dispatch .ellie-dialog-composer :is(button,.ellie-attach-button) {min-height: 38px;}
+

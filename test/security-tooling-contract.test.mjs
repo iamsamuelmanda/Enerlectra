@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { canProvisionProtectedBrowser } from './helpers/native-support-browser.mjs';
+
+const ci = readFileSync(new URL('../.gitlab-ci.yml', import.meta.url), 'utf8');
+const gitleaks = readFileSync(new URL('../.gitleaks.toml', import.meta.url), 'utf8');
+
+test('the signed-in Support browser may install dependencies only in the two protected main jobs', () => {
+  const allowed = { container: true, uid: 0, branch: 'main', protectedRef: 'true',
+    distro: 'ID=debian\nVERSION_CODENAME=bookworm', job: 'authenticated-live-gates' };
+  assert.equal(canProvisionProtectedBrowser(allowed), true);
+  assert.equal(canProvisionProtectedBrowser({ ...allowed, job: 'authenticated-candidate-gates' }), true);
+  for (const denied of [
+    { container: false }, { uid: 1000 }, { branch: 'feature/support' },
+    { branch: undefined }, { protectedRef: 'false' }, { job: 'client-checks' },
+    { distro: 'ID=debian\nVERSION_CODENAME=trixie' }, { distro: 'ID=ubuntu\nVERSION_CODENAME=bookworm' },
+  ]) {
+    assert.equal(canProvisionProtectedBrowser({ ...allowed, ...denied }), false);
+  }
+});
+
+test('security scanners are pinned by version and image digest', () => {
+  for (const pinned of [
+    'zricethezav/gitleaks:v8.30.1@sha256:',
+    'semgrep/semgrep:1.188.0@sha256:',
+    'aquasec/trivy:0.77.0@sha256:',
+    'zaproxy/zap-stable:2.17.1@sha256:',
+  ]) {
+    assert.ok(ci.includes(pinned), `missing pinned scanner image: ${pinned}`);
+  }
+});
+
+test('secret-history scan scans only the pipeline commits and needs no allowlist', () => {
+  assert.match(ci, /secret-history-scan:/);
+  assert.match(ci, /GIT_DEPTH: "0"/);
+  assert.match(ci, /CI_MERGE_REQUEST_DIFF_BASE_SHA/);
+  assert.match(ci, /CI_COMMIT_BEFORE_SHA/);
+  assert.match(ci, /gitleaks detect --source \. --config \.gitleaks\.toml --redact/);
+  assert.match(ci, /--log-opts=\$\{range\}/);
+  assert.match(ci, /full reachable history/);
+  assert.doesNotMatch(ci, /HEAD~1\.\.HEAD/);
+  assert.match(gitleaks, /\[extend\]/);
+  assert.match(gitleaks, /useDefault = true/);
+  assert.match(gitleaks, /enerlectra-hardcoded-admin-key/);
+  assert.doesNotMatch(gitleaks, /\[\[allowlists\]\]/);
+});
+
+test('the secret scans cannot be weakened into failing open', () => {
+  const baseline = ci.slice(ci.indexOf('secret-history-scan:'), ci.indexOf('secret-candidate-scan:'));
+  const candidate = ci.slice(ci.indexOf('secret-candidate-scan:'), ci.indexOf('sast-semgrep:'));
+
+  // Both scans run the same pinned scanner and the same configuration.
+  for (const job of [baseline, candidate]) {
+    assert.match(job, /zricethezav\/gitleaks:v8\.30\.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f/);
+    assert.match(job, /--config \.gitleaks\.toml --redact/);
+    assert.doesNotMatch(job, /allow_failure: true/);
+    assert.doesNotMatch(job, /\|\| true/);
+    assert.doesNotMatch(job, /--exit-code 0/);
+    assert.doesNotMatch(job, /gitleaks:allow/);
+    assert.doesNotMatch(job, /--exclude-path/);
+    assert.doesNotMatch(job, /\.gitleaksignore/);
+  }
+
+  // The candidate scan is additive: it always scans the commits the candidate
+  // introduces, including on a newly created branch where no before-SHA exists.
+  assert.match(candidate, /git merge-base/);
+  assert.match(candidate, /--log-opts="\$\{range\}"/);
+
+  // The rules themselves must not be relaxed.
+  assert.match(gitleaks, /useDefault = true/);
+  assert.match(gitleaks, /id = "enerlectra-hardcoded-admin-key"/);
+  assert.doesNotMatch(gitleaks, /\[\[allowlists\]\]/);
+  assert.doesNotMatch(gitleaks, /gitleaks:allow/);
+  assert.doesNotMatch(gitleaks, /path\s*=\s*"/);
+});
+
+test('SAST fails on ERROR findings and excludes retired prototype scripts only', () => {
+  assert.match(ci, /sast-semgrep:/);
+  assert.match(ci, /--severity ERROR --error/);
+  assert.match(ci, /--exclude test-production\.js/);
+  assert.doesNotMatch(ci, /--exclude test-database-security-simple\.js/);
+});
+
+test('dependency scan reports high or critical fixed vulnerabilities without weakening npm audit', () => {
+  assert.match(ci, /dependency-vulnerability-scan:/);
+  const trivy = ci.slice(ci.indexOf('dependency-vulnerability-scan:'), ci.indexOf('dast-zap-baseline:'));
+  assert.match(trivy, /allow_failure: true/);
+  assert.match(trivy, /resource_group: enerlectra-trivy-db/);
+  assert.match(trivy, /- sh scripts\/ci\/trivy-dependency-scan\.sh/);
+  const command = readFileSync(new URL('../scripts/ci/trivy-dependency-scan.sh', import.meta.url), 'utf8');
+  assert.match(command, /trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed/);
+  assert.match(command, /set -eu/);
+  assert.match(command, /trap 'rm -rf -- "\$scan_tmp"' EXIT/);
+  assert.doesNotMatch(command, /--skip-db-update|trivy[^\\\n]*\|\| true/);
+  const audit = ci.slice(ci.indexOf('security-audit:'), ci.indexOf('secret-history-scan:'));
+  assert.doesNotMatch(audit, /allow_failure: true/);
+});
+
+test('DAST is manual, main-only, allowlisted and cannot weaken the required live gate', () => {
+  assert.match(ci, /dast-zap-baseline:/);
+  assert.match(ci, /DAST_TARGET_URL/);
+  assert.match(ci, /DAST_ALLOWED_HOST/);
+  const zap = ci.slice(ci.indexOf('dast-zap-baseline:'), ci.indexOf('authenticated-live-gates:'));
+  assert.match(zap, /Refusing to scan a production host/);
+  assert.match(zap, /app\.enerlectra\.com/);
+  assert.match(zap, /DAST_ALLOWED_HOST must name the single approved non-production host/);
+  const liveGate = ci.slice(ci.indexOf('authenticated-live-gates:'), ci.indexOf('authenticated-candidate-gates:'));
+  assert.match(liveGate, /allow_failure: false/);
+});
+
+test('CSP removes unsafe-eval and locks down object, base, form and framing', () => {
+  for (const file of ['vercel.json', 'client/vercel.json', 'website/vercel.json']) {
+    const config = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
+    const policy = config.headers
+      .flatMap((entry) => entry.headers)
+      .find((header) => header.key === 'Content-Security-Policy')?.value;
+    assert.ok(policy, `${file} has no CSP`);
+    assert.doesNotMatch(policy, /'unsafe-eval'/, `${file} still allows unsafe-eval`);
+    assert.match(policy, /object-src 'none'/);
+    assert.match(policy, /base-uri 'self'/);
+    assert.match(policy, /form-action 'self'/);
+    assert.match(policy, /frame-ancestors 'none'/);
+  }
+});
+
+test('retired blockchain and Anthropic architecture is absent', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  for (const retired of ['ethers', 'web3', 'hardhat', '@anthropic-ai/sdk', '@nomicfoundation/hardhat-toolbox']) {
+    assert.equal(deps[retired], undefined, `${retired} is still a dependency`);
+  }
+  for (const retiredPath of [
+    '../server/src/controllers/simulation.controller.ts',
+    '../server/src/routes/simulation.ts',
+    '../contracts/EnergyToken.sol',
+    '../contracts/EnergyTrading.sol',
+    '../hardhat.config.cjs',
+    '../artifacts',
+    '../cache/solidity-files-cache.json',
+  ]) {
+    assert.equal(existsSync(new URL(retiredPath, import.meta.url)), false, `${retiredPath} still exists`);
+  }
+  const compose = readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8');
+  assert.doesNotMatch(compose, /ANTHROPIC_API_KEY/);
+});

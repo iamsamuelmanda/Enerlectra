@@ -1,0 +1,226 @@
+name: Enerlectra migration candidate CI
+on:
+  push:
+    branches:
+      - prepare/current-platform-ci-24dec
+permissions:
+  contents: read
+concurrency:
+  group: enerlectra-parity-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  root-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Root tests and server types
+        working-directory: source
+        run: |
+          npm ci
+          npm test
+          npm run typecheck:server
+  core-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build core
+        working-directory: source
+        run: |
+          npm --prefix enerlectra-core ci
+          npm --prefix enerlectra-core run build
+  client-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VITE_SUPABASE_URL: 'https://ci-placeholder.supabase.co'
+      VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_compile_fixture_only
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Client typecheck and production build
+        working-directory: source
+        run: |
+          npm ci
+          npm --prefix client ci
+          npm run typecheck:client
+          npm run build:client
+          node scripts/ci/frontend-security-gate.mjs client/dist client/src
+          node --import tsx scripts/ci/frontend-workspace-gate.mjs client/dist
+      - name: Actual Chromium browser checks
+        working-directory: source
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          node scripts/ci/google-website-sign-in-browser-check.mjs
+          node scripts/ci/first-work-browser-gate.mjs
+          node scripts/ci/market-live-browser-check.mjs
+  security-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Required dependency audit
+        working-directory: source
+        run: |
+          npm ci
+          npm --prefix client ci
+          npm --prefix enerlectra-core ci
+          node scripts/ci/npm-audit-gate.mjs
+  secret-candidate-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Scan exact candidate commit range
+        working-directory: source
+        run: |
+          git rev-parse HEAD^ >/dev/null
+          docker run --rm -v "$PWD:/src:ro" --entrypoint gitleaks zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /src --config /src/.gitleaks.toml --redact --no-banner --log-opts="HEAD^..HEAD" --verbose
+  secret-history-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Scan full GitHub branch history
+        working-directory: source
+        run: |
+          docker run --rm -v "$PWD:/src:ro" --entrypoint gitleaks zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /src --config /src/.gitleaks.toml --redact --no-banner --verbose
+  sast-semgrep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Required static analysis
+        working-directory: source
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint semgrep semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8 scan --config p/default --config p/secrets --severity ERROR --error --quiet --exclude node_modules --exclude client/node_modules --exclude enerlectra-core/node_modules --exclude client/dist --exclude dist --exclude .git --exclude test-production.js --exclude test-database-security-simple.js .
+  dependency-vulnerability-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Trivy dependency scan
+        working-directory: source
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint /bin/sh aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 scripts/ci/trivy-dependency-scan.sh
+  graphify-code-map:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Advisory source graph
+        working-directory: source
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: graphifyy==0.9.128
+          sh scripts/ci/graphify-code-map.sh
+  snapshot-secret-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact GitHub candidate
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm candidate SHA
+        run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Scan current tracked tree before any migration
+        working-directory: source
+        run: |
+          docker run --rm -v "$PWD:/src:ro" --entrypoint gitleaks zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /src --config /src/.gitleaks.toml --redact --no-banner --verbose

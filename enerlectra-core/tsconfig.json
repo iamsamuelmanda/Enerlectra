@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2020",
+    "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "rootDir": "./src",
@@ -11,22 +11,18 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "noEmitOnError": false,
+    "noEmitOnError": true,
     "noEmit": false,
-    "baseUrl": ".",
-    "paths": {
-      "enerlectra-core/*": ["src/*"],
-      "enerlectra-core/src/*": ["src/*"]
-    }
+    "types": [
+      "node"
+    ]
   },
-  "include": ["./src/**/*.ts"],
+  "include": [
+    "./src/**/*.ts"
+  ],
   "exclude": [
     "./node_modules",
     "./dist",
-    "./dist/**/*",
-    "./src/tests",
-    "./src/examples",
-    "./src/lib/ledgerService.ts",
-    "./src/lib/app/**"
+    "./dist/**/*"
   ]
 }

@@ -297,28 +297,13 @@ The profile may reference structured configuration for:
 
 Avoid prematurely turning every attribute into a rigid enum.
 
-## 6.2 operating_model_business_models
+## 6.2 Retired business-model classification
 
-Purpose: allow one organization to associate one or more business-model classifications with an operating profile.
+Migration 106 removes the `operating_model_business_models` table and the associated organisation-context API field.
 
-Conceptual fields:
+Enerlectra does not require organisations to select or maintain an industry/business-model classification. Operating profiles may retain descriptive configuration, while capabilities and policies express the responsibilities and functions an organisation has actually established.
 
-- operating_model_profile_id
-- business_model_key
-- is_primary
-
-This supports mixed organizations.
-
-Examples:
-
-- EPC
-- DISTRIBUTOR
-- MAINTENANCE
-- PAYGO
-- EAAS
-- MINIGRID
-
-These are classification/configuration values, not separate domains.
+No planner, workflow, permission check or execution decision may depend on an industry classification or a predefined chain of business-model dependencies.
 
 ## 6.3 organization_capabilities
 

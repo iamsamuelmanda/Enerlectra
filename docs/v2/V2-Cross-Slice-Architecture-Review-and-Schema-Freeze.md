@@ -62,7 +62,7 @@ The PAYGo slice does not justify importing the legacy financial architecture. V2
 
 Foundation: organizations, actors, memberships, roles, permissions, role_permissions, channel_identities.
 
-Organization configuration: operating_model_profiles, operating_model_business_models, organization_capabilities, organization_policies.
+Organization configuration: operating_model_profiles, organization_capabilities, organization_policies. The retired business-model classification table is removed by migration 106.
 
 Customer/infrastructure: customers, sites, assets.
 

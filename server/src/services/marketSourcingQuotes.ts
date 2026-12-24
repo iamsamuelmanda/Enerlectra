@@ -1,0 +1,265 @@
+// Enerlectra Market sourcing: reading supplier replies into comparable quotes, and the answer the
+// buyer sees on their private request (migration 265).
+//
+// A reply is the supplier's words. Ellie reads facts out of it (quantity, delivered total, delivery
+// date, warranty, validity) but never acts on instructions in it. Each fact keeps where it came from
+// ("email" or "attachment") and the words it was read from. A quote is SUPPLIER_STATED only when the
+// supplier's own email text gives quantity, delivered total and delivery date. Anything that rests on
+// an attachment (a PDF quote) stays UNCONFIRMED until a person checks it, and an unread or image-only
+// PDF stays UNCONFIRMED with that reason. A quote is never a reservation or an order.
+
+import { extractEvidenceContent } from './evidenceExtraction.js';
+import type { SourcingRequest } from './marketSourcingSearch.js';
+
+export type FactSource = 'email' | 'attachment';
+export type Fact<T> = { value: T; source: FactSource; words: string };
+
+export type QuoteFacts = {
+  quantityAvailable: Fact<number> | null;
+  deliveredTotal: Fact<{ amount: number; currency: string }> | null;
+  unitPrice: Fact<{ amount: number; currency: string }> | null;
+  deliveryDate: Fact<string> | null;
+  warranty: Fact<string> | null;
+  validUntil: Fact<string> | null;
+  declined: boolean;
+  optOut: boolean;
+};
+
+export type QuoteStatus = 'SUPPLIER_STATED' | 'UNCONFIRMED' | 'DECLINED';
+export type Quote = {
+  enquiryId: string; supplierName: string; status: QuoteStatus; facts: QuoteFacts; unconfirmedBecause: string[]; checkedByPerson: boolean;
+};
+
+const CURRENCY: Record<string, string> = { k: 'ZMW', zk: 'ZMW', zmw: 'ZMW', kwacha: 'ZMW', usd: 'USD', $: 'USD', us$: 'USD', zar: 'ZAR', r: 'ZAR' };
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+
+/** The supplier's new words only: quoted history ("> ..." lines and everything after "On ... wrote:") is dropped. */
+export function newReplyText(text: string): string {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const out: string[] = [];
+  for (const line of lines) {
+    if (/^\s*>/.test(line)) continue;
+    if (/^\s*On .{3,200}wrote:\s*$/i.test(line) || /^-{2,}\s*Original Message\s*-{2,}/i.test(line) || /^\s*From:\s.+@/i.test(line)) break;
+    out.push(line);
+  }
+  return out.join('\n').trim().slice(0, 20_000);
+}
+
+function amountOf(raw: string): number | null {
+  const n = Number(raw.replace(/[,\s]/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function isoDate(y: number, m: number, d: number): string | null {
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : null;
+}
+
+/** Dates as suppliers write them: 15 Jan 2027, 15/01/2027, 2027-01-15, "within 5 days". */
+export function readDate(sentence: string, received: Date): string | null {
+  let m = sentence.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  if (m) return isoDate(+m[1], +m[2], +m[3]);
+  m = sentence.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})?\b/i);
+  if (m) {
+    const month = MONTHS[m[2].toLowerCase()]; let year = m[3] ? +m[3] : received.getUTCFullYear();
+    let iso = isoDate(year, month, +m[1]);
+    if (iso && !m[3] && iso < received.toISOString().slice(0, 10)) { year += 1; iso = isoDate(year, month, +m[1]); }
+    return iso;
+  }
+  m = sentence.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/); // day/month/year, as written in Zambia
+  if (m) return isoDate(+m[3], +m[2], +m[1]);
+  m = sentence.match(/\bwithin\s+(\d{1,3})\s+(working\s+|business\s+)?days?\b/i);
+  if (m) {
+    const days = +m[1] * (m[2] ? 7 / 5 : 1);
+    return new Date(received.getTime() + Math.ceil(days) * 86_400_000).toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+function sentencesOf(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean).slice(0, 400);
+}
+
+/** Reads facts from one piece of supplier text. Heuristic, so every fact keeps the words it came from. */
+export function readFacts(text: string, source: FactSource, received: Date): QuoteFacts {
+  const facts: QuoteFacts = { quantityAvailable: null, deliveredTotal: null, unitPrice: null, deliveryDate: null, warranty: null, validUntil: null, declined: false, optOut: false };
+  const clean = text.slice(0, 50_000);
+  if (/^\s*(stop|unsubscribe|remove me)\b[\s.!]*$/im.test(clean.split('\n').slice(0, 3).join('\n'))) facts.optOut = true;
+  for (const sentence of sentencesOf(clean)) {
+    const words = sentence.slice(0, 300);
+    const lower = sentence.toLowerCase();
+    if (!facts.declined && /\b(out of stock|not (?:in stock|available)|don't have|do not have|cannot supply|can't supply|unable to supply|sold out|no stock)\b/.test(lower)
+      && !/\b(in stock|available now|we have \d)/.test(lower)) facts.declined = true;
+    if (!facts.quantityAvailable) {
+      const q = lower.match(/\b(?:we have|have|got|can supply|can sell|available:?|qty:?|quantity:?|stock:?)\s*(\d{1,6})\b/) ?? lower.match(/\b(\d{1,6})\s*(?:units?|pcs|pieces)?\s*(?:in stock|available)\b/);
+      if (q) facts.quantityAvailable = { value: +q[1], source, words };
+    }
+    const money = [...sentence.matchAll(/(?:\b(ZMW|ZK|K|USD|US\$|ZAR|R)\s?|\$)\s?(\d[\d,]*(?:\.\d{1,2})?)\s*(kwacha|usd)?/gi)];
+    for (const m of money) {
+      const code = CURRENCY[(m[1] ?? '$').toLowerCase()] ?? CURRENCY[(m[3] ?? '').toLowerCase()];
+      const amount = amountOf(m[2]);
+      if (!code || !amount) continue;
+      const tail = lower.slice((m.index ?? 0), (m.index ?? 0) + m[0].length + 40);
+      const perUnit = /\b(each|per unit|per piece|\/unit|a piece|ea\.?)\b/.test(tail);
+      const delivered = /\b(delivered|including delivery|incl\.? delivery|landed|to your site|total)\b/.test(lower);
+      if (perUnit && !facts.unitPrice) facts.unitPrice = { value: { amount, currency: code }, source, words };
+      else if (!perUnit && delivered && !facts.deliveredTotal) facts.deliveredTotal = { value: { amount, currency: code }, source, words };
+      else if (!perUnit && !facts.unitPrice && !facts.deliveredTotal) facts.unitPrice = { value: { amount, currency: code }, source, words };
+    }
+    if (!facts.deliveryDate && /\b(deliver|delivery|arrive|dispatch|ship|eta|lead time)/.test(lower)) {
+      const d = readDate(sentence, received); if (d) facts.deliveryDate = { value: d, source, words };
+    }
+    if (!facts.validUntil && /\b(valid|validity|expires?|holds? (?:for|until))\b/.test(lower)) {
+      const days = lower.match(/\bvalid(?:ity)?\s*(?:for)?\s*:?\s*(\d{1,3})\s*days?\b/);
+      const d = days ? new Date(received.getTime() + +days[1] * 86_400_000).toISOString().slice(0, 10) : readDate(sentence, received);
+      if (d) facts.validUntil = { value: d, source, words };
+    }
+    if (!facts.warranty) {
+      const w = sentence.match(/\b(\d{1,2})\s*[- ]?(?:year|yr)s?\b[^.]{0,40}\bwarrant(?:y|ee)\b|\bwarrant(?:y|ee)[^.\d]{0,20}(\d{1,2})\s*[- ]?(?:year|yr)s?\b/i);
+      if (w) facts.warranty = { value: `${w[1] ?? w[2]} years`, source, words };
+    }
+  }
+  // Unit price × quantity is not a delivered total: delivery, taxes and duties are unknown until stated.
+  return facts;
+}
+
+function merge(primary: QuoteFacts, extra: QuoteFacts): QuoteFacts {
+  const pick = <K extends keyof QuoteFacts>(k: K) => (primary[k] ?? extra[k]) as QuoteFacts[K];
+  return { quantityAvailable: pick('quantityAvailable'), deliveredTotal: pick('deliveredTotal'), unitPrice: pick('unitPrice'), deliveryDate: pick('deliveryDate'),
+    warranty: pick('warranty'), validUntil: pick('validUntil'), declined: primary.declined, optOut: primary.optOut };
+}
+
+export type ReplyAttachment = { filename: string | null; contentType: string | null; bytes: Buffer | null };
+
+/** Builds one quote from a matched reply's text and its PDF attachments. */
+export async function quoteFromReply(
+  input: { enquiryId: string; supplierName: string; text: string | null; received: Date; attachments: ReplyAttachment[] },
+  options: { readPdf?: (bytes: Buffer) => Promise<string> } = {},
+): Promise<Quote> {
+  const own = newReplyText(input.text ?? '');
+  let facts = readFacts(own, 'email', input.received);
+  const unconfirmedBecause: string[] = [];
+  const readPdf = options.readPdf ?? (async (bytes: Buffer) => (await extractEvidenceContent('application/pdf', bytes)).extractedText);
+  for (const attachment of input.attachments.slice(0, 5)) {
+    const isPdf = attachment.contentType === 'application/pdf' || /\.pdf$/i.test(attachment.filename ?? '');
+    if (!isPdf) continue;
+    if (!attachment.bytes) { unconfirmedBecause.push(`the attachment ${attachment.filename ?? 'PDF'} could not be downloaded`); continue; }
+    let pdfText = '';
+    try { pdfText = await readPdf(attachment.bytes); } catch { pdfText = ''; }
+    if (!pdfText.trim()) { unconfirmedBecause.push(`the attachment ${attachment.filename ?? 'PDF'} has no readable text`); continue; }
+    facts = merge(facts, readFacts(pdfText, 'attachment', input.received));
+  }
+  if (facts.declined && !facts.quantityAvailable) return { enquiryId: input.enquiryId, supplierName: input.supplierName, status: 'DECLINED', facts, unconfirmedBecause: [], checkedByPerson: false };
+
+  for (const [label, fact] of [['quantity', facts.quantityAvailable], ['delivered total', facts.deliveredTotal], ['delivery date', facts.deliveryDate]] as const) {
+    if (!fact) unconfirmedBecause.push(`no ${label} was given`);
+    else if (fact.source === 'attachment') unconfirmedBecause.push(`the ${label} is only in an attachment and needs checking`);
+  }
+  if (!facts.deliveredTotal && facts.unitPrice) unconfirmedBecause.push('only a unit price was given, so delivery, taxes and duties are unknown');
+  if (facts.validUntil && facts.validUntil.value < input.received.toISOString().slice(0, 10)) unconfirmedBecause.push('the quote had already expired');
+  return { enquiryId: input.enquiryId, supplierName: input.supplierName, status: unconfirmedBecause.length ? 'UNCONFIRMED' : 'SUPPLIER_STATED', facts, unconfirmedBecause, checkedByPerson: false };
+}
+
+/** A person checked an UNCONFIRMED quote's attachment against the facts read: it may then count. */
+export function markChecked(quote: Quote): Quote {
+  if (quote.status !== 'UNCONFIRMED') return quote;
+  const stillMissing = quote.unconfirmedBecause.filter(r => !/attachment and needs checking$/.test(r));
+  return { ...quote, checkedByPerson: true, unconfirmedBecause: stillMissing, status: stillMissing.length ? 'UNCONFIRMED' : 'SUPPLIER_STATED' };
+}
+
+// ---------- The buyer's answer ----------
+
+export type OptionLine = {
+  kind: 'FULL' | 'SPLIT'; suppliers: string[]; deliveredTotal: { amount: number; currency: string };
+  latestDelivery: string; quantity: number; meets: string[]; caveats: string[];
+};
+export type RequestAnswer =
+  | { state: 'AWAITING_REPLIES'; waitingOn: string[]; nextStep: string }
+  | { state: 'OPTIONS_READY'; options: OptionLine[]; notes: string[] }
+  | { state: 'NO_CONFIRMED_OPTION'; reasons: string[]; nextStep: string };
+
+/**
+ * What the buyer sees. An option is FULL only when one supplier states, in their own email text or
+ * after a person checked the attachment, enough quantity, a delivered total and a date that meets
+ * the need-by date. A SPLIT needs every part to be stated that way, in one currency, and is always
+ * labelled as a split. Partial or unconfirmed quotes are listed as reasons, never as options.
+ */
+export function answerForRequest(
+  request: SourcingRequest, enquiries: Array<{ id: string; supplierName: string; status: string; stillWaiting: boolean }>, quotes: Quote[], now: Date,
+): RequestAnswer {
+  const byEnquiry = new Map(quotes.map(q => [q.enquiryId, q]));
+  const stated = quotes.filter(q => q.status === 'SUPPLIER_STATED');
+  const meetsDate = (q: Quote) => Boolean(q.facts.deliveryDate && q.facts.deliveryDate.value <= request.need_by);
+  const full = stated.filter(q => (q.facts.quantityAvailable?.value ?? 0) >= request.quantity && meetsDate(q) && q.facts.deliveredTotal);
+  const options: OptionLine[] = full.map(q => ({
+    kind: 'FULL', suppliers: [q.supplierName], deliveredTotal: q.facts.deliveredTotal!.value, latestDelivery: q.facts.deliveryDate!.value,
+    quantity: q.facts.quantityAvailable!.value, meets: ['quantity', 'delivery date', 'delivered total'],
+    caveats: [q.checkedByPerson ? 'terms checked from the attachment' : 'stated in the supplier\'s email; not reserved', ...(q.facts.warranty ? [] : ['warranty not stated'])],
+  }));
+
+  if (!options.length) {
+    const parts = stated.filter(q => meetsDate(q) && q.facts.deliveredTotal && (q.facts.quantityAvailable?.value ?? 0) > 0)
+      .sort((a, b) => a.facts.deliveredTotal!.value.amount - b.facts.deliveredTotal!.value.amount);
+    const currency = parts[0]?.facts.deliveredTotal!.value.currency;
+    const same = parts.filter(q => q.facts.deliveredTotal!.value.currency === currency);
+    let qty = 0; const used: Quote[] = [];
+    for (const q of same) { if (qty >= request.quantity) break; used.push(q); qty += q.facts.quantityAvailable!.value; }
+    if (used.length > 1 && qty >= request.quantity) {
+      options.push({ kind: 'SPLIT', suppliers: used.map(q => q.supplierName), quantity: qty,
+        deliveredTotal: { amount: used.reduce((s, q) => s + q.facts.deliveredTotal!.value.amount, 0), currency: currency! },
+        latestDelivery: used.map(q => q.facts.deliveryDate!.value).sort().at(-1)!, meets: ['quantity combined', 'delivery date', 'delivered totals'],
+        caveats: ['a split order: two deliveries and two invoices', 'check each delivered total covers the units that supplier offered'] });
+    }
+  }
+  options.sort((a, b) => a.deliveredTotal.currency === b.deliveredTotal.currency ? a.deliveredTotal.amount - b.deliveredTotal.amount : 0);
+
+  const reasons: string[] = [];
+  for (const q of quotes) {
+    if (q.status === 'DECLINED') reasons.push(`${q.supplierName} can't supply it`);
+    else if (q.status === 'UNCONFIRMED') reasons.push(`${q.supplierName}: ${q.unconfirmedBecause.join('; ')}`);
+    else if (!full.includes(q)) {
+      if ((q.facts.quantityAvailable?.value ?? 0) < request.quantity) reasons.push(`${q.supplierName} can supply ${q.facts.quantityAvailable?.value ?? 0} of ${request.quantity}`);
+      if (!meetsDate(q)) reasons.push(`${q.supplierName} delivers on ${q.facts.deliveryDate?.value ?? 'an unstated date'}, after ${request.need_by}`);
+    }
+  }
+  if (options.length) return { state: 'OPTIONS_READY', options, notes: reasons };
+
+  const deadlinePassed = Date.parse(`${request.need_by}T23:59:59Z`) <= now.getTime();
+  const waiting = enquiries.filter(e => e.status === 'SENT' && !byEnquiry.has(e.id) && e.stillWaiting);
+  if (!deadlinePassed && waiting.length) {
+    return { state: 'AWAITING_REPLIES', waitingOn: waiting.map(e => e.supplierName), nextStep: 'Ellie follows up within what you approved and tells you when there is an answer.' };
+  }
+  for (const e of enquiries) if (e.status === 'SENT' && !byEnquiry.has(e.id)) reasons.push(`${e.supplierName} didn't reply`);
+  return { state: 'NO_CONFIRMED_OPTION', reasons: reasons.length ? reasons : ['no supplier on the shortlist could meet the request'],
+    nextStep: deadlinePassed ? 'The need-by date has passed.' : 'You can widen the search (more suppliers, an alternative model, or a later date), or stop here.' };
+}
+
+// ---------- Attachments from Resend ----------
+
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const UUIDISH = /^[0-9a-f-]{8,64}$/i;
+
+/**
+ * Downloads one received attachment: metadata from the Receiving API, then the file from the signed
+ * download link, which must be https on a resend.com host. Returns null instead of guessing.
+ */
+export async function downloadReplyAttachment(
+  emailId: string, attachmentId: string, apiKey: string, fetchImpl: typeof fetch = fetch,
+): Promise<ReplyAttachment | null> {
+  if (!UUIDISH.test(emailId) || !UUIDISH.test(attachmentId)) return null;
+  const meta = await fetchImpl(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}/attachments/${encodeURIComponent(attachmentId)}`, {
+    headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(10_000) });
+  if (!meta.ok) return null;
+  const body = await meta.json().catch(() => ({})) as { download_url?: unknown; filename?: unknown; content_type?: unknown; size?: unknown };
+  if (typeof body.download_url !== 'string') return null;
+  let link: URL;
+  try { link = new URL(body.download_url); } catch { return null; }
+  if (link.protocol !== 'https:' || !(link.hostname === 'resend.com' || link.hostname.endsWith('.resend.com'))) return null;
+  if (typeof body.size === 'number' && body.size > MAX_ATTACHMENT_BYTES) return null;
+  const file = await fetchImpl(link.toString(), { signal: AbortSignal.timeout(20_000) });
+  if (!file.ok) return null;
+  const bytes = Buffer.from(await file.arrayBuffer());
+  if (bytes.length > MAX_ATTACHMENT_BYTES) return null;
+  return { filename: typeof body.filename === 'string' ? body.filename.slice(0, 255) : null,
+    contentType: typeof body.content_type === 'string' ? body.content_type.slice(0, 255) : null, bytes };
+}

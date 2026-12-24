@@ -1,37 +1,21 @@
 services:
   - type: web
-    name: enerlectra-ellie-bot
-    env: node
+    name: enerlectra
+    runtime: node
     plan: free
-    rootDir: integrations/telegram-bot
-    buildCommand: "npm ci && npm run build"
-    startCommand: "npm start"
-    healthCheckPath: /
-    autoDeploy: true
+    region: oregon
     branch: main
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: PORT
-        value: 3000
-      - key: WEBHOOK_URL
-        value: https://enerlectra-ellie-bot.onrender.com
-
-  - type: web
-    name: enerlectra-backend
-    env: node
-    plan: free
-    buildCommand: "npm ci"
-    startCommand: "npm start"
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: PORT
-        value: 10000
-      - key: JWT_SECRET
-        generateValue: true
-      - key: CORS_ORIGINS
-        value: https://enerlectra-frontend-c406365od-samuel-mandas-projects.vercel.app,http://localhost:3000
+    rootDir: .
+    buildCommand: npm ci && npm run build:client
+    startCommand: npm start
     healthCheckPath: /api/health
     autoDeploy: true
-    branch: main
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

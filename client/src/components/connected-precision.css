@@ -1,0 +1,104 @@
+/* Shared Connected Precision foundation. Adapter selectors keep pre-pilot screens intact. */
+.cp-workspace {
+  --cp-evergreen:#1c3026; --cp-chrome:#18221d; --cp-chrome-hover:#2b382f;
+  --cp-lime:#d0f078; --cp-accent:#345e20; --cp-ink:#18221d; --cp-muted:#506258;
+  --cp-surface:#f4f6f1; --cp-raised:#fafbf8; --cp-line:#dfe5dc; --cp-hover:#eaf0e3;
+  --cp-warning:#775016; --cp-warning-bg:#fbefce; --cp-danger:#8e342d; --cp-danger-bg:#f7e8e4;
+  --cp-success:#22603f; --cp-success-bg:#e5f0e6; --cp-verified:#205653; --cp-verified-bg:#e2eeeb;
+  --cp-space-1:.25rem; --cp-space-2:.5rem; --cp-space-3:.75rem; --cp-space-4:1rem; --cp-space-5:1.5rem; --cp-space-6:2rem; --cp-space-7:3rem;
+  --cp-caption:.8125rem; --cp-body:.9375rem; --cp-section:1.25rem; --cp-title:clamp(1.875rem, 1.5rem + 1vw, 2.5rem);
+  --cp-rail:13rem; --cp-focus:#376b2b; --cp-radius:5px;
+  min-height:100dvh; background:var(--cp-surface); color:var(--cp-ink);
+  font-family:Inter,system-ui,sans-serif; font-size:var(--cp-body);
+}
+.cp-workspace :is(button,a,summary,input,select,textarea):focus-visible {outline:2px solid var(--cp-focus);outline-offset:2px}
+.cp-workspace .sidebar :is(a,button):focus-visible {outline-color:var(--cp-lime)}
+.cp-skip {position:fixed;z-index:500;inset:12px auto auto 12px;transform:translateY(-200%);background:var(--cp-lime);color:var(--cp-evergreen);padding:12px 16px;text-decoration:none}
+.cp-skip:focus {transform:none}
+.cp-workspace .sidebar {background:var(--cp-chrome);box-shadow:none}
+.cp-workspace .sidebar .brand {color:#f6faf2;gap:10px;font-size:.8125rem;letter-spacing:.07em}
+.cp-workspace .sidebar .side-label {margin:35px 10px 8px;color:#9cb4a6;font-size:.7rem;letter-spacing:.1em;text-transform:uppercase}
+.cp-workspace .side-nav button {min-height:46px;border-radius:var(--cp-radius);font-size:.875rem;color:#d8e6df;font-weight:600}
+.app-shell.cp-workspace .side-nav button.active {background:var(--cp-chrome-hover);color:#f6faf2}
+.app-shell.cp-workspace .side-nav button.active > svg {color:var(--cp-lime)}
+.cp-workspace .side-nav button:hover {background:var(--cp-chrome-hover)}
+.cp-workspace .main-area {min-height:100dvh;min-width:0}
+.cp-workspace .app-topbar {background:var(--cp-raised);border-color:var(--cp-line);gap:8px}
+.cp-workspace .content-area {min-width:0;width:min(1200px,100%);padding-top:clamp(20px,3.2vw,44px);padding-bottom:40px}
+.cp-workspace .content-area:focus {outline:none}
+.cp-workspace .workspace-back-button {min-width:44px;min-height:44px}
+.cp-workspace .topbar-identity {display:flex;min-width:0;flex:1}
+.cp-workspace .cp-workspace-picker {display:block;min-width:0;width:fit-content;max-width:100%}
+.cp-workspace .cp-workspace-picker .org-switcher-wrap {margin:0}
+.cp-workspace .cp-workspace-picker .org-switcher {
+  display:flex;align-items:center;justify-content:start;gap:8px;min-width:44px;min-height:44px;max-width:min(100%,18rem);
+  padding:4px 6px;border:0;border-radius:var(--cp-radius);background:transparent;color:var(--cp-ink)
+}
+.cp-workspace .cp-workspace-picker .org-switcher>span:nth-child(2) {min-width:0}
+.cp-workspace .cp-workspace-picker .org-switcher b {font-size:var(--cp-caption);max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-workspace .cp-workspace-picker .org-avatar {flex:0 0 24px;width:24px;height:24px;border-radius:4px;background:var(--cp-lime);color:var(--cp-evergreen);font-size:.75rem}
+.cp-workspace .cp-workspace-picker .org-switcher:hover {background:var(--cp-hover)}
+.cp-workspace .org-switcher-menu button,.cp-workspace .account-menu button {min-height:44px}
+.cp-workspace .org-switcher-menu button small {color:var(--cp-muted)}
+.cp-workspace .app-topbar :is(.workspace-search-trigger,.organization-profile-chip) {min-height:44px}
+.cp-home-state {padding:var(--cp-space-4);background:var(--cp-raised);border-inline-start:3px solid var(--cp-line)}
+@media (min-width:1025px) {
+  .cp-workspace .sidebar {width:var(--cp-rail);padding:19px 14px}
+  .cp-workspace .main-area {margin-inline-start:var(--cp-rail)}
+  .cp-workspace .app-topbar {min-height:60px;height:60px}
+}
+@media (min-width:761px) and (max-width:1024px) and (pointer:fine) {
+  .cp-workspace .sidebar {width:9.75rem;padding:19px 12px}
+  .cp-workspace .main-area {margin-inline-start:9.75rem}
+  .cp-workspace .sidebar .brand {font-size:.75rem}
+}
+@media (max-width:760px),(max-width:1024px) and (pointer:coarse) {
+  .cp-workspace .app-topbar {min-height:57px;padding-block:calc(6px + env(safe-area-inset-top,0px)) 6px}
+  .cp-workspace .cp-workspace-picker .org-switcher {padding-inline:3px;gap:5px}
+  .cp-workspace .cp-workspace-picker .org-switcher>svg {flex:0 0 13px}
+  .cp-workspace .sidebar {background:var(--cp-chrome)}
+  .cp-workspace .side-nav button {min-height:52px;font-size:.75rem}
+  .cp-workspace .workspace-back-button {flex:0 0 44px;margin:0}
+  .cp-workspace .content-area {padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px))}
+}
+/* A virtual keyboard leaves the active composer in view; navigation returns on blur. */
+@media (pointer:coarse) and (max-height:460px) {
+  .cp-workspace:has(textarea:focus) .sidebar {visibility:hidden}
+}
+@media (display-mode:standalone) {
+  .cp-workspace {overscroll-behavior-y:none}
+}
+@media (prefers-reduced-motion:reduce) {
+  .cp-workspace {scroll-behavior:auto}
+}
+.cp-ask-ellie {margin-top:1rem;min-height:44px}
+.cp-ask-ellie-mark {width:18px;height:18px}
+.cp-ellie-context {display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;padding-inline:16px;border-bottom:1px solid var(--cp-line);color:var(--cp-muted);font-size:var(--cp-caption)}
+.cp-ellie-context a {min-height:44px;display:inline-flex;align-items:center;color:var(--cp-accent);font-weight:650}
+
+/* How work begins v2: a narrow, single-path setup. All writes stay with the existing form. */
+.cp-workspace-setup > .topbar { background:var(--cp-chrome); border-color:var(--cp-chrome) }
+.cp-workspace-setup > .topbar :is(.brand,.text-link) { color:#f6faf2 }
+.cp-workspace-setup > .topbar :is(.brand,.text-link):focus-visible { outline-color:var(--cp-lime) }
+.cp-workspace-setup > .topbar .text-link { min-height:44px; padding-inline:8px }
+.cp-workspace-setup .cp-setup-content { display:grid; gap:var(--cp-space-5); width:min(calc(100% - 2rem),35rem); margin-inline:auto; padding-block:clamp(1.75rem,6vw,4.5rem) max(2rem,env(safe-area-inset-bottom)); min-width:0 }
+.cp-workspace-setup .cp-setup-intro { display:grid; gap:var(--cp-space-2) }
+.cp-workspace-setup .cp-setup-intro :is(h1,p) { margin:0 }
+.cp-workspace-setup .cp-setup-intro h1 { font-size:var(--cp-title); line-height:1.15; color:var(--cp-ink); letter-spacing:-.035em }
+.cp-workspace-setup .cp-setup-intro p { color:var(--cp-muted); line-height:1.55 }
+.cp-workspace-setup .cp-setup-intro .eyebrow { font-size:var(--cp-caption); font-weight:750; letter-spacing:.08em }
+.cp-workspace-setup .cp-setup-form { gap:var(--cp-space-4) }
+.cp-workspace-setup .cp-setup-form .field { min-height:48px; border:1px solid #87998b; border-radius:var(--cp-radius); background:var(--cp-raised); color:var(--cp-ink); font-size:1rem }
+.cp-workspace-setup .cp-setup-form .field::placeholder { color:var(--cp-muted) }
+.cp-workspace-setup .cp-setup-form .field-label { color:var(--cp-ink); font-size:var(--cp-body) }
+.cp-workspace-setup .first-work-choice { margin:0 }
+.cp-workspace-setup .first-work-choice legend { margin-bottom:var(--cp-space-2) }
+.cp-workspace-setup .first-work-choice label { min-height:48px; border-bottom:1px solid var(--cp-line); padding:var(--cp-space-2) var(--cp-space-3); font-size:var(--cp-body) }
+.cp-workspace-setup .first-work-choice label:first-of-type { border-top:1px solid var(--cp-line) }
+.cp-workspace-setup .first-work-choice label:has(input:checked) { background:var(--cp-hover) }
+.cp-workspace-setup .first-work-choice input { accent-color:var(--cp-focus) }
+.cp-workspace-setup .cp-setup-form > .button { justify-self:start; min-height:48px; background:var(--cp-ink); color:#f6faf2; border-radius:var(--cp-radius); font-size:var(--cp-body) }
+.cp-workspace-setup .cp-setup-form > .button:hover:not(:disabled) { background:var(--cp-chrome-hover) }
+.cp-workspace-setup .cp-setup-handoff { border-top:1px solid var(--cp-line) }
+.cp-workspace-setup .first-work-invite { display:inline-flex; align-items:center; width:fit-content; min-height:44px; margin:0; color:var(--cp-accent); font-size:var(--cp-body) }
+@media (max-width:600px) { .cp-workspace-setup .cp-setup-form > .button { justify-self:stretch; justify-content:center } }

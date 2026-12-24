@@ -1,0 +1,97 @@
+.home-facelift.home-experience { gap: clamp(1.5rem, 3vw, 2.5rem); max-width: 76rem; }
+.home-facelift-intro p { color: #516055; margin: 0 0 .3rem; font-size: .8125rem; }
+.home-facelift-intro h1 { margin: 0; color: #17231d; font-size: clamp(1.625rem, 3vw, 2.4rem); letter-spacing: -.035em; line-height: 1.15; overflow-wrap: anywhere; }
+.home-facelift-lead { display: grid; gap: 1.5rem; align-items: start; min-width: 0; }
+.home-facelift-lead-section { min-width: 0; }
+.home-facelift h2 { color: #1c2921; margin: 0 0 .65rem; font-size: 1.125rem; letter-spacing: -.018em; }
+.home-facelift-list, .home-facelift-area-list, .home-facelift-source-links { margin: 0; padding: 0; list-style: none; }
+.home-facelift-list { border-top: 1px solid #d9e0d5; }
+.home-facelift-list li, .home-facelift-area-list li { min-width: 0; }
+.home-facelift-row, .home-facelift-area-link {
+  display: grid; grid-template-columns: 1.375rem minmax(0, 1fr) auto; gap: .75rem; align-items: center; padding: .7rem .375rem;
+  border: 0; border-bottom: 1px solid #d9e0d5; background: transparent; color: #26342a; text-align: left;
+  cursor: pointer; text-decoration: none; width: 100%; min-height: 2.875rem; line-height: 1.4;
+}
+.home-facelift-row span, .home-facelift-area-link span { min-width: 0; overflow-wrap: anywhere; }
+.home-facelift-row strong, .home-facelift-area-link span { display: block; font-size: .9375rem; font-weight: 625; }
+.home-facelift-row small, .home-facelift-area-link small { display: block; margin-top: .15rem; color: #516055; font-size: .8125rem; line-height: 1.45; }
+.home-facelift-row > svg, .home-facelift-area-link > svg { color: #507149; }
+.home-facelift-urgent > svg:first-child { color: #a9452c; }
+.home-facelift-row:hover, .home-facelift-area-link:hover { background: #ebf1e7; }
+.home-facelift-row:focus-visible, .home-facelift-area-link:focus-visible, .home-facelift-text-button:focus-visible, .home-facelift-source-links a:focus-visible { outline: 2px solid #507149; outline-offset: -2px; }
+.home-facelift-note { color: #516055; margin: .25rem 0; font-size: .875rem; line-height: 1.55; }
+.home-facelift-text-button, .home-facelift-source-links a { border: 0; background: transparent; color: #365930; padding: .6rem .15rem; min-height: 2.75rem; font: inherit; text-decoration: underline; text-underline-offset: .15em; cursor: pointer; }
+.home-facelift-source-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.home-facelift-source-links a { display: inline-flex; align-items: center; font-size: .875rem; }
+.home-facelift-area-list { display: grid; column-gap: 1.25rem; border-top: 1px solid #d9e0d5; }
+.home-facelift-area-link { grid-template-columns: minmax(0, 1fr) auto; }
+.home-facelift-area-link:has(> .provider-mark) { grid-template-columns: 1.5rem minmax(0, 1fr) auto; }
+.home-facelift-area-link .provider-mark, .home-facelift-area-link .provider-mark svg { width: 1.5rem; height: 1.5rem; }
+@media (min-width: 700px) { .home-facelift-area-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1120px) {
+  .home-facelift-lead { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); column-gap: 3rem; }
+  .home-facelift-area-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.home-work-directory { display: grid; gap: .75rem; min-width: 0; }
+.home-work-group { min-width: 0; }
+.home-work-group + .home-work-group { border-top: 1px solid #c9d6c7; padding-block-start: .65rem; }
+.home-work-group h3 { margin: 0; color: #25372a; font-size: .8125rem; font-weight: 780; }
+.home-work-group ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0 .75rem; }
+.home-work-group li { min-width: 0; max-width: 100%; }
+.home-work-group button { text-align: left; display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: .3rem .2rem; background: transparent; border: 0; border-radius: 0; color: #294d32; font: inherit; font-size: .875rem; text-decoration: underline; text-underline-offset: .18em; overflow-wrap: anywhere; }
+.home-work-group button:hover { text-decoration-thickness: 2px; }
+.home-work-group button:focus-visible { outline: 2px solid #507149; outline-offset: -2px; }
+.home-work-group small { display: block; color: #516055; }
+.home-work-provider .provider-mark, .home-work-provider svg { width: 1.05rem; height: 1.05rem; border-radius: 0; }
+
+/* Connected Precision: take the next responsibility first, then open another work area. */
+.cp-workspace .home-facelift.home-experience {max-width:none;gap:clamp(18px,2.8vw,34px)}
+.cp-workspace .home-facelift-intro h1 {font-family:inherit;font-size:var(--cp-title);font-weight:760;color:var(--cp-ink);letter-spacing:-.038em}
+.cp-workspace .home-facelift-intro p {font-size:var(--cp-body);color:var(--cp-muted);margin:.4rem 0 0}
+.cp-workspace .home-facelift-lead {grid-template-columns:minmax(0,1fr);gap:clamp(26px,3.4vw,42px)}
+.cp-workspace .home-facelift h2 {font-size:var(--cp-section);font-weight:730;color:var(--cp-ink);margin:0 0 12px}
+.cp-workspace .home-facelift-list {border-color:var(--cp-line)}
+.cp-workspace .home-facelift-row {
+  min-height:64px;padding:10px 12px;background:var(--cp-raised);border-color:var(--cp-line);color:var(--cp-ink)
+}
+.cp-workspace .home-facelift-row:hover {background:var(--cp-hover)}
+.cp-workspace .home-facelift-row strong {font-weight:680}
+.cp-workspace .home-facelift-row .cp-attention-label {color:var(--cp-ink);font-weight:750;margin:0 0 .2rem}
+.cp-workspace .home-facelift-urgent .cp-attention-label {color:var(--cp-warning)}
+.cp-workspace .home-facelift-row small,.cp-workspace .home-facelift-note,.cp-workspace .home-work-group small {color:var(--cp-muted);font-size:var(--cp-caption)}
+.cp-workspace .home-facelift-urgent {border-inline-start:3px solid var(--cp-warning);padding-inline-start:9px;background:var(--cp-warning-bg)}
+.cp-workspace .home-facelift-urgent:hover {background:var(--cp-raised)}
+.cp-workspace .home-facelift-urgent>svg:first-child {color:var(--cp-warning)}
+.cp-workspace .home-facelift-text-button,.cp-workspace .home-facelift-source-links a {color:var(--cp-accent);text-decoration:none;font-weight:650}
+.cp-workspace .home-facelift-text-button:hover,.cp-workspace .home-facelift-source-links a:hover {background:var(--cp-hover)}
+.cp-workspace .home-work-directory {grid-template-columns:minmax(0,1fr);gap:20px 28px}
+.cp-workspace .home-work-group,.cp-workspace .home-work-group + .home-work-group {border-top:1px solid var(--cp-line);padding:11px 0 0}
+.cp-workspace .home-work-group h3 {display:flex;align-items:center;gap:9px;color:var(--cp-ink);font-size:.875rem;font-weight:730;padding:0 6px}
+.cp-workspace .home-work-group h3 svg {color:var(--cp-accent);flex:none}
+.cp-workspace .home-work-group ul {display:block;margin-top:5px}
+.cp-workspace .home-work-group button {
+ width:100%;min-height:44px;justify-content:space-between;padding:6px 7px;color:var(--cp-ink);text-decoration:none;border-radius:var(--cp-radius);
+}
+.cp-workspace .home-work-group button:hover {background:var(--cp-hover)}
+.cp-workspace .home-work-group button svg {flex:none;color:var(--cp-accent)}
+.cp-workspace .home-work-group button span:has(svg) {display:flex;align-items:center;gap:6px}
+.cp-clear-state {display:flex;align-items:center;gap:12px;min-height:66px;padding:12px;background:var(--cp-raised);border-block:1px solid var(--cp-line);color:var(--cp-ink)}
+.cp-clear-mark {display:grid;place-items:center;flex:none;width:30px;height:30px;background:var(--cp-surface);color:var(--cp-muted);font-weight:800;border-radius:var(--cp-radius)}
+.cp-clear-state p {margin:2px 0 0}
+@media(min-width:760px) {.cp-workspace .home-work-directory {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1180px) {.cp-workspace .home-work-directory {grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* A compact touch browser should not turn ordinary work into a multi-column directory. */
+@media (any-pointer: coarse) and (max-width: 900px) {
+  .cp-workspace .home-work-directory {grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width: 540px) {
+  .cp-workspace .home-facelift-row.cp-attention-lead {min-height:74px}
+}
+
+/* Keep the Connected tools entry points close to everyday work on small screens. */
+.cp-workspace .home-facelift-lead:has(> section[aria-labelledby="home-connected-tools"]) {
+  row-gap:clamp(16px,2.3vw,28px);
+}
+.cp-workspace section[aria-labelledby="home-connected-tools"] > h2 {margin-bottom:8px}
+.cp-workspace section[aria-labelledby="home-connected-tools"] > .home-work-group {padding-block-start:5px}

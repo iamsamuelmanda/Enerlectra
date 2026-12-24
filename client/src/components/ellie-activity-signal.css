@@ -1,0 +1,16 @@
+.ellie-activity-signal.ellie-activity-idle{position:absolute}
+.ellie-activity-signal{display:inline-flex;flex-shrink:0;font-weight:650;font-size:.8125rem;line-height:1.3;color:#364d30}
+.ellie-activity-signal>a,.ellie-activity-signal>span[aria-hidden]{display:inline-flex;gap:5px;align-items:center;min-height:44px}
+.ellie-activity-signal>a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.ellie-activity-signal>a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.ellie-activity-urgent{color:#8a2924}
+.ellie-activity-approval{color:#704f14}
+.ellie-activity-verified{color:#20613d}
+.ellie-activity-announcement{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@media(prefers-reduced-motion:no-preference){
+  .ellie-activity-checking svg{animation:ellie-activity-spin 1s linear infinite}
+}
+@keyframes ellie-activity-spin{to{transform:rotate(360deg)}}
+@media(max-width:360px){
+  .ellie-page .ellie-chat-identity{flex-wrap:wrap}
+}

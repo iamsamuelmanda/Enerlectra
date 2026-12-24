@@ -1,0 +1,13 @@
+#contact{scroll-margin-top:64px}
+#contact .split{align-items:start}
+#contact .demo-intro,#demo-status{font-size:17px;line-height:1.55;margin:20px 0;color:#264334}
+#demo-request{display:grid;gap:16px;min-width:0}
+#demo-request[hidden]{display:none}
+#demo-request label{font-size:15px;font-weight:600;color:#19372a}
+#demo-request input{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:48px;border:1px solid #879888;border-radius:8px;padding:10px 12px;background:white;color:#142f21;font-weight:400;line-height:1.4;font-family:inherit;font-size:16px;margin-top:6px}
+#demo-request input:focus-visible{outline:3px solid #467138;outline-offset:2px}
+#demo-request small{font-size:14px;line-height:1.5;color:#385545}
+#demo-request a,#contact .demo-intro a{text-decoration:underline}
+#demo-request button{cursor:pointer;font-size:16px;min-height:50px}
+#demo-request button:disabled{cursor:wait;opacity:.65}
+#demo-status:empty{margin:0}
