@@ -1,0 +1,18 @@
+name = "ellie-public-observation"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+ELLIE_PUBLIC_COLLECTOR_ENABLED = "true"
+
+# Matches the deployed Worker (enabled 12 Dec 2026): four checks a day; a copy is kept only when the source changes.
+[triggers]
+crons = ["10 1,7,13,19 * * *"]
+
+[[d1_databases]]
+binding = "OBSERVATIONS"
+database_name = "ellie-public-observation"
+database_id = "f46c057b-95e5-4a5c-b010-fdadab8a7df0"
+migrations_dir = "migrations"

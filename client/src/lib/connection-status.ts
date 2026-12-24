@@ -1,0 +1,148 @@
+export type ConnectionStatusInput = {
+  status: string;
+  provider_key: string;
+  sync_status: string | null;
+  last_error_code: string | null;
+  last_event_at?: string | null;
+  configuration?: Record<string, unknown> | null;
+  authorization_required?: boolean;
+};
+
+const GMAIL_READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+const SHEETS_READ_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
+
+function hasOnlySheetsAccess(connection: ConnectionStatusInput): boolean {
+  const scopes = connection.configuration?.granted_provider_scopes;
+  return Array.isArray(scopes) && scopes.includes(SHEETS_READ_SCOPE) && !scopes.includes(GMAIL_READ_SCOPE);
+}
+
+function hasAccountIdentity(connection: ConnectionStatusInput): boolean {
+  const identity = connection.configuration?.provider_identity;
+  return Boolean(identity && typeof identity === 'object');
+}
+
+export function connectionStatusLabel(connection: ConnectionStatusInput): string {
+  if (connection.status === 'REVOKED') return 'Disconnected';
+  if (connection.status === 'SUSPENDED') return 'Paused';
+
+  if (connection.provider_key === 'PHONE_SMS_GATEWAY') {
+    if (connection.authorization_required || connection.sync_status === 'PENDING_AUTH') return 'Connect your phone';
+    const heartbeat = connection.configuration?.heartbeat === true;
+    const times = [Date.parse(String(connection.last_event_at ?? '')), Date.parse(String(connection.configuration?.heartbeat_since ?? ''))].filter(Number.isFinite);
+    if (heartbeat && times.length && Date.now() - Math.max(...times) > 30 * 60_000) return 'Phone offline · not syncing';
+    return connection.configuration?.live_verification ? 'Ready to send SMS' : 'Connected · send the live test';
+  }
+  if (connection.provider_key === 'AFRICAS_TALKING_SMS') {
+    if (connection.authorization_required || connection.sync_status === 'PENDING_AUTH') return 'Add your API key';
+    if (connection.status === 'ACTIVE' && connection.sync_status === 'CONNECTED') {
+      return connection.configuration?.environment === 'live' ? 'Ready to send SMS' : 'Ready to send SMS · test sandbox';
+    }
+    return 'Setup in progress';
+  }
+  if (connection.authorization_required) return 'Finish sign-in';
+
+  const google = connection.provider_key === 'GOOGLE_WORKSPACE';
+  const identity = hasAccountIdentity(connection);
+  const error = connection.last_error_code;
+
+  if (google && identity) {
+    // Pending consent can retain an earlier sync error from the existing account.
+    if (connection.sync_status === 'PENDING_AUTH') return 'Google account linked · access update unfinished';
+    if (error === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'Google account linked · Gmail setup needed';
+    if (error === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Google account linked · Gmail unavailable';
+    if (error === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Google account linked · admin approval needed';
+    if (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? '')) return 'Google account linked · sync needs attention';
+    if (hasOnlySheetsAccess(connection)) return 'Google account linked · Sheets access approved';
+    if (connection.sync_status === 'HEALTHY') return 'Google account linked · Gmail ready';
+    if (connection.sync_status === 'CONNECTED') return 'Google account linked · first sync needed';
+    return 'Google account linked';
+  }
+
+  if (identity && (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? ''))) return 'Account connected · sync needs attention';
+  if (connection.status === 'ACTIVE' && connection.sync_status === 'HEALTHY' && !error && (identity || connection.provider_key === 'WHATSAPP_BUSINESS')) return 'Account connected · sync ready';
+  if (connection.sync_status === 'PENDING_AUTH') return 'Finish sign-in';
+  if (connection.status === 'ACTIVE' && connection.sync_status === 'CONNECTED') return 'Account linked · first sync needed';
+  if (error || connection.sync_status === 'ERROR' || connection.sync_status === 'DEGRADED') return 'Needs attention';
+  if (connection.status === 'ACTIVE') return 'Setup in progress';
+  return 'Not connected';
+}
+
+export function connectionStatusDetail(connection: ConnectionStatusInput): string {
+  if (connection.status === 'SUSPENDED') return 'This connection is paused. Resume it when your team is ready to use it.';
+  if (connection.status === 'REVOKED') return 'This account has been disconnected from Enerlectra.';
+  if (connection.provider_key === 'PHONE_SMS_GATEWAY') {
+    if (connection.authorization_required || connection.sync_status === 'PENDING_AUTH') return 'Enter the username and password shown in the SMS Gateway app on your business phone.';
+    return 'Reminders and texts go out from your business SIM. Replies from customers show on their records.';
+  }
+  if (connection.provider_key === 'AFRICAS_TALKING_SMS') {
+    if (connection.authorization_required || connection.sync_status === 'PENDING_AUTH') return "Enter your Africa's Talking username and API key to start sending.";
+    return connection.configuration?.environment === 'live'
+      ? 'Payment reminders and warranty notices go to customers by SMS from your Africa’s Talking account.'
+      : 'Messages go to the Africa’s Talking test sandbox only. Switch to live once your sender ID is approved.';
+  }
+  if (connection.authorization_required) return 'Finish signing in before this tool can read records.';
+  if (connection.provider_key === 'GOOGLE_WORKSPACE' && connection.sync_status === 'PENDING_AUTH') {
+    return hasAccountIdentity(connection)
+      ? 'Your earlier Google connection is still linked. The latest access update didn’t finish, so earlier sync errors don’t confirm the current setup.'
+      : 'Finish Google sign-in to connect an account. Gmail hasn’t been checked yet.';
+  }
+  const code = connection.last_error_code ?? '';
+  if (code === 'GOOGLE_GMAIL_API_NOT_ENABLED') return "At the last sync, Google reported the Gmail API was disabled for this connection’s project. If the API is now enabled, try syncing again. If it still fails, ask an administrator to check which Google Cloud project this connection uses.";
+  if (code === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Google reports that Gmail is unavailable for this account. Ask your Workspace administrator to check Gmail access, then sync again.';
+  if (code === 'GOOGLE_GMAIL_SCOPE_REQUIRED') return 'Gmail read access has not been approved for this account. Choose Review Google access and approve Gmail messages (read only).';
+  if (code === 'GOOGLE_DRIVE_API_NOT_ENABLED') return "Enerlectra's Google Cloud project has not enabled the Drive API.";
+  if (code === 'GOOGLE_SHEETS_API_NOT_ENABLED') return "Enerlectra's Google Cloud project has not enabled the Sheets API.";
+  if (code === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Your Workspace policy blocks Enerlectra. Ask your administrator to allow this app.';
+  if (code === 'CREDENTIAL_EXPIRED' || code === 'GOOGLE_REFRESH_FAILED') return 'Google sign-in has expired. Choose Review Google access to reconnect.';
+  if (connection.sync_status === 'PENDING_AUTH' && hasAccountIdentity(connection)) return 'Your Google account remains linked. A previous access update did not finish; try syncing with the existing access or review Google access again.';
+  if (connection.sync_status === 'PENDING_AUTH') return 'Finish signing in with the account your organisation wants to connect.';
+  if (connection.sync_status === 'HEALTHY') return 'This connection is working and its supported records have synchronized.';
+  if (connection.sync_status === 'CONNECTED') return 'The account is linked. Its first synchronization has not been verified yet.';
+  if (connection.configuration?.provider_identity) return 'The account is linked, but its latest synchronization needs attention. Try again after reviewing this message.';
+  return 'Follow the setup steps for this service. Enerlectra will show whether account access and synchronization are ready.';
+}
+
+export function connectionScopeLabel(scope: unknown): string {
+  if (typeof scope !== 'string') return 'Other approved access';
+  const known: Record<string, string> = {
+    openid: 'Google account sign-in',
+    email: 'Google account email address',
+    profile: 'Basic Google profile',
+    'https://www.googleapis.com/auth/userinfo.email': 'Google account email address',
+    'https://www.googleapis.com/auth/userinfo.profile': 'Basic Google profile',
+    'https://www.googleapis.com/auth/gmail.readonly': 'Gmail messages · read only',
+    'https://www.googleapis.com/auth/drive.metadata.readonly': 'Drive file details · read only',
+    'https://www.googleapis.com/auth/drive.readonly': 'Google Drive files · read only',
+    'https://www.googleapis.com/auth/drive.file': 'Files selected for Enerlectra',
+    'https://www.googleapis.com/auth/spreadsheets.readonly': 'Google Sheets contents · read only',
+  };
+  return known[scope] ?? `Other approved access: ${scope}`;
+}
+
+export function gmailSetupRequired(connection: { missingRequirements: string[]; syncStatus: string | null }): boolean {
+  // Older servers may only send PENDING_AUTH. A healthy, published Gmail
+  // capability bypasses this fallback in the reader.
+  return connection.missingRequirements.includes('PROVIDER_AUTHORIZATION_REQUIRED') || connection.syncStatus === 'PENDING_AUTH';
+}
+
+export function connectedReaderError(error: unknown): string {
+  if (error instanceof Error && error.message.includes('(INTEGRATION_CREDENTIALS_MISSING)')) {
+    return 'Finish Google sign-in in Connected tools before syncing messages.';
+  }
+  return 'Could not load messages. Check the connection in Connected tools, then try again.';
+}
+
+/** Received history remains readable while an authorized import is pending or degraded. */
+export function canOpenWhatsAppHistory(connection: ConnectionStatusInput & { access_scopes?: { read?: boolean } }): boolean {
+  return connection.provider_key === 'WHATSAPP_BUSINESS' && connection.status === 'ACTIVE' &&
+    connection.authorization_required === false && connection.access_scopes?.read === true;
+}
+
+/** Keep the reader and explicit sync out of an unfinished or Sheets-only setup. */
+export function canOpenGmailReader(connection: ConnectionStatusInput & { access_scopes?: { read?: boolean } }): boolean {
+  const scopes = connection.configuration?.granted_provider_scopes;
+  return connection.provider_key === 'GOOGLE_WORKSPACE' && connection.status === 'ACTIVE' &&
+    !connection.authorization_required && connection.access_scopes?.read !== false &&
+    hasAccountIdentity(connection) &&
+    (!Array.isArray(scopes) || scopes.includes(GMAIL_READ_SCOPE));
+}

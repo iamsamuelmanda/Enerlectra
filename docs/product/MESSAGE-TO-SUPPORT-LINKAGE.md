@@ -1,0 +1,14 @@
+# A message links to a case, not merely a customer
+Gmail sync projects each message to an exact local communication record (migration 163). WhatsApp has its own inbound projection into the same records. In both channels an employee verifies the contact, then explicitly chooses the case for the individual inbound message. A conversation or phone number is not a case key. Other current cases for the same customer remain suggestions, not links.
+
+The staff readiness + attachment routes retain the existing feature flag, organisation consent, caller authority, case lifecycle and active-provider source checks. The saved attachment is the existing canonical receipt (migration 217), not a new registry or a copy of the message. Migration 230 reads that same immutable relation backwards, by local message ID. It rechecks active membership, read permissions, enabled Support, exact tenant, current source and case relationship. It returns case links only, not the message text or credentials. The legacy linked case can still read history using its existing endpoint. When linking is unavailable, the inbox keeps an explicit recovery path rather than making a redirect, hiding a failed result, or guessing another case.
+
+The Ellie message context reads the exact same result under the current caller without passing communication text to the model. It cannot change a case, send a message, or verify what a message says. Two or more deliberate links are shown separately; overlapping contact or a later message does not establish continuity.
+
+## Verification and rollout
+1. Run focused route tests and disposable PostgreSQL verification (`PGLITE_MODULE=/path/to/pglite/dist/index.js node scripts/experiments/message-support-link/verify.mjs`).
+2. Check browser fixtures for both channels, two visible cases, permission and availability states, and exact Ellie readback.
+3. Before Live, test migration 230 in Peekaboo with sample accounts; apply the same immutable migration to Canonical only under normal approval and CI. The reverse reader returns an unavailable state before its RPC is present; it does not fail open.
+4. With authorised sample Gmail and WhatsApp accounts, verify inbound sync, confirm a customer, attach the exact message to the correct case, and verify the same case in Messages, Support and Ellie. Replay the save and confirm one receipt. No production test writes or real customer communication.
+
+This does not add live Sheets sync or infer spreadsheet rows, payment settlement or device activation. Spreadsheet observations and payment checks should have their own source authority and explicit native record bindings; do not reuse message or phone identity as transaction proof. Nor does an approved attachment silently opt the business into autonomous case routing for future messages.

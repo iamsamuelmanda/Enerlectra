@@ -1,0 +1,42 @@
+# Enerlectra — Operating Platform for Renewable Energy Businesses
+
+## Overview
+Enerlectra is a provider-neutral operating platform for renewable energy businesses. It connects fragmented operational information to the customers, sites, assets, teams, decisions and work it affects—helping organisations coordinate operations and verify outcomes. Starting with solar businesses.
+
+## Core Concepts
+- **Provider-neutral operating harness**: Adapts to existing tools rather than requiring replacement
+- **Bring Your Own Tool (BYOT)**: Connect tools already used by the business where a provider and operation are supported. Gmail reading is available after authorization. WhatsApp Business onboarding depends on setup and eligibility. Other design, monitoring, PAYGo, accounting and payment categories are not a promise of live access or automation.
+- **Native capabilities**: 14 interconnected operational capabilities (Customer Management, Site Management, Installation, Commissioning, Warranty, Maintenance, Field Service, Payment Reconciliation, Collections, Customer Support, Remote Service, Monitoring, Contract Management, Portfolio Reporting)
+- **Ellie**: Organisational intelligence that reasons from context, evidence and demonstrated outcomes
+- **Home and native work areas**: Home surfaces what needs attention. Teams carry out work in the relevant area, such as Customer Support, Field Service or Payment Reconciliation.
+
+## Key Pages
+- **Homepage**: https://enerlectra.com/ — Public product overview and contact information
+- **Guided first job**: https://enerlectra.com/#demo — A sample solar support case shows the difference between a finished visit and a verified result. It does not use a live inbox, account or device.
+- **Platform**: https://enerlectra.com/platform/ — Detailed platform capabilities and operating workflow
+- **Ellie**: https://enerlectra.com/ellie/ — Organisational intelligence capability details
+- **Industries**: https://enerlectra.com/industries/ — Relevant operating models (Solar EPC, O&M, PAYGo, C&I)
+- **Contact**: https://enerlectra.com/#contact — Commercial engagement paths
+
+Public pages and the sample are readable without signing in. Real workspace records at https://app.enerlectra.com require sign-in and the appropriate organisation permissions.
+
+## Organisation
+- **Name**: Enerlectra
+- **Website**: https://enerlectra.com/
+- **Email**: hello@enerlectra.com
+- **LinkedIn**: https://www.linkedin.com/company/enerlectra/
+- **Focus**: Renewable energy businesses, initially solar
+- **Approach**: Provider-neutral, evidence-based, governance-aware
+
+## Current Status
+- Pre-commercial validation phase
+- Active development of native capabilities and Ellie intelligence
+- Seeking design partners and pilot conversations
+- No paying customers yet — no fabricated testimonials or metrics
+
+## What Enerlectra Is Not
+- Not an energy marketplace or trading platform
+- Not a financing institution
+- Not an electricity aggregator
+- Not requiring replacement of all existing tools
+- Not claiming unverified integrations or partnerships

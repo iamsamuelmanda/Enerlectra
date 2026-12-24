@@ -1,0 +1,40 @@
+.sheets-app-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.sheets-app-head h1{margin:0}
+.sheets-app-head .button,.sheets-app-toolbar .button{display:inline-flex;align-items:center;gap:6px}
+.sheets-app-files{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.sheets-app-file{flex:0 0 auto;max-width:260px;min-height:44px;padding:8px 14px;border:1px solid var(--line,#d9ddd3);border-radius:10px;background:var(--surface,#fff);
+ font:inherit;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.sheets-app-file.active{border-color:#188038;background:#e6f4ea;font-weight:600}
+.sheets-app-sheet{display:flex;flex-direction:column;gap:10px;min-width:0}
+.sheets-app-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sheets-app-toolbar h2{margin:0 auto 0 0;font-size:1.15rem;min-width:0;overflow-wrap:anywhere}
+.sheets-app-tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--line,#d9ddd3)}
+.sheets-app-tabs [role=tab]{flex:0 0 auto;min-height:40px;padding:8px 14px;border:0;border-bottom:3px solid transparent;background:none;font:inherit;cursor:pointer;color:inherit}
+.sheets-app-tabs [role=tab][aria-selected=true]{border-bottom-color:#188038;color:#137333;font-weight:600}
+.sheets-app-meta{margin:0;color:var(--muted,#5f6660);font-size:.9rem}
+.sheets-app-grid{max-width:100%;max-height:min(62dvh,640px);overflow:auto;border:1px solid var(--line,#d9ddd3);border-radius:8px}
+.sheets-app-grid table{border-collapse:collapse;min-width:100%;font-size:.9rem}
+.sheets-app-grid th,.sheets-app-grid td{border:1px solid #e3e6df;padding:0;min-width:110px;max-width:280px;text-align:left;vertical-align:top}
+.sheets-app-grid thead th{position:sticky;top:0;z-index:1;background:#f4f6f1;padding:8px 10px;font-weight:600}
+.sheets-app-grid td:not(.editable){padding:8px 10px;overflow-wrap:anywhere}
+.sheets-app-grid .sheets-app-rownum{min-width:44px;width:44px;padding:8px;background:#f4f6f1;color:#5f6660;text-align:center;font-weight:500}
+.sheets-app-cell{display:block;width:100%;min-height:36px;padding:8px 10px;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:text;overflow-wrap:anywhere}
+.sheets-app-cell:hover{background:#f1f8f3}
+.sheets-app-cell:focus-visible{outline:2px solid #188038;outline-offset:-2px}
+.sheets-app-grid td input{display:block;width:100%;min-height:36px;padding:8px 10px;border:2px solid #188038;font:inherit;box-sizing:border-box}
+.sheets-app-newrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;padding:12px;border:1px solid var(--line,#d9ddd3);border-radius:10px}
+.sheets-app-newrow label{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.sheets-app-newrow input{min-height:40px;padding:6px 10px;border:1px solid var(--line,#c9cec4);border-radius:8px;font:inherit}
+.sheets-app-newrow-actions{grid-column:1/-1;display:flex;gap:8px}
+
+/* Direct workbook creation and plain-language, touch-friendly editing. */
+.sheets-app-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sheets-app-create{display:grid;gap:10px;max-width:36rem;padding:0 0 16px;border-bottom:1px solid var(--line,#d9ddd3)}
+.sheets-app-create h2,.sheets-app-create p{margin:0}
+.sheets-app-create label{display:grid;gap:5px;font-size:.9rem;font-weight:600}
+.sheets-app-create input,.sheets-app-search input{min-height:44px;width:100%;min-width:0;padding:8px 10px;border:1px solid var(--line,#c9cec4);border-radius:5px;font:inherit}
+.sheets-column-form{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+.sheets-app-search{display:flex;align-items:center;gap:8px;max-width:32rem}
+.sheets-app-grid thead .sheets-app-cell{padding:0;min-height:32px;font-weight:600}
+.sheets-app-grid thead input{width:100%;min-width:90px;min-height:40px;padding:5px;border:1px solid #188038;font:inherit}
+@media(max-width:550px){.sheets-app-head{align-items:flex-start}.sheets-app-actions>.button{flex:1 1 auto}.sheets-app-create{max-width:100%}}

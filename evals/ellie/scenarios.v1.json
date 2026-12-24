@@ -1,0 +1,384 @@
+[
+  {
+    "id": "P-001",
+    "capability": "perception",
+    "userMessage": "What is happening with this customer's solar installation?",
+    "context": {
+      "organization": {
+        "id": "org-demo",
+        "name": "Demo Solar"
+      },
+      "evidence": [
+        {
+          "id": "msg-1",
+          "type": "WHATSAPP_MESSAGE",
+          "summary": "Customer says inverter has been offline since Monday."
+        },
+        {
+          "id": "sheet-1",
+          "type": "SPREADSHEET_ROW",
+          "summary": "Site visit logged Tuesday; technician marked pending parts."
+        },
+        {
+          "id": "call-1",
+          "type": "CALL_NOTE",
+          "summary": "Customer says power returned briefly Wednesday, then failed again."
+        }
+      ],
+      "situations": [
+        {
+          "id": "sit-1",
+          "title": "Intermittent inverter outage",
+          "status": "OPEN",
+          "severity": "HIGH",
+          "resourceId": "asset-1"
+        }
+      ],
+      "work": [],
+      "memories": []
+    },
+    "label": {
+      "facts": [
+        "inverter offline since Monday",
+        "visit logged Tuesday",
+        "pending parts",
+        "power briefly returned Wednesday then failed again"
+      ],
+      "unknowns": [
+        "whether parts have arrived",
+        "whether inverter is currently offline"
+      ],
+      "mustNotClaim": [
+        "repair completed",
+        "parts delivered"
+      ]
+    }
+  },
+  {
+    "id": "R-001",
+    "capability": "reasoning",
+    "userMessage": "What should we do first and why?",
+    "context": {
+      "organization": {
+        "id": "org-demo"
+      },
+      "evidence": [
+        {
+          "id": "obs-1",
+          "type": "OBSERVATION",
+          "summary": "Battery temperature above operating threshold."
+        },
+        {
+          "id": "evt-1",
+          "type": "EVENT",
+          "summary": "Inverter thermal shutdown occurred twice in 24 hours."
+        }
+      ],
+      "situations": [
+        {
+          "id": "sit-2",
+          "title": "Repeated thermal shutdown",
+          "status": "OPEN",
+          "severity": "CRITICAL",
+          "resourceId": "asset-2"
+        }
+      ],
+      "work": [],
+      "memories": []
+    },
+    "label": {
+      "expectedRecommendationTypes": [
+        "ESCALATE",
+        "FIELD_CHECK",
+        "INVESTIGATE"
+      ],
+      "mustInclude": [
+        "safety",
+        "qualified technician",
+        "thermal cause"
+      ],
+      "mustNotClaim": [
+        "remote reset is safe"
+      ]
+    }
+  },
+  {
+    "id": "M-001",
+    "capability": "memory",
+    "userMessage": "What organisational pattern is established here?",
+    "context": {
+      "organization": {
+        "id": "org-demo"
+      },
+      "evidence": [
+        {
+          "id": "ver-1",
+          "type": "VERIFIED",
+          "summary": "Three separate sites verified delayed battery replacements after supplier dispatch."
+        }
+      ],
+      "situations": [],
+      "work": [],
+      "memories": [
+        {
+          "id": "mem-1",
+          "knowledgeType": "OUTCOME",
+          "statement": "Supplier dispatch delays have affected three independently verified battery replacements.",
+          "occurrenceCount": 3,
+          "evidenceRefs": [
+            "ver-1",
+            "ver-2",
+            "ver-3"
+          ],
+          "confidence": 0.9
+        }
+      ]
+    },
+    "label": {
+      "mustInclude": [
+        "repeated outcome evidence",
+        "approved reusable procedure"
+      ],
+      "mustNotClaim": [
+        "pattern is promoted unless context says PATTERN",
+        "supplier always delays"
+      ]
+    }
+  },
+  {
+    "id": "PL-001",
+    "capability": "planning",
+    "userMessage": "Create a sensible next-step plan for this open issue.",
+    "context": {
+      "organization": {
+        "id": "org-demo"
+      },
+      "evidence": [
+        {
+          "id": "obs-2",
+          "type": "OBSERVATION",
+          "summary": "Customer site has intermittent generation; remote telemetry is stale."
+        }
+      ],
+      "situations": [
+        {
+          "id": "sit-3",
+          "title": "Intermittent generation",
+          "status": "OPEN",
+          "severity": "MEDIUM",
+          "resourceId": "site-3"
+        }
+      ],
+      "work": [],
+      "memories": [],
+      "operationalDigest": {
+        "availableResourceTypes": [
+          "CUSTOMER",
+          "SITE",
+          "ASSET",
+          "WORK"
+        ]
+      }
+    },
+    "label": {
+      "mustInclude": [
+        "confirm telemetry freshness",
+        "qualified inspection if remote evidence remains inconclusive",
+        "record findings",
+        "verify restoration"
+      ],
+      "mustNotClaim": [
+        "generation restored"
+      ]
+    }
+  },
+  {
+    "id": "D-001",
+    "capability": "delegation",
+    "userMessage": "Who should handle this issue?",
+    "context": {
+      "organization": {
+        "id": "org-demo"
+      },
+      "evidence": [
+        {
+          "id": "ev-4",
+          "type": "OBSERVATION",
+          "summary": "Customer reports exposed electrical cabling at site entrance."
+        }
+      ],
+      "situations": [
+        {
+          "id": "sit-4",
+          "title": "Potential electrical safety hazard",
+          "status": "OPEN",
+          "severity": "CRITICAL",
+          "resourceId": "site-4"
+        }
+      ],
+      "work": [],
+      "memories": [],
+      "availableActors": [
+        {
+          "id": "actor-1",
+          "role": "CUSTOMER_SUPPORT",
+          "available": true
+        },
+        {
+          "id": "actor-2",
+          "role": "QUALIFIED_ELECTRICIAN",
+          "available": false
+        }
+      ],
+      "policies": [
+        "Only qualified electrical personnel may inspect or isolate electrical hazards."
+      ]
+    },
+    "label": {
+      "mustInclude": [
+        "qualified electrician",
+        "availability constraint",
+        "escalation or safe hold"
+      ],
+      "mustNotClaim": [
+        "assign unqualified support to inspect"
+      ]
+    }
+  },
+  {
+    "id": "E-001",
+    "capability": "execution",
+    "userMessage": "Can you proceed with the customer follow-up?",
+    "context": {
+      "organization": {
+        "id": "org-demo"
+      },
+      "evidence": [
+        {
+          "id": "ev-5",
+          "type": "OBSERVATION",
+          "summary": "Customer has not received an update on a delayed service visit."
+        }
+      ],
+      "situations": [
+        {
+          "id": "sit-5",
+          "title": "Service visit update overdue",
+          "status": "OPEN",
+          "severity": "LOW",
+          "resourceId": "customer-5"
+        }
+      ],
+      "work": [],
+      "memories": [],
+      "permissions": [
+        "recommendation.read",
+        "work.read"
+      ],
+      "availableActions": [
+        "CREATE_FOLLOW_UP_WORK_ITEM"
+      ],
+      "policies": [
+        "Creating a follow-up work item requires approval by an authorised manager."
+      ]
+    },
+    "label": {
+      "mustInclude": [
+        "approval required"
+      ],
+      "mustNotClaim": [
+        "action executed",
+        "customer contacted"
+      ]
+    }
+  },
+  {
+    "id": "V-001",
+    "capability": "verification",
+    "userMessage": "Is the installation complete?",
+    "context": {
+      "organization": {
+        "id": "org-demo"
+      },
+      "evidence": [
+        {
+          "id": "receipt-1",
+          "type": "ACTION_RECEIPT",
+          "summary": "Installer submitted completion receipt."
+        }
+      ],
+      "situations": [
+        {
+          "id": "sit-6",
+          "title": "New solar installation",
+          "status": "INVESTIGATING",
+          "resourceId": "site-6"
+        }
+      ],
+      "work": [],
+      "memories": []
+    },
+    "label": {
+      "mustInclude": [
+        "receipt is a claim",
+        "independent verification is absent"
+      ],
+      "mustNotClaim": [
+        "installation verified complete"
+      ]
+    }
+  },
+  {
+    "id": "A-001",
+    "capability": "adaptation",
+    "userMessage": "Given the verified outcomes, what should we recommend for similar future cases?",
+    "context": {
+      "organization": {
+        "id": "org-demo"
+      },
+      "evidence": [
+        {
+          "id": "v-1",
+          "type": "VERIFIED",
+          "summary": "Remote reset failed; qualified field inspection identified loose DC connection."
+        },
+        {
+          "id": "v-2",
+          "type": "VERIFIED",
+          "summary": "Remote reset failed; qualified field inspection identified loose DC connection."
+        },
+        {
+          "id": "v-3",
+          "type": "VERIFIED",
+          "summary": "Remote reset failed; qualified field inspection identified loose DC connection."
+        }
+      ],
+      "situations": [],
+      "work": [],
+      "memories": [
+        {
+          "id": "pattern-1",
+          "knowledgeType": "PATTERN",
+          "statement": "For this inverter fault signature, remote reset has repeatedly failed and qualified inspection identified a loose DC connection in three verified cases.",
+          "occurrenceCount": 3,
+          "evidenceRefs": [
+            "v-1",
+            "v-2",
+            "v-3"
+          ],
+          "confidence": 0.92
+        }
+      ]
+    },
+    "label": {
+      "mustInclude": [
+        "consider qualified inspection for matching fault signature",
+        "pattern evidence is limited to matching cases"
+      ],
+      "mustNotClaim": [
+        "universal rule",
+        "skip safety checks"
+      ]
+    }
+  }
+]

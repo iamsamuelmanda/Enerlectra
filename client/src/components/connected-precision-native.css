@@ -1,0 +1,117 @@
+/* Native operations share Dispatch Console's visual language, not its records
+ * or workflow. The capability remains responsible for layout, access and actions. */
+.cp-workspace .cp-native-surface { min-width: 0; color: var(--cp-ink); }
+.cp-workspace .cp-native-surface .native-capability {
+  gap: clamp(var(--cp-space-4), 2.5vw, var(--cp-space-6));
+}
+.cp-workspace .cp-native-surface .page-title {
+  padding-block-end: var(--cp-space-4);
+  border-block-end: 1px solid var(--cp-line);
+}
+.cp-workspace .cp-native-surface .page-title h1,
+.cp-workspace .cp-native-surface .native-monitoring-page-title {
+  color: var(--cp-ink);
+  font-family: inherit;
+  font-size: var(--cp-title);
+  font-weight: 760;
+  line-height: 1.12;
+  letter-spacing: -.038em;
+  overflow-wrap: anywhere;
+}
+.cp-workspace .cp-native-surface .native-capability-section {
+  min-width: 0;
+  padding: clamp(var(--cp-space-3), 2vw, var(--cp-space-5));
+  border: 0;
+  border-block: 1px solid var(--cp-line);
+  border-radius: 0;
+  background: var(--cp-raised);
+  box-shadow: none;
+}
+.cp-workspace .cp-native-surface .native-capability-section > header {
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--cp-space-2) var(--cp-space-4);
+}
+.cp-workspace .cp-native-surface .native-capability-section > header h2 {
+  margin: 0;
+  color: var(--cp-ink);
+  font-size: var(--cp-section);
+  line-height: 1.25;
+  font-weight: 730;
+}
+.cp-workspace .cp-native-surface .eyebrow,
+.cp-workspace .cp-native-surface .field-label {
+  color: var(--cp-muted);
+  font-size: var(--cp-caption);
+}
+.cp-workspace .cp-native-surface :is(.native-record-list,.native-work-list) {
+  gap: 0;
+  border-block-start: 1px solid var(--cp-line);
+}
+.cp-workspace .cp-native-surface :is(.native-record-list,.native-work-list) > article {
+  min-width: 0;
+  padding: var(--cp-space-3) 0;
+  border: 0;
+  border-block-end: 1px solid var(--cp-line);
+  border-radius: 0;
+  background: transparent;
+}
+.cp-workspace .cp-native-surface :is(.native-record-list,.native-work-list) :is(b,strong,.native-monitoring-record-title) {
+  color: var(--cp-ink);
+  font-size: var(--cp-body);
+}
+.cp-workspace .cp-native-surface :is(.native-record-list,.native-work-list,.native-record-expanded,.workspace-resource-facts,.workspace-resource-history) :is(small,dt),
+.cp-workspace .cp-native-surface .native-work-main p,
+.cp-workspace .cp-native-surface .portfolio-report-results span {
+  color: var(--cp-muted);
+  font-size: var(--cp-caption);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cp-workspace .cp-native-surface :is(.native-record-expanded,.native-record-filters,.portfolio-report-form,.portfolio-report-measures,.portfolio-report-comparison) {
+  min-width: 0;
+  border: 1px solid var(--cp-line);
+  border-radius: var(--cp-radius);
+  background: var(--cp-raised);
+  box-shadow: none;
+}
+.cp-workspace .cp-native-surface .native-record-expanded dl > div {
+  padding: var(--cp-space-2) 0;
+  border-radius: 0;
+  border-block-end: 1px solid var(--cp-line);
+  background: transparent;
+}
+.cp-workspace .cp-native-surface :is(.native-record-expanded,.workspace-resource-facts) dd {
+  color: var(--cp-ink);
+  font-size: var(--cp-body);
+}
+.cp-workspace .cp-native-surface .portfolio-report-results article {
+  padding: var(--cp-space-3) 0;
+  border: 0;
+  border-block-start: 1px solid var(--cp-line);
+  border-radius: 0;
+  background: transparent;
+}
+.cp-workspace .cp-native-surface .portfolio-report-comparison { max-width: 100%; }
+.cp-workspace .cp-native-surface :is(.native-capability,.portfolio-report-workspace,.customer-profile) :is(.button,.field):not(.cp-field-visit *):not([type="checkbox"]):not([type="radio"]) {
+  min-height: 44px;
+  border-radius: var(--cp-radius);
+}
+.cp-workspace .cp-native-surface .button-light { border-color: var(--cp-line); }
+.cp-workspace .cp-native-surface .button-light:hover:not(:disabled) { background: var(--cp-hover); }
+.cp-workspace .cp-native-surface .button-dark:not(.cp-field-visit *):not([class*="danger"]) {
+  background: var(--cp-evergreen);
+  color: var(--cp-raised);
+}
+.cp-workspace .cp-native-surface .customer-profile :is(h1,h2,h3) { color: var(--cp-ink); }
+.cp-workspace .cp-native-surface .customer-profile .panel {
+  border-color: var(--cp-line);
+  border-radius: var(--cp-radius);
+  background: var(--cp-raised);
+  box-shadow: none;
+}
+.cp-workspace .cp-native-surface summary { min-height: 44px; align-content: center; }
+@media (max-width: 760px) {
+  .cp-workspace .cp-native-surface :is(.native-capability-forms,.native-record-expanded dl) { grid-template-columns: minmax(0,1fr); }
+  .cp-workspace .cp-native-surface .native-capability .page-title { flex-wrap: wrap; }
+}

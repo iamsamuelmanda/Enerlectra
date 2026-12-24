@@ -1,0 +1,5 @@
+# GitHub transition candidate
+
+The source is based on GitLab's public production commit d774df6e47e7041ae2aff6223897afcb0ba941c8 with the exact proposed retirement changes from GitLab !544 (60fc940f69400125632e461b94c37c4296336440). The additional diff removes obsolete IDE exports, expired deployment documentation and unused old test scripts, updates the public introduction, and generates synthetic lease identifiers at runtime without changing the tests' assertions.
+
+The current GitLab source is canonical until migration is approved. No production hosting, database, credentials, branch protections, or existing Git history have been changed. The normal checks on this branch use standard GitHub-hosted Ubuntu runners. Historical-secret scanning remains blocking; findings in the existing GitHub history are not suppressed. Signed-in Peekaboo and provider sandbox verification remain on their current protected GitLab route until a separately reviewed GitHub equivalent is in place. Do not merge or deploy this preparation branch.

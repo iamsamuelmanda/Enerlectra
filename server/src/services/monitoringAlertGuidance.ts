@@ -1,0 +1,26 @@
+// Home, the native alert record, and Ellie share the same status guidance.
+export const MONITORING_NEXT_STEPS: Readonly<Record<string,string>> = Object.freeze({
+  OPEN: 'Review the alert and acknowledge it or start investigating.',
+  ACKNOWLEDGED: 'Review the evidence and choose whether to investigate or resolve.',
+  INVESTIGATING: 'Record what you find and resolve the alert when the evidence supports it.',
+  ESCALATED: 'Review the escalation and update the alert with the outcome.',
+});
+export const MONITORING_ASSIGNMENT_NEXT_STEP = 'Assign this alert to someone who can investigate it.';
+
+export function monitoringAlertNextStep(status: unknown, ownerId: unknown, permissions: readonly string[], actorId?: string) {
+  if (typeof status !== 'string' || !Object.hasOwn(MONITORING_NEXT_STEPS, status)) return null;
+  const mayAssign = permissions.includes('work.assign');
+  if (permissions.includes('work.execute') && mayAssign && ownerId === null) return MONITORING_ASSIGNMENT_NEXT_STEP;
+  if (!permissions.includes('work.execute') || (ownerId !== null && ownerId !== actorId && !mayAssign)) {
+    return 'Review the alert in Monitoring. Ask an authorised team member to update it.';
+  }
+  return MONITORING_NEXT_STEPS[status];
+}
+
+/** Alert closure tracks investigation, not physical service restoration. */
+export function monitoringAlertOutcomeMeaning(status: unknown) {
+  return {
+    alertWorkflowClosed: status === 'RESOLVED' || status === 'IGNORED',
+    serviceRestorationVerified: false as const,
+  };
+}

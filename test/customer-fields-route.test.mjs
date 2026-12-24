@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createResourcesRouter} from '../server/src/routes/resources.ts';
+const org='123e4567-e89b-42d3-a456-426614174000',actor='123e4567-e89b-42d3-a456-426614174001';
+function database(permissions=['customer.write']) {
+ const rows={actors:[{id:actor,auth_user_id:'fixture-user',status:'ACTIVE'}],memberships:[{id:'membership',actor_id:actor,organization_id:org,status:'ACTIVE'}],organizations:[{id:org,status:'ACTIVE'}],membership_roles:[{membership_id:'membership',role_id:'role',roles:{key:'OPERATOR'}}],role_permissions:permissions.map(key=>({role_id:'role',permissions:{key}}))};
+ const db={writes:[],insertError:null,auth:{getUser:async()=>({data:{user:{id:'fixture-user'}},error:null})},from(table){
+  const filters=[];let inserted=null;
+  const data=()=>inserted?[inserted]:(rows[table]??[]).filter(r=>filters.every(([k,v])=>Array.isArray(v)?v.includes(r[k]):r[k]===v));
+  const result=()=>({data:data(),error:null});
+  const q={select(){return q;},eq(k,v){filters.push([k,v]);return q;},in(k,v){filters.push([k,v]);return q;},is(k,v){filters.push([k,v]);return q;},order(){return q;},limit(){return q;},
+   insert(row){assert.equal(table,'customers');db.writes.push(row);inserted={id:'created-customer',...row};return q;},
+   maybeSingle:async()=>({data:data()[0]??null,error:null}),single:async()=>({data:inserted,error:db.insertError}),then(resolve,reject){return Promise.resolve(result()).then(resolve,reject);}};return q;
+ }};return db;
+}
+function create(db,body){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createResourcesRouter(db).handle({method:'POST',url:'/customers',headers,body,query:{},header:k=>headers[k.toLowerCase()]},{locals:{},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
+for(const [name,input] of [
+ ['overlong name',{name:'x'.repeat(201)}],['missing name',{name:' '}],['non-text name',{name:5}],
+ ['invalid email',{name:'A',email:'broken@'}],['overlong email',{name:'A',email:'x'.repeat(310)+'@example.invalid'}],
+ ['non-text phone',{name:'A',phone:1234567}],['phone without digits',{name:'A',phone:'-------'}],['short phone',{name:'A',phone:'123456'}],
+ ['overlong reference',{name:'A',externalRef:'x'.repeat(201)}],
+])test(`direct customer creation rejects ${name} before a database write`,async()=>{const db=database();const r=await create(db,input);assert.equal(r.status,400);assert.match(r.data.code,/^CUSTOMER_/);assert.equal(db.writes.length,0);});
+test('direct customer creation uses the same normalized fields as intake and trusted organisation',async()=>{
+ const db=database();const r=await create(db,{organizationId:'foreign',name:'  Café Partners  ',email:' SALES@EXAMPLE.INVALID ',phone:' +260 (970) 111-222 ',externalRef:' AC-1 ',customerGroups:[' Priority ','Priority'],metadata:{source:'manual'}});
+ assert.equal(r.status,201);assert.deepEqual(db.writes[0],{organization_id:org,external_ref:'AC-1',name:'Café Partners',email:'sales@example.invalid',phone:'+260 (970) 111-222',status:'ACTIVE',metadata:{source:'manual',customerGroups:['Priority']}});
+ assert.equal(r.data.organizationId,org);
+});
+test('customer creation still requires its current domain write permission',async()=>{const db=database([]);assert.equal((await create(db,{name:'Customer'})).status,403);assert.equal(db.writes.length,0);});
+test('customer reference conflicts offer a recoverable response without exposing database details',async()=>{const db=database();db.insertError={code:'23505',message:'internal index and customer details'};const r=await create(db,{name:'Customer',externalRef:'EXISTING'});assert.equal(r.status,409);assert.equal(r.data.code,'CUSTOMER_REFERENCE_CONFLICT');assert.doesNotMatch(r.data.error,/internal index/);});
+test('unexpected customer save failures do not expose internal exceptions',async()=>{const db=database();db.insertError=new Error('private database internals');const r=await create(db,{name:'Customer'});assert.equal(r.status,500);assert.equal(r.data.error,'Could not save this customer. Try again.');});

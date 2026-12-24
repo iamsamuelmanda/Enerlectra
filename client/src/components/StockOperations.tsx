@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+import {
+  changeStockCount, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordFaultyOutcome, recordStockCountLine,
+  savePurchaseOrder, setPurchaseOrderStatus, startStockCount, swapStockUnit,
+  type Party, type PurchaseOrder, type StockCount, type StockLocation, type StockProduct,
+} from '@/lib/operational-api';
+
+// Buying, stock-taking and faulty stock are separate jobs (migration 242):
+// ordering needs purchasing access, receiving and counting need stock access,
+// and a count is approved by someone other than the counter.
+const orderStatus: Record<string, string> = { DRAFT: 'Draft', ORDERED: 'Ordered', PARTLY_RECEIVED: 'Partly received', RECEIVED: 'Received', CLOSED: 'Closed short', CANCELLED: 'Cancelled' };
+const countStatus: Record<string, string> = { OPEN: 'Counting', SUBMITTED: 'Waiting for approval', APPROVED: 'Approved', CANCELLED: 'Cancelled' };
+const serialsOf = (text: string) => text.split(/[\n,;]/).map(item => item.trim()).filter(Boolean);
+type Props = { permissions: string[]; products: StockProduct[]; locations: StockLocation[]; faulty: { productId: string; locationId: string; quantity: number }[]; onChanged: () => void };
+
+export default function StockOperations({ permissions, products, locations, faulty, onChanged }: Props) {
+  const canOrder = permissions.includes('purchasing.write'), canStock = permissions.includes('stock.write');
+  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [counts, setCounts] = useState<StockCount[]>([]);
+  const [suppliers, setSuppliers] = useState<Party[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const productName = (id: string) => products.find(product => product.id === id)?.name || 'Product';
+  const locationName = (id: string) => locations.find(location => location.id === id)?.name || 'Location';
+  const activeLocations = locations.filter(location => location.status === 'ACTIVE');
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const [orderResult, countResult] = await Promise.all([
+        permissions.includes('purchasing.read') || permissions.includes('stock.read') ? listPurchaseOrders() : Promise.resolve({ orders: [] as PurchaseOrder[] }),
+        listStockCounts(),
+      ]);
+      setOrders(orderResult.orders); setCounts(countResult.counts);
+    } catch (loadError) { setError(loadError instanceof Error ? loadError.message : 'Could not load buying and counts'); }
+    if (canOrder && permissions.includes('relationship.read')) listParties().then(result => setSuppliers(result.parties || [])).catch(() => setSuppliers([]));
+  }, [canOrder, permissions]);
+  useEffect(() => { void load(); }, [load]);
+  const run = async (work: () => Promise<unknown>, success: string, after?: () => void) => {
+    setBusy(true);
+    try { await work(); toast.success(success); after?.(); await load(); onChanged(); }
+    catch (runError) { toast.error(runError instanceof Error ? runError.message : 'Could not save'); }
+    finally { setBusy(false); }
+  };
+
+  // New purchase order
+  const [supplierId, setSupplierId] = useState(''); const [expectedOn, setExpectedOn] = useState('');
+  const [poLines, setPoLines] = useState([{ productId: '', quantity: '', unitCost: '' }]);
+  const [orderRequest, setOrderRequest] = useState(() => crypto.randomUUID());
+  // Receiving
+  const [receiving, setReceiving] = useState<PurchaseOrder | null>(null); const [receiveLocation, setReceiveLocation] = useState('');
+  const [receiveQty, setReceiveQty] = useState<Record<number, string>>({}); const [receiveSerials, setReceiveSerials] = useState<Record<number, string>>({});
+  const [supplierReference, setSupplierReference] = useState(''); const [receiptRequest, setReceiptRequest] = useState(() => crypto.randomUUID());
+  const [closeReason, setCloseReason] = useState('');
+  // Counting
+  const [countLocation, setCountLocation] = useState(''); const [countInput, setCountInput] = useState<Record<string, string>>({}); const [extraProduct, setExtraProduct] = useState('');
+  // Faulty and swaps
+  const [faultyKey, setFaultyKey] = useState(''); const [outcome, setOutcome] = useState<'REPAIRED' | 'RETURNED_TO_SUPPLIER' | 'SCRAPPED'>('REPAIRED');
+  const [faultyQty, setFaultyQty] = useState(''); const [faultySerials, setFaultySerials] = useState(''); const [faultyNote, setFaultyNote] = useState(''); const [faultySupplier, setFaultySupplier] = useState('');
+  const [swap, setSwap] = useState({ productId: '', faultySerial: '', replacementSerial: '', fromLocationId: '', returnLocationId: '' });
+  const [swapRequest, setSwapRequest] = useState(() => crypto.randomUUID());
+
+  const openCount = counts.find(count => count.status === 'OPEN' || count.status === 'SUBMITTED');
+  const faultyChoice = faulty.find(item => item.productId + ':' + item.locationId === faultyKey);
+  const faultyProduct = products.find(product => product.id === faultyChoice?.productId);
+
+  return <div className="form-stack" data-stock-operations>
+    {error && <div className="notice" role="alert"><p>{error}</p><button className="button button-light" type="button" onClick={() => void load()}>Try again</button></div>}
+
+    <section className="native-capability-section">
+      <header><div><div className="eyebrow">PROCUREMENT</div><h2>Buying from suppliers</h2></div><span className="muted">{orders.filter(order => ['ORDERED', 'PARTLY_RECEIVED'].includes(order.status)).length} on order</span></header>
+      <p className="muted">Ordering needs purchasing access. Receiving against an order is done by whoever keeps the stock.</p>
+      {orders.length === 0 ? <p className="muted">No purchase orders yet.</p> : <div className="native-record-list">{orders.map(order => <article key={order.id} style={{ flexWrap: 'wrap' }}>
+        <div className="native-record-copy" style={{ flex: '1 1 240px', minWidth: 0 }}><b>{order.po_number} · {order.supplierName || 'Supplier'}</b>
+          <small>{orderStatus[order.status]} · {order.currency} {Number(order.total).toLocaleString()}{order.expected_on ? ' · expected ' + new Date(order.expected_on).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</small>
+          <small>{order.lines.map(line => productName(line.product_id) + ' ' + Number(line.quantity_received) + '/' + Number(line.quantity_ordered)).join(' · ')}</small>
+          {order.closed_reason && <small>{order.closed_reason}</small>}</div>
+        <div className="button-row" style={{ flexWrap: 'wrap' }}>
+          {canOrder && order.status === 'DRAFT' && <button className="button button-light" type="button" disabled={busy} onClick={() => void run(() => setPurchaseOrderStatus(order.id, { status: 'ORDERED' }), order.po_number + ' marked as ordered.')}>Mark as ordered</button>}
+          {canStock && ['ORDERED', 'PARTLY_RECEIVED'].includes(order.status) && <button className="button button-dark" type="button" onClick={() => { setReceiving(order); setReceiveQty({}); setReceiveSerials({}); setReceiptRequest(crypto.randomUUID()); }}>Receive goods</button>}
+          {canOrder && ['DRAFT', 'ORDERED'].includes(order.status) && !order.lines.some(line => Number(line.quantity_received) > 0) && <button className="button button-light" type="button" disabled={busy || closeReason.trim().length < 3} title="Give a reason below first" onClick={() => void run(() => setPurchaseOrderStatus(order.id, { status: 'CANCELLED', reason: closeReason }), 'Order cancelled.')}>Cancel</button>}
+          {canOrder && order.status === 'PARTLY_RECEIVED' && <button className="button button-light" type="button" disabled={busy || closeReason.trim().length < 3} title="Give a reason below first" onClick={() => void run(() => setPurchaseOrderStatus(order.id, { status: 'CLOSED', reason: closeReason }), 'Order closed short.')}>Close short</button>}
+        </div>
+      </article>)}</div>}
+      {canOrder && orders.some(order => ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED'].includes(order.status)) && <label className="field-wrap"><span className="field-label">Reason for cancelling or closing short</span><input className="field" value={closeReason} onChange={event => setCloseReason(event.target.value)} placeholder="e.g. Supplier short-shipped 8 panels"/></label>}
+
+      {receiving && <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => receivePurchaseOrder(receiving.id, { id: receiptRequest, locationId: receiveLocation, ...(supplierReference.trim() ? { supplierReference: supplierReference.trim() } : {}),
+        lines: receiving.lines.filter(line => Number(receiveQty[line.line_number] || 0) > 0 || serialsOf(receiveSerials[line.line_number] || '').length).map(line => {
+          const tracks = products.find(product => product.id === line.product_id)?.tracks_serials; const serials = serialsOf(receiveSerials[line.line_number] || '');
+          return { lineNumber: line.line_number, quantity: tracks ? serials.length : Number(receiveQty[line.line_number]), ...(tracks ? { serialNumbers: serials } : {}) }; }) }),
+        'Goods received into stock.', () => setReceiving(null)); }}>
+        <h3>Receive against {receiving.po_number}</h3>
+        <div className="two-fields">
+          <label className="field-wrap"><span className="field-label">Into *</span><select className="field" required value={receiveLocation} onChange={event => setReceiveLocation(event.target.value)}><option value="">Choose a location</option>{activeLocations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
+          <label className="field-wrap"><span className="field-label">Supplier delivery note</span><input className="field" value={supplierReference} onChange={event => setSupplierReference(event.target.value)}/></label>
+        </div>
+        {receiving.lines.map(line => { const outstanding = Number(line.quantity_ordered) - Number(line.quantity_received); const tracks = products.find(product => product.id === line.product_id)?.tracks_serials;
+          return outstanding > 0 && <label key={line.line_number} className="field-wrap"><span className="field-label">{productName(line.product_id)} · {outstanding} outstanding{tracks ? ' · serial numbers, one per line' : ''}</span>
+            {tracks ? <textarea className="field" rows={2} value={receiveSerials[line.line_number] || ''} onChange={event => setReceiveSerials(current => ({ ...current, [line.line_number]: event.target.value }))}/>
+              : <input className="field" type="number" min="0" max={outstanding} step="any" value={receiveQty[line.line_number] || ''} onChange={event => setReceiveQty(current => ({ ...current, [line.line_number]: event.target.value }))}/>}</label>; })}
+        <div className="button-row"><button className="button button-dark" disabled={busy}>Receive into stock</button><button className="button button-light" type="button" onClick={() => setReceiving(null)}>Close</button></div>
+      </form>}
+
+      {canOrder && <details><summary>New purchase order</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => savePurchaseOrder({ id: orderRequest, supplierId, ...(expectedOn ? { expectedOn } : {}),
+        lines: poLines.map(line => ({ productId: line.productId, quantity: Number(line.quantity), unitCost: Number(line.unitCost || 0) })) }), 'Draft order saved. Mark it as ordered when it is sent.',
+        () => { setOrderRequest(crypto.randomUUID()); setPoLines([{ productId: '', quantity: '', unitCost: '' }]); }); }}>
+        <div className="two-fields">
+          <label className="field-wrap"><span className="field-label">Supplier *</span><select className="field" required value={supplierId} onChange={event => setSupplierId(event.target.value)}><option value="">Choose a supplier</option>{suppliers.map(party => <option key={party.id} value={party.id}>{party.display_name}</option>)}</select></label>
+          <label className="field-wrap"><span className="field-label">Expected delivery</span><input className="field" type="date" value={expectedOn} onChange={event => setExpectedOn(event.target.value)}/></label>
+        </div>
+        {suppliers.length === 0 && <small className="muted">Add the supplier under Customers and contacts first (role: Supplier).</small>}
+        {poLines.map((line, index) => <div key={index} className="two-fields">
+          <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={line.productId} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, productId: event.target.value, unitCost: item.unitCost || String(products.find(product => product.id === event.target.value)?.unit_cost ?? '') } : item))}><option value="">Choose</option>{products.filter(product => product.status === 'ACTIVE').map(product => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}</select></label>
+          <div className="two-fields"><label className="field-wrap"><span className="field-label">Quantity *</span><input className="field" type="number" min="0" step="any" required value={line.quantity} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, quantity: event.target.value } : item))}/></label>
+            <label className="field-wrap"><span className="field-label">Unit cost</span><input className="field" type="number" min="0" step="0.01" value={line.unitCost} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, unitCost: event.target.value } : item))}/></label></div>
+        </div>)}
+        <div className="button-row"><button className="button button-light" type="button" onClick={() => setPoLines(current => [...current, { productId: '', quantity: '', unitCost: '' }])}>Add a line</button><button className="button button-dark" disabled={busy}>Save draft order</button></div>
+      </form></details>}
+    </section>
+
+    <section className="native-capability-section">
+      <header><div><div className="eyebrow">STOCK-TAKING</div><h2>Stock counts</h2></div></header>
+      <p className="muted">Count what is on the shelf without seeing the system figure. Someone other than the counter approves, and the differences are recorded as corrections.</p>
+      {openCount ? <div className="panel form-stack">
+        <h3>{openCount.count_number} · {locationName(openCount.location_id)} · {countStatus[openCount.status]}</h3>
+        {openCount.status === 'OPEN' && canStock && <>
+          {openCount.lines.map(line => { const product = products.find(item => item.id === line.product_id); const key = line.product_id;
+            return <div key={key} className="two-fields">
+              <span><b>{productName(line.product_id)}</b><br/><small className="muted">{line.counted_quantity === null ? 'Not counted yet' : 'Counted: ' + Number(line.counted_quantity)}</small></span>
+              <div className="button-row">{product?.tracks_serials
+                ? <textarea className="field" rows={2} aria-label={'Serial numbers counted for ' + productName(key)} placeholder="Scan or type each serial number" value={countInput[key] ?? (line.counted_serials || []).join('\n')} onChange={event => setCountInput(current => ({ ...current, [key]: event.target.value }))}/>
+                : <input className="field" type="number" min="0" step="any" aria-label={'Quantity counted for ' + productName(key)} value={countInput[key] ?? (line.counted_quantity === null ? '' : String(Number(line.counted_quantity)))} onChange={event => setCountInput(current => ({ ...current, [key]: event.target.value }))}/>}
+                <button className="button button-light" type="button" disabled={busy || countInput[key] === undefined} onClick={() => void run(() => recordStockCountLine(openCount.id, product?.tracks_serials ? { productId: key, serialNumbers: serialsOf(countInput[key]) } : { productId: key, countedQuantity: Number(countInput[key]) }), 'Count saved.', () => setCountInput(current => { const next = { ...current }; delete next[key]; return next; }))}>Save</button></div>
+            </div>; })}
+          <div className="two-fields"><label className="field-wrap"><span className="field-label">Found something not on the list?</span><select className="field" value={extraProduct} onChange={event => setExtraProduct(event.target.value)}><option value="">Choose a product</option>{products.filter(product => !openCount.lines.some(line => line.product_id === product.id)).map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+            <button className="button button-light" type="button" disabled={!extraProduct || busy} onClick={() => void run(() => recordStockCountLine(openCount.id, products.find(product => product.id === extraProduct)?.tracks_serials ? { productId: extraProduct, serialNumbers: [] } : { productId: extraProduct, countedQuantity: 0 }), 'Added to the count. Enter what you found.', () => setExtraProduct(''))}>Add to count</button></div>
+          <div className="button-row"><button className="button button-dark" type="button" disabled={busy || openCount.lines.some(line => line.counted_quantity === null)} onClick={() => void run(() => changeStockCount(openCount.id, 'submit'), 'Count submitted for approval.')}>Submit count</button>
+            <button className="button button-light" type="button" disabled={busy} onClick={() => void run(() => changeStockCount(openCount.id, 'cancel'), 'Count cancelled.')}>Cancel count</button></div>
+        </>}
+        {openCount.status === 'SUBMITTED' && <>
+          <div className="native-record-list">{openCount.lines.map(line => <article key={line.product_id}><div className="native-record-copy"><b>{productName(line.product_id)}</b><small>Counted {Number(line.counted_quantity)} · system {Number(line.system_quantity)} · {Number(line.variance) === 0 ? 'no difference' : (Number(line.variance) > 0 ? '+' : '') + Number(line.variance)}</small></div></article>)}</div>
+          {openCount.mine && <p className="muted">You submitted this count, so someone else approves it (unless self-approval is allowed for a one-person business in Settings → Approvals).</p>}
+          {canStock && <div className="button-row"><button className="button button-dark" type="button" disabled={busy} onClick={() => void run(() => changeStockCount(openCount.id, 'approve'), 'Count approved. Differences recorded.')}>Approve and correct stock</button>
+            <button className="button button-light" type="button" disabled={busy} onClick={() => void run(() => changeStockCount(openCount.id, 'cancel'), 'Count cancelled.')}>Cancel count</button></div>}
+        </>}
+      </div> : canStock && <div className="two-fields"><label className="field-wrap"><span className="field-label">Count a location</span><select className="field" value={countLocation} onChange={event => setCountLocation(event.target.value)}><option value="">Choose a location</option>{activeLocations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
+        <button className="button button-dark" type="button" disabled={!countLocation || busy} onClick={() => void run(() => startStockCount({ id: crypto.randomUUID(), locationId: countLocation }), 'Count started.')}>Start count</button></div>}
+      {counts.filter(count => ['APPROVED', 'CANCELLED'].includes(count.status)).slice(0, 5).map(count => <p key={count.id} className="muted">{count.count_number} · {locationName(count.location_id)} · {countStatus[count.status]}{count.approved_at ? ' ' + new Date(count.approved_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''} · {count.lines.filter(line => Number(line.variance) !== 0).length} differences</p>)}
+    </section>
+
+    <section className="native-capability-section">
+      <header><div><div className="eyebrow">AFTER-SALES</div><h2>Faulty stock and swaps</h2></div><span className="muted">{faulty.reduce((sum, item) => sum + item.quantity, 0)} faulty</span></header>
+      {faulty.length === 0 ? <p className="muted">No faulty stock. Faulty returns from customers or swaps appear here until they are repaired, sent back to the supplier or scrapped.</p>
+        : <div className="native-record-list">{faulty.map(item => <article key={item.productId + item.locationId}><div className="native-record-copy"><b>{productName(item.productId)}</b><small>{item.quantity} faulty at {locationName(item.locationId)}</small></div></article>)}</div>}
+      {canStock && faulty.length > 0 && <form className="panel form-stack" onSubmit={event => { event.preventDefault(); if (!faultyChoice) return; void run(() => recordFaultyOutcome({ id: crypto.randomUUID(), productId: faultyChoice.productId, locationId: faultyChoice.locationId, outcome,
+        ...(faultyProduct?.tracks_serials ? { serialNumbers: serialsOf(faultySerials) } : { quantity: Number(faultyQty) }), ...(faultyNote.trim() ? { note: faultyNote.trim() } : {}), ...(outcome === 'RETURNED_TO_SUPPLIER' && faultySupplier ? { supplierId: faultySupplier } : {}) }),
+        outcome === 'REPAIRED' ? 'Back in usable stock.' : outcome === 'SCRAPPED' ? 'Scrapped.' : 'Recorded as returned to the supplier.', () => { setFaultyQty(''); setFaultySerials(''); setFaultyNote(''); }); }}>
+        <h3>What happened to faulty stock</h3>
+        <div className="two-fields">
+          <label className="field-wrap"><span className="field-label">Faulty stock *</span><select className="field" required value={faultyKey} onChange={event => setFaultyKey(event.target.value)}><option value="">Choose</option>{faulty.map(item => <option key={item.productId + ':' + item.locationId} value={item.productId + ':' + item.locationId}>{productName(item.productId)} at {locationName(item.locationId)}</option>)}</select></label>
+          <label className="field-wrap"><span className="field-label">Outcome *</span><select className="field" value={outcome} onChange={event => setOutcome(event.target.value as typeof outcome)}><option value="REPAIRED">Repaired, back into stock</option><option value="RETURNED_TO_SUPPLIER">Returned to the supplier</option><option value="SCRAPPED">Scrapped</option></select></label>
+        </div>
+        {faultyProduct?.tracks_serials ? <label className="field-wrap"><span className="field-label">Serial numbers *</span><textarea className="field" rows={2} required value={faultySerials} onChange={event => setFaultySerials(event.target.value)}/></label>
+          : <label className="field-wrap"><span className="field-label">Quantity *</span><input className="field" type="number" min="0" step="any" required value={faultyQty} onChange={event => setFaultyQty(event.target.value)}/></label>}
+        {outcome === 'RETURNED_TO_SUPPLIER' && suppliers.length > 0 && <label className="field-wrap"><span className="field-label">Supplier</span><select className="field" value={faultySupplier} onChange={event => setFaultySupplier(event.target.value)}><option value="">Not recorded</option>{suppliers.map(party => <option key={party.id} value={party.id}>{party.display_name}</option>)}</select></label>}
+        <label className="field-wrap"><span className="field-label">{outcome === 'SCRAPPED' ? 'Reason *' : 'Note (RMA or repair reference)'}</span><input className="field" required={outcome === 'SCRAPPED'} value={faultyNote} onChange={event => setFaultyNote(event.target.value)}/></label>
+        <button className="button button-dark" disabled={busy}>Record outcome</button>
+      </form>}
+      {canStock && products.some(product => product.tracks_serials) && <details><summary>Swap a unit at a customer site</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => swapStockUnit({ id: swapRequest, ...swap }), 'Swapped. The replacement is registered at the site and the faulty unit is back in store.', () => { setSwapRequest(crypto.randomUUID()); setSwap(current => ({ ...current, faultySerial: '', replacementSerial: '' })); }); }}>
+        <p className="muted">For a warranty or support replacement: the faulty unit comes back as faulty stock and the replacement is installed at the same site.</p>
+        <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={swap.productId} onChange={event => setSwap(current => ({ ...current, productId: event.target.value }))}><option value="">Choose</option>{products.filter(product => product.tracks_serials).map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+        <div className="two-fields"><label className="field-wrap"><span className="field-label">Faulty serial number *</span><input className="field" required value={swap.faultySerial} onChange={event => setSwap(current => ({ ...current, faultySerial: event.target.value }))}/></label>
+          <label className="field-wrap"><span className="field-label">Replacement serial number *</span><input className="field" required value={swap.replacementSerial} onChange={event => setSwap(current => ({ ...current, replacementSerial: event.target.value }))}/></label></div>
+        <div className="two-fields"><label className="field-wrap"><span className="field-label">Replacement taken from *</span><select className="field" required value={swap.fromLocationId} onChange={event => setSwap(current => ({ ...current, fromLocationId: event.target.value }))}><option value="">Choose</option>{activeLocations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
+          <label className="field-wrap"><span className="field-label">Faulty unit goes to *</span><select className="field" required value={swap.returnLocationId} onChange={event => setSwap(current => ({ ...current, returnLocationId: event.target.value }))}><option value="">Choose</option>{activeLocations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label></div>
+        <button className="button button-dark" disabled={busy}>Swap unit</button>
+      </form></details>}
+    </section>
+  </div>;
+}

@@ -1,0 +1,16 @@
+.approval-queue{min-width:0}
+.approval-queue .panel-head{flex-wrap:wrap;gap:12px}
+.approval-queue .approval-request{margin-top:20px;padding:24px;min-width:0}
+.approval-queue h3{margin:0;font-size:17px;line-height:1.5}
+.approval-queue p{line-height:1.65;overflow-wrap:anywhere}
+.approval-customer-details{display:grid;gap:16px;padding:20px 0;margin:16px 0;border-block:1px solid var(--line,#dce1d6)}
+.approval-customer-details>div{display:grid;grid-template-columns:130px minmax(0,1fr);gap:16px}
+.approval-customer-details dt{color:var(--muted,#697260);font-size:13px}
+.approval-customer-details dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.6}
+.approval-confirm{display:flex;align-items:flex-start;gap:12px;padding:12px 0;min-height:44px;cursor:pointer;line-height:1.6}
+.approval-confirm input{width:20px;height:20px;flex:none;margin-top:3px;accent-color:var(--dark,#283b24)}
+.approval-queue .button{min-height:44px}
+.approval-queue .button-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.approval-queue :is(button,input,textarea):focus-visible{outline:3px solid #91a875;outline-offset:3px}
+.approval-queue-error{color:#91432e}
+@media(max-width:600px){.approval-queue .approval-request{padding:16px}.approval-customer-details>div{grid-template-columns:1fr;gap:3px}.approval-queue .button-row{display:flex;flex-direction:column;gap:12px}.approval-queue .button-row button{width:100%}}

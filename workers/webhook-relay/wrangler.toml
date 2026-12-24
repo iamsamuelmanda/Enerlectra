@@ -1,0 +1,6 @@
+name = "enerlectra-webhook-relay"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+# Notifications arrive at https://enerlectra-webhook-relay.<account>.workers.dev/api/integrations/...
+workers_dev = true
+preview_urls = false

@@ -1,0 +1,35 @@
+{
+  "name": "@iamsamuelmanda/enerlectra-core",
+  "version": "1.0.0",
+  "description": "Tenant-scoped operational intelligence kernel for Enerlectra",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test"
+  },
+  "keywords": [
+    "enerlectra",
+    "operational-intelligence",
+    "tenant-context",
+    "ellie"
+  ],
+  "author": "Samuel Manda",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ai/ellie.js": "./src/ai/ellie.ts",
+    "./domain/intelligence/ellie-context.js": "./src/domain/intelligence/ellie-context.ts",
+    "./ai/inference-adapter.js": "./src/ai/inference-adapter.ts",
+    "./ai/capability-registry.js": "./src/ai/capability-registry.ts",
+    "./ai/ellie-reasoning.js": "./src/ai/ellie-reasoning.ts"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.27",
+    "typescript": "^5.9.3"
+  }
+}

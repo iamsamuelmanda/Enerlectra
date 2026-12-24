@@ -1,0 +1,29 @@
+.ellie-market-review {
+  margin-block: 0 .75rem;
+  padding: .625rem 0;
+  border-bottom: 1px solid currentColor;
+  line-height: 1.45;
+}
+
+.ellie-market-review summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.ellie-market-review p {
+  margin-block: .375rem;
+  max-width: 65ch;
+}
+
+.ellie-market-review ul {
+  padding-inline-start: 1.25rem;
+}
+
+.ellie-market-review li + li {
+  margin-block-start: .5rem;
+}
+
+.ellie-market-review a {
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}

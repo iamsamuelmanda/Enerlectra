@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#1c3026"/>
+  <circle cx="600" cy="315" r="280" fill="none" stroke="#d0f078" stroke-width="2" opacity="0.3"/>
+  <circle cx="600" cy="315" r="200" fill="none" stroke="#d0f078" stroke-width="1" opacity="0.2"/>
+  <circle cx="600" cy="315" r="100" fill="#d0f078"/>
+  <text x="600" y="290" font-family="Inter, system-ui, sans-serif" font-size="48" font-weight="800" fill="#18221d" text-anchor="middle">ENERLECTRA</text>
+  <text x="600" y="335" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="800" fill="#18221d" text-anchor="middle" letter-spacing="0.2em">OPERATIONAL INTELLIGENCE</text>
+  <text x="600" y="420" font-family="Inter, system-ui, sans-serif" font-size="24" fill="#c4cec3" text-anchor="middle">Operating platform for renewable energy businesses</text>
+  <text x="600" y="580" font-family="Inter, system-ui, sans-serif" font-size="16" fill="#81907f" text-anchor="middle">enerlectra.com</text>
+</svg>

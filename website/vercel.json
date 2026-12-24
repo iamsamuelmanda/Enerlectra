@@ -1,0 +1,41 @@
+{
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' https://pay.lenco.co 'unsafe-inline'; script-src-elem 'self' https://pay.lenco.co; connect-src 'self' https://enerlectra.onrender.com https://*.supabase.co wss://*.supabase.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-src 'self' https://pay.lenco.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/market/deal/:id",
+      "destination": "https://enerlectra.onrender.com/api/public/market/deals/:id/page"
+    },
+    {
+      "source": "/market/sitemap.xml",
+      "destination": "https://enerlectra.onrender.com/api/public/market/deals/sitemap.xml"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "market.enerlectra.com"
+        }
+      ],
+      "destination": "/market/"
+    },
+    {
+      "source": "/api/market/:path*",
+      "destination": "https://enerlectra.onrender.com/api/public/market/:path*"
+    },
+    {
+      "source": "/market/company/:slug",
+      "destination": "https://enerlectra.onrender.com/api/public/market/companies/:slug/page"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+.workspace-notification-bell{position:relative;flex:none}
+.workspace-notification-trigger,.workspace-notification-preview header button{display:grid;place-items:center;position:relative;width:44px;height:44px;border:1px solid var(--line);border-radius:9px;background:white;color:var(--ink);padding:0}
+.workspace-notification-trigger[aria-expanded=true]{background:#edf1e8}
+.workspace-notification-dot{position:absolute;inset:7px 7px auto auto;width:9px;height:9px;border:1px solid white;border-radius:50%;background:#214e35}
+.workspace-notification-preview{position:absolute;z-index:70;top:calc(100% + 6px);right:0;width:min(340px,calc(100vw - 24px));padding:8px 16px 12px;background:white;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 26px #18332226;font-size:.875rem;color:var(--ink);max-height:75dvh;overflow:auto}
+.workspace-notification-preview header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.workspace-notification-preview h2{font-size:1rem;margin:0}
+.workspace-notification-preview header button{border:0}
+.workspace-notification-preview ul{padding:0;margin:0;list-style:none}
+.workspace-notification-preview li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.workspace-notification-preview li>a{display:grid;gap:3px}
+.workspace-notification-preview li span{font-size:.8rem}
+.workspace-notification-all{display:flex;min-height:44px;align-items:center;margin-top:4px;font-weight:650}
+.workspace-notification-preview a{text-decoration:underline;text-underline-offset:3px;color:#184a32}
+.workspace-notification-preview :focus-visible,.workspace-notification-trigger:focus-visible{outline:2px solid #224f37;outline-offset:2px}
+.workspace-notification-history .notification-row{display:flex;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--line);align-items:flex-start}
+.notification-row>div{min-width:0;overflow-wrap:anywhere}
+.notification-row button{flex:none}
+.notification-row p{margin:5px 0}
+.notification-row small{display:block;color:var(--muted)}
+.notification-row a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline}
+@media(max-width:760px), (max-width:1024px) and (pointer:coarse){
+  .workspace-notification-preview{position:fixed;inset:calc(70px + env(safe-area-inset-top,0px)) 12px auto;width:auto}
+}
+@media(max-width:480px){.workspace-notification-history .notification-row{flex-direction:column;gap:4px}}

@@ -1,0 +1,5 @@
+.market-sourcing-form{display:grid;gap:.75rem;max-width:36rem;margin:1.5rem 0}
+.market-sourcing-form label{display:grid;gap:.25rem}
+.market-sourcing-pick{border:1px solid rgba(23,37,29,.15);border-radius:.5rem;padding:1rem;margin:0 0 1rem}
+.market-sourcing-pick pre{white-space:pre-wrap;font:inherit;background:rgba(23,37,29,.04);padding:.75rem;border-radius:.375rem}
+.market-sourcing-stage{font-weight:600}

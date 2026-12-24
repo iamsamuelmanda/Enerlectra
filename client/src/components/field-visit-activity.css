@@ -1,0 +1,15 @@
+/* Scoped port from the approved Dispatch Console Field Service activity rail. */
+.cp-field-visit-layout,.cp-field-visit-action{display:grid;gap:14px;min-width:0;align-content:start}
+.cp-field-visit .cp-field-activity{min-width:0;border-top:1px solid var(--cp-line,#d7e1d8);padding-top:14px}
+.cp-field-visit .cp-field-activity h3{margin:0 0 8px}
+.cp-field-visit .cp-field-activity ol{padding:0;margin:0 0 0 5px;list-style:none}
+.cp-field-visit .cp-field-activity li{padding:0 0 14px 14px;position:relative;display:grid;gap:3px;border-inline-start:1px solid var(--cp-line,#d7e1d8);overflow-wrap:anywhere}
+.cp-field-visit .cp-field-activity li::before{content:"";position:absolute;inset-inline-start:-4px;inset-block-start:7px;width:7px;height:7px;border-radius:50%;background:var(--cp-accent,#147052)}
+.cp-field-visit .cp-field-activity li:last-child{padding-bottom:0;border-color:transparent}
+.cp-field-visit .cp-field-activity p{margin:0;line-height:1.5}
+.cp-field-visit .cp-field-activity small{font-size:.8125rem;color:var(--cp-muted,#4d645a)}
+.cp-field-visit .cp-field-activity button{min-height:44px}
+@media(min-width:1120px){
+ .cp-field-visit-layout{grid-template-columns:minmax(0,1.5fr) minmax(15rem,1fr);gap:clamp(20px,3vw,44px)}
+ .cp-field-visit .cp-field-activity{border-top:0;border-inline-start:1px solid var(--cp-line,#d7e1d8);padding:0 0 0 18px}
+}
