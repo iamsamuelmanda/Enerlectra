@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizationCapabilityRegistry.ts';
+import { openNativeSupportBrowser } from './helpers/native-support-browser.mjs';
+
+const protectedCandidate = process.env.CI_JOB_NAME === 'authenticated-candidate-gates' &&
+  process.env.CI_COMMIT_BRANCH === 'main' && process.env.CI_COMMIT_REF_PROTECTED === 'true' &&
+  process.env.REQUIRE_PARTY_RELATIONSHIP_TESTS === 'true';
+
+// One job on a phone-sized screen: the customer approves the quote from its private link, staff raise the
+// invoice from that approval and hand the quote to an installation, the installer records what went in by
+// ticking serial numbers, and commissioning starts the warranty. Nothing is typed twice.
+test('signed-in Peekaboo: customer approval to invoice, installation, commissioning and warranty without retyping', {
+  skip: !protectedCandidate, timeout: 600_000,
+}, async t => {
+  const origin = 'https://nbtsjtemfvnrnohmbzie.supabase.co';
+  const local = 'http://127.0.0.1:4173';
+  const url = process.env.SUPABASE_TEST_URL, anon = process.env.SUPABASE_TEST_ANON_KEY;
+  assert.equal(url, origin);
+  if (process.env.SUPABASE_TEST_PROJECT_REF) assert.equal(process.env.SUPABASE_TEST_PROJECT_REF, 'nbtsjtemfvnrnohmbzie');
+  assert.equal(process.env.ONBOARDING_TEST_API_URL, local);
+  const admin = createClient(url, process.env.SUPABASE_TEST_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const run = randomUUID(), label = 'CI Synthetic Quote To Commissioning ' + run;
+  const people = ['owner', 'reviewer'].map(role => ({
+    role, email: 'enerlectra-quote-ci-' + role + '-' + run + '@example.invalid', password: 'CI!SyntheticAa9-' + role + '-' + run,
+    session: createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } }),
+  }));
+  const [owner, reviewer] = people;
+  let org, browser;
+  const ok = async q => { const r = await q; assert.ifError(r.error); return r.data; };
+  async function req(path, method = 'GET', data, statuses = [200], who = owner) {
+    const response = await fetch(local + '/api' + path, { method, headers: {
+      Authorization: 'Bearer ' + who.token, 'Content-Type': 'application/json', ...(org ? { 'X-Organization-ID': org } : {}),
+    }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
+    const body = await response.json();
+    assert.ok(statuses.includes(response.status), method + ' ' + path + ': HTTP ' + response.status + ' ' + (body.code ?? ''));
+    return body;
+  }
+  try {
+    for (const [table, columns] of [['quote_customer_review_links', 'id'], ['native_quote_installation_handoffs', 'quote_id'], ['quote_installation_deliveries', 'delivery_id']])
+      await ok(admin.from(table).select(columns).limit(0));
+    for (const person of people) {
+      const { user } = await ok(admin.auth.admin.createUser({ email: person.email, password: person.password, email_confirm: true }));
+      person.userId = user.id;
+      person.token = (await ok(person.session.auth.signInWithPassword({ email: person.email, password: person.password }))).session.access_token;
+    }
+    org = (await req('/onboarding/organizations', 'POST', { name: label, intent: 'OWNER' }, [201])).organization.id;
+    const enabled = new Set(['CUSTOMER_MANAGEMENT', 'SITE_MANAGEMENT', 'SALES', 'STOCK', 'COLLECTIONS', 'INSTALLATION', 'COMMISSIONING', 'WARRANTY']);
+    await req('/organization/context', 'PUT', { profileName: 'CI synthetic quote job', profileConfiguration: {},
+      capabilities: ORGANIZATION_CAPABILITY_KEYS.map(key => ({ key, status: enabled.has(key) ? 'ENABLED' : 'DISABLED', configuration: {} })) });
+    const { customer } = await req('/resources/customers', 'POST', { name: 'Synthetic quote customer' }, [201]);
+    const { site } = await req('/resources/sites', 'POST', { name: 'Synthetic customer site', customerId: customer.id }, [201]);
+    const { location: store } = await req('/stock/locations', 'POST', { name: 'CI store' }, [201]);
+    const { location: van } = await req('/stock/locations', 'POST', { name: 'CI van', locationType: 'VEHICLE' }, [201]);
+    const inverter = (await req('/stock/products', 'POST', { sku: 'CI-INV-' + run.slice(0, 8), name: 'CI 5 kW inverter', category: 'INVERTER', tracksSerials: true, salePrice: 9000 }, [201])).product;
+    const cable = (await req('/stock/products', 'POST', { sku: 'CI-CBL-' + run.slice(0, 8), name: 'CI 6 mm cable', unit: 'm', salePrice: 25 }, [201])).product;
+    const serials = ['CI-A-' + run.slice(0, 8), 'CI-B-' + run.slice(0, 8)];
+    await req('/stock/movements', 'POST', { id: randomUUID(), productId: inverter.id, movementType: 'RECEIVE', quantity: 2, toLocationId: store.id, serialNumbers: serials, referenceType: 'SUPPLIER', referenceText: 'CI supplier' }, [201]);
+    await req('/stock/movements', 'POST', { id: randomUUID(), productId: cable.id, movementType: 'RECEIVE', quantity: 50, toLocationId: store.id, referenceType: 'SUPPLIER', referenceText: 'CI supplier' }, [201]);
+
+    // The quote, sent and with its equipment held.
+    const quoteId = randomUUID();
+    await req('/sales/quotes', 'POST', { id: quoteId, customerId: customer.id, siteId: site.id, currency: 'ZMW',
+      validUntil: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+      lines: [{ productId: inverter.id, description: 'CI 5 kW inverter', quantity: 1, unitPrice: 9000 },
+        { productId: cable.id, description: 'CI 6 mm cable', quantity: 20, unitPrice: 25 },
+        { description: 'Installation labour', quantity: 1, unitPrice: 1500 }] }, [201]);
+    await req('/sales/quotes/' + quoteId + '/status', 'POST', { status: 'SENT' });
+    for (const [productId, quantity] of [[inverter.id, 1], [cable.id, 20]])
+      await req('/stock/quote-holds', 'POST', { id: randomUUID(), quoteId, productId, locationId: store.id, quantity });
+    const sent = (await req('/sales/quotes/' + quoteId)).quote;
+    const { review, token } = await req('/sales/quotes/' + quoteId + '/customer-review', 'POST', { expectedVersion: sent.updated_at }, [201]);
+
+    // The customer opens the private link on a phone and approves, without signing in.
+    browser = await openNativeSupportBrowser({ backend: local, organizationId: org, caseId: randomUUID(), url, anon });
+    const page = await browser.openWorkspace(owner);
+    const appOrigin = new URL(page.url()).origin;
+    const customerPage = await page.context().browser().newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+      .then(context => context.newPage());
+    await customerPage.goto(appOrigin + '/quote-review#' + token);
+    await customerPage.getByText(/Total ZMW 11500\.00/).waitFor();
+    await customerPage.getByRole('button', { name: 'Approve this quote' }).click();
+    await customerPage.getByLabel('Your name').fill('Synthetic Customer');
+    await customerPage.getByRole('button', { name: 'Confirm approval' }).click();
+    await customerPage.getByRole('heading', { name: 'Approval recorded' }).waitFor();
+    assert.equal(new URL(customerPage.url()).hash, '', 'The private link leaves the address bar once opened');
+    await customerPage.context().close();
+
+    // Staff raise the invoice from the customer's approval: no names or amounts retyped.
+    const { invoice } = await req('/sales/quotes/' + quoteId + '/customer-review/' + review.id + '/finalize', 'POST', {});
+    assert.equal(Number(invoice.total), 11500);
+    const accepted = (await req('/sales/quotes/' + quoteId)).quote;
+    assert.equal(accepted.status, 'ACCEPTED'); assert.equal(accepted.accepted_by_name, 'Synthetic Customer');
+    const handoff = await req('/sales/quotes/' + quoteId + '/installation-handoff', 'POST',
+      { expectedVersion: accepted.updated_at, siteId: site.id, installationId: null, lineNumbers: [1, 2] }, [201]);
+    const installationId = handoff.installationId;
+
+    const stockOf = async productId => (await ok(admin.from('stock_levels').select('location_id,quantity').eq('organization_id', org).eq('product_id', productId)))
+      .reduce((sum, level) => sum + Number(level.quantity), 0);
+    assert.equal(await stockOf(inverter.id), 2); assert.equal(await stockOf(cable.id), 50);
+
+    // The installer records what went in on the installation: picks the store, ticks one serial number.
+    await page.goto(appOrigin + '/workspace/capabilities/INSTALLATION?recordId=' + installationId);
+    const panel = page.getByRole('region', { name: 'Equipment from the quote' });
+    await panel.getByText('1 × CI 5 kW inverter').waitFor();
+    await panel.getByText('20 × CI 6 mm cable').waitFor();
+    await panel.getByLabel('Taken from').selectOption(store.id);
+    await panel.getByLabel(serials[0]).check();
+    await panel.getByLabel('This equipment is installed at the customer’s site').check();
+    await panel.getByRole('button', { name: 'Record installed equipment' }).click();
+    await panel.getByText(/Installed\. 1 piece is now site equipment and can be commissioned\./).waitFor();
+    await panel.getByText(/1 piece of site equipment recorded/).waitFor();
+
+    // Stock left once, the ticked serial is the one at the customer's site, and the invoice lines are delivered.
+    assert.equal(await stockOf(inverter.id), 1); assert.equal(await stockOf(cable.id), 30);
+    const units = await ok(admin.from('stock_units').select('serial_number,status,asset_id').eq('organization_id', org).eq('product_id', inverter.id).order('serial_number'));
+    assert.deepEqual(units.map(unit => [unit.serial_number, unit.status]), [[serials[0], 'INSTALLED'], [serials[1], 'IN_STOCK']]);
+    const [asset] = await ok(admin.from('assets').select('id,serial_number,site_id,customer_id,status,metadata').eq('organization_id', org).eq('serial_number', serials[0]));
+    assert.equal(asset.site_id, site.id); assert.equal(asset.customer_id, customer.id); assert.equal(asset.status, 'ACTIVE');
+    assert.equal(asset.metadata.installationOrderId, installationId); assert.equal(asset.metadata.quoteId, quoteId);
+    assert.equal(units[0].asset_id, asset.id);
+    const lines = await ok(admin.from('sales_document_lines').select('line_number,quantity,quantity_delivered').eq('organization_id', org).eq('document_kind', 'INVOICE').eq('document_id', invoice.id).order('line_number'));
+    assert.deepEqual(lines.map(line => [line.line_number, Number(line.quantity_delivered)]), [[1, 1], [2, 20], [3, 0]]);
+    const holds = await ok(admin.from('quote_stock_holds').select('released_at').eq('organization_id', org).eq('quote_id', quoteId));
+    assert.ok(holds.length === 2 && holds.every(hold => hold.released_at), 'The quote’s own holds are released by the install');
+    const issues = async () => await ok(admin.from('stock_movements').select('id').eq('organization_id', org).eq('movement_type', 'ISSUE'));
+    assert.equal((await issues()).length, 2);
+
+    // Replays never deliver twice: the same request returns what was recorded; another store is refused.
+    const path = '/stock/installations/' + installationId + '/quote-equipment';
+    const replay = await req(path, 'POST', { locationId: store.id, serials: { 1: [serials[0]] } });
+    assert.equal(replay.duplicate, true); assert.deepEqual(replay.assetIds, [asset.id]);
+    const elsewhere = await req(path, 'POST', { locationId: van.id, serials: { 1: [serials[1]] } }, [409]);
+    assert.equal(elsewhere.code, 'QUOTE_INSTALL_ALREADY_RECORDED');
+    assert.equal((await issues()).length, 2); assert.equal(await stockOf(inverter.id), 1); assert.equal(await stockOf(cable.id), 30);
+    // Someone outside this business sees nothing of it.
+    const outsider = await fetch(local + '/api' + path, { headers: { Authorization: 'Bearer ' + reviewer.token, 'X-Organization-ID': org } });
+    assert.ok([403, 404].includes(outsider.status), 'Outsider got HTTP ' + outsider.status);
+
+    // Commissioning picks up the installed equipment; an independent second owner accepts; warranty starts.
+    const evidence = [{ type: 'SERVICE_RECORD', reference: 'CI installation check' }];
+    const commissioning = (await req('/capability-operations/COMMISSIONING/records', 'POST',
+      { title: 'CI commissioning', siteId: site.id, installationOrderId: installationId }, [201])).record;
+    await req('/capability-operations/COMMISSIONING/records/' + commissioning.id + '/outcome', 'PATCH', { status: 'IN_PROGRESS', outcome: 'CI checks started', evidence });
+    const passed = await req('/capability-operations/commissioning/' + commissioning.id + '/tests', 'POST',
+      { testCode: 'INSULATION', testName: 'Insulation resistance', isRequired: true, result: 'PASS', evidence, finalize: true }, [201]);
+    assert.equal(passed.runStatus, 'PASSED');
+    const actor = await ok(admin.from('actors').select('id').eq('auth_user_id', reviewer.userId).single());
+    const ownerRole = await ok(admin.from('memberships').select('role_id').eq('organization_id', org).single());
+    const member = await ok(admin.from('memberships').insert({ organization_id: org, actor_id: actor.id, role_id: ownerRole.role_id, status: 'ACTIVE' }).select('id').single());
+    await ok(admin.from('membership_roles').upsert({ membership_id: member.id, role_id: ownerRole.role_id }, { onConflict: 'membership_id,role_id' }));
+    await req('/capability-operations/commissioning/' + commissioning.id + '/acceptance', 'POST',
+      { acceptanceStatement: 'Independently reviewed the checks', evidence }, [200, 201], reviewer);
+    const equipment = await req('/capability-operations/commissioning/' + commissioning.id + '/equipment', 'POST',
+      { assetId: asset.id, warranty: { policyReference: 'CI-MFR-5Y', coverageType: 'Manufacturer warranty', months: 60, evidenceReference: 'CI warranty card' } }, [201]);
+    assert.ok(equipment.record);
+    const coverage = await ok(admin.from('asset_warranty_coverages').select('coverage_type,starts_on,ends_on,status').eq('organization_id', org).eq('asset_id', asset.id));
+    assert.equal(coverage.length, 1); assert.equal(coverage[0].status, 'ACTIVE'); assert.equal(coverage[0].coverage_type, 'Manufacturer warranty');
+    t.diagnostic('Customer approved on a phone, invoice raised from the approval, one serial installed by ticking it, stock out once, replay safe, commissioned with a 5-year warranty.');
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      try {
+        if (org) {
+          const archived = await ok(admin.from('organizations').update({ status: 'ARCHIVED' }).eq('id', org).eq('name', label).select('id,status').single());
+          assert.deepEqual(archived, { id: org, status: 'ARCHIVED' });
+        }
+      } finally {
+        for (const person of people) {
+          await person.session.auth.signOut({ scope: 'local' });
+          if (person.userId) await ok(admin.auth.admin.deleteUser(person.userId));
+        }
+      }
+    }
+  }
+});

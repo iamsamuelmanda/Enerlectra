@@ -44,6 +44,7 @@ try {
     'scripts/ci/business-phone-browser-check.mjs',
     'scripts/ci/inbox-browser-check.mjs',
     'scripts/ci/whatsapp-support-case-browser-check.mjs',
+    'scripts/ci/quote-customer-review-browser-check.mjs',
     'scripts/ci/workspace-messages-browser-check.mjs',
     'scripts/ci/gmail-sync-outcome-browser-check.mjs',
     'scripts/ci/workspace-search-browser-check.mjs',
