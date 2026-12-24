@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, ArrowRight, CircleDollarSign, MessagesSquare, Plug, Smartphone } from 'lucide-react';
+import { ArrowRight, CircleDollarSign, MessagesSquare, Plug, Smartphone } from 'lucide-react';
 import { getActiveOrganizationId } from '@/lib/api';
 import { getConnectorJobs, type ConnectorJob, type ConnectorJobTool } from '@/lib/operational-api';
 import ProviderIcon from './ProviderIcon';
@@ -26,9 +26,9 @@ const CAPABILITY_NAMES: Record<string,string> = {
   'africas-talking-sms':'Send customer SMS',
   'business-phone':'Send and receive business SMS',
   'mcp-app':'Manage connected app tools',
-  'gmail':'Gmail · read messages',
-  'gmail-send':'Gmail · send and reply',
-  'google-sheets':'Google Sheets · chosen files',
+  'gmail':'Gmail',
+  'gmail-send':'Gmail',
+  'google-sheets':'Google Sheets',
 };
 const HELP_EMAIL = 'hello@enerlectra.com';
 type ProviderGroup = { providerKey: string; name: string; tools: ConnectorJobTool[] };
@@ -81,7 +81,6 @@ export default function ConnectorJobs({ organizationId, onOpenProvider, onShown 
   return <section className="tools-directory" aria-labelledby="tools-directory-title">
     <header className="tools-directory-header">
       <div><h2 id="tools-directory-title">Connections</h2><p>Manage the services your business uses.</p></div>
-      <span><Activity size={15} aria-hidden="true"/> Verified activity</span>
     </header>
     {!groups.length && <p className="tools-state">No additional tools are available for this workspace right now.</p>}
     <div className="tools-directory-list">
@@ -93,10 +92,15 @@ export default function ConnectorJobs({ organizationId, onOpenProvider, onShown 
           <div className="tools-directory-icon" aria-hidden="true"><ToolIcon providerKey={group.providerKey}/></div>
           <div className="tools-directory-body">
             <h3>{group.name}</h3>
-            <ul className="tools-capabilities">{group.tools.map(tool => <li key={tool.key}>
-              <div className="tools-capability-title"><strong>{CAPABILITY_NAMES[tool.key] ?? tool.name}</strong><span className={'tools-state-label state-' + tool.state.toLowerCase()}>{stateText(tool)}</span></div>
-
-            </li>)}</ul>
+            <ul className="tools-capabilities">{group.tools.filter(tool=>tool.key!=='gmail-send').map(tool => {
+              const send=tool.key==='gmail'?group.tools.find(item=>item.key==='gmail-send'):undefined;
+              const status=tool.key==='gmail'&&send&&tool.state!=='NOT_CONNECTED'&&tool.state!=='NEEDS_ATTENTION'
+                ? (send.state==='NEEDS_ATTENTION'?'Sending needs attention':send.state==='WORKING'||send.state==='CONNECTED'?'Read and send':'Read only · sending not enabled')
+                : stateText(tool);
+              return <li key={tool.key}><div className="tools-capability-title">
+                <strong>{CAPABILITY_NAMES[tool.key] ?? tool.name}</strong><span className={'tools-state-label state-' + tool.state.toLowerCase()}>{status}</span>
+              </div></li>;
+            })}</ul>
             <details className="tools-setup-details"><summary>{connected ? 'What this connection does' : 'What you’ll need'}</summary>
               {group.tools.map(tool => <div key={tool.key} className="tools-detail">
                 <p>{tool.adds}</p>

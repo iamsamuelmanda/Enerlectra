@@ -58,6 +58,11 @@ try {
           operatingContext:{profileName:'Renewable operations',capabilities:natives.filter(x=>x.enabled).map(x=>x.key),profileConfiguration:{}},
           capabilityActivation:natives.map(({key})=>({key,state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[],explanation:'Fixture'}))}});
         if(url.pathname==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:natives,connections:[]}}});
+        if(url.pathname==='/api/resources/parties'){
+          const q=url.searchParams.get('search')??'';
+          if(q==='old'){await new Promise(resolve=>setTimeout(resolve,1000));}
+          return route.fulfill({json:{...base,parties:q==='solar'?[{id:customerId,customerId,party_kind:'PERSON',display_name:'Solar test customer',email:null,phone:null,relationships:[]}]:q==='old'?[{id:'old',party_kind:'PERSON',display_name:'Old result',email:null,phone:null,relationships:[]}]:[]}});
+        }
         if(url.pathname==='/api/resources/sites'&&url.searchParams.get('recordId')===locationId)
           return route.fulfill({json:{...base,sites:[{id:locationId,organization_id:org,name:'Example inverter site',status:'ACTIVE'}]}});
         if(url.pathname==='/api/resources/operations-history')return route.fulfill({json:{...base,targetId:locationId}});
@@ -85,6 +90,23 @@ try {
         await assertFit();
         if(['MONITORING','PAYMENT_RECONCILIATION','PORTFOLIO_REPORTING'].includes(kind)) await capture(kind.toLowerCase());
       }
+      await go('CUSTOMER_MANAGEMENT');
+      const search=page.getByRole('textbox',{name:'Find a customer or contact'});
+      await search.fill('old');
+      await page.waitForRequest(request=>new URL(request.url()).searchParams.get('search')==='old');
+      await search.fill('solar');
+      await page.getByRole('button',{name:/Solar test customer/}).waitFor();
+      await page.waitForTimeout(1100);
+      assert.equal(await page.getByText('Old result',{exact:true}).count(),0,'older server response is not shown');
+      assert.equal(await search.inputValue(),'solar');
+      await Promise.all([
+        page.waitForResponse(response=>new URL(response.url()).pathname==='/api/resources/parties'&&new URL(response.url()).searchParams.get('search')==='solar'),
+        page.evaluate(()=>window.dispatchEvent(new Event('focus'))),
+      ]);
+      assert.equal(await search.inputValue(),'solar','background refresh preserves the current search');
+      await page.getByRole('button',{name:/Solar test customer/}).waitFor();
+      await page.getByRole('button',{name:'Clear search'}).click();
+      await page.getByText('No customers yet. Add your first one, or import a spreadsheet.').waitFor();
       await go('CUSTOMER_MANAGEMENT','?view=import');
       await surface('CUSTOMER_MANAGEMENT').getByRole('button',{name:'Back to customers'}).waitFor();
       assert.equal(await surface('CUSTOMER_MANAGEMENT').getAttribute('data-native-view'),'import');

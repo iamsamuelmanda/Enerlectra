@@ -21,7 +21,7 @@ try {
     const date='2026-12-12T00:00:00.000Z';
     const providers=[['GOOGLE_WORKSPACE','Google Workspace'],['WHATSAPP_BUSINESS','WhatsApp Business']];
     const catalogue={categories:[{key:'MESSAGING',label:'Communications',description:''}],integrations:providers.map(([providerKey,name])=>({
-      providerKey,name,category:'MESSAGING',connectionMethod:'fixture',availability:'AVAILABLE',capabilities:[],description:'',
+      providerKey,name,category:'MESSAGING',connectionMethod:'fixture',availability:'AVAILABLE',capabilities:providerKey==='GOOGLE_WORKSPACE'?[{key:'gmail_send',availability:'AVAILABLE'},{key:'sheets_picker',availability:'AVAILABLE'}]:[],description:'',
     }))};
     const item=(id,provider,display,configuration={})=>({
       id,connector_key:id,provider_key:provider,status:'ACTIVE',display_name:display,configuration,access_scopes:{read:true,proposed_write:false,execute:false},
@@ -70,6 +70,7 @@ try {
         // No URLs or navigation to an external provider in this test.
         return route.fulfill({status:503,json:{error:'Fixture paused before external authorization'}});
       }
+      if (p.endsWith('/google/sheets-picker/status'))return route.fulfill({json:{organizationId:scope,connectionId:google.id,authorized:false}});
       if (p.endsWith('/status')){
         assert.equal(verb,'PUT'); assert.equal(req.postDataJSON().status,'REVOKED');
         statusRequests.push(p);
@@ -94,11 +95,18 @@ try {
     await page.getByRole('button',{name:'Manage Google Workspace'}).click();
     const googleRow=page.locator('article.connection-row').filter({hasText:'Field support Gmail'});
     await googleRow.getByRole('button',{name:'Open Gmail',exact:true}).waitFor();
-    for(const name of ['Review Google access','Sync Gmail','Recent activity','Review linked records','Pause','Disconnect']){
+    await googleRow.getByRole('button',{name:'Allow Gmail sending'}).waitFor();
+    await googleRow.getByRole('button',{name:'Allow Google Sheets access'}).waitFor();
+    assert.equal(await googleRow.getByRole('link',{name:'Open Google Sheets'}).count(),0);
+    assert.equal(await page.getByRole('heading',{name:'Tools',exact:true}).isVisible().catch(()=>false),false);
+    if(process.env.TOOLS_REVIEW_SHOTS)await page.screenshot({path:process.env.TOOLS_REVIEW_SHOTS+'/google-settings-'+width+'.png',fullPage:true});
+    for(const name of ['Reconnect Google','Sync Gmail','Recent activity','Review linked records','Pause','Disconnect']){
       assert.equal(await googleRow.getByRole('button',{name,exact:true}).count(),0);
     }
     await googleRow.getByText('Manage connection',{exact:true}).click();
-    await googleRow.getByRole('button',{name:'Review Google access'}).waitFor();
+    await googleRow.getByRole('button',{name:'Reconnect Google'}).waitFor();
+    assert.equal(await googleRow.getByRole('button',{name:'Sync Gmail'}).count(),0);
+    assert.equal(await page.getByText('Verified activity',{exact:true}).count(),0);
     await googleRow.getByRole('button',{name:'Disconnect',exact:true}).click();
     await googleRow.getByRole('button',{name:'Keep connected'}).click();
     assert.equal(statusRequests.length,0);
@@ -109,7 +117,7 @@ try {
     finishGoogle();
     await googleRow.getByText('Disconnected', {exact:true}).waitFor();
     await googleRow.getByText('Disconnected from Enerlectra. Google did not confirm that access was removed.',{exact:false}).waitFor();
-    assert.equal(await googleRow.getByRole('button',{name:'Review Google access'}).count(),0);
+    assert.equal(await googleRow.getByRole('button',{name:'Reconnect Google'}).count(),0);
     assert.equal(await googleRow.getByRole('button',{name:'Open Gmail',exact:true}).count(),0);
     await page.getByText('Could not check for updates.',{exact:false}).waitFor();
     failList=false;

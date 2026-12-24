@@ -1,4 +1,5 @@
 import GmailCompose from './GmailCompose';
+import ResourcePicker from './ResourcePicker';
 import {GmailOwnerRoutingCues} from './GmailSupportRouting';
 import { confirmWhatsAppReply, resumeWhatsAppReply } from '@/lib/whatsapp-reply-attempt';
 import ConnectedMessageSupportCases from './ConnectedMessageSupportCases';
@@ -7,6 +8,7 @@ import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, ArrowDownLeft, ArrowUpRight, RefreshCw, Send, Link2, AlertCircle, CheckCircle2, Paperclip } from 'lucide-react';
 import { ApiRequestError, apiGet, apiPost, getActiveOrganizationId, type ApiWriteScope } from '@/lib/api';
+import { subscribeToVisibleRecordReads } from '@/lib/visible-record-revalidation';
 import { createPartyEngagement, listCustomers, listParties, listPartyEngagements, type Customer, type Party, type PartyEngagement, type WorkspaceCapability } from '@/lib/operational-api';
 
 type Message = {
@@ -21,7 +23,7 @@ type MessageContact = NonNullable<Message['contact']>;
 type GmailSyncFeedback = { kind: 'confirmed' | 'partial' | 'access' | 'unconfirmed'; message: string };
 const googleAccessCodes = new Set([
   'CREDENTIAL_EXPIRED', 'CREDENTIAL_REVOKED', 'INTEGRATION_CREDENTIALS_MISSING',
-  'INTEGRATION_AUTHORIZATION_PENDING', 'GOOGLE_REFRESH_TOKEN_MISSING',
+  'INTEGRATION_AUTHORIZATION_PENDING', 'GOOGLE_REFRESH_TOKEN_MISSING', 'GOOGLE_REFRESH_TOKEN_REQUIRED', 'INTEGRATION_CREDENTIAL_REFERENCE_MISSING',
   'GOOGLE_GMAIL_READ_SCOPE_REQUIRED', 'CONNECTOR_READ_SCOPE_NOT_GRANTED',
 ]);
 
@@ -31,6 +33,9 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
   const [messages,setMessages]=useState<Message[]>([]);
   const [syncing,setSyncing]=useState(false);
   const syncInProgress=useRef(false);
+  const lastSyncStarted=useRef(0);
+  const automaticCheck=useRef<()=>Promise<void>>(async()=>{});
+  const olderPagesLoaded=useRef(false);
   const [gmailFeedback,setGmailFeedback]=useState<GmailSyncFeedback|null>(null);
   const [emailQuery,setEmailQuery]=useState('');
   const [contacts,setContacts]=useState<Contact[]>([]);
@@ -59,6 +64,9 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
   const [occurredAt,setOccurredAt]=useState('');
   const [saving,setSaving]=useState(false);
   const [linking,setLinking]=useState('');
+  const [reviewOpen,setReviewOpen]=useState(false);
+  const [reviewSearch,setReviewSearch]=useState('');
+  const [activeReviewContact,setActiveReviewContact]=useState('');
 
   const canRead=permissions.includes('communication.read');
   const canWrite=permissions.includes('relationship.write')&&permissions.includes('relationship.read');
@@ -112,6 +120,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
       const scopedMessages = inbox ? result.messages.filter(message=>message.connection_id===connectionId
         && message.channel===inboxChannel && (!contactFilter || message.contact_id===contactFilter)) : result.messages;
       setMessages(current=>append?[...current,...scopedMessages]:scopedMessages);
+      olderPagesLoaded.current=append;
       if (inbox) setDiscoveredContacts(current=>{
         const next = new Map(current);
         for (const message of scopedMessages) {
@@ -168,7 +177,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     } catch(e) {setError(e instanceof Error?e.message:'Could not load recorded interactions');}
   },[permissions.join('|'),inbox]);
 
-  useEffect(()=>{void loadMessages();},[loadMessages]);
+  useEffect(()=>{olderPagesLoaded.current=false;void loadMessages();},[loadMessages]);
   useEffect(()=>{void loadContacts();void loadCustomers();void loadParties();void loadEngagements();void loadWhatsAppContacts();},[loadContacts,loadCustomers,loadParties,loadEngagements,loadWhatsAppContacts]);
 
   async function refresh(){
@@ -179,15 +188,15 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
 
   async function syncEmail(){
     if(!isEmail||!canManage||!scope?.userId||!connectionId||syncInProgress.current)return;
-    syncInProgress.current=true;setSyncing(true);setError('');setNotice('');setGmailFeedback(null);
+    syncInProgress.current=true;lastSyncStarted.current=Date.now();setSyncing(true);setGmailFeedback(null);
     const sameWorkspace=()=>scope.organizationId===getActiveOrganizationId();
     try {
       const result=await apiPost<{status:string;recordsSeen:number;moreAvailable?:boolean;identityResolution?:{failed:number}}>('/integrations/connections/'+encodeURIComponent(connectionId)+'/sync',{},scope);
       if(!sameWorkspace())return;
       if(result.status==='PARTIAL'){
         setGmailFeedback({kind:'partial',message:result.moreAvailable
-          ? result.identityResolution?.failed ? 'This Gmail batch is available. More messages can be synced, and some still need to be matched to contacts.'
-            : 'This Gmail batch is ready. Select Sync messages again to load the next batch.'
+          ? result.identityResolution?.failed ? 'More email is loading in the background, and some messages still need to be matched to contacts.'
+            : 'More email is loading in the background.'
           : 'Gmail was checked, but some messages still need to be matched to the right contacts.'});
       } else if(result.status==='SUCCEEDED'){
         setGmailFeedback({kind:'confirmed',message:result.recordsSeen===0
@@ -198,7 +207,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
         return;
       }
       // A failed status read does not undo a completed provider check.
-      await Promise.allSettled([Promise.resolve().then(()=>onSyncComplete?.(result.status)),refresh()]);
+      await Promise.allSettled([Promise.resolve().then(()=>onSyncComplete?.(result.status)),...(olderPagesLoaded.current?[]:[loadMessages()])]);
     } catch(e) {
       if(!sameWorkspace())return;
       if(e instanceof ApiRequestError && e.code==='REQUEST_SCOPE_CHANGED')return;
@@ -211,10 +220,32 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
       } else if(e instanceof ApiRequestError && e.code==='GOOGLE_GMAIL_API_NOT_ENABLED'){
         setGmailFeedback({kind:'unconfirmed',message:'Gmail isn’t enabled for this connection. Signing in to Google again won’t fix it.'});
       } else {
-        setGmailFeedback({kind:'unconfirmed',message:'Couldn’t confirm that Gmail was checked. Try Sync messages again or check the connection in Settings.'});
+        setGmailFeedback({kind:'unconfirmed',message:'Couldn’t check for new email. Saved messages are still available. We’ll try again.'});
       }
     } finally {syncInProgress.current=false;setSyncing(false);}
   }
+
+  // No manual refresh control. An active Gmail workspace checks new mail using
+  // the existing tenant-authorized, one-batch sync; other members refresh saved
+  // messages. Do not reset a reader's older pages, reply or current filter.
+  automaticCheck.current=async()=>{
+    if(!isEmail||!canRead||!connectionId||!scope||getActiveOrganizationId()!==scope.organizationId||olderPagesLoaded.current||
+      loadingEarlier||sendingWhatsApp||saving||linking||syncInProgress.current) return;
+    if(canManage){
+      if(gmailFeedback?.kind==='access')return;
+      if(Date.now()-lastSyncStarted.current<(gmailFeedback?.kind==='unconfirmed'?5*60_000:60_000))return;
+      if(lastSyncStarted.current===0&&inbox?.lastSyncAt&&Date.now()-Date.parse(inbox.lastSyncAt)<60_000)return;
+      await syncEmail();
+    } else if(canRead) await loadMessages();
+  };
+  useEffect(()=>{
+    if(!isEmail||!connectionId||!scope?.organizationId)return;
+    const tick=()=>{if(document.visibilityState==='visible')void automaticCheck.current();};
+    tick();
+    const stop=subscribeToVisibleRecordReads({document,window,isSafe:()=>true,read:()=>automaticCheck.current()});
+    const interval=window.setInterval(tick,60_000);
+    return()=>{stop();window.clearInterval(interval);};
+  },[isEmail,connectionId,scope?.organizationId]);
 
   async function sendWhatsApp(event:FormEvent){
     event.preventDefault();
@@ -276,7 +307,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
       await apiPost('/communications/contacts/'+encodeURIComponent(contact.id)+'/link',{customerId},scope);
       setNotice('Contact identity confirmed and linked to the selected customer record.');
       await Promise.all([loadMessages(),loadContacts(),loadCustomers()]);
-      setLinkCustomerIds(current=>({...current,[contact.id]:''}));
+      setLinkCustomerIds(current=>({...current,[contact.id]:''}));setActiveReviewContact('');
     }catch(e){setError(e instanceof Error?e.message:'Could not link contact');}
     finally{setLinking('');}
   }
@@ -295,14 +326,16 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     .some(text=>typeof text==='string'&&text.toLowerCase().includes(term))) : messages;
 
   return <section className="communication-history">
-    <header className="page-title"><div><h2>{inbox ? (isEmail?'Gmail':'WhatsApp') : 'Call and meeting notes'}</h2><p>{inbox ? (isEmail?'Read, search and link email to customer support. Send and reply only when your organisation has allowed Gmail sending.':'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{isEmail ? canManage && <button className="button button-light" type="button" onClick={()=>void syncEmail()} disabled={syncing}><RefreshCw size={15}/> {syncing?'Syncing…':'Sync now'}</button> : <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
+    <header className="page-title"><div><h2>{inbox ? (isEmail?'Gmail':'WhatsApp') : 'Call and meeting notes'}</h2><p>{inbox ? (isEmail?'Your business email, all in one place.':'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{isEmail ? null : <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
     {(error||historyError)&&<div className="evidence-alert evidence-error" role="alert"><AlertCircle size={16}/>{historyError||error} <button type="button" className="text-link" onClick={()=>void refresh()}>Try loading again</button></div>}
     {notice&&<div className="evidence-alert evidence-success"><CheckCircle2 size={16}/>{notice}</div>}
     {inbox && !isEmail && <label className="field-wrap"><span className="field-label">Conversation</span><select className="field" value={contactFilter} disabled={sendingWhatsApp} onChange={event=>{const id=event.target.value;++messageRequest.current;setContactFilter(id);setWhatsappContactId(id);setWhatsappText('');setMessages([]);setNextBefore(null);setLoadingEarlier(false);setReplyWindow(undefined);setLoading(true);setError('');setHistoryError('');setNotice('');}}><option value="">All conversations</option>{Array.from(contactOptions.values()).map(contact=><option key={contact.id} value={contact.id}>{contact.display_name || contact.external_contact_id.replace(/^wa:/,'+')}</option>)}</select></label>}
     {inbox && !isEmail && !canSendWhatsApp && <p className="muted">You can read messages. Replies aren’t available with your current access or connection.</p>}
-    {isEmail && <div className="form-stack"><p className="muted">{inbox?.lastSyncAt ? 'Last synced '+new Date(inbox.lastSyncAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Not synced yet'}.</p>
-      {gmailFeedback && <p role={['access','unconfirmed'].includes(gmailFeedback.kind)?'alert':'status'}>
-        {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<Link to="/workspace/settings/connections">Check Google access in Settings</Link>}
+    {isEmail && <div className="form-stack"><p className="muted">{inbox?.lastSyncAt ? 'Updated '+new Date(inbox.lastSyncAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Waiting for first email check'}.</p>
+      {syncing&&<p role="status" className="muted">Checking for new email…</p>}
+      {gmailFeedback && gmailFeedback.kind!=='confirmed' && <p role={['access','unconfirmed'].includes(gmailFeedback.kind)?'alert':'status'}>
+        {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<Link to="/workspace/settings/connections">Reconnect Google in Settings</Link>}
+        {gmailFeedback.kind==='unconfirmed'&&canManage&&<button type="button" className="text-link" onClick={()=>void syncEmail()} disabled={syncing}>Try again</button>}
       </p>}
       <label className="field-wrap"><span className="field-label">Search email</span><input className="field" value={emailQuery} onChange={event=>setEmailQuery(event.target.value)}/></label></div>}
     {isEmail&&scope&&connectionId&&inbox?.canReply&&permissions.includes('communication.send')&&<GmailCompose scope={scope} connectionId={connectionId} onSent={loadMessages}/>}
@@ -311,7 +344,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     <div className="communication-layout">
       <div className="communication-main">
         {!relationshipsOnly && <>{!isEmail&&<div className="evidence-list-heading"><div><h2>Recent activity</h2></div><span>{visibleMessages.length} messages</span></div>}
-        {loading&&messages.length===0?<div className="evidence-empty">Loading communication history…</div>:historyError&&messages.length===0?null:messages.length===0?<div className="evidence-empty"><Activity size={24}/><strong>{isEmail?'No imported email to show':'No communication history yet'}</strong><span>{isEmail ? 'This inbox shows only email already imported into Enerlectra.' : inbox ? 'Messages will appear here as they are received from this connection.' : 'Connect WhatsApp or record an interaction against a business relationship to build the timeline.'}</span></div>:visibleMessages.length===0?<p role="status">No email matches that search.</p>:isEmail?<div className="gmail-list" aria-label="Email">
+        {loading&&messages.length===0?<div className="evidence-empty">Loading communication history…</div>:historyError&&messages.length===0?null:messages.length===0?<div className="evidence-empty"><Activity size={24}/><strong>{isEmail?'No email yet':'No communication history yet'}</strong><span>{isEmail ? 'New mail appears as Enerlectra checks your connected Gmail.' : inbox ? 'Messages will appear here as they are received from this connection.' : 'Connect WhatsApp or record an interaction against a business relationship to build the timeline.'}</span></div>:visibleMessages.length===0?<p role="status">No email matches that search.</p>:isEmail?<div className="gmail-list" aria-label="Email">
           {visibleMessages.map(message=>{const body=(message.text_body||'').replace(/\s+/g,' ').trim();const files=attachmentNames(message.content?.attachments);return <details className="gmail-row" key={message.id}>
             <summary><span className="gmail-row-top"><b>{message.direction==='INBOUND'?senderName(message):'You'}</b><time dateTime={message.occurred_at}>{when(message.occurred_at)}</time></span>
               <span className="gmail-row-subject">{subject(message)||'(No subject)'}{files.length>0&&<Paperclip size={13} aria-label="Has attachments"/>}</span>
@@ -381,11 +414,21 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
           {parties.length===0&&<small>Add a relationship before recording an interaction.</small>}
         </form>}
         {isWhatsAppInbox&&permissions.includes('customer.write')&&<div className="communication-contact-review"><div className="eyebrow">NEW CONTACTS</div><p>Link people who aren’t customers yet in <a href="/workspace/messages">Messages › New contacts</a>.</p></div>}
-        {canLinkCustomers&&<div className="communication-contact-review">
-          <div className="eyebrow">IDENTITY REVIEW</div><h2>Unmatched contacts</h2><p>Link a provider contact to a verified customer record only when the identity is clear. Ambiguous matches remain unresolved.</p>
-          {contacts.map(contact=><article key={contact.id}><div><strong>{contact.display_name||contact.external_contact_id}</strong><small>{contact.channel} · {contact.external_contact_id}</small></div><select className="field" value={linkCustomerIds[contact.id]??''} onChange={e=>setLinkCustomerIds(current=>({...current,[contact.id]:e.target.value}))}><option value="">Select customer</option>{customers.map(customer=><option key={customer.id} value={customer.id}>{customer.name}</option>)}</select><button className="button button-light" disabled={!linkCustomerIds[contact.id]||linking===contact.id} onClick={()=>void linkContact(contact)}><Link2 size={14}/> Link identity</button></article>)}
-          {contacts.length===0&&<small>No unmatched contacts are waiting for review.</small>}
-        </div>}
+        {canLinkCustomers&&<details className="communication-contact-review" open={reviewOpen} onToggle={event=>setReviewOpen(event.currentTarget.open)}>
+          <summary>Link contacts to customers</summary>
+          {reviewOpen&&<>
+            <h2>Unmatched contacts</h2>
+            <p>Only link someone when you know which customer they are. You can leave other contacts alone.</p>
+            <label className="field-wrap"><span className="field-label">Find a contact</span><input className="field" type="search" placeholder="Name or email" value={reviewSearch} onChange={event=>setReviewSearch(event.target.value)}/></label>
+            {contacts.filter(contact=>[contact.display_name,contact.external_contact_id].some(value=>value?.toLowerCase().includes(reviewSearch.trim().toLowerCase()))).map(contact=><article key={contact.id}>
+              <div><strong>{contact.display_name||contact.external_contact_id}</strong><small>{contact.external_contact_id.replace(/^email:/,'').replace(/^wa:/,'+')}</small></div>
+              {activeReviewContact===contact.id?<><ResourcePicker kind="customer" label="Customer" value={linkCustomerIds[contact.id]??''} onChange={id=>setLinkCustomerIds(current=>({...current,[contact.id]:id}))} initial={customers} canSearch={permissions.includes('customer.read')}/>
+                <div className="button-row"><button className="button button-dark" disabled={!linkCustomerIds[contact.id]||Boolean(linking)} onClick={()=>void linkContact(contact)}><Link2 size={14}/> Link to customer</button><button type="button" className="button button-light" disabled={Boolean(linking)} onClick={()=>{setActiveReviewContact('');setLinkCustomerIds({});}}>Cancel</button></div>
+              </>:<button type="button" className="button button-light" disabled={Boolean(linking)} onClick={()=>{setActiveReviewContact(contact.id);setLinkCustomerIds({});}}>Choose customer</button>}
+            </article>)}
+            {contacts.length===0?<small>No unmatched contacts are waiting for review.</small>:!contacts.some(contact=>[contact.display_name,contact.external_contact_id].some(value=>value?.toLowerCase().includes(reviewSearch.trim().toLowerCase())))?<small>No contacts match this search.</small>:null}
+          </>}
+        </details>}
       </aside>
     </div>
   </section>;

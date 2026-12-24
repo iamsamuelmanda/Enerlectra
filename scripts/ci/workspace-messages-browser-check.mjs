@@ -25,7 +25,7 @@ async function run(mode) {
   const gmailAdmin=mode==='gmail-admin'||gmailPartial;
   const gmailSaved=mode==='gmail-saved';
   const gmail=mode==='gmail'||gmailAdmin||gmailSaved;
-  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply' ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage']:[])];
+  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply' ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage','customer.write']:[])];
   const contact = { id: contactId, connection_id: connectionId, external_contact_id: 'wa:11111111111', display_name: 'Sample Customer', verification_status: 'VERIFIED' };
   const unused = {...contact, id:otherId, display_name: 'Other Customer'};
   const available = !['denied','unready'].includes(mode);
@@ -86,9 +86,9 @@ async function run(mode) {
         {id:'msg1',channel:'WHATSAPP',direction:'INBOUND',text_body:text,delivery_status:'RECEIVED',occurred_at:inboundAt}]}});
     }
     if (path==='/communications/contacts') {
-      assert.equal(url.searchParams.get('channel'),'WHATSAPP');
+      assert.equal(url.searchParams.get('channel'),gmail?'EMAIL':'WHATSAPP');
       assert.equal(url.searchParams.get('connectionId'), connectionId);
-      if(url.searchParams.get('status')==='REVIEW'){state.reviews++;return route.fulfill({json:{contacts:[{...unused, display_name:'Unmatched QA contact'}]}});}
+      if(url.searchParams.get('status')==='REVIEW'){state.reviews++;return route.fulfill({json:{contacts:[{...unused,channel:gmail?'EMAIL':'WHATSAPP',display_name:'Unmatched QA contact',external_contact_id:gmail?'email:qa@example.invalid':unused.external_contact_id}]}});}
       return route.fulfill({json:{contacts:[contact,unused].filter(item=>!url.searchParams.has('contactId')||item.id===url.searchParams.get('contactId')).map(item=>({...item,channel:'WHATSAPP'}))}});
     }
     if(gmail && path==='/communications/support-routing/cues') {
@@ -171,7 +171,7 @@ async function run(mode) {
       assert.equal(await page.getByText(/Wrong (channel|connection) fixture/).count(),0);
       assert.equal(await page.getByRole('button',{name:/Send WhatsApp message/}).count(),0);
       const sync=page.getByRole('button',{name:'Sync now'});
-      assert.equal(await sync.count(),gmailAdmin?1:0);
+      assert.equal(await sync.count(),0);
       assert.equal(state.syncCalls,0);
       assert.equal(await page.getByRole('heading',{name:'WhatsApp',exact:true}).count(),0);
       await page.getByRole('button',{name:'Find Support cases'}).click();
@@ -196,13 +196,29 @@ async function run(mode) {
       }else{
        assert.equal(await page.getByRole('button',{name:'Route future replies to this case'}).count(),0);
       }
+      if(gmailAdmin){
+        const review=page.getByText('Link contacts to customers',{exact:true});
+        await review.waitFor();
+        assert.equal(await page.getByRole('heading',{name:'Unmatched contacts'}).count(),0,'the inbox is not blocked by identity review');
+        await review.click();
+        await page.getByRole('heading',{name:'Unmatched contacts'}).waitFor();
+        await page.getByText('Unmatched QA contact',{exact:true}).waitFor();
+        await page.getByRole('searchbox',{name:'Find a contact'}).fill('nothing');
+        await page.getByText('No contacts match this search.').waitFor();
+        await page.getByRole('searchbox',{name:'Find a contact'}).fill('qa');
+        await page.getByRole('button',{name:'Choose customer',exact:true}).click();
+        await page.getByRole('button',{name:'Find customer',exact:true}).waitFor();
+        assert.equal(await page.getByRole('button',{name:'Link to customer',exact:true}).isEnabled(),false);
+        await page.getByRole('button',{name:'Cancel',exact:true}).click();
+        await review.click();
+      }
       const preSearchReads=state.reads;
       await page.getByRole('textbox',{name:'Search email'}).fill('unrelated');
       await page.getByText('No email matches that search.').waitFor();
       assert.equal(state.reads,preSearchReads);
       if(gmailAdmin) {
         if(gmailPartial){
-          await sync.click();
+          await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+61_000;window.dispatchEvent(new Event('focus'));});
           await refreshStarted;
           const warning=page.getByRole('status').filter({hasText:'some messages still need to be matched to the right contacts.'});
           await warning.waitFor();
@@ -213,8 +229,7 @@ async function run(mode) {
           assert.equal(await warning.isVisible(),true);
           assert.equal(await page.getByRole('heading',{name:'Gmail',exact:true}).count(),0);
         } else {
-          await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/communications/messages' && response.ok()),sync.click()]);
-          await sync.waitFor();
+          await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/communications/messages' && response.ok()),page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+61_000;window.dispatchEvent(new Event('focus'));})]);
           assert.ok(state.reads>preSearchReads);
         }
         assert.equal(state.syncCalls,1);

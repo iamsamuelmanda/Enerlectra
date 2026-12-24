@@ -119,3 +119,20 @@
 .tools-detail p{margin:4px 0;font-size:.82rem;line-height:1.4;color:var(--muted,#526052)}
 .tools-detail .tools-cost{font-size:.75rem}
 .tools-detail+.tools-detail{margin-top:9px}
+
+/* One provider screen, one heading and one way back. Keep the global account
+   switcher and navigation intact; scope this presentation to Connections. */
+.settings-content:has(> .connections-center[data-provider-open="true"]) > :is(.settings-back-row,.settings-detail-title){display:none}
+.connections-page-heading{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:0 0 20px;padding-top:2px}
+.connections-page-heading h1{font:600 clamp(1.6rem,4vw,2rem)/1.15 Manrope,sans-serif;letter-spacing:-.025em;color:var(--ink);margin:0}
+.connections-return{display:inline-flex;min-height:44px;align-items:center;gap:8px;text-decoration:none;font-weight:650;padding:0}
+.google-account-connection{display:flex;flex-direction:column;align-items:stretch;gap:12px;min-width:0}
+.google-account-connection>div:first-child{min-width:0;overflow-wrap:anywhere}
+.google-account-connection>div:first-child b{font-size:1rem}
+.google-account-connection>div:first-child p{margin:6px 0}
+.google-account-status{font-size:.85rem;font-weight:650}
+.google-account-connection>.connection-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.google-account-connection>.connection-actions .connection-account-options{flex-basis:100%;min-width:0}
+.google-account-connection>section[aria-label="Google Sheets"]{padding:15px 0 0;border-top:1px solid var(--line,#dfe3da);margin:0}
+.google-account-connection>section[aria-label="Google Sheets"] h3{margin:0 0 5px;font-size:1rem}
+.google-account-connection>section[aria-label="Google Sheets"] p{margin:0 0 10px;line-height:1.45}

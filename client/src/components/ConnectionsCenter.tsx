@@ -3,7 +3,7 @@ import ConnectorJobs from './ConnectorJobs';
 import { ConnectedAppsSettings } from './ConnectedApps';
 import toast from 'react-hot-toast';
 import './connection-catalogue.css';
-import { ArrowLeft, Plug, ShieldCheck, Play, Pause } from 'lucide-react';
+import { ArrowLeft, Plug, Play, Pause } from 'lucide-react';
 import GoogleSheetConnectionSetup from './GoogleSheetConnectionSetup';
 import PawapayConnectionPanel from './PawapayConnectionPanel';
 import { BusinessPhoneSetup, SmsConnectionSetup, WhatsAppTestNumberConnect } from './CustomerMessagingSettings';
@@ -15,7 +15,7 @@ import { connectionSetupFocus, dropConnectionAttempt, getConnectionAttempt, reso
 import { canOpenGmailReader, canOpenWhatsAppHistory, connectionStatusLabel as describeConnectionStatus, connectionStatusDetail as describeConnectionStatusDetail, connectionScopeLabel } from '@/lib/connection-status';
 import {
   getByocCatalogue, listIntegrationConnections, createByocConnection, saveByocCredentials,
-  startGoogleOAuth, completeGoogleConnection, startWhatsAppEmbeddedSignup, completeWhatsAppEmbeddedSignup, runByocSync, setIntegrationConnectionStatus,
+  startGoogleOAuth, completeGoogleConnection, startWhatsAppEmbeddedSignup, completeWhatsAppEmbeddedSignup, setIntegrationConnectionStatus,
   listIntegrationEvents, listIntegrationSourceRecords, type ByocCatalogueItem,
   type IntegrationConnection, type IntegrationEventRecord, getIntegrationReconciliation, decideIntegrationIdentityLink,
   resolveIntegrationReconciliationCase, type IntegrationIdentityLink, type IntegrationReconciliationCase,
@@ -388,10 +388,6 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
     try{await beginGoogleAuthorization(item.id,capabilities);}
     catch(e){toast.error(e instanceof Error?e.message:'Google OAuth could not start');}
   };
-  const sync=async(item:IntegrationConnection)=>{
-    try{const r=await runByocSync(item.id);toast.success('Sync '+r.status+': '+r.recordsSeen+' records across '+r.pages+' pages');await load();}
-    catch(e){toast.error(e instanceof Error?e.message:'Sync failed');}
-  };
   const currentScope = () => scopeActive.current && getActiveOrganizationId() === organizationId;
   const describeStatusCheck = (items: IntegrationConnection[] | undefined, id: string) => {
     const connection = items?.find(row => row.id === id);
@@ -503,7 +499,7 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
   const hiddenGoogleAttempts = activeProvider==='GOOGLE_WORKSPACE' && !hasCurrentVerifiedGoogle ? Math.max(0,pendingGoogleItems.length-1) : 0;
 
   if(!canManage)return <div className="panel"><p>Your membership does not grant permission to manage external connections.</p></div>;
-  return <div className="connections-center" aria-busy={busy}>
+  return <div className="connections-center" aria-busy={busy} data-provider-open={Boolean(activeProvider)}>
     {!loaded && !loadFailed && <p role="status">Loading connected apps…</p>}
     {loadFailed && <div className="notice"><p role="alert">{loaded ? 'Could not check for updates. Showing the last loaded connections.' : 'Could not load connected apps.'}</p><button type="button" className="button button-light" onClick={() => void load()} disabled={busy}>Try again</button></div>}
     {loaded && <>
@@ -515,7 +511,7 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
           <div className="connections-catalogue-actions"><button className="connections-catalogue-action" type="button" aria-label={`Manage existing ${providerName(key)} connections`} onClick={()=>openProvider(key)}>Manage</button></div>
         </li>)}</ul>
       </section>}
-    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);setSelected(null);setNotice('');setConfirmDisconnect('');window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}><ArrowLeft size={15}/> All tools</button><span className="muted">{providerName(activeProvider)}</span></div>}
+    {activeProvider && <div className="connections-page-heading"><button type="button" className="text-link connections-return" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);setSelected(null);setNotice('');setConfirmDisconnect('');window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}><ArrowLeft size={15} aria-hidden="true"/> All tools</button><h1>{providerName(activeProvider)}</h1></div>}
     {activeProvider==='LENCO_MOBILE_MONEY'&&<div className="panel connections-provider-detail"><div className="connections-provider-heading"><ProviderMark provider="LENCO_MOBILE_MONEY"/><div><h2>Existing Lenco connections</h2></div></div><p>New Lenco connections are no longer offered. Review the activity and records for this organisation’s existing connections below.</p></div>}
     {activeProvider==='PAWAPAY_MOBILE_MONEY'&&!viewingExistingOnly&&<PawapayConnectionPanel items={items} onChanged={()=>load(true)}/>}
     {viewingExistingOnly && <p className="muted">Review this organisation’s existing account. New connections aren’t available.</p>}
@@ -543,7 +539,7 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
     }}>Check connection status</button>}</div>}
     {selected&&credentialFields[selected.provider_key as ProviderKey]&&<div className="panel"><h2>{selected.display_name}</h2>{credentialFields[selected.provider_key as ProviderKey]!.map(f=><label className="field-wrap" key={f.key}><span>{f.label}</span><input className="field" type={f.secret?'password':'text'} value={credentials[f.key]||''} onChange={e=>setCredentials(x=>({...x,[f.key]:e.target.value}))}/></label>)}<button className="button button-dark" onClick={()=>void storeCredentials()}>Save connection securely</button></div>}
     {activeProvider && visibleProviderItems.length > 0 && <div className="panel">
-      <div className="panel-head"><div><h2>Accounts</h2></div></div>
+      {activeProvider!=='GOOGLE_WORKSPACE'&&<div className="panel-head"><div><h2>Accounts</h2></div></div>}
       {visibleProviderItems.map(item=>{
         const isGoogle = item.provider_key==='GOOGLE_WORKSPACE';
         const canOpenGmail = isGoogle && canOpenGmailReader(item);
@@ -551,32 +547,45 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
         const active = item.status==='ACTIVE';
         const blocked = Boolean(statusPending) || Boolean(statusFeedback?.id===item.id && statusFeedback.uncertain);
         const accountEmail = item.configuration?.provider_identity as {email?:unknown}|undefined;
-        return <article className="connection-row connection-account-row" key={item.id}>
+        const googleIdentity=item.configuration?.provider_identity as {subject?:unknown}|undefined;
+        const googleScopes=Array.isArray(item.configuration?.granted_provider_scopes)?item.configuration.granted_provider_scopes:[];
+        const gmailCanSend=Boolean(googleIdentity?.subject&&item.configuration?.gmail_send_authorized_subject===googleIdentity.subject&&
+          googleScopes.includes('https://www.googleapis.com/auth/gmail.send')&&googleScopes.includes('https://www.googleapis.com/auth/gmail.readonly'));
+
+        return <article className={'connection-row connection-account-row'+(isGoogle?' google-account-connection':'')} key={item.id}>
           <div>
             <b>{item.display_name}</b>
             {typeof accountEmail?.email === 'string' && <p className="muted">{accountEmail.email}</p>}
-            <p><span className="status">{connectionStatusLabel(item)}</span></p>
+            <p><span className={isGoogle?'google-account-status':'status'}>{isGoogle&&active&&Boolean(item.configuration?.provider_identity)&&!item.last_error_code&&!['DEGRADED','ERROR'].includes(item.sync_status??'')?'Connected':connectionStatusLabel(item)}</span></p>
             {active && (item.last_error_code || item.sync_status==='DEGRADED' || item.sync_status==='ERROR') && <p className="muted">{connectionStatusDetail(item)}</p>}
           </div>
           <div className="connection-actions">
             {active && canOpenGmail && <button className="button button-dark" onClick={()=>onOpenGoogleReader?onOpenGoogleReader(item.id):void openTool(item)} disabled={blocked}>Open Gmail</button>}
+            {active && isGoogle && gmailSendOffered && Boolean(item.configuration?.provider_identity) && !gmailCanSend &&
+              <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read','gmail_send'])}>Allow Gmail sending</button>}
+
             {active && canOpenWhatsApp && <button className="button button-dark" onClick={()=>onOpenWhatsApp?onOpenWhatsApp(item.id):void openTool(item)} disabled={blocked}>Open WhatsApp messages</button>}
             {active && isGoogle && !item.configuration?.provider_identity && <button className="button button-dark" onClick={()=>void google(item,['gmail_read'])} disabled={blocked}>Continue Google connection</button>}
             {item.status==='SUSPENDED' && !viewingExistingOnly && <button className="button button-dark" disabled={blocked} onClick={()=>void updateStatus(item,'ACTIVE')}><Play size={14}/> Resume</button>}
             <details className="connection-diagnostics connection-account-options">
               <summary>Manage connection</summary>
               <div className="connection-actions">
-                {active && isGoogle && Boolean(item.configuration?.provider_identity) && <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read'])}>Review Google access</button>}
-                {active && isGoogle && gmailSendOffered && Boolean(item.configuration?.provider_identity) && <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read','gmail_send'])}>Allow staff to send email</button>}
-                {active && canOpenGmail && <button className="button button-light" disabled={blocked} onClick={()=>void sync(item)}>Sync Gmail</button>}
-                <button className="button button-light" onClick={()=>void historyFor(item)}>Recent activity</button>
-                <button className="button button-light" onClick={()=>void reviewFor(item)} disabled={reviewBusy===item.id}>{reviewBusy===item.id?'Loading review…':'Review linked records'}</button>
+                {active && isGoogle && Boolean(item.configuration?.provider_identity) && <button className="button button-light" disabled={blocked} onClick={()=>void google(item,gmailCanSend?['gmail_read','gmail_send']:['gmail_read'])}>Reconnect Google</button>}
+                {!isGoogle&&<button className="button button-light" onClick={()=>void historyFor(item)}>Recent activity</button>}
+                {!isGoogle&&<button className="button button-light" onClick={()=>void reviewFor(item)} disabled={reviewBusy===item.id}>{reviewBusy===item.id?'Loading review…':'Review linked records'}</button>}
                 {active && <button className="button button-light" disabled={blocked} onClick={()=>void updateStatus(item,'SUSPENDED')}><Pause size={14}/> Pause</button>}
                 {item.status!=='REVOKED' && confirmDisconnect!==item.id && <button type="button" className="button button-light" disabled={blocked} onClick={()=>setConfirmDisconnect(item.id)}>Disconnect</button>}
               </div>
-              {item.status!=='REVOKED' && Array.isArray(item.configuration?.granted_provider_scopes) && item.configuration!.granted_provider_scopes.length>0 &&
+              {isGoogle&&item.status!=='REVOKED'&&<details className="connection-diagnostics">
+                <summary>Troubleshooting</summary>
+                <div className="connection-actions">
+                  <button className="button button-light" onClick={()=>void historyFor(item)}>Recent activity</button>
+                  <button className="button button-light" onClick={()=>void reviewFor(item)} disabled={reviewBusy===item.id}>{reviewBusy===item.id?'Loading review…':'Review linked records'}</button>
+                </div>
+              </details>}
+              {!isGoogle&&item.status!=='REVOKED' && Array.isArray(item.configuration?.granted_provider_scopes) && item.configuration!.granted_provider_scopes.length>0 &&
                 <p className="muted">Approved access: {(item.configuration!.granted_provider_scopes as unknown[]).map(connectionScopeLabel).join(' · ')}</p>}
-              <small>Last checked: {item.last_sync_at?new Date(item.last_sync_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'Not yet synchronised'} · Last activity: {item.last_event_at?new Date(item.last_event_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'None recorded'}</small>
+              {!isGoogle&&<small>Last checked: {item.last_sync_at?new Date(item.last_sync_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'Not yet synchronised'} · Last activity: {item.last_event_at?new Date(item.last_event_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'None recorded'}</small>}
             </details>
           </div>
 {confirmDisconnect===item.id&&item.status!=='REVOKED'&&<div className="connection-history" role="group" aria-label={'Disconnect '+item.display_name}>
@@ -588,7 +597,7 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
 </div>}
 {statusPending===item.id&&<p role="status">Updating connection…</p>}
 {statusFeedback?.id===item.id&&<div className="connection-history"><p role="status">{statusFeedback.message}</p>{statusFeedback.uncertain&&!statusPending&&<button type="button" className="button button-light" onClick={()=>void verifyConnection(item.id)} disabled={busy}>Check connection status</button>}</div>}
-{item.provider_key==='GOOGLE_WORKSPACE' && item.status==='ACTIVE' && !statusPending && Boolean(item.configuration?.provider_identity) && (pickerOffered || Boolean(item.configuration?.google_sheets_range)) && <GoogleSheetConnectionSetup key={item.id} connection={item} scope={{organizationId,userId}} pickerOffered={pickerOffered}/>}{history[item.id]&&<div className="connection-history"><b>Recent events</b>{history[item.id].map(e=><p key={e.id}>{e.event_type} · {e.status} · {new Date(e.received_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>)}</div>}
+{item.provider_key==='GOOGLE_WORKSPACE' && item.status==='ACTIVE' && !statusPending && Boolean(item.configuration?.provider_identity) && (pickerOffered || Boolean(item.configuration?.google_sheets_range)) && <GoogleSheetConnectionSetup key={item.id} connection={item} scope={{organizationId,userId}} pickerOffered={pickerOffered} canManage={canManage}/>}{history[item.id]&&<div className="connection-history"><b>Recent events</b>{history[item.id].map(e=><p key={e.id}>{e.event_type} · {e.status} · {new Date(e.received_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>)}</div>}
 {review[item.id]&&<div className="connection-history"><b>Identity proposals</b>
 {review[item.id].identityLinks.length===0?<p className="muted">No pending identity proposals.</p>:review[item.id].identityLinks.map(link=><article className="connection-row" key={link.id}><div><b>{link.canonical_entity_type} candidate</b><p className="muted">{link.match_method} · {Math.round(link.confidence*100)}% confidence · {link.canonicalRecord?.name || link.canonicalRecord?.serial_number || link.canonicalRecord?.email || link.canonical_entity_id}{[link.canonicalRecord?.manufacturer,link.canonicalRecord?.model,link.canonicalRecord?.asset_type,link.canonicalRecord?.phone,link.canonicalRecord?.address].filter(Boolean).length ? " · " + [link.canonicalRecord?.manufacturer,link.canonicalRecord?.model,link.canonicalRecord?.asset_type,link.canonicalRecord?.phone,link.canonicalRecord?.address].filter(Boolean).join(" · ") : ""}</p></div><div className="connection-actions"><button type="button" className="button button-light" onClick={()=>void decideLink(item,link,'CONFIRMED')}>Confirm link</button><button type="button" className="button button-light" onClick={()=>void decideLink(item,link,'REJECTED')}>Reject</button></div></article>)}
 <b>Open reconciliation cases</b>
@@ -601,6 +610,6 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
     {selected&&records[selected.id]&&<div className="panel"><div className="eyebrow">CONNECTED TOOL · {selected.provider_key.replaceAll('_',' ')}</div><h2>{selected.display_name} workspace</h2><p className="muted">Latest records synchronised into Enerlectra. Source identity and original provider links are retained.</p>{records[selected.id].length===0?<p className="muted">{selected.provider_key==='GOOGLE_WORKSPACE'?'No Gmail messages have synchronized yet. Check the status above, then sync after completing the listed step.':'No records are available yet. Complete this service’s setup, then run its supported sync.'}</p>:<div className="connection-history">{records[selected.id].map(record=><article className="connection-row" key={record.id}><div><b>{String(record.current_normalized.subject||record.current_normalized.name||record.current_normalized.title||record.external_record_id)}</b><p className="muted">{String(record.current_normalized.from||record.current_normalized.description||record.resource_key)} · {record.entity_type}</p>{typeof record.current_normalized.snippet === 'string' && <p>{record.current_normalized.snippet}</p>}<small>Updated {new Date(record.last_seen_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small></div></article>)}</div>}</div>}
 
     </>}
-    <div className="panel"><div className="notice"><ShieldCheck size={17}/> Data stays tenant-scoped. Credentials are encrypted at rest. Imported records retain source provenance. Ellie cannot execute external writes from a connection.</div></div>
+
   </div>;
 }

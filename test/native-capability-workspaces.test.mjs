@@ -98,7 +98,9 @@ test('native capability views do not fetch or mutate records when the capability
   assert.match(source, /!authorized&&<div className="notice"/);
   assert.match(source, /enabled&&authorized&&capabilityKey!=='PORTFOLIO_REPORTING'&&capabilityKey!=='SITE_MANAGEMENT'&&capabilityKey!=='STOCK'&&capabilityKey!=='PAYGO'&&capabilityKey!=='SALES'&&<NativeDomainOperations/);
   assert.match(source, /if\(authorized&&capabilityKey!=='PORTFOLIO_REPORTING'&&\(!quiet\|\|capabilityKey==='CUSTOMER_MANAGEMENT'\)&&permissions\.includes\('customer\.read'\)\).*listCustomers/);
-  assert.match(source, /if\(authorized&&\(!quiet\|\|capabilityKey==='CUSTOMER_MANAGEMENT'\)&&permissions\.includes\('relationship\.read'\)\).*listParties/);
+  assert.match(source, /if\(authorized&&capabilityKey==='CUSTOMER_MANAGEMENT'&&permissions\.includes\('relationship\.read'\)\).*readParties/);
+  assert.match(source, /if\(capabilityKey!=='CUSTOMER_MANAGEMENT'\|\|!authorized\|\|!permissions\.includes\('relationship\.read'\)\)return/);
+  assert.match(source, /if\(authorized&&!quiet&&permissions\.includes\('relationship\.read'\)\).*listParties/);
 });
 
 

@@ -46,14 +46,21 @@ test('provider onboarding explains exact access and capability boundaries before
  const setup=await readFile(new URL('../client/src/components/GoogleSheetConnectionSetup.tsx',import.meta.url),'utf8');
  assert.match(setup,/Google asks you to approve only the individual files/);
  assert.doesNotMatch(setup,/Spreadsheet link|Cells to sync/);
+ // Connections opens the existing per-file Sheets authorization; it never starts its own OAuth flow.
+ assert.match(setup,/google\/sheets-picker/);
+ assert.match(setup,/'\/authorize'/);
+ assert.match(setup,/Allow Google Sheets access/);
+ assert.doesNotMatch(setup,/sheets_read|startGoogleOAuth|accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
+ assert.match(ui,/pickerOffered=\{pickerOffered\} canManage=\{canManage\}/);
  // The connect screen states each boundary in one line before the provider's consent screen.
  assert.match(ui, /Approve read-only access in Google\./);
  assert.match(ui, /Enerlectra can’t send, change or delete Gmail messages with read-only access\./);
  assert.match(ui, /choose spreadsheets inside Enerlectra/);
  const directory = await readFile(new URL('../client/src/components/ConnectorJobs.tsx', import.meta.url), 'utf8');
  const catalogue = await readFile(new URL('../server/src/services/connectorJobs.ts', import.meta.url), 'utf8');
- assert.match(directory, /Gmail · read messages/);
- assert.match(directory, /Google Sheets · chosen files/);
+ assert.match(directory, /'gmail':'Gmail'/);
+ assert.doesNotMatch(directory,/Verified activity/);
+ assert.match(directory, /'google-sheets':'Google Sheets'/);
  assert.match(catalogue, /Choose existing spreadsheets, create new ones, edit and save rows inside Enerlectra\./);
  assert.doesNotMatch(ui, /Planned · not connectable/);
  assert.match(ui, /Sign in with Meta and choose an eligible WhatsApp Business number\. Connecting doesn’t send messages\./);

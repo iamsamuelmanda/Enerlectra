@@ -103,6 +103,9 @@ function NativeCapabilityDirectory({capabilityKey,organizationName,activation,en
   const [partySearch,setPartySearch]=useState('');
   const [partyFilter,setPartyFilter]=useState('');
   const [partySearchBusy,setPartySearchBusy]=useState(false);
+  const [partySearchError,setPartySearchError]=useState('');
+  const partyQuery=useRef('');
+  const partyRead=useRef(0);
   const [relationshipTypes,setRelationshipTypes]=useState<PartyRelationshipType[]>([]);
   const [sites,setSites]=useState<Site[]>([]);
   const [assets,setAssets]=useState<Asset[]>([]);
@@ -158,6 +161,30 @@ const [siteCustomerId,setSiteCustomerId]=useState('');
   const directoryScope=JSON.stringify([organizationAtView,capabilityKey,authorized,permissions]);
   const activeDirectoryScope=useRef(directoryScope);
   useLayoutEffect(()=>{activeDirectoryScope.current=directoryScope;},[directoryScope]);
+  // Search the full tenant directory, not merely the first locally loaded 100.
+  // An in-flight result cannot replace a newer query, including background refresh.
+  const readParties=useCallback(async(search:string,quiet=false)=>{
+    const request=++partyRead.current;
+    const current=()=>request===partyRead.current&&partyQuery.current===search&&activeDirectoryScope.current===directoryScope&&getActiveOrganizationId()===organizationAtView;
+    if(!quiet)setPartySearchBusy(true);
+    setPartySearchError('');
+    try {
+      const result=await listParties(search);
+      if(current()){setParties(result.parties||[]);setPartiesTruncated(Boolean(result.truncated));setPartySearch(search);}
+    }catch{
+      if(current())setPartySearchError('Could not search customers and contacts. Try again.');
+    }finally{if(current())setPartySearchBusy(false);}
+  },[directoryScope,organizationAtView]);
+  useEffect(()=>{
+    if(capabilityKey!=='CUSTOMER_MANAGEMENT'||!authorized||!permissions.includes('relationship.read'))return;
+    const search=partySearchInput.trim();
+    if(search===partyQuery.current)return;
+    partyQuery.current=search;
+    partyRead.current++;
+    setPartySearchBusy(true);
+    const timer=window.setTimeout(()=>void readParties(search),250);
+    return()=>{window.clearTimeout(timer);};
+  },[partySearchInput.trim(),capabilityKey,authorized,permissions.join('|'),readParties]);
   const load=useCallback(async(quiet=false)=>{
     if(activeDirectoryScope.current!==directoryScope||getActiveOrganizationId()!==organizationAtView)return;
     const request=++latestDirectoryRead.current;
@@ -168,7 +195,9 @@ const [siteCustomerId,setSiteCustomerId]=useState('');
       const jobs:Promise<unknown>[]=[];
       if(!quiet&&authorized&&capabilityKey==='MONITORING'&&permissions.includes('situation.read')&&permissions.includes('work.read')) jobs.push(getOperationalQueue().then(r=>{if(current())setSituations(r.situations||[]);}));
       if(authorized&&capabilityKey!=='PORTFOLIO_REPORTING'&&(!quiet||capabilityKey==='CUSTOMER_MANAGEMENT')&&permissions.includes('customer.read')) jobs.push(listCustomers({page:1,pageSize:100}).then(r=>{if(current())setCustomers(r.customers||[]);}));
-      if(authorized&&(!quiet||capabilityKey==='CUSTOMER_MANAGEMENT')&&permissions.includes('relationship.read')) jobs.push(Promise.all([listParties(),listPartyRelationshipTypes()]).then(([p,t])=>{if(current()){setParties(p.parties||[]);setPartiesTruncated(Boolean(p.truncated));setPartySearch('');setPartySearchInput('');setRelationshipTypes(t.relationshipTypes||[]);}}));
+      if(authorized&&(!quiet||capabilityKey==='CUSTOMER_MANAGEMENT')&&permissions.includes('relationship.read')) jobs.push(listPartyRelationshipTypes().then(t=>{if(current())setRelationshipTypes(t.relationshipTypes||[]);}));
+      if(authorized&&capabilityKey==='CUSTOMER_MANAGEMENT'&&permissions.includes('relationship.read'))jobs.push(readParties(partyQuery.current,quiet));
+      else if(authorized&&!quiet&&permissions.includes('relationship.read'))jobs.push(listParties().then(p=>{if(current()){setParties(p.parties||[]);setPartiesTruncated(Boolean(p.truncated));}}));
       if(!quiet&&authorized&&capabilityKey!=='PORTFOLIO_REPORTING'&&permissions.includes('site.read')) jobs.push(listSites().then(r=>{if(current())setSites(r.sites||[]);}));
       if(authorized&&capabilityKey!=='PORTFOLIO_REPORTING'&&(!quiet||capabilityKey==='SITE_MANAGEMENT')&&permissions.includes('asset.read')) jobs.push(listAssets().then(r=>{if(current())setAssets(r.assets||[]);}));
       const results=await Promise.allSettled(jobs);
@@ -180,8 +209,8 @@ const [siteCustomerId,setSiteCustomerId]=useState('');
       if(capabilityKey==='SITE_MANAGEMENT'||capabilityKey==='CUSTOMER_MANAGEMENT')setDirectoryError(message);
       else toast.error(message);
     } finally { if(current())setBusy(false); }
-  },[authorized,capabilityKey,permissions.join('|'),organizationAtView,directoryScope]);
-  useEffect(()=>{void load();return()=>{latestDirectoryRead.current++;};},[load]);
+  },[authorized,capabilityKey,permissions.join('|'),organizationAtView,directoryScope,readParties]);
+  useEffect(()=>{void load();return()=>{latestDirectoryRead.current++;partyRead.current++;};},[load]);
   const visibleDirectoryLoad=useRef(load);
   useLayoutEffect(()=>{visibleDirectoryLoad.current=load;return()=>{visibleDirectoryLoad.current=async()=>{};};},[load]);
   const reloadDirectory=useCallback(()=>visibleDirectoryLoad.current(),[]);
@@ -207,9 +236,9 @@ const [siteCustomerId,setSiteCustomerId]=useState('');
   const editingDirectory=Boolean(editingSite||editingPin||editingAsset||siteName.trim()||assetType.trim()||manufacturer.trim()||model.trim()||serialNumber.trim()||partyName.trim()||partyEmail.trim()||partyPhone.trim()||Object.values(partyRoleSelections).some(Boolean));
   useEffect(()=>{
     if(!canRevalidateDirectories)return;
-    return subscribeToVisibleRecordReads({document,window,isSafe:()=>!busy&&!saving&&!partyRoleBusy&&!editingDirectory&&(!canReadSites||!siteDirectoryBusy)&&getActiveOrganizationId()===organizationAtView,
+    return subscribeToVisibleRecordReads({document,window,isSafe:()=>!busy&&!saving&&!partyRoleBusy&&!partySearchBusy&&!editingDirectory&&(!canReadSites||!siteDirectoryBusy)&&getActiveOrganizationId()===organizationAtView,
       read:async()=>{await Promise.all([load(true),canReadSites?loadSites(true):null]);}});
-  },[canRevalidateDirectories,busy,saving,partyRoleBusy,editingDirectory,canReadSites,siteDirectoryBusy,organizationAtView,load,loadSites]);
+  },[canRevalidateDirectories,busy,saving,partyRoleBusy,partySearchBusy,editingDirectory,canReadSites,siteDirectoryBusy,organizationAtView,load,loadSites]);
 
   const submitSite=async(event:FormEvent)=>{
     event.preventDefault();
@@ -358,15 +387,16 @@ const [siteCustomerId,setSiteCustomerId]=useState('');
         <div className="button-row"><button className="button button-dark" disabled={saving||relationshipTypes.length===0}>Save</button><button type="button" className="button button-light" onClick={()=>setAddingParty(false)}>Cancel</button></div>
         {relationshipTypes.length===0&&<small className="muted">Relationship roles are not available to this organisation yet.</small>}
       </form>}
-      {capabilityKey==='CUSTOMER_MANAGEMENT'&&permissions.includes('relationship.read')&&(()=>{const shown=parties.filter(party=>!partyFilter||(partyFilter==='CUSTOMER'?Boolean(party.customerId)||party.relationships?.some(role=>role.status==='ACTIVE'&&role.type?.key==='CUSTOMER'):party.relationships?.some(role=>role.status==='ACTIVE'&&role.type?.key===partyFilter)));return <section className="native-capability-section"><header><div><h2>Customers and contacts</h2></div><span className="muted">{shown.length}{partiesTruncated?'+':''} {partySearch?'found':'people and businesses'}</span>{enabled&&permissions.includes('relationship.write')&&<button type="button" className="button button-light" aria-pressed={editingRoles} onClick={()=>setEditingRoles(on=>!on)}>{editingRoles?'Done':'Change roles'}</button>}</header>
-        <form className="form-stack" role="search" aria-label="Customers and contacts" onSubmit={event=>{event.preventDefault();const search=partySearchInput.trim();setPartySearchBusy(true);void listParties(search).then(result=>{setParties(result.parties||[]);setPartiesTruncated(Boolean(result.truncated));setPartySearch(search);}).catch(()=>setDirectoryError('We couldn’t search your customers and contacts. Try again.')).finally(()=>setPartySearchBusy(false));}}>
+      {capabilityKey==='CUSTOMER_MANAGEMENT'&&permissions.includes('relationship.read')&&(()=>{const shown=parties.filter(party=>!partyFilter||(partyFilter==='CUSTOMER'?Boolean(party.customerId)||party.relationships?.some(role=>role.status==='ACTIVE'&&role.type?.key==='CUSTOMER'):party.relationships?.some(role=>role.status==='ACTIVE'&&role.type?.key===partyFilter)));return <section className="native-capability-section"><header><div><h2>Customers and contacts</h2></div><span className="muted">{partySearchBusy||partySearchError?'':shown.length+(partiesTruncated?'+':'')+' '+(partySearch?'found':'people and businesses')}</span>{enabled&&permissions.includes('relationship.write')&&<button type="button" className="button button-light" aria-pressed={editingRoles} onClick={()=>setEditingRoles(on=>!on)}>{editingRoles?'Done':'Change roles'}</button>}</header>
+        <form className="form-stack" role="search" aria-label="Customers and contacts" onSubmit={event=>{event.preventDefault();void readParties(partyQuery.current);}}>
           <div className="two-fields"><Field label="Find a customer or contact" value={partySearchInput} onChange={setPartySearchInput} placeholder="Name, phone or email"/><label className="field-wrap"><span className="field-label">Show</span><select className="field" value={partyFilter} onChange={event=>setPartyFilter(event.target.value)}><option value="">Everyone</option><option value="CUSTOMER">Customers only</option>{relationshipTypes.filter(role=>role.is_active&&role.key!=='CUSTOMER').map(role=><option key={role.id} value={role.key}>{role.label}</option>)}</select></label></div>
-          <div className="button-row"><button className="button button-dark" type="submit" disabled={partySearchBusy}>{partySearchBusy?'Searching…':'Search'}</button>{partySearch&&<button className="button button-light" type="button" disabled={partySearchBusy} onClick={()=>{setPartySearchInput('');setPartySearchBusy(true);void listParties('').then(result=>{setParties(result.parties||[]);setPartiesTruncated(Boolean(result.truncated));setPartySearch('');}).catch(()=>setDirectoryError('We couldn’t reload your customers and contacts. Try again.')).finally(()=>setPartySearchBusy(false));}}>Clear search</button>}</div>
+          {partySearchInput&&<button className="button button-light" type="button" onClick={()=>setPartySearchInput('')}>Clear search</button>}
+          {partySearchError&&<div role="alert"><p>{partySearchError}</p><button className="button button-light" type="button" onClick={()=>void readParties(partyQuery.current)}>Try again</button></div>}
         </form>
-        {parties.length===0&&busy?<p className="muted" role="status">Loading customers and contacts…</p>:parties.length===0&&directoryError?null:shown.length===0?<p className="muted">{partySearch||partyFilter?'Nobody matches this search.':'No customers yet. Add your first one, or import a spreadsheet.'}</p>:<div className="native-record-list">{shown.map(party=>{const activeRoles=party.relationships?.filter(role=>role.status==='ACTIVE')||[];const isCustomer=Boolean(party.customerId)||customers.some(customer=>customer.party_id===party.id);const availableRoles=relationshipTypes.filter(role=>role.is_active&&!activeRoles.some(active=>active.relationship_type_id===role.id)&&(role.key!=='CUSTOMER'||isCustomer));const roleNames=activeRoles.map(role=>role.type?.label||'Contact');if(isCustomer&&!activeRoles.some(role=>role.type?.key==='CUSTOMER'))roleNames.unshift('Customer');const meta=[roleNames.join(', ')||'Contact',party.phone||party.email||''].filter(Boolean).join(' · ');const Icon=party.party_kind==='PERSON'?UserRound:Building2;const opens=Boolean(party.customerId&&permissions.includes('customer.read'));
+        {partySearchBusy||partySearchInput.trim()!==partySearch&&!partySearchError?<p className="muted" role="status">Searching customers and contacts…</p>:partySearchError?null:parties.length===0&&busy?<p className="muted" role="status">Loading customers and contacts…</p>:parties.length===0&&directoryError?null:shown.length===0?<p className="muted">{partySearch||partyFilter?'Nobody matches this search.':'No customers yet. Add your first one, or import a spreadsheet.'}</p>:<div className="native-record-list">{shown.map(party=>{const activeRoles=party.relationships?.filter(role=>role.status==='ACTIVE')||[];const isCustomer=Boolean(party.customerId)||customers.some(customer=>customer.party_id===party.id);const availableRoles=relationshipTypes.filter(role=>role.is_active&&!activeRoles.some(active=>active.relationship_type_id===role.id)&&(role.key!=='CUSTOMER'||isCustomer));const roleNames=activeRoles.map(role=>role.type?.label||'Contact');if(isCustomer&&!activeRoles.some(role=>role.type?.key==='CUSTOMER'))roleNames.unshift('Customer');const meta=[roleNames.join(', ')||'Contact',party.phone||party.email||''].filter(Boolean).join(' · ');const Icon=party.party_kind==='PERSON'?UserRound:Building2;const opens=Boolean(party.customerId&&permissions.includes('customer.read'));
           if(opens&&!editingRoles)return <button type="button" key={party.id} className="native-record-open" onClick={()=>onOpenCustomer(party.customerId!)}><Icon size={18} aria-hidden="true"/><span className="native-record-copy"><b>{party.display_name}</b><small>{meta}</small></span><ChevronRight size={16} aria-hidden="true"/></button>;
           return <article key={party.id} style={{flexWrap:'wrap'}}><Icon size={18}/><div className="native-record-copy" style={{flex:'1 1 220px',minWidth:0}}><b>{party.display_name}</b><small>{meta}</small></div><div className="button-row" style={{flexWrap:'wrap'}}>{opens&&<button className="button button-light" type="button" onClick={()=>onOpenCustomer(party.customerId!)}>Open</button>}{!isCustomer&&enabled&&permissions.includes('relationship.write')&&permissions.includes('customer.write')&&<button className="button button-light" type="button" disabled={partyRoleBusy===party.id} onClick={()=>void makeCustomer(party)}>Make customer</button>}{editingRoles&&enabled&&permissions.includes('relationship.write')&&availableRoles.length>0&&<div className="native-role-add"><select className="field" aria-label={'Add a role for '+party.display_name} value={partyRoleSelections[party.id]||''} onChange={event=>setPartyRoleSelections(current=>({...current,[party.id]:event.target.value}))}><option value="">Add role…</option>{availableRoles.map(role=><option key={role.id} value={role.key}>{role.label}</option>)}</select><button className="button button-light" type="button" disabled={!partyRoleSelections[party.id]||partyRoleBusy===party.id} onClick={()=>void addPartyRole(party.id)}>Add</button></div>}</div></article>;})}</div>}
-        {partiesTruncated&&<p className="muted">Showing the first 100 by name. Search to find anyone else.</p>}
+        {partiesTruncated&&!partySearchBusy&&!partySearchError&&<p className="muted">Showing the first 100 by name. Search to find anyone else.</p>}
       </section>;})()}
 
       {enabled&&authorized&&capabilityKey==='PORTFOLIO_REPORTING'&&<PortfolioReportWorkspace permissions={permissions}/>}

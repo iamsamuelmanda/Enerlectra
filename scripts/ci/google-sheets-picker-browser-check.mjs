@@ -35,7 +35,7 @@ try{for(const width of [390,1360]){
  const context=await browser.newContext({viewport:{width,height:840}});
  try {
   await context.addInitScript(({key,value,org})=>{localStorage.setItem(key,JSON.stringify(value));sessionStorage.setItem('enerlectra.activeOrganizationId',org);},{key:'sb-'+new URL(supabase).hostname.split('.')[0]+'-auth-token',value:session,org});
-  let canManage=true,library=[],data=books(),changedInGoogle=false;
+  let canManage=true,library=[],data=books(),changedInGoogle=false, liveReads=0;
   const writes=[];
   const live=(id,sheetId,requestedRows=200)=>{const b=data[id],ids=Object.keys(b.tabs).map(Number),tab=sheetId??ids[0];
    return {id,title:b.title,tabs:ids.map(i=>({id:i,title:b.tabs[i].title})),tab:{id:tab,title:b.tabs[tab].title,rowCount:1000,columnCount:26},
@@ -63,7 +63,7 @@ try{for(const width of [390,1360]){
    }
    if(p===base+'/files/remove'&&canManage){const {fileId}=req.postDataJSON();writes.push('remove:'+fileId);library=library.filter(f=>f.id!==fileId);
     return route.fulfill({json:{...personal,files:library}});}
-   if(p===base+'/live'){const {fileId,sheetId,rows}=req.postDataJSON();assert.ok(library.some(f=>f.id===fileId),'Only listed spreadsheets open');
+   if(p===base+'/live'){liveReads++;const {fileId,sheetId,rows}=req.postDataJSON();assert.ok(library.some(f=>f.id===fileId),'Only listed spreadsheets open');
     return route.fulfill({json:{...personal,canEdit:canManage,sheet:live(fileId,sheetId,rows),readAt:new Date().toISOString()}});}
    if(p===base+'/cells'){assert.ok(canManage,'Read-only people cannot write');const b=req.postDataJSON();
     const rows=data[b.fileId].tabs[b.sheetId].rows;
@@ -136,6 +136,21 @@ try{for(const width of [390,1360]){
   await page.getByRole('status').filter({hasText:'No matching records'}).waitFor();
   await page.getByRole('textbox',{name:'Find in this spreadsheet'}).fill('Fixture customer');
   await page.getByRole('button',{name:'Customer, row 2: Fixture customer'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Read latest'}).count(),0);
+  // A focus-driven read finds an external change without clearing the search.
+  data['fixture_new_sheet_789'].tabs[12].rows[1][1]='Done in Google';
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+31_000;window.dispatchEvent(new Event('focus'));});
+  await page.getByRole('button',{name:'Job status, row 2: Done in Google'}).waitFor();
+  assert.equal(await page.getByRole('textbox',{name:'Find in this spreadsheet'}).inputValue(),'Fixture customer');
+  await page.getByRole('button',{name:'Customer, row 2: Fixture customer'}).click();
+  const editingCustomer=page.getByRole('textbox',{name:'Edit Customer, row 2'});
+  await editingCustomer.fill('Unsaved customer');
+  const safeReads=liveReads;
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+61_000;window.dispatchEvent(new Event('focus'));});
+  await page.waitForTimeout(200);
+  assert.equal(liveReads,safeReads,'Background read must not disturb an unsaved edit');
+  assert.equal(await editingCustomer.inputValue(),'Unsaved customer');
+  await editingCustomer.press('Escape');
   await page.getByRole("button",{name:"New tab"}).click();
   await page.getByLabel("Tab name").fill("Repairs");
   await page.getByRole("button",{name:"Create tab"}).click();

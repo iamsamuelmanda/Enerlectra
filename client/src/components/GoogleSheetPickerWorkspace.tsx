@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useSearchParams} from 'react-router-dom';
-import {RefreshCw,Plus,X,Search,FileSpreadsheet} from 'lucide-react';
+import {Plus,X,Search,FileSpreadsheet} from 'lucide-react';
 import {apiGet,apiPost,ApiRequestError,getActiveOrganizationId,type ApiWriteScope} from '@/lib/api';
 import type {PickerConfig} from '@/lib/google-sheet-picker-core';
 import {chooseGoogleSpreadsheetFile,prepareSheetPicker} from '@/lib/google-sheet-picker';
+import {subscribeToVisibleRecordReads} from '@/lib/visible-record-revalidation';
 import './google-sheet-app.css';
 
 type Tab={id:number;title:string};
@@ -36,6 +37,10 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
  const [newTab,setNewTab]=useState<{title:string;requestId:string}|null>(null);
 
  const savingCell=useRef(false);
+ const readEpoch=useRef(0), checking=useRef(false);
+ const backgroundRead=useRef<()=>Promise<void>>(async()=>{});
+ const editLocked=useRef(false);
+ editLocked.current=Boolean(busy||editing||newRow||newColumn!==null||newTab||newFile||savingCell.current);
  const active=useRef(true),completed=useRef<string|null>(null),picker=useRef<AbortController|null>(null);
  const current=()=>active.current&&getActiveOrganizationId()===scope.organizationId;
  const belongs=(result:{organizationId:string;connectionId:string})=>result.organizationId===scope.organizationId&&result.connectionId===connectionId;
@@ -110,6 +115,7 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
 
  async function openFile(fileId:string,sheetId?:number,rows?:number,quiet=false) {
   if(!current())return;
+  ++readEpoch.current;
   if(!quiet){setBusy('open');setError('');setNotice('');}
   setEditing(null);setNewRow(null);setNewColumn(null);setNewTab(null);setSearch('');
   try{
@@ -210,7 +216,7 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
  }
  async function write(row:number,column:number,values:string[],expected:string[]){
   if(!sheet||!canEdit||!current()||savingCell.current)return false;
-  savingCell.current=true;
+  savingCell.current=true;++readEpoch.current;
   setBusy('save');setError('');setNotice('');
   try{
    const result=await apiPost<Saved>(url+'/cells',{fileId:sheet.id,sheetId:sheet.tab.id,row,column,values,expected},scope);
@@ -240,6 +246,30 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
   if(event.key==='Escape'){event.preventDefault();setEditing(null);}
  }
 
+ // Revalidate the displayed sheet in the background without clearing search,
+ // focus or unsaved inputs. A foreground edit/open invalidates older reads.
+ backgroundRead.current=async()=>{
+  if(!sheet||!current()||checking.current||editLocked.current)return;
+  if(Date.now()-Date.parse(readAt)<30_000)return;
+  const epoch=readEpoch.current, fileId=sheet.id, sheetId=sheet.tab.id;
+  checking.current=true;
+  try{
+   const result=await apiPost<Live>(url+'/live',{fileId,sheetId,rows:sheet.rowEnd},scope);
+   if(!current()||!belongs(result)||editLocked.current||readEpoch.current!==epoch)return;
+   setSheet(prior=>prior?.id===fileId&&prior.tab.id===sheetId?result.sheet:prior);
+   setReadAt(result.readAt);setCanEdit(result.canEdit&&canManage);
+   setError(prior=>prior==='Could not check new changes. Your last loaded spreadsheet is still shown.'?'':prior);
+  }catch(err){
+   if(current()&&!editLocked.current&&readEpoch.current===epoch)setError(err instanceof ApiRequestError&&['SHEETS_PICKER_GRANT_REQUIRED','SHEETS_PICKER_FILE_NOT_AUTHORIZED'].includes(err.code??'')?providerError(err):'Could not check new changes. Your last loaded spreadsheet is still shown.');
+  }finally{checking.current=false;}
+ };
+ useEffect(()=>{
+  if(!sheet?.id)return;
+  const tick=()=>{if(document.visibilityState==='visible')void backgroundRead.current();};
+  const stop=subscribeToVisibleRecordReads({document,window,isSafe:()=>!editLocked.current,read:()=>backgroundRead.current()});
+  const interval=window.setInterval(tick,60_000);
+  return()=>{stop();window.clearInterval(interval);};
+ },[sheet?.id,sheet?.tab.id,scope.organizationId]);
  const values=sheet?.values??[];
  const width=sheet?Math.max(1,Math.min(sheet.columnEnd,values.reduce((max,row)=>Math.max(max,row.length),0))):0;
  const matchingRows=values.slice(1).map((row,index)=>({row,rowIndex:index+1})).filter(({row})=>!search.trim()||row.some(cell=>cell.toLowerCase().includes(search.trim().toLowerCase())));
@@ -278,8 +308,6 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
   {sheet&&<section aria-label="Open spreadsheet" className="sheets-app-sheet">
    <div className="sheets-app-toolbar">
     <h2>{sheet.title}</h2>
-    <button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>void openFile(sheet.id,sheet.tab.id,sheet.rowEnd)}>
-     <RefreshCw size={15} aria-hidden="true"/>Read latest</button>
     {canManage&&currentFile&&<button type="button" className="text-link" disabled={Boolean(busy)} onClick={()=>void remove(sheet.id)}>Remove from list</button>}
    </div>
    <div role="tablist" aria-label="Tabs" className="sheets-app-tabs">
@@ -291,7 +319,7 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
     <div className="sheets-app-newrow-actions"><button type="submit" className="button" disabled={Boolean(busy)}>Create tab</button><button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>setNewTab(null)}>Cancel</button></div>
    </form>:<button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>setNewTab({title:'',requestId:crypto.randomUUID()})}><Plus size={15} aria-hidden="true"/>New tab</button>)}
    <p className="sheets-app-meta">{canEdit?'Live from Google Sheets. Select a cell to change it.':'Live from Google Sheets.'}
-    {readAt&&<> Read at {new Date(readAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}.</>}</p>
+    {readAt&&<> Updated {new Date(readAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}.</>}</p>
    <label className="sheets-app-search"><Search size={16} aria-hidden="true"/><input aria-label="Find in this spreadsheet" placeholder="Find a name, amount or record" value={search} onChange={e=>setSearch(e.target.value)}/></label>
    {!values.length?<p>This tab is empty. {canEdit?'Add your first column name to begin.':''}</p>:<div className="sheets-app-grid" role="region" tabIndex={0} aria-label="Spreadsheet rows">
     <table><thead><tr><th scope="col" className="sheets-app-rownum">#</th>{headers.map((h,i)=><th key={i} scope="col">{canEdit?
@@ -331,6 +359,6 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
      title={tabFull?'This tab has no empty rows left.':!sheet.more&&sheet.rowEnd<sheet.tab.rowCount?'This tab is too large to safely find the next free row.':undefined}
      onClick={()=>void beginRow()}><Plus size={15} aria-hidden="true"/>Add a row</button>)}
   </section>}
-  {canManage&&status?.authorized&&error&&<button type="button" className="text-link" disabled={Boolean(busy)} onClick={()=>void authorize()}>Reconnect Google Sheets</button>}
+  {canManage&&status?.authorized&&error.includes('connected again')&&<button type="button" className="text-link" disabled={Boolean(busy)} onClick={()=>void authorize()}>Reconnect Google Sheets</button>}
  </section>;
 }
