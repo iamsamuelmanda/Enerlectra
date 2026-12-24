@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -23,9 +23,10 @@ jobs:
       - name: Confirm candidate SHA
         run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Root tests and server types
         working-directory: source
         run: |
@@ -37,7 +38,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -46,9 +47,10 @@ jobs:
       - name: Confirm candidate SHA
         run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Build core
         working-directory: source
         run: |
@@ -62,7 +64,7 @@ jobs:
       VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_compile_fixture_only
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -71,9 +73,10 @@ jobs:
       - name: Confirm candidate SHA
         run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Client typecheck and production build
         working-directory: source
         run: |
@@ -95,7 +98,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -104,9 +107,10 @@ jobs:
       - name: Confirm candidate SHA
         run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Required dependency audit
         working-directory: source
         run: |
@@ -119,7 +123,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -156,7 +160,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -167,14 +171,14 @@ jobs:
       - name: Required static analysis
         working-directory: source
         run: |
-          docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint semgrep semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8 scan --config p/default --config p/secrets --severity ERROR --error --quiet --exclude node_modules --exclude client/node_modules --exclude enerlectra-core/node_modules --exclude client/dist --exclude dist --exclude .git --exclude test-production.js --exclude test-database-security-simple.js .
+          docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint semgrep semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8 scan --config p/default --config p/secrets --severity ERROR --error --quiet --exclude node_modules --exclude client/node_modules --exclude enerlectra-core/node_modules --exclude client/dist --exclude dist --exclude .git --exclude test-database-security-simple.js .
   dependency-vulnerability-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     continue-on-error: true
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -192,7 +196,7 @@ jobs:
     continue-on-error: true
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}
@@ -201,7 +205,7 @@ jobs:
       - name: Confirm candidate SHA
         run: test "$(git -C source rev-parse HEAD)" = "${{ github.sha }}"
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Advisory source graph
@@ -214,7 +218,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out exact GitHub candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source
           ref: ${{ github.sha }}

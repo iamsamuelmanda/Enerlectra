@@ -77,3 +77,11 @@ ersAdministratorEnerlectraTrade*
 # Local development state
 .local/
 .opencode/
+
+# Retired local authentication and audit state
+/data/magic_links.json
+/data/otp_codes.json
+/data/qr_tokens.json
+/data/sessions.json
+/data/users.json
+/store/audit-log.json

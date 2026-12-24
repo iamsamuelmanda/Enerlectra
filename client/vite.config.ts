@@ -46,8 +46,7 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
           if (/node_modules\/(react|react-dom|react-router-dom)\//.test(id)) return 'vendor';
-          if (id.includes('node_modules/recharts/')) return 'charts';
-          if (/node_modules\/(framer-motion|lucide-react)\//.test(id)) return 'ui';
+          if (/node_modules\/(lucide-react)\//.test(id)) return 'ui';
           return undefined;
         },
       },

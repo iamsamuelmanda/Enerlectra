@@ -75,10 +75,10 @@ test('the secret scans cannot be weakened into failing open', () => {
   assert.doesNotMatch(gitleaks, /path\s*=\s*"/);
 });
 
-test('SAST fails on ERROR findings and excludes retired prototype scripts only', () => {
+test('SAST fails on ERROR findings without excluding retired prototype files', () => {
   assert.match(ci, /sast-semgrep:/);
   assert.match(ci, /--severity ERROR --error/);
-  assert.match(ci, /--exclude test-production\.js/);
+  assert.doesNotMatch(ci, /--exclude test-production\.js/);
   assert.doesNotMatch(ci, /--exclude test-database-security-simple\.js/);
 });
 

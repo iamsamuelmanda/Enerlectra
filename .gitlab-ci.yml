@@ -274,7 +274,7 @@ sast-semgrep:
       semgrep scan --config p/default --config p/secrets --severity ERROR --error --quiet
       --exclude node_modules --exclude client/node_modules --exclude enerlectra-core/node_modules
       --exclude client/dist --exclude dist --exclude .git
-      --exclude test-production.js .
+      .
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "push"'
