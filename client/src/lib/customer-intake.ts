@@ -14,11 +14,30 @@ export function parsePastedCustomers(text: string): IntakeRow[] {
     if (!line) continue;
     const phone = (line.match(PHONE)?.[1] ?? '').trim();
     const email = (line.match(EMAIL)?.[1] ?? '').trim();
-    const name = line.replace(phone, ' ').replace(email, ' ').replace(/[\t,;:|–-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    // Only the punctuation around the number or email goes; "Kabwe-Farms, Ltd" keeps its own.
+    const around = '[\\s,;:|–-]*';
+    let rest = line;
+    for (const found of [phone, email]) if (found) rest = rest.replace(found, '\u0001');
+    const name = rest.replace(new RegExp(around + '\u0001' + around, 'g'), ' ')
+      .replace(/^[\s,;:|–-]+|[\s,;:|–-]+$/g, '').replace(/\s+/g, ' ').trim();
     if (!name && !phone && !email) continue;
     rows.push({ name, phone, email });
   }
   return rows;
+}
+
+const HEADER_WORDS = new Set(['name', 'fullname', 'firstname', 'lastname', 'customer', 'customername', 'client', 'clientname', 'business', 'businessname', 'company', 'companyname',
+  'phone', 'phonenumber', 'mobile', 'mobilephone', 'mobilenumber', 'cell', 'contact', 'telephone', 'tel', 'email', 'emailaddress', 'address', 'location', 'town', 'notes', 'externalref', 'customerid', 'reference', 'accountnumber', 'id']);
+
+/** A list copied from a spreadsheet, whose first line names its columns. Null when it is a plain contact list. */
+export function pastedTable(text: string): { source: string } | null {
+  const first = text.split(/\r?\n/).find(line => line.trim()) ?? '';
+  const tabs = first.includes('\t');
+  const cells = first.split(tabs ? '\t' : ',').map(cell => cell.trim().replace(/^"|"$/g, '').toLowerCase().replace(/[^a-z]/g, ''));
+  if (cells.length < 2 || !cells.every(cell => HEADER_WORDS.has(cell))) return null;
+  if (!tabs) return { source: text };
+  // Spreadsheet cells arrive separated by tabs. Quote each one so commas inside a cell stay in it.
+  return { source: text.split(/\r?\n/).filter(line => line.trim()).map(line => line.split('\t').map(cell => '"' + cell.trim().replace(/^"(.*)"$/, '$1').replace(/""/g, '"').replace(/"/g, '""') + '"').join(',')).join('\n') };
 }
 
 /** Contacts shared from Android or iPhone as a .vcf file. */

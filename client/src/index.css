@@ -993,3 +993,12 @@
 .native-record-list article.site-row{display:grid;grid-template-columns:auto 1fr;gap:6px 12px}
 .native-record-list article.site-row>.site-row-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
 .native-record-list article.site-row>.site-row-actions .button-row{margin:0}
+/* Customer import: fix or leave out one row without starting the list again. */
+.customer-import-row>span:last-child{display:grid;gap:6px;justify-items:start}
+.customer-import-row-actions{display:flex;gap:4px}
+.customer-import-row-actions button{min-height:44px;padding:0 10px 0 0;border:0;background:transparent;color:#456b36;font-size:12px;font-weight:700}
+.customer-import-row-fix{display:grid;gap:10px;padding:14px;border-top:1px solid #edf0ea;background:#f8fbf5}
+.customer-import-row-fix label{display:grid;gap:5px;font-size:12px;color:#687568}
+.customer-import-row-fix small{color:#a44d37}
+.customer-import-row small{font-size:12px;line-height:1.5}
+@media(min-width:621px){.customer-import-row{grid-template-columns:1fr 1fr minmax(220px,280px)}}

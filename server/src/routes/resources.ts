@@ -215,7 +215,19 @@ export function createResourcesRouter(db: SupabaseClient): Router {
       });
       if (error) throw error;
       if (!data || !Array.isArray(data.rows) || data.rows.length !== rows.length || !Number.isInteger(data.duplicateCount)) throw new Error('CUSTOMER_IMPORT_PREVIEW_RESULT_INVALID');
-      return res.json({ organizationId: t.organizationId, rows: data.rows, duplicateCount: data.duplicateCount });
+      // A name alone never counts as the same customer, but the person importing should see it.
+      const unmatched = new Set(normalized.filter((_, index) => !data.rows.find((item: any) => item?.rowIndex === index)?.duplicate).map(row => row.name.trim()).filter(Boolean));
+      const names = [...unmatched], sameName = new Map<string, { id: string; name: string; email: string | null; phone: string | null }>();
+      for (let start = 0; start < names.length; start += 40) {
+        const { data: found, error: nameError } = await db.from('customers').select('id,name,email,phone')
+          .eq('organization_id', t.organizationId).in('name', names.slice(start, start + 40));
+        if (nameError) throw nameError;
+        for (const customer of (found ?? []) as any[]) if (!sameName.has(customer.name)) sameName.set(customer.name, { id: customer.id, name: customer.name, email: customer.email ?? null, phone: customer.phone ?? null });
+      }
+      return res.json({
+        organizationId: t.organizationId, duplicateCount: data.duplicateCount,
+        rows: data.rows.map((item: any) => ({ ...item, nameMatch: item?.duplicate ? null : sameName.get(normalized[item?.rowIndex]?.name.trim() ?? '') ?? null })),
+      });
     } catch (error) {
       if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
       const failure = customerImportFailure(error);
@@ -232,7 +244,13 @@ export function createResourcesRouter(db: SupabaseClient): Router {
       const batchId = customerImportBatchId(req.body?.batchId);
       const rows = req.body?.rows;
       if (!batchId || !Array.isArray(rows) || rows.length < 1 || rows.length > 250) return res.status(400).json({ error: 'Choose a valid import batch with 1 to 250 customer rows.', code: 'INVALID_IMPORT_BATCH' });
-      const results = [];
+      // The same rows always use the same batch, so a repeat returns the first run's results.
+      // Rows saved before this request are reported as such, not as newly saved.
+      const { data: earlier, error: earlierError } = await db.from('customer_import_records').select('row_key,created_at')
+        .eq('organization_id', t.organizationId).eq('batch_id', batchId);
+      if (earlierError) throw earlierError;
+      const earlierRows = new Map(((earlier ?? []) as any[]).map(record => [record.row_key, record.created_at]));
+      const results: Array<{ rowIndex: number; status: string; [key: string]: unknown }> = [];
       for (let index = 0; index < rows.length; index++) {
         const row = normalizeCustomerImportRow(rows[index], index);
         if (row.problem) {
@@ -254,6 +272,9 @@ export function createResourcesRouter(db: SupabaseClient): Router {
         imported: results.filter(row => row.status === 'IMPORTED').length,
         skipped: results.filter(row => row.status === 'DUPLICATE_SKIPPED').length,
         invalid: results.filter(row => row.status === 'INVALID').length,
+        savedEarlier: results.filter(row => row.status === 'IMPORTED' && earlierRows.has(`${batchId}:${row.rowIndex}`)).length,
+        checkedEarlier: results.filter(row => earlierRows.has(`${batchId}:${row.rowIndex}`)).length,
+        earlierRunAt: [...earlierRows.values()].sort()[0] ?? null,
       });
     } catch (error) {
       if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });

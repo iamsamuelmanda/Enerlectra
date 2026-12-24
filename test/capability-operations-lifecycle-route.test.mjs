@@ -412,6 +412,30 @@ test('commissioning review only shows evidence for the selected run in the curre
   assert.equal((await read(ids.installation)).statusCode,403);
 });
 
+test('the person who ran the tests is told before accepting, unless the small-team rule allows it', async () => {
+  const {authDb, serviceDb} = databases();
+  const router = createCapabilityOperationsRouter(authDb, serviceDb);
+  const result = performed_by => ({id:'t', organization_id:ids.organization, commissioning_run_id:ids.installation, performed_by});
+  serviceDb.tables.commissioning_runs = [{id:ids.installation, organization_id:ids.organization, status:'PASSED'}];
+  serviceDb.tables.commissioning_test_results = [result(ids.actor)];
+  let allowed = false; const calls = [];
+  serviceDb.rpc = async (name, args) => { calls.push({name, args}); return {data:allowed, error:null}; };
+  const acceptance = async () => (await invoke(router,'get','/commissioning/:id/tests',{}, {id:ids.installation})).body.acceptance;
+  assert.equal(await acceptance(), 'SOMEONE_ELSE');
+  assert.deepEqual(calls[0], {name:'organization_allows_self_signoff', args:{p_organization_id:ids.organization, p_actor_id:ids.actor, p_area:'commissioning'}});
+  allowed = true;
+  assert.equal(await acceptance(), 'ALLOWED');
+  calls.length = 0;
+  serviceDb.tables.commissioning_test_results = [result(ids.customer)];
+  assert.equal(await acceptance(), 'ALLOWED');
+  assert.equal(calls.length, 0, 'someone else ran the tests, so the small-team rule is not needed');
+  serviceDb.tables.commissioning_runs[0].status = 'FAILED';
+  assert.equal(await acceptance(), null);
+  serviceDb.tables.commissioning_runs[0].status = 'PASSED';
+  authDb.tables.role_permissions = authDb.tables.role_permissions.filter(row => row.permissions.key !== 'organization.manage');
+  assert.equal(await acceptance(), null, 'people without authority are not offered acceptance');
+});
+
 test('commissioning links a completed installation at the chosen site and rejects a mismatched handover',async()=>{
   const {authDb,serviceDb}=databases(),router=createCapabilityOperationsRouter(authDb,serviceDb);
   const order=serviceDb.tables.installation_orders[0];order.status='INSTALLED';order.title='Warehouse equipment';

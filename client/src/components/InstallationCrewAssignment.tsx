@@ -1,10 +1,11 @@
 import {useNativeRecordEdit} from '@/lib/native-record-edit-boundary';
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
+import { Link } from 'react-router-dom';
 import { assignInstallationCrew, listAssignableWorkTeams, type InstallationCrewAssignment, type OrganizationWorkTeam } from '@/lib/operational-api';
 
-type Props={installationId:string;status:string;details?:unknown;canAssign:boolean;onChanged:()=>void};
-export default function InstallationCrewAssignment({installationId,status,details,canAssign,onChanged}:Props){
+type Props={installationId:string;status:string;details?:unknown;canAssign:boolean;canCreateTeam:boolean;onChanged:()=>void};
+export default function InstallationCrewAssignment({installationId,status,details,canAssign,canCreateTeam,onChanged}:Props){
  const value=details&&typeof details==='object'?details as Record<string,unknown>:{};
  const current=value.crewAssignment&&typeof value.crewAssignment==='object'?value.crewAssignment as InstallationCrewAssignment:null;
  const history=useMemo(()=>Array.isArray(value.crewAssignments)?value.crewAssignments as InstallationCrewAssignment[]:[],[value.crewAssignments]);
@@ -16,6 +17,6 @@ export default function InstallationCrewAssignment({installationId,status,detail
  return <section className="panel form-stack" aria-label="Installation crew assignment"><div><div className="eyebrow">INSTALLATION CREW</div><h4>Assign a team</h4></div>
   {current?<div className="native-work-main"><b>{current.teamName}</b><small>{current.memberIds.length} active team members · assigned {new Date(current.assignedAt).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small><p>{current.reason}</p></div>:<p className="muted">No crew is assigned yet.</p>}
   {history.length>1&&<details><summary>Previous crew assignments ({history.length-1})</summary><ol>{history.slice(0,-1).reverse().map(item=><li key={item.id}><b>{item.teamName}</b><span>{new Date(item.assignedAt).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})} · {item.reason}</span></li>)}</ol></details>}
-  {canChange&&(teams.length? <div className="form-stack"><label className="field-wrap"><span className="field-label">Active crew</span><select className="field" value={teamId} onChange={event=>setTeamId(event.target.value)}>{teams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}</select></label><label className="field-wrap"><span className="field-label">Why is this crew being assigned? *</span><input className="field" maxLength={500} value={reason} onChange={event=>setReason(event.target.value)} placeholder="Match the team to this installation"/></label><button className="button button-light" type="button" disabled={busy||loading||!teamId||!reason.trim()} onClick={()=>void submit()}>{busy?'Assigning…':current?'Change assigned crew':'Assign crew'}</button></div>:<p className="muted">{loading?'Loading active crews…':'Create an active team and add members before assigning a crew.'}</p>)}
+  {canChange&&(teams.length? <div className="form-stack"><label className="field-wrap"><span className="field-label">Active crew</span><select className="field" value={teamId} onChange={event=>setTeamId(event.target.value)}>{teams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}</select></label><label className="field-wrap"><span className="field-label">Why is this crew being assigned? *</span><input className="field" maxLength={500} value={reason} onChange={event=>setReason(event.target.value)} placeholder="Match the team to this installation"/></label><button className="button button-light" type="button" disabled={busy||loading||!teamId||!reason.trim()} onClick={()=>void submit()}>{busy?'Assigning…':current?'Change assigned crew':'Assign crew'}</button></div>:<p className="muted">{loading?'Loading active crews…':<>There is no team to choose yet. {canCreateTeam?<Link to="/workspace/settings/people">Create a team and add its members</Link>:'Ask an owner or manager to create one'}.</>}</p>)}
  </section>;
 }
