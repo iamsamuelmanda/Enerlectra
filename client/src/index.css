@@ -993,3 +993,5 @@
 .native-record-list article.site-row{display:grid;grid-template-columns:auto 1fr;gap:6px 12px}
 .native-record-list article.site-row>.site-row-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
 .native-record-list article.site-row>.site-row-actions .button-row{margin:0}
+
+.customer-start-actions{flex-wrap:wrap}.customer-open-work-row>span{min-width:0;flex:1}.customer-open-work-row>span b{overflow-wrap:anywhere}.customer-open-work-row>svg:last-child{margin-left:auto;flex:none}.customer-open-work-row:focus-visible{outline:2px solid currentColor;outline-offset:2px}

@@ -1,6 +1,6 @@
 import CasePaymentEvidence from './CasePaymentEvidence';
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, MapPin, Package, Phone, Mail, CalendarClock, Activity, CircleCheck, Wallet, Receipt, FileText, KeyRound, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, MapPin, Package, Phone, Mail, CalendarClock, Activity, CircleCheck, Wallet, Receipt, FileText, KeyRound, MessageCircle, ShieldCheck, ChevronRight, Plus } from 'lucide-react';
 import { customerSections, type CustomerSectionKey } from '@/lib/customer-sections';
 import { Link } from 'react-router-dom';
 import { apiGet } from '@/lib/api';
@@ -40,7 +40,7 @@ function date(value?: string | null) {
   return Number.isNaN(parsed.getTime()) ? 'Not recorded' : parsed.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export default function CustomerExperience({ customerId, onBack, canMessage = false }: { customerId: string; onBack: () => void; canMessage?: boolean }) {
+export default function CustomerExperience({ customerId, onBack, canMessage = false, startActions = [] }: { customerId: string; onBack: () => void; canMessage?: boolean; startActions?: Array<'CUSTOMER_SUPPORT'|'CUSTOMER_MANAGEMENT'|'FIELD_SERVICE'> }) {
   const [data, setData] = useState<CustomerOverview | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -75,6 +75,22 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
   if (error || !data) return <section className="panel customer-profile-error"><button className="back-link" onClick={onBack}><ArrowLeft size={15}/> Back to customers</button><p>{error || 'Customer details are unavailable.'}</p></section>;
 
   const { customer } = data;
+  // A native case and a generic work item are distinct records. Bring the
+  // existing actionable native records forward, without creating new ones.
+  const currentStatuses: Record<string,readonly string[]> = {
+    CUSTOMER_SUPPORT: ['OPEN','ASSIGNED','IN_PROGRESS','WAITING_CUSTOMER'],
+    FIELD_SERVICE: ['OPEN','DISPATCHED','ACCEPTED','EN_ROUTE','ON_SITE','IN_PROGRESS'],
+    CUSTOMER_MANAGEMENT: ['OPEN','CONTACTED','QUALIFIED','ACTIVE','INACTIVE'],
+    INSTALLATION: ['OPEN','PLANNED','SCHEDULED','IN_PROGRESS','ON_HOLD'],
+    WARRANTY: ['OPEN','UNDER_REVIEW','APPROVED','IN_REPAIR'],
+  };
+  const activeOperations = (data.operations||[]).filter(item=>currentStatuses[item.source]?.includes(item.status));
+  const startHref = (key: string) => '/workspace/capabilities/'+key+'?'+new URLSearchParams({
+    start:'1', customerId:customer.id,
+    ...(key==='FIELD_SERVICE'&&data.sites.length===1?{siteId:data.sites[0].id}:{}),
+  }).toString();
+  const startLabels = {CUSTOMER_SUPPORT:'Create support case',CUSTOMER_MANAGEMENT:'Start customer follow-up',FIELD_SERVICE:'Book a visit'};
+  const availableActions = startActions.filter(key=>key!=='FIELD_SERVICE'||data.sites.length>0);
   const areas = data.areas ?? {};
   const sections = customerSections(data.workAreas ?? [], data.businessModels ?? [], {
     paygo: Boolean(areas.paygo), payments: Boolean(areas.payments), sales: Boolean(areas.sales),
@@ -115,8 +131,17 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
       {customer.email && <a href={`mailto:${customer.email}`}><Mail size={15}/>{customer.email}</a>}
       <span><CalendarClock size={15}/> Customer since {date(customer.created_at)}</span>
     </div>
-    {/* Conversations are kept in one place: Messages. */}
-    {canMessage && <div className="button-row customer-message-link"><Link className="button button-light" to={'/workspace/messages?customer=' + encodeURIComponent(customer.id)}><MessageCircle size={15} aria-hidden="true"/> Messages</Link></div>}
+    {/* Start the real existing workflow with the record already selected. */}
+    {(canMessage||availableActions.length>0)&&<div className="button-row customer-message-link customer-start-actions" aria-label="Customer actions">
+      {canMessage&&<Link className="button button-light" to={'/workspace/messages?customer='+encodeURIComponent(customer.id)}><MessageCircle size={15} aria-hidden="true"/> Messages</Link>}
+      {availableActions.map((key,index)=><Link key={key} className={'button '+(index===0?'button-dark':'button-light')} to={startHref(key)}><Plus size={15} aria-hidden="true"/>{startLabels[key]}</Link>)}
+    </div>}
+    {activeOperations.length>0&&<section className="panel customer-open-work" aria-label="Open customer work">
+      <div className="panel-head"><h2>Open work</h2><span className="count-pill">{activeOperations.length}</span></div>
+      {activeOperations.map(item=><Link className="customer-asset-row customer-open-work-row" key={item.source+':'+item.id} to={'/workspace/capabilities/'+item.source+'?recordId='+encodeURIComponent(item.id)}>
+        <CalendarClock size={18} aria-hidden="true"/><span><b>{item.title}</b><small>{operationLabels[item.source]} · {item.source==='CUSTOMER_MANAGEMENT'?({OPEN:'To do',CONTACTED:'Contacted',QUALIFIED:'Interested',ACTIVE:'In progress',INACTIVE:'On hold'} as Record<string,string>)[item.status]:item.status==='WAITING_CUSTOMER'?'Waiting for customer':item.status.replaceAll('_',' ').toLowerCase()}{item.dueAt?' · due '+day(item.dueAt):''}</small></span><ChevronRight size={16} aria-hidden="true"/>
+      </Link>)}
+    </section>}
     <div className="customer-profile-grid">
       <div className="customer-profile-stack">
         {sections.map(key => <section className="panel" key={key} aria-label={sectionTitles[key]}>{sectionBody(key)}</section>)}
