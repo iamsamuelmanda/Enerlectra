@@ -144,3 +144,22 @@ test('retired blockchain and Anthropic architecture is absent', () => {
   const compose = readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8');
   assert.doesNotMatch(compose, /ANTHROPIC_API_KEY/);
 });
+
+
+test('GitHub protected acceptance only releases isolated test secrets after exact normal checks', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/candidate-ci.yml', import.meta.url), 'utf8');
+  const gate = workflow.slice(workflow.indexOf('  authenticated-peekaboo:'));
+  const script = readFileSync(new URL('../scripts/ci/github-peekaboo-acceptance.sh', import.meta.url), 'utf8');
+  assert.match(gate, /github\.ref_protected == true/);
+  assert.match(gate, /refs\/heads\/prepare\/current-platform-clean-history-24dec/);
+  assert.match(gate, /vars\.PEEKABOO_GATES_ENABLED == 'true'/);
+  assert.match(gate, /environment: peekaboo-verification/);
+  for (const job of ['root-tests','core-checks','client-checks','security-audit','secret-candidate-scan','secret-history-scan','sast-semgrep','snapshot-secret-scan']) assert.match(gate, new RegExp('needs:.*' + job));
+  assert.doesNotMatch(workflow.slice(0, workflow.indexOf('  authenticated-peekaboo:')), /secrets\.PEEKABOO/);
+  assert.match(script, /nbtsjtemfvnrnohmbzie\.supabase\.co/);
+  assert.match(script, /GITHUB_REF_PROTECTED/);
+  assert.match(script, /GITHUB_SHA/);
+  assert.match(script, /claims\.role !== 'service_role'/);
+  assert.match(script, /Required signed-in check skipped/);
+  assert.match(script, /m203-authenticated\.tap/);
+});

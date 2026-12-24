@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# GitHub-only wrapper for the existing protected signed-in GitLab acceptance suite.
+# Only the isolated Peekaboo project may be used; never inherit production credentials.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF_PROTECTED:-}" == true ]]
+[[ "${GITHUB_REPOSITORY:-}" == iamsamuelmanda/Enerlectra ]]
+case "${GITHUB_REF:-}" in
+  refs/heads/prepare/current-platform-clean-history-24dec|refs/heads/main) ;;
+  *) echo 'Ref is not an approved protected acceptance branch' >&2; exit 1 ;;
+esac
+[[ "$(git rev-parse HEAD)" == "${GITHUB_SHA:?Missing exact candidate SHA}" ]]
+export PORT=4173 ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 CONTRACT_DEADLINE_NOTIFICATIONS_ENABLED=true
+export REQUIRE_LIVE_INTEGRATION=true REQUIRE_ONBOARDING_TEST_INTEGRATION=true
+set -euo pipefail
+test_url="${SUPABASE_TEST_URL:?Missing protected CI variable SUPABASE_TEST_URL}"
+test_anon="${SUPABASE_TEST_ANON_KEY:?Missing protected CI variable SUPABASE_TEST_ANON_KEY}"
+test_service="${SUPABASE_TEST_SERVICE_ROLE_KEY:?Missing protected CI variable SUPABASE_TEST_SERVICE_ROLE_KEY}"
+test_ref="${SUPABASE_TEST_PROJECT_REF:?Missing protected CI variable SUPABASE_TEST_PROJECT_REF}"
+unset SUPABASE_TEST_URL SUPABASE_TEST_ANON_KEY SUPABASE_TEST_SERVICE_ROLE_KEY SUPABASE_TEST_PROJECT_REF
+unset SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ALLOW_PRODUCTION_ONBOARDING_TESTS
+
+SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_TEST_PROJECT_REF="$test_ref" node --input-type=module <<'NODE'
+const url = process.env.SUPABASE_TEST_URL;
+const anon = process.env.SUPABASE_TEST_ANON_KEY;
+const parsed = new URL(url);
+const ref = parsed.hostname.split('.')[0];
+if (parsed.origin !== 'https://nbtsjtemfvnrnohmbzie.supabase.co' || parsed.username || parsed.password) throw new Error('Expected the canonical Peekaboo URL.');
+if (ref !== process.env.SUPABASE_TEST_PROJECT_REF || ref !== 'nbtsjtemfvnrnohmbzie') throw new Error('Live gates must use the canonical Peekaboo project.');
+const parts = anon.split('.');
+if (parts.length === 3) {
+  const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  if (claims.ref && claims.ref !== ref) throw new Error('Test anon key belongs to another project.');
+}
+const service = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY.split('.');
+if (service.length === 3) {
+  const claims = JSON.parse(Buffer.from(service[1], 'base64url').toString('utf8'));
+  if (claims.ref !== ref || claims.role !== 'service_role') throw new Error('Test service role key belongs to the wrong project or role.');
+}
+NODE
+
+SUPABASE_URL="$test_url" SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" ELLIE_NOTIFICATIONS_ENABLED=true PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED=true AGREEMENT_OPERATING_RELATIONSHIPS_ENABLED=true DISABLE_AGENT_WORKER=true DISABLE_INTEGRATION_EVENT_WORKER=true \
+  node --import tsx -r tsconfig-paths/register ./server/src/index.ts > /tmp/enerlectra-live-test-server.log 2>&1 &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+ready=0
+for attempt in $(seq 1 45); do
+  if node --input-type=module -e "const r = await fetch('http://127.0.0.1:4173/api/health'); process.exit(r.ok ? 0 : 1)" >/dev/null 2>&1; then ready=1; break; fi
+  sleep 2
+done
+if [ "$ready" -ne 1 ]; then echo "Peekaboo verification server failed readiness; inspect non-sensitive diagnostics in the test environment." >&2; exit 1; fi
+
+# Probe immediately before fixtures. Never retry onboarding writes or test assertions.
+AUTH_PROBE_URL="$test_url" AUTH_PROBE_ANON="$test_anon" node --input-type=module <<'NODE'
+const url = new URL('/auth/v1/settings', process.env.AUTH_PROBE_URL);
+const waits = [1000, 2000];
+for (let i = 0; ; i++) {
+  let response;
+  let reason = 'connection or timeout';
+  try {
+    response = await fetch(url, {
+      headers: { apikey: process.env.AUTH_PROBE_ANON }, redirect: 'manual', signal: AbortSignal.timeout(8000)
+    });
+  } catch (error) {
+    if (!(error instanceof TypeError || error.name === 'TimeoutError')) throw error;
+  }
+  if (response) {
+    await response.body?.cancel().catch(() => {});
+    if (response.ok) { console.log('Peekaboo Auth reachable; starting signed-in tests.'); break; }
+    reason = 'HTTP ' + response.status;
+    if (response.status !== 429 && response.status < 500) {
+      throw new Error('Peekaboo Auth configuration failure (' + reason + '); no fixtures started.');
+    }
+  }
+  if (i >= waits.length) {
+    throw new Error('Peekaboo Auth unavailable (' + reason + '); no fixtures started.');
+  }
+  console.warn('Peekaboo Auth probe ' + (i + 1) + ' failed (' + reason + '); retrying the read-only probe.');
+  await new Promise(resolve => setTimeout(resolve, waits[i]));
+}
+NODE
+
+
+env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+  SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
+  SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
+  REQUIRE_LIVE_INTEGRATION=true REQUIRE_ONBOARDING_TEST_INTEGRATION=true \
+  ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
+  REQUIRE_AGENT_TENANT_TESTS=true node --test-concurrency=1 --import tsx --test-reporter=tap --test test/v2-live-authenticated.test.mjs \
+  test/agent-automation-tenant-isolation.live.test.mjs \
+  test/onboarding-server-boundary.test.mjs test/tenant-context-client-contract.test.mjs \
+  test/v2-tenant-context.test.mjs test/v2-runtime-boundary.test.mjs \
+  test/v2-ellie-context-builder.test.mjs test/ellie-inference-boundary.test.mjs \
+  test/ellie-learning-retrieval.test.mjs test/customer-operational-issue.test.mjs test/v2-ellie-tenant-isolation.test.mjs | tee /tmp/peekaboo-main.tap
+if grep -qi "# skip" /tmp/peekaboo-main.tap; then echo "Required signed-in check skipped" >&2; exit 1; fi
+
+# Migration 203 tenant-access hardening acceptance and the Ellie generation
+# authorisation boundary. Both suites are credential-gated, create only
+# synthetic identities and organisations inside the isolated Peekaboo
+# project, and remove every fixture afterwards. The migration 203 suite
+# drives PostgREST directly with real user tokens, because the bypass that
+# migration closes was reachable only through PostgREST.
+#
+# The suites identify their target project explicitly and read only the
+# SUPABASE_TEST_* variables, so a generic application credential can never
+# redirect a destructive test to another project. The TAP output is
+# captured and inspected afterwards: a skipped suite is never reported as
+# a successful authenticated verification.
+env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+  SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_TEST_PROJECT_REF="$test_ref" \
+  REQUIRE_MIGRATION_203_TESTS=true \
+  REQUIRE_ELLIE_GENERATION_AUTHORIZATION_TESTS=true \
+  node --test-concurrency=1 --import tsx --test-reporter=tap --test \
+  test/migration-203-tenant-access-hardening.live.test.mjs \
+  test/v2-ellie-generation-authorization.live.test.mjs | tee /tmp/m203-authenticated.tap
+skip_count="$(grep -c '# SKIP' /tmp/m203-authenticated.tap || true)"
+if [ "$skip_count" != "0" ]; then
+  echo "Authenticated verification skipped ${skip_count} test(s). A skipped suite is not a passing verification." >&2
+  exit 1
+fi
+for evidence in \
+  'check 1' \
+  'check 8' \
+  'an authorised generation saves both conversation turns without shared writes' \
+  'a VIEWER actor holds recommendation.read but cannot generate' \
+  'the denial occurs before inference, recommendation persistence and conversation writes'
+do
+  grep -qE "^[[:space:]]*ok [0-9]+ - .*${evidence}" /tmp/m203-authenticated.tap || {
+    echo "Authenticated verification did not report a passing test matching '${evidence}'." >&2
+    exit 1
+  }
+done
+
+# Optional domain-specific live suites run only for candidates that carry them.
+if [ -f test/party-relationship-api.live.test.mjs ]; then
+  env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
+    SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
+    SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
+    REQUIRE_PARTY_RELATIONSHIP_TESTS=true ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
+    node --import tsx --test-reporter=tap --test test/party-relationship-api.live.test.mjs | tee /tmp/peekaboo-party.tap
+  if grep -qi "# skip" /tmp/peekaboo-party.tap; then echo "Required party check skipped" >&2; exit 1; fi
+fi
+
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+printf 'Protected Peekaboo acceptance completed for exact commit %s
+' "$GITHUB_SHA"
