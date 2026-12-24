@@ -1,0 +1,21 @@
+name: Free runner recovery smoke
+on:
+  push:
+    branches:
+      - ci/runner-recovery-smoke-24dec
+permissions: {}
+jobs:
+  runner-check:
+    name: Free Ubuntu runner ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [one, two]
+    steps:
+      - name: Verify execution
+        run: |
+          echo "GitHub-hosted runner executed successfully"
+          node --version
+          sleep 10
