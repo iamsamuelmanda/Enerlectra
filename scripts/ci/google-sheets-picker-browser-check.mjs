@@ -37,9 +37,9 @@ try{for(const width of [390,1360]){
   await context.addInitScript(({key,value,org})=>{localStorage.setItem(key,JSON.stringify(value));sessionStorage.setItem('enerlectra.activeOrganizationId',org);},{key:'sb-'+new URL(supabase).hostname.split('.')[0]+'-auth-token',value:session,org});
   let canManage=true,library=[],data=books(),changedInGoogle=false;
   const writes=[];
-  const live=(id,sheetId)=>{const b=data[id],ids=Object.keys(b.tabs).map(Number),tab=sheetId??ids[0];
+  const live=(id,sheetId,requestedRows=200)=>{const b=data[id],ids=Object.keys(b.tabs).map(Number),tab=sheetId??ids[0];
    return {id,title:b.title,tabs:ids.map(i=>({id:i,title:b.tabs[i].title})),tab:{id:tab,title:b.tabs[tab].title,rowCount:1000,columnCount:26},
-    values:b.tabs[tab].rows.map(r=>[...r]),rowEnd:200,columnEnd:26,more:false};};
+    values:b.tabs[tab].rows.slice(0,requestedRows).map(r=>[...r]),rowEnd:Math.min(requestedRows,1000),columnEnd:26,more:requestedRows<1000};};
   await context.route('**/*', route=>{
    const req=route.request(),url=new URL(req.url()),p=url.pathname;
    if(p.startsWith('/auth/v1/'))return route.fulfill({json:user});
@@ -63,8 +63,8 @@ try{for(const width of [390,1360]){
    }
    if(p===base+'/files/remove'&&canManage){const {fileId}=req.postDataJSON();writes.push('remove:'+fileId);library=library.filter(f=>f.id!==fileId);
     return route.fulfill({json:{...personal,files:library}});}
-   if(p===base+'/live'){const {fileId,sheetId}=req.postDataJSON();assert.ok(library.some(f=>f.id===fileId),'Only listed spreadsheets open');
-    return route.fulfill({json:{...personal,canEdit:canManage,sheet:live(fileId,sheetId),readAt:new Date().toISOString()}});}
+   if(p===base+'/live'){const {fileId,sheetId,rows}=req.postDataJSON();assert.ok(library.some(f=>f.id===fileId),'Only listed spreadsheets open');
+    return route.fulfill({json:{...personal,canEdit:canManage,sheet:live(fileId,sheetId,rows),readAt:new Date().toISOString()}});}
    if(p===base+'/cells'){assert.ok(canManage,'Read-only people cannot write');const b=req.postDataJSON();
     const rows=data[b.fileId].tabs[b.sheetId].rows;
     if(changedInGoogle){changedInGoogle=false;rows[b.row][b.column]='Changed in Google';return route.fulfill({status:409,json:{code:'SHEETS_PICKER_CELL_CHANGED'}});}

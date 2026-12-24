@@ -470,12 +470,13 @@ test('Google consent returns to Settings without code/state and only the startin
   let rejectExchange=false;
   let exchangedSubject='fixture-subject';
   let grantedSheets=false;
+  let grantedSend=false;
   t.mock.method(googleWorkspaceAdapter,'authorize',async ({authorizationCode,codeVerifier})=>{
     assert.equal(authorizationCode,'test-sensitive-authorization-code');
     assert.ok(codeVerifier);
     exchange++;
-    if (rejectExchange) return {status:'FAILED'};
-    return {status:'CONNECTED',providerIdentity:{subject:exchangedSubject}, credentialRef:'{"access_token":"fixture-secret"}', grantedScopes:['https://www.googleapis.com/auth/gmail.readonly', ...(grantedSheets ? ['https://www.googleapis.com/auth/spreadsheets.readonly'] : [])]};
+    if (rejectExchange) return {status:'FAILED',reasonCode:'GOOGLE_REFRESH_TOKEN_REQUIRED'};
+    return {status:'CONNECTED',providerIdentity:{subject:exchangedSubject,email:'qa@example.com',emailVerified:true}, credentialRef:'{"access_token":"fixture-secret"}', grantedScopes:['https://www.googleapis.com/auth/gmail.readonly', ...(grantedSheets ? ['https://www.googleapis.com/auth/spreadsheets.readonly'] : []), ...(grantedSend ? ['https://www.googleapis.com/auth/gmail.send'] : [])]};
   });
   const router=createIntegrationConnectionsRouter(auth,service);
   const call=async (path,method,body={},query={})=>{
@@ -530,6 +531,7 @@ test('Google consent returns to Settings without code/state and only the startin
   rejectExchange=true;
   assert.equal((await call('/:connectionId/google/complete','post',{attemptId:failedAttempt})).body.code,'GOOGLE_RETURN_RETRY_REQUIRED');
   assert.equal(row.configuration.pending_google_oauth.phase,'RETRY_REQUIRED');
+  assert.equal(row.configuration.pending_google_oauth.reason_code,'GOOGLE_REFRESH_TOKEN_REQUIRED');
   assert.equal((await call('/:connectionId/google/complete','post',{attemptId:failedAttempt})).body.code,'GOOGLE_RETURN_RETRY_REQUIRED');
   assert.equal(exchange,2);
   const configuredSheets=(out)=>out.body.integrations.find(x=>x.providerKey==='GOOGLE_WORKSPACE').capabilities.find(x=>x.key==='sheets_read').availability;
@@ -576,6 +578,25 @@ test('Google consent returns to Settings without code/state and only the startin
   assert.equal(exchange,4);
   assert.equal(row.sync_status,'DEGRADED');
   assert.ok(row.configuration.granted_provider_scopes.includes('https://www.googleapis.com/auth/spreadsheets.readonly'));
+  // Upgrade Gmail without losing an existing Google Sheets read grant. This
+  // must not need a separate legacy capability activation or wider Drive access.
+  const previousSendPreview=process.env.PLATFORM_GMAIL_SEND_PREVIEW_ORGANIZATION_ID;
+  process.env.PLATFORM_GMAIL_SEND_PREVIEW_ORGANIZATION_ID=org;
+  try {
+    const gmailUpgrade=await call('/:connectionId/google/oauth-url','post',{attemptId:id(30),capabilities:['gmail_read','gmail_send']});
+    assert.equal(gmailUpgrade.code,200);
+    const gmailURL=new URL(gmailUpgrade.body.authorizationUrl);
+    assert.deepEqual(new Set(gmailURL.searchParams.get('scope').split(' ')),new Set(['openid','email','https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.send','https://www.googleapis.com/auth/spreadsheets.readonly']));
+    grantedSend=true;
+    await call('/oauth/google/callback','get',{}, {state:gmailURL.searchParams.get('state'),code:'test-sensitive-authorization-code'});
+    const sent=await call('/:connectionId/google/complete','post',{attemptId:id(30)});
+    assert.equal(sent.code,200);
+    assert.equal(row.configuration.gmail_send_authorized_subject,'fixture-subject');
+    assert.ok(row.configuration.granted_provider_scopes.includes('https://www.googleapis.com/auth/gmail.send'));
+  } finally {
+    if(previousSendPreview===undefined)delete process.env.PLATFORM_GMAIL_SEND_PREVIEW_ORGANIZATION_ID;
+    else process.env.PLATFORM_GMAIL_SEND_PREVIEW_ORGANIZATION_ID=previousSendPreview;
+  }
   const downgrade = await call('/:connectionId/google/oauth-url','post',{});
   assert.equal(downgrade.body.code,'GOOGLE_CONNECTION_RELOAD_REQUIRED');
   let metaCalls=0;

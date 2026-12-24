@@ -114,9 +114,23 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
   setEditing(null);setNewRow(null);setNewColumn(null);setNewTab(null);setSearch('');
   try{
    const result=await apiPost<Live>(url+'/live',{fileId,...(sheetId==null?{}:{sheetId}),...(rows?{rows}:{})},scope);
-   if(current()&&belongs(result)){setSheet(result.sheet);setCanEdit(result.canEdit&&canManage);setReadAt(result.readAt);}
+   if(current()&&belongs(result)){setSheet(result.sheet);setCanEdit(result.canEdit&&canManage);setReadAt(result.readAt);return result.sheet;}
   }catch(err){if(current())setError(providerError(err));}
   finally{if(current()&&!quiet)setBusy(null);}
+ }
+ // Locate the real end before offering the row form. Google returns sparse
+ // values even when its grid has hundreds of unused rows; the ordinary read
+ // remains bounded, and the user should not have to page through empty space.
+ async function beginRow(){
+  if(!sheet||!canEdit||busy||!current())return;
+  const target=sheet.more?await openFile(sheet.id,sheet.tab.id,sheet.tab.rowCount):sheet;
+  if(!target||!current())return;
+  if(target.rowEnd<target.tab.rowCount){
+   setError('This tab is too large to safely find the next free row. Choose a smaller tab.');return;
+  }
+  if(target.values.length>=target.tab.rowCount){setError('This tab has no empty rows left.');return;}
+  const columns=Math.max(1,Math.min(target.columnEnd,target.values.reduce((max,row)=>Math.max(max,row.length),0)));
+  setNewRow(Array.from({length:columns},()=>''));
  }
  async function authorize(){
   if(!canManage||busy||!current())return;
@@ -313,9 +327,9 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
       <button type="button" className="button button-light" onClick={()=>setNewRow(null)}><X size={15} aria-hidden="true"/>Cancel</button>
      </div>
     </form>:
-    <button type="button" className="button button-light" disabled={Boolean(busy)||tabFull||sheet.more}
-     title={tabFull?'This tab has no empty rows left.':sheet.more?'Show all rows first.':undefined}
-     onClick={()=>setNewRow(Array.from({length:width},()=>''))}><Plus size={15} aria-hidden="true"/>Add a row</button>)}
+    <button type="button" className="button button-light" disabled={Boolean(busy)||tabFull||(!sheet.more&&sheet.rowEnd<sheet.tab.rowCount)}
+     title={tabFull?'This tab has no empty rows left.':!sheet.more&&sheet.rowEnd<sheet.tab.rowCount?'This tab is too large to safely find the next free row.':undefined}
+     onClick={()=>void beginRow()}><Plus size={15} aria-hidden="true"/>Add a row</button>)}
   </section>}
   {canManage&&status?.authorized&&error&&<button type="button" className="text-link" disabled={Boolean(busy)} onClick={()=>void authorize()}>Reconnect Google Sheets</button>}
  </section>;

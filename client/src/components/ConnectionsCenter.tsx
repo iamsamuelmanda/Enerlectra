@@ -10,7 +10,7 @@ import { BusinessPhoneSetup, SmsConnectionSetup, WhatsAppTestNumberConnect } fro
 import ProviderIcon from '@/components/ProviderIcon';
 import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { subscribeToVisibleRecordReads } from '@/lib/visible-record-revalidation';
-import { getActiveOrganizationId } from '@/lib/api';
+import { ApiRequestError, getActiveOrganizationId } from '@/lib/api';
 import { connectionSetupFocus, dropConnectionAttempt, getConnectionAttempt, resolveConnectionReturn, saveConnectionAttempt, setConnectionSetupFocus } from '@/lib/connection-return';
 import { canOpenGmailReader, canOpenWhatsAppHistory, connectionStatusLabel as describeConnectionStatus, connectionStatusDetail as describeConnectionStatusDetail, connectionScopeLabel } from '@/lib/connection-status';
 import {
@@ -179,8 +179,13 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
           : 'Google authorized. Review the account and Gmail sync status below.');
       await load();
       if (currentScopeForRefresh()) onConnectionsChanged?.();
-    } catch {
-      if (getActiveOrganizationId() === organizationId) setNotice('The connection has not been confirmed. Check status or continue Google authorization again.');
+    } catch (error) {
+      if (getActiveOrganizationId() === organizationId) {
+        const code = error instanceof ApiRequestError ? error.code : undefined;
+        setNotice(code === 'GMAIL_SEND_CONSENT_MISMATCH'
+          ? 'Google did not return the required permissions. Use the same business Google account and keep its existing access when allowing Gmail sending.'
+          : 'The connection has not been confirmed. Check status or continue Google authorization again.');
+      }
     } finally {
       finishingGoogle.current = null;
     }
