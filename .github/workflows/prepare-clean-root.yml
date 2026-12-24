@@ -1,0 +1,36 @@
+name: Prepare verified clean root
+on:
+  push:
+    branches:
+      - ci/prepare-clean-root-24dec
+permissions: {}
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Obtain the verified source tree
+        uses: actions/checkout@v4
+        with:
+          ref: '64eadc33c4df7adc4a30a3869eae2e8dc48976fb'
+          fetch-depth: 1
+          path: source
+      - name: Create a new clean-history branch without changing existing refs
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "64eadc33c4df7adc4a30a3869eae2e8dc48976fb"
+          tree="$(git rev-parse HEAD^{tree})"
+          test "$tree" = "e5d453cc01cd42dfa27a169f5c61da3d92a26654"
+          dest="refs/heads/prepare/current-platform-clean-history-24dec"
+          test -z "$(git ls-remote origin "$dest")" || { echo 'Destination already exists; refusing to overwrite it.' >&2; exit 1; }
+          git config user.name "Enerlectra CI"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          new_commit="$(printf '%s\n' 'Start independent clean Enerlectra migration history from verified source' 'Source candidate 64eadc33c4df7adc4a30a3869eae2e8dc48976fb; old history preserved in original branches. No production changes.' | git commit-tree "$tree")"
+          test "$(git rev-list --count "$new_commit")" = 1
+          test "$(git rev-parse "$new_commit^{tree}")" = "$tree"
+          git push origin "$new_commit:$dest"
+          test "$(git ls-remote origin "$dest" | cut -f1)" = "$new_commit"
+          printf 'Verified independent root: %s\n' "$new_commit"
