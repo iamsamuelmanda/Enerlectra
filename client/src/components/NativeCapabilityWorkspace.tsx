@@ -102,7 +102,9 @@ function NativeCapabilityDirectory({capabilityKey,organizationName,activation,en
   // The search and filter live in the address, so coming back from a customer restores them.
   const partySearch=capabilityKey==='CUSTOMER_MANAGEMENT'?(routeParams.get('q')||''):'',partyFilter=capabilityKey==='CUSTOMER_MANAGEMENT'?(routeParams.get('show')||''):'';
   // Saved as soon as it is chosen, not when results arrive, so a slow connection never loses it.
-  const keepInAddress=(name:'q'|'show',value:string)=>setRouteParams(current=>{const next=new URLSearchParams(current);if(value)next.set(name,value);else next.delete(name);return next;},{replace:true});
+  // Read the browser's current address, not the previous React render: two rapid
+  // changes (search then filter) can happen before Router commits its next render.
+  const keepInAddress=(name:'q'|'show',value:string)=>{const next=new URLSearchParams(window.location.search);if(value)next.set(name,value);else next.delete(name);setRouteParams(next,{replace:true});};
   const partySearchRef=useRef(partySearch);
   useLayoutEffect(()=>{partySearchRef.current=partySearch;},[partySearch]);
   const [partySearchInput,setPartySearchInput]=useState(partySearch);
