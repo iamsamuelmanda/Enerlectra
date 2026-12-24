@@ -76,11 +76,18 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     }
     if(path==='/workspace/capabilities')return route.fulfill({json:{organizationId,capabilities:sources,registry:{entries:[...native,...sources.map(item=>({...item,kind:'CONNECTED',enabled:true,authorized:true,readiness:'AVAILABLE'}))],connectionsVisible:true,connections:[{providerKey:'WHATSAPP_BUSINESS',connectionId,readiness:'PARTIAL'}]}}});
     if(path==='/capability-operations/native-responsibilities'){
-      const items = mode==='populated' || mode==='fail' ? [
+      const items = mode==='populated' || mode==='fail' || mode==='overdueWork' ? [
         {id:'case',capability:'CUSTOMER_SUPPORT',capabilityLabel:'Customer Support',title:'Inverter restart at North Clinic',nextStep:'Review the case.',href:supportHref},
         {id:'visit',capability:'FIELD_SERVICE',capabilityLabel:'Field Service',title:'Survey the clinic roof',nextStep:'Review the visit.',href:'/workspace/capabilities/FIELD_SERVICE?recordId=7a44cf17-9b42-4369-9b29-554e984d49c7'},
         {id:'warranty',capability:'WARRANTY',capabilityLabel:'Warranty',title:'Inspect a returned inverter',nextStep:'Review the claim.',href:'/workspace/capabilities/WARRANTY?recordId=7a44cf17-9b42-4369-9b29-554e984d49c7'},
       ] : [];
+      if(mode==='overdueWork') {
+        const job={id:'quarterly-maintenance',capability:'WORK',capabilityLabel:'Job',title:'Quarterly battery check',nextStep:'Finish the job and record what was done.',dueAt:'2020-12-17T10:00:00Z',href:'/workspace/work/quarterly-maintenance'};
+        items.unshift(job);
+        const expanded=url.searchParams.get('expanded')==='true';
+        if(expanded)items.push({...job,id:'another-job',title:'Another assigned job',href:'/workspace/work/another-job'});
+        return route.fulfill({json:{organizationId,items,more:expanded?[]:[{key:'WORK',label:'Jobs',href:'/workspace'}]}});
+      }
       return route.fulfill({json:{organizationId,items,more:[]}});
     }
     if(path==='/capability-operations/monitoring/attention'){
@@ -158,6 +165,16 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       assert.equal(await needs.getByRole('link',{name:/Inspect a returned inverter/}).count(),0);
       await needs.getByRole('button',{name:'Show more'}).click();
       await needs.getByRole('link',{name:/Inspect a returned inverter/}).waitFor();
+      await needs.getByRole('button',{name:'Show fewer'}).click();
+    } else if(mode==='overdueWork') {
+      const job=needs.getByRole('link',{name:/Quarterly battery check/});
+      await job.waitFor();
+      assert.equal(await job.getAttribute('href'),'/workspace/work/quarterly-maintenance');
+      assert.match(await job.innerText(),/Overdue since 17 Dec/);
+      assert.equal(await needs.getByRole('link').first().getAttribute('href'),'/workspace/work/quarterly-maintenance');
+      await needs.getByRole('button',{name:'Show more'}).click();
+      await needs.getByRole('link',{name:/Another assigned job/}).waitFor();
+      assert.equal(await needs.getByRole('link',{name:'See more in Jobs'}).count(),0);
       await needs.getByRole('button',{name:'Show fewer'}).click();
     } else if(mode==='emptyAccess') {
       await needs.getByText('Home has no attention feeds for your access.').waitFor();
@@ -254,7 +271,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
 
 try {
   for(let row of [
-    {role:'OPERATOR',width:390,mode:'populated'}, {role:'OPERATOR',width:1440,mode:'populated'},
+    {role:'OPERATOR',width:390,mode:'overdueWork'}, {role:'OPERATOR',width:1440,mode:'overdueWork'}, {role:'OPERATOR',width:390,mode:'populated'}, {role:'OPERATOR',width:1440,mode:'populated'},
     {role:'OPERATOR',width:834,mode:'populated',touch:true},
     {role:'TECHNICIAN',width:390,mode:'populated'}, {role:'TECHNICIAN',width:1360,mode:'populated'},
     {role:'VIEWER',width:390,mode:'empty'}, {role:'VIEWER',width:1360,mode:'empty'},

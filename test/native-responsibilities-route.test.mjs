@@ -18,7 +18,7 @@ class Query {
   is(key, value) { this.filters.push(r => (r[key] ?? null) === value); return this; }
   in(key, values) { this.filters.push(r => values.includes(r[key])); return this; }
   select(fields) { this.fields = fields; return this; }
-  order(key, options = {}) { this.orders.push([key, options.ascending !== false]); return this; }
+  order(key, options = {}) { this.orders.push([key, options.ascending !== false, options.nullsFirst]); return this; }
   limit(cap) { this.cap = cap; return this; }
   update(patch) { this.patch = patch; return this; }
   run() {
@@ -26,7 +26,11 @@ class Query {
     const result = (this.db.tables[this.table] || []).filter(r => this.filters.every(fn => fn(r)));
     if (this.patch) for (const r of result) Object.assign(r, this.patch);
     result.sort((a,b) => {
-      for (const [key, asc] of this.orders) {
+      for (const [key, asc, nullsFirst] of this.orders) {
+        if (nullsFirst !== undefined && (a[key] == null || b[key] == null)) {
+          if (a[key] == null && b[key] == null) continue;
+          return (a[key] == null) === nullsFirst ? -1 : 1;
+        }
         const delta = String(a[key]).localeCompare(String(b[key]));
         if (delta) return asc ? delta : -delta;
       }
@@ -75,13 +79,13 @@ function fixture() {
   return {tables, service, router:createCapabilityOperationsRouter(auth,service)};
 }
 
-async function invoke(router,{ token = 'user-a', organization = org, method = 'get', path = '/native-responsibilities', params = {}, body = {} } = {}) {
+async function invoke(router,{ token = 'user-a', organization = org, method = 'get', path = '/native-responsibilities', params = {}, body = {}, query = {} } = {}) {
   const layer = router.stack.find(item => item.route?.path === path && item.route.methods[method]);
   assert.ok(layer, path);
   const headers = {authorization:'Bearer '+token,'x-organization-id':organization};
   const res = {statusCode:200,headers:{},set(k,v){this.headers[k]=v;return this;},
     status(code){this.statusCode=code;return this;},json(payload){this.body=payload;return this;}};
-  await layer.route.stack[0].handle({headers,body,query:{},params,header(key){return headers[key.toLowerCase()];}},res,()=>{});
+  await layer.route.stack[0].handle({headers,body,query,params,header(key){return headers[key.toLowerCase()];}},res,()=>{});
   return res;
 }
 
@@ -158,4 +162,25 @@ test('an unavailable source does not falsely say nothing is assigned; more than 
   assert.deepEqual(result.body.more.map(x=>x.key),native);
   service.fail='warranty_claims';
   assert.equal((await invoke(router)).statusCode,503);
+});
+
+test('old overdue maintenance work survives the bounded native query and can expand without exposing other jobs', async () => {
+  const {router,tables}=fixture();
+  tables.role_permissions.push({role_id:'service',permissions:{key:'work.read'}});
+  tables.work_items = [
+    ...Array.from({length:12},(_,i)=>row('recent-job-'+i,'OPEN',{assigned_actor_id:a,updated_at:'2026-12-24T12:00:00Z',due_at:null})),
+    row('overdue-maintenance','IN_PROGRESS',{assigned_actor_id:a,updated_at:'2026-11-01T10:00:00Z',due_at:'2026-11-02T10:00:00Z',title:'Quarterly battery check'}),
+    row('other-job','OPEN',{assigned_actor_id:b,due_at:'2026-10-01T10:00:00Z'}),
+    row('foreign-job','OPEN',{assigned_actor_id:a,organization_id:otherOrg,due_at:'2026-10-01T10:00:00Z'}),
+    row('closed-job','COMPLETED',{assigned_actor_id:a,due_at:'2026-10-01T10:00:00Z'}),
+  ];
+  const first=await invoke(router);
+  assert.equal(first.statusCode,200);
+  assert.equal(first.body.items[0].id,'overdue-maintenance');
+  assert.equal(first.body.items[0].href,'/workspace/work/overdue-maintenance');
+  assert.ok(first.body.more.some(item=>item.key==='WORK'));
+  const expanded=await invoke(router,{query:{expanded:'true'}});
+  assert.equal(expanded.body.items.filter(item=>item.capability==='WORK').length,13);
+  assert.ok(!expanded.body.items.some(item=>['other-job','foreign-job','closed-job'].includes(item.id)));
+  assert.ok(!expanded.body.more.some(item=>item.key==='WORK'));
 });

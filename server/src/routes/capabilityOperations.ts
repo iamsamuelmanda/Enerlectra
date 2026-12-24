@@ -560,7 +560,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   try{
    const t=await ctx(req);
    res.set('Cache-Control','private, no-store');
-   return res.json(await listNativeResponsibilities(serviceDb,t));
+   return res.json(await listNativeResponsibilities(serviceDb,t,req.query.expanded==='true'));
   }catch(e){
    if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);
    return err(res,503,'Assigned responsibilities are temporarily unavailable','NATIVE_RESPONSIBILITIES_UNAVAILABLE');

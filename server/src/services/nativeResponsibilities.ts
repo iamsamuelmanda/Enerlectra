@@ -79,14 +79,16 @@ function paymentNextStep(row: PaymentRow): string | undefined {
   return undefined;
 }
 
-const LIMIT = 8;
+const DEFAULT_LIMIT = 8;
+const EXPANDED_LIMIT = 40;
 type CurrentContext = { organizationId: string; actorId: string; permissions: readonly string[];
   operatingContext: { capabilities: readonly string[] } };
 
 type ResponsibilityItem = { id: string; capability: string; capabilityLabel: string; title: string; nextStep: string; updatedAt: string; dueAt: string | null; href: string };
 type ResponsibilityGroup = { key: string; label: string; href: string; items: ResponsibilityItem[] };
 
-export async function listNativeResponsibilities(db: SupabaseClient, context: CurrentContext) {
+export async function listNativeResponsibilities(db: SupabaseClient, context: CurrentContext, expanded = false) {
+  const limit = expanded ? EXPANDED_LIMIT : DEFAULT_LIMIT;
   const groups: ResponsibilityGroup[] = await Promise.all(SOURCES.filter(source => {
     const { read, write } = NATIVE_RECORD_DOMAINS[source.key];
     return context.operatingContext.capabilities.includes(source.key)
@@ -100,7 +102,8 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
     const { data, error } = await db.from(NATIVE_RECORD_DOMAINS[source.key].table)
       .select(fields).eq('organization_id', context.organizationId)
       .eq(source.owner, context.actorId).in('status', source.statuses)
-      .order('updated_at', { ascending: false }).order('id').limit(LIMIT + 1);
+      .order('due_at', { ascending: true, nullsFirst: false })
+      .order('updated_at', { ascending: false }).order('id').limit(limit + 1);
     if (error) throw error;
     const rows = (data ?? []) as unknown as Array<PaymentRow & { id: string; title?: string | null; status?: string; updated_at: string; due_at?: string | null; latestServiceVisit?: unknown }>;
     const visitSteps = await visitStepsFor(db, context.organizationId, source.key, rows);
@@ -118,7 +121,8 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
     const { data, error } = await db.from('work_items').select('id,title,status,updated_at,due_at')
       .eq('organization_id', context.organizationId).eq('assigned_actor_id', context.actorId)
       .in('status', ['OPEN', 'ASSIGNED', 'IN_PROGRESS'])
-      .order('updated_at', { ascending: false }).order('id').limit(LIMIT + 1);
+      .order('due_at', { ascending: true, nullsFirst: false })
+      .order('updated_at', { ascending: false }).order('id').limit(limit + 1);
     if (error) throw error;
     groups.push({ key: 'WORK', label: 'Jobs', href: '/workspace',
       items: (data ?? []).map((row: any) => ({
@@ -134,7 +138,7 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
     .sort((a, b) => rank(a) - rank(b)
       || (a.dueAt && b.dueAt ? Date.parse(a.dueAt) - Date.parse(b.dueAt) : 0)
       || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.capability.localeCompare(b.capability) || a.id.localeCompare(b.id));
-  const shown = all.slice(0, LIMIT);
+  const shown = all.slice(0, limit);
   const visibleKeys = new Set(shown.map(row => row.capability + ':' + row.id));
   return {
     organizationId: context.organizationId,

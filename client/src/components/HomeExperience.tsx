@@ -105,6 +105,8 @@ export default function HomeExperience({ organizationId, onRetryCapabilities, ca
     }] : []),
   ], businessModels, action => [action.workArea]);
   const assignmentCapabilities = native.filter(item => Boolean(responsibilityWritePermissions[item.key]) && permissions.includes(responsibilityWritePermissions[item.key])).map(item => item.key);
+  // Generated maintenance occurrences and other assigned jobs have their own record route.
+  if (available && permissions.includes('work.read') && permissions.includes('work.execute')) assignmentCapabilities.push('WORK');
   const otherAttentionAreas = native.flatMap(item => attentionOutsideHome[item.key] ? [attentionOutsideHome[item.key]] : []);
   const canReadMonitoring = native.some(item => item.key === 'MONITORING');
   const canRouteMonitoring = permissions.includes('work.assign') && permissions.includes('work.execute');

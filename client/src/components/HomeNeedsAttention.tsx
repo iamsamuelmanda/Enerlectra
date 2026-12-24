@@ -12,6 +12,7 @@ const monitoringPath = '/workspace/capabilities/MONITORING';
 export const responsibilityWritePermissions: Readonly<Record<string, string>> = {
   CUSTOMER_SUPPORT: 'work.execute', FIELD_SERVICE: 'work.execute',
   PAYMENT_RECONCILIATION: 'organization.manage', WARRANTY: 'work.execute',
+  CUSTOMER_MANAGEMENT: 'customer.write',
 };
 
 type More = { key: string; label: string; href: string };
@@ -66,8 +67,9 @@ type Props = { organizationId: string; assignmentCapabilities: readonly string[]
 export default function HomeNeedsAttention({ organizationId, assignmentCapabilities, otherAttentionAreas, canReadMonitoring, canRouteMonitoring, canApprove }: Props) {
   const [attempts, setAttempts] = useState({ native: 0, monitor: 0, approval: 0 });
   const [expanded, setExpanded] = useState(false);
+  const [expandedFeed, setExpandedFeed] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const native = useAttentionFeed<Native>(organizationId, assignmentCapabilities.length ? assignments : null, attempts.native, validNative);
+  const native = useAttentionFeed<Native>(organizationId, assignmentCapabilities.length ? assignments + (expandedFeed ? '?expanded=true' : '') : null, attempts.native, validNative);
   const monitor = useAttentionFeed<Monitor>(organizationId, canReadMonitoring ? monitoring : null, attempts.monitor, validMonitor);
   const approval = useAttentionFeed<Approvals>(organizationId, canApprove ? approvals : null, attempts.approval, validApprovals);
   const rows: AttentionRow[] = [];
@@ -102,6 +104,7 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
   const priority = (row: AttentionRow) => row.urgent ? 0 : row.kind === 'approval' ? 1 : row.kind === 'assignment' ? 2 : 3;
   const uniqueRows = [...new Map(rows.map(row => [row.href, row])).values()].sort((a, b) => priority(a) - priority(b));
   const availableRows = expanded ? uniqueRows : uniqueRows.slice(0, initialLimit);
+  const hasMoreJobs = more.some(source => source.key === 'WORK');
   const loading = [native, monitor, approval].some(feed => feed.state === 'loading');
   const feeds = {
     native: { state: native.state, label: 'assignments' },
@@ -133,7 +136,8 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
     {otherAttentionAreas.length > 0
       ? <p className="home-facelift-note">Home doesn’t check every work area. Open {new Intl.ListFormat('en').format(otherAttentionAreas)} under Work areas for deadlines and follow-ups.</p>
       : enabled && <p className="home-facelift-note">This list only includes checks available on Home. Check your work areas for other updates.</p>}
-    {uniqueRows.length > initialLimit && <button type="button" className="home-facelift-text-button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Show fewer' : 'Show more'}</button>}
-    {more.length > 0 && (expanded || uniqueRows.length <= initialLimit) && <ul className="home-facelift-source-links">{more.map(source => <li key={source.key}><Link to={source.href}>See more in {source.label}</Link></li>)}</ul>}
+    {(uniqueRows.length > initialLimit || hasMoreJobs || expanded) && <button type="button" className="home-facelift-text-button" aria-expanded={expanded} onClick={() => { if (!expanded && hasMoreJobs) setExpandedFeed(true); setExpanded(value => !value); }}>{expanded ? 'Show fewer' : 'Show more'}</button>}
+    {expanded && hasMoreJobs && expandedFeed && <p className="home-facelift-note">More assigned jobs exist than can fit in this list. Complete or review the jobs shown first, or open the relevant work area.</p>}
+    {more.length > 0 && (expanded || uniqueRows.length <= initialLimit) && <ul className="home-facelift-source-links">{more.filter(source => source.key !== 'WORK').map(source => <li key={source.key}><Link to={source.href}>See more in {source.label}</Link></li>)}</ul>}
   </section>;
 }
