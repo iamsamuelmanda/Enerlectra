@@ -31,11 +31,22 @@ if (parts.length === 3) {
   const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
   if (claims.ref && claims.ref !== ref) throw new Error('Test anon key belongs to another project.');
 }
-const service = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY.split('.');
+const serviceKey = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY;
+const service = serviceKey.split('.');
 if (service.length === 3) {
   const claims = JSON.parse(Buffer.from(service[1], 'base64url').toString('utf8'));
   if (claims.ref !== ref || claims.role !== 'service_role') throw new Error('Test service role key belongs to the wrong project or role.');
+} else if (!/^sb_secret_[A-Za-z0-9_-]{12,}$/.test(serviceKey)) {
+  throw new Error('Expected a dedicated Supabase server secret key for Peekaboo.');
 }
+// The modern secret is opaque: verify it against the exact test project before any fixture writes.
+// Never print the key or response body, and never follow a redirect with credentials.
+const response = await fetch(new URL('/auth/v1/admin/users?page=1&per_page=1', parsed.origin), {
+  headers: { apikey: serviceKey }, redirect: 'error', signal: AbortSignal.timeout(10000)
+});
+await response.body?.cancel();
+if (!response.ok) throw new Error('Peekaboo server credential preflight rejected (HTTP ' + response.status + ').');
+console.log('Peekaboo server credential verified before fixture writes.');
 NODE
 
 SUPABASE_URL="$test_url" SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" ELLIE_NOTIFICATIONS_ENABLED=true PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED=true AGREEMENT_OPERATING_RELATIONSHIPS_ENABLED=true DISABLE_AGENT_WORKER=true DISABLE_INTEGRATION_EVENT_WORKER=true \

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { canProvisionProtectedBrowser } from './helpers/native-support-browser.mjs';
 
 const ci = readFileSync(new URL('../.gitlab-ci.yml', import.meta.url), 'utf8');
@@ -160,6 +163,31 @@ test('GitHub protected acceptance only releases isolated test secrets after exac
   assert.match(script, /GITHUB_REF_PROTECTED/);
   assert.match(script, /GITHUB_SHA/);
   assert.match(script, /claims\.role !== 'service_role'/);
+  assert.match(script, /sb_secret_/);
+  assert.match(script, /\/auth\/v1\/admin\/users/);
+  assert.match(script, /redirect: 'error'/);
+  assert.doesNotMatch(gate, /VITE_[A-Z_]*SERVICE_ROLE/);
+  assert.doesNotMatch(gate.split('      - name: Verify the exact candidate')[0], /secrets\.PEEKABOO/);
   assert.match(script, /Required signed-in check skipped/);
   assert.match(script, /m203-authenticated\.tap/);
+});
+
+
+test('frontend gate blocks an opaque Supabase server secret but allows the publishable key', () => {
+  const root=mkdtempSync(join(tmpdir(), 'frontend-secret-fixture-'));
+  try {
+    const src=join(root,'src'),dist=join(root,'dist');
+    mkdirSync(src);mkdirSync(dist);
+    writeFileSync(join(src,'app.ts'),'export const visible = true;');
+    const asset=join(dist,'app.js');
+    const gate=new URL('../scripts/ci/frontend-security-gate.mjs', import.meta.url);
+    const run=()=>spawnSync(process.execPath,[gate.pathname,dist,src],{encoding:'utf8'});
+    writeFileSync(asset,'const key = "' + 'sb_' + 'publishable_' + 'fixture'.repeat(4) + '";');
+    assert.equal(run().status,0);
+    writeFileSync(asset,'const key = "' + 'sb_' + 'secret_' + 'fixture'.repeat(4) + '";');
+    const result=run();
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/Supabase server secret key pattern/);
+    assert.doesNotMatch(result.stderr,/fixturefixture/);
+  } finally { rmSync(root,{recursive:true,force:true}); }
 });

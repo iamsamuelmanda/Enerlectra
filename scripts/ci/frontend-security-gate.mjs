@@ -21,6 +21,7 @@ async function walk(root) {
 
 const privateViteName = /\bVITE_[A-Z0-9_]*(?:SECRET|PRIVATE|SERVICE_ROLE|ACCESS_TOKEN|API_KEY|WEBHOOK_SECRET)[A-Z0-9_]*\b/i;
 const secretPatterns = [
+  ["Supabase server secret key", /\bsb_secret_[A-Za-z0-9_-]{12,}/],
   ["OpenAI/Stripe-style secret", /\b(?:sk_live_|sk_test_|sk-proj-)[A-Za-z0-9_-]{12,}/],
   ["webhook signing secret", /\bwhsec_[A-Za-z0-9]{12,}/],
   ["Resend API key", /\bre_[A-Za-z0-9_]{16,}/],
