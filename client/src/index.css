@@ -596,6 +596,19 @@
 .workspace-resource-facts dd{margin:4px 0 0;overflow-wrap:anywhere}
 .workspace-resource-history{list-style:none;margin:0;padding:0}
 .workspace-resource-history li{display:grid;gap:2px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.equipment-lifecycle{display:grid;gap:12px;margin:16px 0}
+.equipment-lifecycle h3,.equipment-lifecycle h4{margin:0}
+.equipment-next-step{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.equipment-next-step p{margin:0}
+.equipment-next-step .button{justify-self:start}
+.equipment-fix-form,.equipment-visit-suggestion{display:grid;gap:10px}
+.equipment-visit-suggestion p{margin:0}
+.equipment-visit-suggestion label{display:grid;gap:4px;font-size:14px}
+.equipment-visit-suggestion input{min-height:44px;font:inherit}
+.equipment-visit-suggestion .button{justify-self:start}
+.equipment-fix-form label{display:grid;gap:4px;font-size:14px}
+.equipment-fix-form textarea,.equipment-fix-form input,.equipment-fix-form select{min-height:44px;font:inherit}
+.equipment-fix-cost{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:8px}
 .workspace-resource-history a{min-height:44px;display:flex;align-items:center;width:fit-content;text-underline-offset:3px}
 .connections-app-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:22px}
 .connections-app-card{min-height:150px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;padding:20px;border:1px solid var(--line);border-radius:14px;background:#fff;text-align:left;transition:border-color .16s,transform .16s,box-shadow .16s}

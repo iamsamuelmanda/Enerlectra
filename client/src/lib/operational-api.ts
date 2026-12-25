@@ -205,6 +205,31 @@ export async function createSite(body: { name: string; customerId?: string; addr
 export async function updateSite(id:string,body:{name?:string;address?:string|null;status?:'ACTIVE'|'INACTIVE'|'ARCHIVED'}) {
   return apiPatch<{success:boolean;site:Site;organizationId:string}>('/resources/sites/'+encodeURIComponent(id),body);
 }
+export type EquipmentReport={id:string;source:'MONITORING'|'CUSTOMER_SUPPORT';evidence:'VERIFIED_TELEMETRY'|'STAFF_OBSERVATION'|'CUSTOMER_REPORT';channel:'MANUAL'|'WHATSAPP'|'WEBHOOK'|'ADAPTER';title:string;severity:string|null;alertCode:string|null;observedAt:string;receivedAt:string;status:string;stale:'DELAYED'|'OLDER_THAN_LATEST'|null;open:boolean};
+export type EquipmentLifecycle={
+  organizationId:string;
+  asset:{id:string;manufacturer:string|null;model:string|null;serialNumber:string|null;assetType:string;status:string;installedAt:string|null;siteId:string|null;customerId:string|null};
+  stages:Array<{key:string;done:boolean;detail:string}>;
+  readings:{state:'LIVE'|'STALE'|'NO_READINGS_YET'|'NOT_CONNECTED';lastVerifiedAt:string|null};
+  reports:EquipmentReport[];openFault:EquipmentReport|null;
+  warranty:{state:'COVERED'|'EXPIRED'|'NONE';policyReference:string|null;endsOn:string|null}|null;
+  openCaseId:string|null;openVisit:{id:string;status:string;dueAt:string|null}|null;
+  resolved:Array<{id:string;title:string;cost:number;currency:string;borneBy:string}>;
+  nextAction:{kind:string;text:string;reason:string;recordId?:string;recordSource?:'MONITORING'|'CUSTOMER_SUPPORT'|'FIELD_SERVICE'}|null;
+  suggestedTechnician:{actorId:string;name:string;reason:string}|null;
+};
+export async function openFaultCase(alertId:string){
+  return apiPost<{duplicate:boolean;case:{id:string;title:string;status:string}}>(`/capability-operations/monitoring/records/${encodeURIComponent(alertId)}/case`,{});
+}
+export async function raiseFaultWarrantyClaim(alertId:string){
+  return apiPost<{duplicate:boolean;claim:{id:string;title:string;status:string}}>(`/capability-operations/monitoring/records/${encodeURIComponent(alertId)}/warranty-claim`,{});
+}
+export async function recordFaultResolution(alertId:string,body:{outcome:string;evidence:Array<{type:string;reference:string}>;cost:{amount:number;currency:string;borneBy:'WARRANTY'|'CUSTOMER'|'COMPANY'}|null}){
+  return apiPost<{record:{id:string;status:string}}>(`/capability-operations/monitoring/records/${encodeURIComponent(alertId)}/resolution`,body);
+}
+export async function getEquipmentLifecycle(assetId:string){
+  return apiGet<EquipmentLifecycle>('/resources/assets/'+encodeURIComponent(assetId)+'/lifecycle');
+}
 export type OperationHistoryRecord={id:string;source:string;title:string;status:string;occurredAt:string;dueAt:string|null};
 export async function getOperationHistory(target:{siteId:string;assetId?:never}|{assetId:string;siteId?:never}){
   const query=new URLSearchParams();
