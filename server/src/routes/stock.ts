@@ -11,6 +11,15 @@ const MOVEMENT_TYPES = ['RECEIVE','TRANSFER','ISSUE','RETURN','ADJUST_IN','ADJUS
 const LOCATION_TYPES = ['WAREHOUSE','SHOP','VEHICLE','SITE_STORE','OTHER'];
 const MOVEMENT_ERRORS_LIST: [string, number, string][] = [
   ['QUOTE_HOLD_STOCK_RESERVED',409,'Release the quote hold before issuing or adjusting this stock'],
+  ['QUOTE_INSTALL_DENIED',403,'Recording installed equipment needs stock and job access'],
+  ['QUOTE_INSTALL_NOT_FROM_QUOTE',409,'This installation was not handed over from a quote'],
+  ['QUOTE_INSTALL_NOT_ACCEPTED',409,'The quote has no open invoice, so its equipment can’t be installed from here'],
+  ['QUOTE_INSTALL_TARGET_MISMATCH',409,'This installation is closed or has no site'],
+  ['QUOTE_INSTALL_ALREADY_RECORDED',409,'This installation’s equipment was already recorded from another location'],
+  ['QUOTE_INSTALL_ALREADY_DELIVERED',409,'Some of this equipment was already taken out of stock for the invoice'],
+  ['QUOTE_INSTALL_INVOICE_MISMATCH',409,'The invoice lines no longer match the quote. Check the invoice before installing.'],
+  ['QUOTE_INSTALL_NOT_FOUND',404,'Installation not found'],
+  ['QUOTE_INSTALL_EQUIPMENT_INVALID',422,'Choose the stock location and the serial numbers'],
   ['STOCK_NOT_ENOUGH', 409, 'There is not enough stock at that location'],
   ['STOCK_SERIALS_REQUIRED', 422, 'Enter one serial number for each unit'],
   ['STOCK_SERIALS_NOT_TRACKED', 422, 'This product does not use serial numbers'],
@@ -270,6 +279,62 @@ export function createStockRouter(db: SupabaseClient): Router {
       return res.json({ units: data ?? [] });
     } catch (error) { return fail(res, error, 'Could not look up this serial number'); }
   });
+
+  // Installing an accepted quote's equipment (migration 277). Product, quantity, customer, site and invoice
+  // line come from the quote; the person picks the stock location and the serial numbers that went in.
+  const installPath='/installations/:installationId/quote-equipment';
+  const canInstall=(t:Tenant)=>t.operatingContext.capabilities.includes('INSTALLATION')&&t.permissions.includes('work.execute');
+  router.get(installPath,async(req,res)=>{try{
+    res.set('Cache-Control','private, no-store');
+    const t=await resolve(req);if(!gate(t,'read',res))return;
+    if(!canInstall(t)||!UUID.test(req.params.installationId))return res.json({enabled:false});
+    const handoff=await db.from('native_quote_installation_handoffs').select('quote_id,confirmed_equipment')
+      .eq('organization_id',t.organizationId).eq('installation_id',req.params.installationId).maybeSingle();
+    if(handoff.error)throw handoff.error;if(!handoff.data)return res.json({enabled:false});
+    const done=await db.from('quote_installation_deliveries').select('location_id,asset_ids,installed_at')
+      .eq('organization_id',t.organizationId).eq('installation_id',req.params.installationId).maybeSingle();
+    if(done.error)throw done.error;
+    const equipment=(Array.isArray(handoff.data.confirmed_equipment)?handoff.data.confirmed_equipment:[]) as {lineNumber:number;productId:string;description:string;quantity:number}[];
+    const productIds=[...new Set(equipment.map(item=>item.productId))];
+    const [products,locations,holds,units]=await Promise.all([
+      db.from('stock_products').select('id,tracks_serials,unit').eq('organization_id',t.organizationId).in('id',productIds),
+      db.from('stock_locations').select('id,name').eq('organization_id',t.organizationId).eq('status','ACTIVE').order('name',{ascending:true}),
+      db.from('quote_stock_holds').select('product_id,location_id,quantity').eq('organization_id',t.organizationId).eq('quote_id',handoff.data.quote_id).is('released_at',null).is('invalidated_at',null),
+      db.from('stock_units').select('product_id,location_id,serial_number').eq('organization_id',t.organizationId).eq('status','IN_STOCK').in('product_id',productIds).order('serial_number',{ascending:true}).limit(500),
+    ]);
+    for(const result of [products,locations,holds,units])if(result.error)throw result.error;
+    const tracks=new Map<string,boolean>((products.data??[]).map((row:any)=>[String(row.id),Boolean(row.tracks_serials)] as [string,boolean]));
+    return res.json({enabled:true,canWrite:t.permissions.includes('stock.write'),
+      installed:done.data?{locationId:done.data.location_id,assetIds:done.data.asset_ids,at:done.data.installed_at}:null,
+      lines:equipment.map(item=>({...item,tracksSerials:tracks.get(item.productId)??false,
+        // In-stock serials to pick from, by location, so serial numbers are chosen rather than typed.
+        serialsInStock:(units.data??[]).filter((unit:any)=>unit.product_id===item.productId).map((unit:any)=>({locationId:unit.location_id,serialNumber:unit.serial_number}))})),
+      locations:locations.data??[],
+      // Where this quote's own stock is held: that location is the natural one to install from.
+      heldAt:[...new Set((holds.data??[]).map((hold:any)=>hold.location_id))]});
+  }catch(error){return fail(res,error,'Could not load the quote’s equipment');}});
+  router.post(installPath,async(req,res)=>{try{
+    const t=await resolve(req);if(!gate(t,'write',res))return;
+    if(!canInstall(t))return res.status(403).json({error:'Recording installed equipment needs stock and job access',code:'QUOTE_INSTALL_DENIED'});
+    const b=req.body&&typeof req.body==='object'&&!Array.isArray(req.body)?req.body:null;
+    const serials=b?.serials;
+    const serialsOk=serials===undefined||(serials&&typeof serials==='object'&&!Array.isArray(serials)&&Object.keys(serials).length<=100&&
+      Object.entries(serials).every(([line,list])=>/^[1-9][0-9]{0,2}$/.test(line)&&Array.isArray(list)&&list.length>=1&&list.length<=500&&
+        list.every(item=>typeof item==='string'&&item.trim().length>=1&&item.trim().length<=120)));
+    if(!UUID.test(req.params.installationId)||!b||Object.keys(b).some(key=>!['locationId','serials'].includes(key))||typeof b.locationId!=='string'||!UUID.test(b.locationId)||!serialsOk)
+      return res.status(422).json({error:'Choose the stock location and the serial numbers',code:'QUOTE_INSTALL_EQUIPMENT_INVALID'});
+    const payload:Record<string,unknown>={locationId:b.locationId};
+    if(serials)payload.serials=Object.fromEntries(Object.entries(serials as Record<string,string[]>).map(([line,list])=>[line,list.map(item=>item.trim())]));
+    const {data,error}=await db.rpc('install_quote_equipment',{p_org:t.organizationId,p_actor:t.actorId,p_installation:req.params.installationId,p_payload:payload});
+    if(error){
+      const message=String(error.message??'');
+      const hit=MOVEMENT_ERRORS.find(([code])=>message.includes(code));
+      if(hit)return res.status(hit[1]).json({error:hit[2],code:hit[0]});
+      throw error;
+    }
+    await audit(t,'STOCK_QUOTE_EQUIPMENT_INSTALLED','installation_order',req.params.installationId,{deliveryId:data.deliveryId,assets:(data.assetIds??[]).length,duplicate:data.duplicate});
+    return res.status(data.duplicate?200:201).json(data);
+  }catch(error){return fail(res,error,'Could not record the installed equipment');}});
 
   router.post('/movements', async (req, res) => {
     try {

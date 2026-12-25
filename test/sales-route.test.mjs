@@ -18,7 +18,7 @@ function database(permissions=['sales.read','sales.write','customer.read'],enabl
   rpc:async(name,args)=>{db.calls.push({name,args});return db.error?{data:null,error:db.error}:{data:{id:args.p_quote_id||args.p_invoice_id,total:1},error:null};}};
  return db;
 }
-function call(db,method,url,body){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createSalesRouter(db).handle({method,url,headers,body,query:{},header:key=>headers[key.toLowerCase()],get:()=>undefined},{locals:{},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
+function call(db,method,url,body){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createSalesRouter(db).handle({method,url,headers,body,query:{},header:key=>headers[key.toLowerCase()],get:()=>undefined},{locals:{},set(){return this;},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
 test('the summary shows what is paid, overdue and still to collect from the invoice obligations',async()=>{
  const db=database(),r=await call(db,'GET','/summary');assert.equal(r.status,200);
  assert.equal(r.data.quotes[0].customerName,'Kabwe Farms');
@@ -49,4 +49,82 @@ test('database refusals become plain answers and private details never leak',asy
  for(const [message,status] of [['SALES_INVOICE_HAS_PAYMENTS',409],['SALES_QUOTE_NOT_DRAFT',409],['SALES_LINE_INVALID',422],['SALES_QUOTE_EXPIRED',409],['SALES_DUE_DATE_INVALID',422],['SALES_ACCEPTED_BY_REQUIRED',422]]){
   const db=database();db.error={message};const r=await call(db,'POST','/invoices/'+inv+'/void',{reason:'Wrong customer'});assert.equal(r.status,status,message);assert.equal(r.data.code,message);}
  const db=database();db.error={message:'private detail'};const r=await call(db,'POST','/invoices',{id:req,customerId:cust,lines:[]});assert.equal(r.status,500);assert.ok(!JSON.stringify(r).includes('private'));
+});
+
+test('staff quote links use an opaque token hashed before hitting the database, then finalize via the stored approval',async()=>{
+ const {createHash}=await import('node:crypto');
+ const db=database();
+ db.rows.organization_capabilities.push({organization_id:org,capability_key:'COLLECTIONS',status:'ENABLED'});
+ const issued=await call(db,'POST','/quotes/'+quote+'/customer-review',{expectedVersion:'2026-12-22T00:00:00Z'});
+ assert.equal(issued.status,201,JSON.stringify(issued.data));assert.match(issued.data.token,/^[A-Za-z0-9_-]{43}$/);
+ const issue=db.calls[0];
+ assert.equal(issue.name,'issue_quote_customer_review');
+ assert.equal(issue.args.p_token_hash,createHash('sha256').update(issued.data.token).digest('hex'));
+ assert.ok(!JSON.stringify(issue.args).includes(issued.data.token));
+ assert.equal(issue.args.p_org,org);assert.equal(issue.args.p_actor,actor);
+ const final='/quotes/'+quote+'/customer-review/'+req+'/finalize';
+ assert.equal((await call(db,'POST',final,{acceptedByName:'Spoofed name'})).status,422);
+ assert.equal((await call(db,'POST',final,{dueDate:today})).status,200);
+ assert.equal(db.calls[1].name,'finalize_quote_customer_review');
+ assert.deepEqual(db.calls[1].args,{p_org:org,p_actor:actor,p_quote:quote,p_link:req,p_due:today});
+ const readonly=database(['sales.read']);
+ assert.equal((await call(readonly,'POST','/quotes/'+quote+'/customer-review',{expectedVersion:today})).status,403);
+ assert.equal(readonly.calls.length,0);
+});
+test('installation handoff cannot borrow write authority from Sales alone or trust submitted tenant/equipment evidence',async()=>{
+ const path='/quotes/'+quote+'/installation-handoff';
+ const input={expectedVersion:'2026-12-22T00:00:00Z',siteId:obl,installationId:null,lineNumbers:[1]};
+ const denied=database();
+ assert.equal((await call(denied,'POST',path,input)).status,403);assert.equal(denied.calls.length,0);
+ const db=database(['sales.read','sales.write','customer.read','site.read','work.execute']);
+ db.rows.organization_capabilities.push({organization_id:org,capability_key:'INSTALLATION',status:'ENABLED'});
+ assert.equal((await call(db,'POST',path,{...input,organizationId:'another'})).status,422);assert.equal(db.calls.length,0);
+ assert.equal((await call(db,'POST',path,input)).status,201);
+ assert.equal(db.calls[0].name,'handoff_native_quote_to_installation');
+ assert.deepEqual(db.calls[0].args,{p_org:org,p_actor:actor,p_quote:quote,p_version:input.expectedVersion,p_site:obl,p_existing:null,p_lines:[1]});
+});
+test('public quote review is no-store, strips private fields, and flips no workspace state by itself',async()=>{
+ const [{default:express},{createHash},{createPublicQuoteReviewRouter}]=await Promise.all([
+  import('express'),import('node:crypto'),import('../server/src/routes/publicQuoteReview.ts')
+ ]);
+ const token='a'.repeat(43),received=[];
+ const quoteView={businessName:'Fixture Solar',quoteNumber:'Q-123',currency:'ZMW',total:280,subtotal:250,tax:30,expiresAt:'2026-12-25T00:00:00Z',
+  customerId:'not-for-browser',siteId:'not-for-browser',lines:[{description:'Fixture inverter',quantity:2,unitPrice:125,lineTotal:280,productId:'not-for-browser'}]};
+ const db={rpc:async(fn,args)=>{received.push({fn,args});
+  if(args.p_token_hash!==createHash('sha256').update(token).digest('hex'))return {error:{message:'QUOTE_REVIEW_UNAVAILABLE expired secret'}};
+  if(args.p_decision)return {data:{decision:args.p_decision,decidedAt:'2026-12-22T06:00:00Z',decidedByName:args.p_name,invoiceId:'not-for-browser'}};
+  return {data:quoteView};
+ }};
+ const app=express();app.use(express.json());app.use('/review',createPublicQuoteReviewRouter(db));
+ const server=await new Promise(resolve=>{const running=app.listen(0,'127.0.0.1',()=>resolve(running));});
+ try{
+  const base='http://127.0.0.1:'+server.address().port+'/review/';
+  const post=(path,body)=>fetch(base+path,{method:'POST',body:JSON.stringify(body),headers:{'Content-Type':'application/json'}});
+  let response=await post('resolve',{token});assert.equal(response.status,200);
+  assert.match(response.headers.get('cache-control'),/no-store/);assert.match(response.headers.get('x-robots-tag'),/noindex/);
+  assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+  assert.ok(!JSON.stringify(await response.json()).includes('not-for-browser'));
+  response=await post('decide',{token,decision:'APPROVED',name:'Test client'});assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{decision:'APPROVED',decidedAt:'2026-12-22T06:00:00Z'});
+  response=await post('resolve',{token:'b'.repeat(43)});assert.equal(response.status,404);assert.ok(!(await response.text()).includes('secret'));
+  assert.equal((await fetch(base+'resolve?token='+token)).status,404);
+  assert.equal((await post('decide',{token,decision:'APPROVED',name:'Test client',quoteId:'injected'})).status,404);
+  assert.equal(received.length,3);assert.ok(received.every(call=>call.fn==='respond_to_quote_review'));
+  assert.ok(!JSON.stringify(received).includes(token),'Only a token hash reaches the RPC');
+ }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+});
+
+test('installation handoff displays applied Collections balance, never infers an unrecorded deposit or accepts an unrelated obligation',async()=>{
+ const db=database(['sales.read','sales.write','customer.read','site.read','work.execute']);
+ db.rows.organization_capabilities.push({organization_id:org,capability_key:'INSTALLATION',status:'ENABLED'});
+ db.rows.quotes[0].status='ACCEPTED';db.rows.quotes[0].site_id=req;
+ db.rows.invoices[0].quote_id=quote;
+ Object.assign(db.rows.collection_obligations[0],{customer_id:cust,currency:'ZMW',amount_due:760,amount_allocated:250});
+ const url='/quotes/'+quote+'/installation-handoff';
+ const found=await call(db,'GET',url);
+ assert.equal(found.status,200,JSON.stringify(found.data));assert.deepEqual(found.data.payment,{currency:'ZMW',applied:250,outstanding:510,status:'PARTIALLY_PAID'});
+ assert.ok(!JSON.stringify(found.data).toLowerCase().includes('deposit'));
+ db.rows.collection_obligations[0].customer_id='foreign';
+ const mismatched=await call(db,'GET',url);
+ assert.equal(mismatched.data.payment,null);
 });

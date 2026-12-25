@@ -11,7 +11,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <App />
-      <Analytics />
+      {!/^\/quote-review\/?$/i.test(window.location.pathname) && <Analytics />}
     </QueryClientProvider>
   </StrictMode>
 );

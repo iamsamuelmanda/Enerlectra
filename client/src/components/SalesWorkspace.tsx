@@ -1,3 +1,5 @@
+import SalesQuoteCustomerReview from './SalesQuoteCustomerReview';
+import SalesQuoteInstallation from './SalesQuoteInstallation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import { FileText, Printer, Receipt, Trash2 } from 'lucide-react';
@@ -55,6 +57,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [customerId, setCustomerId] = useState(''); const [siteId, setSiteId] = useState(''); const [dateValue, setDateValue] = useState(''); const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   // Open document
+  const [customerApproved,setCustomerApproved]=useState(false);
   const [openQuote, setOpenQuote] = useState<{ quote: Quote; lines: SalesLine[] } | null>(null);
   const [openInvoice, setOpenInvoice] = useState<{ invoice: Invoice; lines: SalesLine[]; creditNotes?: CreditNote[] } | null>(null);
   const [acceptedBy, setAcceptedBy] = useState(''); const [acceptanceReference, setAcceptanceReference] = useState(''); const [dueDate, setDueDate] = useState('');
@@ -107,7 +110,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     } catch (saveError) { toast.error(saveError instanceof Error ? saveError.message : 'Could not save'); }
     finally { setSaving(false); }
   };
-  const openQuoteDetail = async (id: string) => { try { setOpenQuote(await getQuote(id)); setOpenInvoice(null); setEditing(null); setAcceptedBy(''); setAcceptanceReference(''); setDueDate(''); setReason(''); setAcceptRequest(crypto.randomUUID()); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not open this quote'); } };
+  const openQuoteDetail = async (id: string) => { try { setCustomerApproved(false);setOpenQuote(await getQuote(id)); setOpenInvoice(null); setEditing(null); setAcceptedBy(''); setAcceptanceReference(''); setDueDate(''); setReason(''); setAcceptRequest(crypto.randomUUID()); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not open this quote'); } };
   const openInvoiceDetail = async (id: string) => { try { setOpenInvoice(await getInvoice(id)); setOpenQuote(null); setEditing(null); setReason(''); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not open this invoice'); } };
   const act = async (work: () => Promise<unknown>, success: string, after: () => Promise<void>) => {
     setSaving(true);
@@ -183,7 +186,11 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         {canWrite && openQuote.quote.status === 'DRAFT' && <><button className="button button-light" type="button" onClick={() => startEditor('quote', openQuote)}>Edit</button><button className="button button-dark" type="button" disabled={saving} onClick={() => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'SENT' }), 'Marked as sent.', () => openQuoteDetail(openQuote.quote.id))}>Mark as sent</button></>}
         {canWrite && openQuote.quote.status === 'SENT' && <button className="button button-light" type="button" disabled={saving} onClick={() => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'DRAFT' }), 'Back to draft.', () => openQuoteDetail(openQuote.quote.id))}>Back to draft</button>}
       </div>
-      {canWrite && ['DRAFT', 'SENT'].includes(openQuote.quote.status) && <div className="two-fields">
+      {['SENT','ACCEPTED'].includes(openQuote.quote.status)&&<SalesQuoteCustomerReview key={openQuote.quote.id} quote={openQuote.quote}
+        canWrite={canWrite} onApproval={setCustomerApproved} onInvoice={invoice=>{void openInvoiceDetail(invoice.id);setView('invoices');void load();}}/>}
+      {openQuote.quote.status==='ACCEPTED'&&<SalesQuoteInstallation key={openQuote.quote.id+':installation'} quote={openQuote.quote}
+        lines={openQuote.lines} sites={sites} canWrite={canWrite}/>}
+      {canWrite && !customerApproved && ['DRAFT', 'SENT'].includes(openQuote.quote.status) && <div className="two-fields">
         <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void act(() => acceptQuote(openQuote.quote.id, { invoiceId: acceptRequest, acceptedByName: acceptedBy, ...(acceptanceReference.trim() ? { acceptanceReference: acceptanceReference.trim() } : {}), ...(dueDate ? { dueDate } : {}) }), 'Quote accepted. The invoice is raised and in Collections.', async () => { setOpenQuote(null); setView('invoices'); }); }}>
           <h3>Customer accepted</h3>
           <label className="field-wrap"><span className="field-label">Who accepted *</span><input className="field" required value={acceptedBy} onChange={event => setAcceptedBy(event.target.value)} placeholder="e.g. Mr Banda, farm manager"/></label>
