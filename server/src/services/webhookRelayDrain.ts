@@ -3,6 +3,7 @@
 // original bytes and signature headers. Every existing check — signatures, which business it
 // belongs to, duplicates — therefore applies exactly as if the provider had called directly.
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { startAdaptivePoller } from './adaptivePoller.js';
 
 type RelayRow = { id: string; path: string; headers: Record<string, unknown> | null; body_base64: string };
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: Buffer }) => Promise<{ status: number }>;
@@ -32,17 +33,44 @@ export async function drainRelayedWebhooks(db: SupabaseClient, baseUrl: string, 
   return { delivered, refused, retried };
 }
 
-/** Checks for relayed notifications every 10 seconds. */
-export function startWebhookRelayDrain(db: SupabaseClient, baseUrl: string, onError: (error: unknown) => void, env = process.env) {
-  if (env.WEBHOOK_RELAY_DRAIN_DISABLED === 'true') return () => undefined;
-  let running = false;
-  const fetchImpl: FetchLike = (url, init) => fetch(url, { ...init, body: new Uint8Array(init.body) });
-  const tick = () => {
-    if (running) return;
-    running = true;
-    void drainRelayedWebhooks(db, baseUrl, fetchImpl).catch(onError).finally(() => { running = false; });
+export type WebhookRelayDrain = { nudge: () => void; stop: () => Promise<void> };
+
+/**
+ * Drains relayed notifications.
+ *
+ * The relay can announce a stored notification by calling `POST /api/integrations/relay/nudge`
+ * (see workers/webhook-relay/README.md); the server then drains at once instead of waiting for
+ * the next check. Until the first announcement arrives it checks every 10 seconds, exactly as
+ * before, so nothing changes for a relay that does not announce. Once announcements are seen it
+ * checks every minute as a safety net (a lost announcement, a row left for retry).
+ */
+export function startWebhookRelayDrain(
+  db: SupabaseClient,
+  baseUrl: string,
+  onError: (error: unknown) => void,
+  env = process.env,
+  options: { checkMs?: number; announcedCheckMs?: number; activeWindowMs?: number; minWakeGapMs?: number; fetchImpl?: FetchLike } = {},
+): WebhookRelayDrain {
+  if (env.WEBHOOK_RELAY_DRAIN_DISABLED === 'true') return { nudge: () => undefined, stop: async () => undefined };
+  const checkMs = options.checkMs ?? 10_000;
+  const announcedCheckMs = options.announcedCheckMs ?? 60_000;
+  let announced = false;
+  const fetchImpl: FetchLike = options.fetchImpl ?? ((url, init) => fetch(url, { ...init, body: new Uint8Array(init.body) }));
+  const poller = startAdaptivePoller({
+    activeMs: checkMs,
+    idleMaxMs: () => (announced ? announcedCheckMs : checkMs),
+    // After an announcement, keep the 10-second check for a minute: a conversation or a payment
+    // usually brings more than one notification.
+    activeWindowMs: options.activeWindowMs ?? 60_000,
+    minWakeGapMs: options.minWakeGapMs ?? 1_000,
+    onError,
+    run: async () => {
+      const { delivered, refused, retried } = await drainRelayedWebhooks(db, baseUrl, fetchImpl);
+      return delivered + refused + retried;
+    },
+  });
+  return {
+    nudge: () => { announced = true; poller.wake(); },
+    stop: () => poller.stop(),
   };
-  const timer = setInterval(tick, 10_000);
-  timer.unref?.();
-  return () => clearInterval(timer);
 }
