@@ -83,6 +83,34 @@ export async function prepareNativeSupportBrowser() {
 }
 
 
+// The protected runner serves a cold Vite application. All fonts, icons, and
+// optimized modules need not reach window.load before the real form is usable.
+// Still require the real visible sign-in controls, and never inject a session.
+export async function waitForWorkspaceSignInForm(page, origin) {
+  const failed = [];
+  const remember = request => {
+    try {
+      const path = new URL(request.url()).pathname;
+      // Record only resource type and a bounded error category, never URLs or credentials.
+      if (path && failed.length < 8) failed.push(request.resourceType()+': '+(request.failure()?.errorText?.slice(0,80)||'failed'));
+    } catch {}
+  };
+  page.on('requestfailed', remember);
+  try {
+    const response = await page.goto(origin+'/signin', {waitUntil:'commit',timeout:30_000});
+    assert.ok(response?.ok(), 'Sign-in document did not return a successful response');
+    const email=page.getByLabel('Email',{exact:true});
+    const password=page.getByLabel('Password',{exact:true});
+    const submit=page.getByRole('button',{name:'Sign in',exact:true});
+    await Promise.all([email.waitFor({state:'visible',timeout:60_000}),password.waitFor({state:'visible',timeout:60_000}),submit.waitFor({state:'visible',timeout:60_000})]);
+    return {email,password,submit};
+  } catch (error) {
+    throw new Error('Sign-in form was not usable: '+error.name+'; '+failed.join(', '),{cause:error});
+  } finally {
+    page.off('requestfailed',remember);
+  }
+}
+
 export async function openNativeSupportBrowser({ backend, organizationId, caseId, url, anon }) {
   assert.equal(new URL(url).origin,'https://nbtsjtemfvnrnohmbzie.supabase.co');
   assert.equal(new URL(backend).hostname,'127.0.0.1');
@@ -123,10 +151,10 @@ export async function openNativeSupportBrowser({ backend, organizationId, caseId
         return target.origin===origin||target.origin===new URL(url).origin ? route.continue() : route.abort();
       });
       const page=await context.newPage();
-      await page.goto(origin+'/signin');
-      await page.getByLabel('Email',{exact:true}).fill(identity.email);
-      await page.getByLabel('Password',{exact:true}).fill(identity.password);
-      await page.getByRole('button',{name:'Sign in',exact:true}).click();
+      const {email,password,submit}=await waitForWorkspaceSignInForm(page,origin);
+      await email.fill(identity.email);
+      await password.fill(identity.password);
+      await submit.click();
       await page.waitForURL('**/workspace',{timeout:30_000});
       return page;
     }
