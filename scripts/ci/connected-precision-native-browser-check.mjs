@@ -85,6 +85,22 @@ try {
         await assertFit();
         if(['MONITORING','PAYMENT_RECONCILIATION','PORTFOLIO_REPORTING'].includes(kind)) await capture(kind.toLowerCase());
       }
+      // A populated statement must not let its wide table obscure the import button at phone width.
+      await go('PAYMENT_RECONCILIATION');
+      const paymentRoot=surface('PAYMENT_RECONCILIATION');
+      await paymentRoot.getByText('Import a settlement statement',{exact:true}).first().click();
+      const statement=paymentRoot.getByRole('region',{name:'Import settlement statement'});
+      await statement.getByLabel('CSV statement').setInputFiles({
+        name:'fixture-statement.csv',mimeType:'text/csv',
+        buffer:Buffer.from('provider_transaction_reference,transaction_amount,currency,provider_key,merchant_reference,transaction_status\nCI-PAY-12345678-1234-1234-1234-123456789012,25.50,ZMW,Fixture Provider,different-till,CONFIRMED')
+      });
+      const submitStatement=statement.getByRole('button',{name:'Import statement',exact:true});
+      await submitStatement.waitFor();
+      await assertFit();
+      await submitStatement.click({trial:true});
+      const box=await submitStatement.boundingBox();
+      assert.ok(box && box.x>=0 && box.x+box.width<=width+1,'statement import action stays inside the viewport');
+      assert.equal(await statement.locator('.table-scroll').evaluate(el=>getComputedStyle(el).overflowX),'auto','wide statement preview scrolls independently');
       await go('CUSTOMER_MANAGEMENT','?view=import');
       await surface('CUSTOMER_MANAGEMENT').getByRole('button',{name:'Back to customers'}).waitFor();
       assert.equal(await surface('CUSTOMER_MANAGEMENT').getAttribute('data-native-view'),'import');
