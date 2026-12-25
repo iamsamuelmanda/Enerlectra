@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parsePastedCustomers,parseVcard} from '../client/src/lib/customer-intake.ts';
-import {customerCsvRowProblem} from '../client/src/lib/customer-import-csv.ts';
+import {parsePastedCustomers,parseVcard,pastedTable} from '../client/src/lib/customer-intake.ts';
+import {customerCsvRowProblem,parseCustomerCsv} from '../client/src/lib/customer-import-csv.ts';
 
 test('a pasted list works in any order, including lines copied from a WhatsApp chat export',()=>{
  const rows=parsePastedCustomers('Chanda Mulenga 0977 123456\nKabwe Farms, ops@kabwefarms.co.zm\n0966 555 123 - Mwila Phiri\n\n12/12/2026, 09:14 - Bwalya Tembo: +260 955 000111\n');
@@ -18,4 +18,13 @@ test('phone contacts shared as .vcf from Android or iPhone',()=>{
 });
 test('a line with only a number is kept so the import asks for a name instead of silently dropping it',()=>{
  const [row]=parsePastedCustomers('0977 000000');assert.equal(row.name,'');assert.match(customerCsvRowProblem(row),/names/);
+});
+test('names keep their own hyphens, commas and full stops',()=>{
+ assert.deepEqual(parsePastedCustomers('Kabwe-Farms Co-op 0977 123456\n0966 555 123 - Mwila-Phiri & Sons, Ltd.').map(row=>row.name),['Kabwe-Farms Co-op','Mwila-Phiri & Sons, Ltd.']);
+});
+test('rows copied from a spreadsheet are read as a table, not as a person called "name email"',()=>{
+ const csv=pastedTable('name,email\nAda-Solar,ada@example.invalid');assert.deepEqual(parseCustomerCsv(csv.source),[['name','email'],['Ada-Solar','ada@example.invalid']]);
+ const tabs=pastedTable('Customer name\tPhone\nBanda, Ltd\t0977 123456\nSay "hi"\t0966 555123');
+ assert.deepEqual(parseCustomerCsv(tabs.source),[['Customer name','Phone'],['Banda, Ltd','0977 123456'],['Say "hi"','0966 555123']]);
+ assert.equal(pastedTable('Chanda Mulenga 0977 123456'),null);assert.equal(pastedTable('Kabwe Farms, ops@kabwefarms.co.zm'),null);
 });

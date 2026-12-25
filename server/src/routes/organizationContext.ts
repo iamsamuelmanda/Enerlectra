@@ -18,7 +18,18 @@ function objectValue(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export function createOrganizationContextRouter(db: SupabaseClient): Router {
+// The save is one transaction, so when the database confirms it cancelled it
+// (statement or lock timeout, deadlock) nothing was kept and one retry is safe.
+// A lost connection is not on this list: that save may have gone through.
+function cancelledByDatabase(error: { code?: string; message?: string } | null): boolean {
+  if (error?.code === '57014') return /^cancel(?:l)?ing statement due to statement timeout$/i.test(error.message ?? '');
+  return error?.code === '55P03' || error?.code === '40P01' || error?.code === '40001';
+}
+
+export function createOrganizationContextRouter(
+  db: SupabaseClient,
+  pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 1500)),
+): Router {
   const router = Router();
   const resolver = createTenantContextResolver(db);
 
@@ -106,7 +117,7 @@ export function createOrganizationContextRouter(db: SupabaseClient): Router {
         return res.status(400).json({ error: 'Ellie governance policy is invalid', code: 'INVALID_ELLIE_GOVERNANCE_POLICY' });
       }
 
-      const { data, error } = await db.rpc('server_update_organization_context', {
+      const save = () => db.rpc('server_update_organization_context', {
         p_organization_id: t.organizationId,
         p_actor_id: t.actorId,
         p_profile_name: profileName,
@@ -115,6 +126,17 @@ export function createOrganizationContextRouter(db: SupabaseClient): Router {
         p_policies: policies,
         p_correlation_id: t.correlationId,
       });
+      let { data, error } = await save();
+      if (cancelledByDatabase(error)) {
+        console.warn(JSON.stringify({
+          event: 'organization_context_retry',
+          requestId: t.requestId,
+          correlationId: t.correlationId,
+          databaseCode: error?.code,
+        }));
+        await pause();
+        ({ data, error } = await save());
+      }
 
       if (error) {
         const known = new Map<string, { status: number; code: string }>([
@@ -135,6 +157,12 @@ export function createOrganizationContextRouter(db: SupabaseClient): Router {
             correlationId: t.correlationId,
             databaseCode: error.code ?? 'DATABASE_ERROR',
           }));
+        }
+        if (!match && cancelledByDatabase(error)) {
+          return res.status(503).json({
+            error: 'The system is busy, so nothing was changed. Try again in a minute.',
+            code: 'ORGANIZATION_CONTEXT_BUSY',
+          });
         }
         return res.status(match?.[1].status ?? 500).json({
           error: match ? 'Organization context could not be updated' : 'Organization context update failed',

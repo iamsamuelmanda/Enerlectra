@@ -49,7 +49,7 @@ try {
   for (const [name, business] of Object.entries(businesses)) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
     try {
-      const writes = [];
+      const writes = [], partySearches = [];
       await context.addInitScript(({ key, session, org }) => { localStorage.setItem(key, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org); }, { key, session, org });
       await context.route('**/*', async route => {
         const req = route.request(), url = new URL(req.url());
@@ -65,6 +65,12 @@ try {
         if (url.pathname === '/api/resources/customers/' + customerId + '/overview') return route.fulfill({ json: overview(business) });
         const record = overview(business);
         if (url.pathname === '/api/capability-operations/WARRANTY/records') return route.fulfill({ json: { ...empty, records: [{ id: 'r1', title: 'Inverter cuts out at night', status: 'OPEN', created_at: '2026-12-12T08:00:00Z', updated_at: '2026-12-12T08:00:00Z', customer_id: customerId, asset_id: 'a1' }], total: 1, page: 1, pageSize: 25 } });
+        if (url.pathname === '/api/relationships/parties' || url.pathname.endsWith('/parties')) {
+          partySearches.push(url.searchParams.get('search') || '');
+          // A slow connection: the search must be remembered before its results arrive.
+          if (url.searchParams.get('search')) await new Promise(resolve => setTimeout(resolve, 1200));
+          return route.fulfill({ json: { ...empty, parties: [{ id: 'p1', display_name: 'Mwansa Banda', party_kind: 'PERSON', customerId, relationships: [] }] } });
+        }
         if (url.pathname === '/api/resources/customers') return route.fulfill({ json: { ...empty, customers: [{ ...record.customer, organization_id: org }], total: 1 } });
         if (url.pathname === '/api/resources/sites') return route.fulfill({ json: { ...empty, sites: record.sites.map(site => ({ ...site, organization_id: org, customer_id: customerId })), total: record.sites.length } });
         if (url.pathname === '/api/resources/assets') return route.fulfill({ json: { ...empty, assets: record.assets.map(asset => ({ ...asset, organization_id: org, customer_id: customerId })), total: 1 } });
@@ -107,6 +113,30 @@ try {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(overflow <= 1, name + ': no sideways scrolling on a phone');
       if (shots && name !== 'installer') await page.screenshot({ path: shots + '/customer-' + name + '.png', fullPage: true });
+      if (name === 'shop') {
+        // Coming back from a customer keeps the search and the filter that found them.
+        await page.goto(origin + '/workspace/capabilities/CUSTOMER_MANAGEMENT');
+        const list = page.getByRole('search', { name: 'Customers and contacts' });
+        await list.getByLabel('Find a customer or contact').fill('Mwansa');
+        await list.getByRole('button', { name: 'Search', exact: true }).click();
+        // Choosing the filter and opening the customer in the same moment, before the screen redraws.
+        const show = await list.getByRole('combobox', { name: 'Show' }).elementHandle();
+        const row = await page.getByRole('button', { name: /Mwansa Banda/ }).first().elementHandle();
+        await page.evaluate(([select, button]) => {
+          select.value = 'CUSTOMER'; select.dispatchEvent(new Event('change', { bubbles: true })); button.click();
+        }, [show, row]);
+        await page.getByRole('heading', { name: 'Mwansa Banda', level: 1 }).waitFor();
+        partySearches.length = 0;
+        const searchedAgain = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/parties'));
+        await page.getByRole('button', { name: 'All customers' }).click();
+        await searchedAgain;
+        await list.getByRole('button', { name: 'Clear search' }).waitFor();
+        assert.equal(await list.getByLabel('Find a customer or contact').inputValue(), 'Mwansa');
+        assert.equal(await list.getByRole('combobox', { name: 'Show' }).inputValue(), 'CUSTOMER');
+        assert.ok(partySearches.length > 0 && partySearches.every(value => value === 'Mwansa'), 'the list is searched again, not reset');
+        await list.getByRole('button', { name: 'Clear search' }).click();
+        await page.waitForURL(url => !url.searchParams.has('q'));
+      }
       assert.deepEqual(writes, [], 'opening a customer changes nothing');
       assert.deepEqual(errors, []);
     } finally { await context.close(); }

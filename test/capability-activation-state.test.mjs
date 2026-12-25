@@ -67,6 +67,34 @@ test('Save and reload agree on configured, enabled, omitted and disabled states;
   }
 });
 
+test('a settings save the database cancelled is tried once more; anything uncertain is not repeated',async()=>{
+  const timeout={code:'57014',message:'canceling statement due to statement timeout'};
+  async function save(failures){
+    const db=database(),real=db.rpc;let calls=0,pauses=0;
+    db.rpc=async(...args)=>{const error=failures[calls++];return error?{data:null,error}:real(...args);};
+    const router=createOrganizationContextRouter(db,async()=>{pauses++;});
+    const headers={authorization:'Bearer token','x-organization-id':'org','content-type':'application/json'};
+    const response=await new Promise((resolve,reject)=>{let status=200;
+      router.handle({method:'PUT',url:'/',headers,header:name=>headers[name.toLowerCase()],body:{profileName:'Operations',profileConfiguration:{},capabilities:[{key:'INSTALLATION',status:'ENABLED',configuration:{}}]}},
+        {status(code){status=code;return this;},json(data){resolve({status,data});}},reject);});
+    return {...response,calls,pauses,writes:db.state.writes};
+  }
+  for(const code of [timeout,{code:'55P03',message:'canceling statement due to lock timeout'},{code:'40P01',message:'deadlock detected'}]){
+    const saved=await save([code]);
+    assert.deepEqual([saved.status,saved.calls,saved.pauses,saved.writes],[200,2,1,1],code.code);
+    assert.deepEqual(saved.data.operatingContext.capabilities,['INSTALLATION']);
+  }
+  const busy=await save([timeout,timeout,timeout]);
+  assert.deepEqual([busy.status,busy.data.code,busy.calls,busy.writes],[503,'ORGANIZATION_CONTEXT_BUSY',2,0]);
+  assert.match(busy.data.error,/nothing was changed/);
+  for(const error of [{code:'57014',message:'canceling statement due to user request'},{code:'',message:'TypeError: fetch failed'},{code:'23502',message:'null value'}]){
+    const failed=await save([error]);
+    assert.deepEqual([failed.status,failed.data.code,failed.calls],[500,'ORGANIZATION_CONTEXT_UPDATE_FAILED',1],error.message);
+  }
+  const refused=await save([{code:'P0001',message:'ORGANIZATION_MANAGE_PERMISSION_REQUIRED'}]);
+  assert.deepEqual([refused.status,refused.calls],[403,1]);
+});
+
 test('a delayed authentication refresh cannot send a settings save into the newly selected organisation',async()=>{
   const original={window:globalThis.window,fetch:globalThis.fetch,supabase:globalThis.__activationTestSupabase};
   let release,active='org-a';const session=new Promise(resolve=>{release=resolve;});let sent;

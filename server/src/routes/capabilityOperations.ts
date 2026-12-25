@@ -1240,7 +1240,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    if (!UUID.test(req.params.id)) return err(res, 400, 'Invalid commissioning run', 'INVALID_RUN');
    const page = Number(req.query.page ?? 1);
    if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return err(res, 400, 'Invalid page', 'INVALID_PAGE');
-   const run = await serviceDb.from('commissioning_runs').select('id')
+   const run = await serviceDb.from('commissioning_runs').select('id,status')
     .eq('organization_id', tenant.organizationId).eq('id', req.params.id).maybeSingle();
    if (run.error) throw run.error;
    if (!run.data) return err(res, 404, 'Commissioning run not found', 'RUN_NOT_FOUND');
@@ -1249,7 +1249,20 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
     .eq('organization_id', tenant.organizationId).eq('commissioning_run_id', req.params.id)
     .order('performed_at', {ascending:false}).order('id', {ascending:false}).range((page-1)*20, page*20-1);
    if (result.error) throw result.error;
-   return res.json({attempts:result.data ?? [], total:result.count ?? 0});
+   // Say before the form is filled in that the person who ran the tests cannot accept them.
+   let acceptance: 'ALLOWED' | 'SOMEONE_ELSE' | null = null;
+   if (run.data.status === 'PASSED' && tenant.permissions.includes('organization.manage')) {
+    const own = await serviceDb.from('commissioning_test_results').select('id')
+     .eq('organization_id', tenant.organizationId).eq('commissioning_run_id', req.params.id).eq('performed_by', tenant.actorId).limit(1);
+    if (own.error) throw own.error;
+    acceptance = 'ALLOWED';
+    if (own.data?.length) {
+     const self = await serviceDb.rpc('organization_allows_self_signoff', {p_organization_id:tenant.organizationId,p_actor_id:tenant.actorId,p_area:'commissioning'});
+     if (self.error) throw self.error;
+     if (self.data !== true) acceptance = 'SOMEONE_ELSE';
+    }
+   }
+   return res.json({attempts:result.data ?? [], total:result.count ?? 0, acceptance});
   } catch (error) {
    if (error instanceof TenantContextError) return err(res,error.code==='UNAUTHENTICATED'?401:403,error.message,error.code);
    return err(res,500,'Could not load commissioning checks','COMMISSIONING_CHECKS_READ_FAILED');

@@ -4,10 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizationCapabilityRegistry.ts';
 import { openNativeSupportBrowser } from './helpers/native-support-browser.mjs';
+import { canRunProtectedPaymentCandidate } from './helpers/protected-payment-ci.mjs';
 
-const protectedCandidate = process.env.CI_JOB_NAME === 'authenticated-candidate-gates' &&
-  process.env.CI_COMMIT_BRANCH === 'main' && process.env.CI_COMMIT_REF_PROTECTED === 'true' &&
-  process.env.REQUIRE_PARTY_RELATIONSHIP_TESTS === 'true';
+const protectedCandidate = canRunProtectedPaymentCandidate(process.env);
 
 test('signed-in Peekaboo: no-token case, statement replay and reversal, real quote stock holds', {
   skip: !protectedCandidate, timeout: 600_000,

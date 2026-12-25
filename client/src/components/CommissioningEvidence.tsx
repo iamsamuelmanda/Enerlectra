@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { apiGet } from '@/lib/api';
 
-type Attempt = {
+export type CommissioningAttempt = {
   id: string; test_name: string; test_code: string; result: string;
   is_required: boolean; performed_at: string; measured_value: unknown;
   acceptance_criteria: Record<string, unknown>; evidence: { reference: string }[];
 };
+type Result = { attempts: CommissioningAttempt[]; total: number; acceptance?: 'ALLOWED' | 'SOMEONE_ELSE' | null };
 
 function heading(key:string){
  return key.replace(/([a-z0-9])([A-Z])/g,(_,previous,letter)=>previous+' '+letter.toLowerCase()).replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());
@@ -22,34 +24,44 @@ function describeReading(value:unknown,depth=0):string{
  return '';
 }
 
-export default function CommissioningEvidence({ runId }: { runId: string }) {
+const resultWords: Record<string, string> = { PASS: 'Passed', FAIL: 'Failed', NOT_APPLICABLE: 'Not applicable' };
+
+export default function CommissioningEvidence({ runId, onRetest, acceptanceForm }: { runId: string; onRetest?: (test: CommissioningAttempt) => void; acceptanceForm?: ReactNode }) {
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ attempts: Attempt[]; total: number }>();
+  const [result, setResult] = useState<Result>();
   const [error, setError] = useState(false);
   useEffect(() => {
     let current = true;
     setError(false);
     setResult(undefined);
-    apiGet<{ attempts: Attempt[]; total: number }>(
+    apiGet<Result>(
       '/capability-operations/commissioning/' + encodeURIComponent(runId) + '/tests?page=' + page
     ).then(data => { if (current) setResult(data); })
       .catch(() => { if (current) setError(true); });
     return () => { current = false; };
   }, [runId, page, retry]);
 
-  return <section className="panel form-stack" aria-label="Commissioning test history">
+  // The newest attempt at each check says whether it still needs a retest.
+  const latest = new Set<string>(), needsRetest = new Set<string>();
+  if (page === 1) for (const test of result?.attempts ?? []) if (!latest.has(test.test_code)) { latest.add(test.test_code); if (test.result === 'FAIL') needsRetest.add(test.id); }
+
+  return <><section className="panel form-stack" aria-label="Commissioning test history">
     <h4>Test results and evidence</h4>
     {error ? <div role="alert">Could not load the test results. <button type="button" onClick={() => setRetry(retry + 1)}>Try again</button></div>
       : !result ? <p role="status">Loading results…</p>
       : result.total === 0 ? <p>No tests recorded yet.</p>
-      : <><ol>{result.attempts.map(test => <li key={test.id}>
+      : <><ol className="form-stack">{result.attempts.map(test => <li key={test.id}>
         <b>{test.test_name} ({test.test_code})</b>
-        <p>{test.result.replaceAll('_', ' ')} · {test.is_required ? 'Required' : 'Optional'} · {new Date(test.performed_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>
+        <p>{resultWords[test.result] ?? heading(test.result.toLowerCase())} · {test.is_required ? 'Required' : 'Optional'} · {new Date(test.performed_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>
         {test.measured_value != null && <p>Measurement: {describeReading(test.measured_value)}</p>}
         {Object.entries(test.acceptance_criteria).map(([label, value]) => <p key={label}>{heading(label)}: {describeReading(value)}</p>)}
         <p>Evidence: {test.evidence.map(item => item.reference).join(', ')}</p>
+        {onRetest && needsRetest.has(test.id) && <button className="button button-light" type="button" onClick={() => onRetest(test)}>Retest {test.test_name}</button>}
       </li>)}</ol>
       {result.total > 20 && <div className="button-row"><button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Newer results</button><button type="button" disabled={page * 20 >= result.total} onClick={() => setPage(page + 1)}>Older results</button></div>}</>}
-  </section>;
+  </section>
+  {acceptanceForm && result && (result.acceptance === 'SOMEONE_ELSE'
+    ? <section className="panel form-stack" aria-label="Commissioning acceptance"><h4>Someone else needs to accept this</h4><p>You ran these tests, so another owner or manager reviews and accepts them. They open this same page to do it.</p><p className="muted">If your team is too small for that, you can allow it in <Link to="/workspace/settings/approvals">Settings, Approvals</Link>.</p></section>
+    : result.acceptance === 'ALLOWED' ? acceptanceForm : null)}</>;
 }

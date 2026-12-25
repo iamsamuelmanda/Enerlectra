@@ -28,3 +28,24 @@ test('direct customer creation uses the same normalized fields as intake and tru
 test('customer creation still requires its current domain write permission',async()=>{const db=database([]);assert.equal((await create(db,{name:'Customer'})).status,403);assert.equal(db.writes.length,0);});
 test('customer reference conflicts offer a recoverable response without exposing database details',async()=>{const db=database();db.insertError={code:'23505',message:'internal index and customer details'};const r=await create(db,{name:'Customer',externalRef:'EXISTING'});assert.equal(r.status,409);assert.equal(r.data.code,'CUSTOMER_REFERENCE_CONFLICT');assert.doesNotMatch(r.data.error,/internal index/);});
 test('unexpected customer save failures do not expose internal exceptions',async()=>{const db=database();db.insertError=new Error('private database internals');const r=await create(db,{name:'Customer'});assert.equal(r.status,500);assert.equal(r.data.error,'Could not save this customer. Try again.');});
+const batch='123e4567-e89b-82d3-a456-426614174009';
+function importDatabase(earlier=[]) {
+ const db=database(['customer.write','customer.read']),from=db.from;const seen=[];
+ const tables={customers:[{id:'ours',organization_id:org,name:'Ada Solar',email:null,phone:'0977 1'},{id:'theirs',organization_id:'other-org',name:'Bola Energy',email:'private@example.invalid',phone:null}],
+  customer_import_records:earlier.map(index=>({organization_id:org,batch_id:batch,row_key:batch+':'+index,created_at:'2026-12-18T09:00:00Z'}))};
+ db.from=table=>{if(!tables[table])return from(table);const filters=[];const q={select(){return q;},eq(k,v){filters.push([k,v]);return q;},in(k,v){filters.push([k,v]);return q;},then(done,fail){seen.push([table,filters]);return Promise.resolve({data:tables[table].filter(r=>filters.every(([k,v])=>Array.isArray(v)?v.includes(r[k]):r[k]===v)),error:null}).then(done,fail);}};return q;};
+ db.rpc=async(name,args)=>name==='preview_customer_import'?{data:{rows:args.p_rows.map(row=>({rowIndex:row.rowIndex,duplicate:null})),duplicateCount:0},error:null}:{data:[{result_status:'IMPORTED',customer_id:args.p_row_key,duplicate_customer_id:null}],error:null};
+ db.seen=seen;return db;
+}
+function post(db,url,body){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createResourcesRouter(db).handle({method:'POST',url,headers,body,query:{},header:k=>headers[k.toLowerCase()]},{locals:{},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
+test('import preview points out a customer with the same name, only from this business',async()=>{
+ const r=await post(importDatabase(),'/customers/import/preview',{rows:[{name:'Ada Solar'},{name:'Bola Energy'},{name:'New One'}]});
+ assert.equal(r.status,200);assert.deepEqual(r.data.rows.map(row=>row.nameMatch?.id??null),['ours',null,null]);assert.ok(r.data.rows.every(row=>row.duplicate===null),'a name alone is not treated as the same customer');
+});
+test('repeating an import says which rows were saved earlier',async()=>{
+ const rows=[{name:'One'},{name:'Two'}];
+ const first=await post(importDatabase(),'/customers/import',{batchId:batch,rows});assert.deepEqual([first.data.imported,first.data.savedEarlier,first.data.checkedEarlier,first.data.earlierRunAt],[2,0,0,null]);
+ const part=await post(importDatabase([0]),'/customers/import',{batchId:batch,rows});assert.deepEqual([part.data.imported,part.data.savedEarlier],[2,1]);
+ const again=await post(importDatabase([0,1]),'/customers/import',{batchId:batch,rows});assert.deepEqual([again.data.savedEarlier,again.data.checkedEarlier,again.data.earlierRunAt],[2,2,'2026-12-18T09:00:00Z']);
+ assert.deepEqual(again.data.results,first.data.results,'a repeat returns the same saved rows');
+});

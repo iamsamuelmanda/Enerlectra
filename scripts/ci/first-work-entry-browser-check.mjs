@@ -241,7 +241,7 @@ async function run(mode) {
         assert.equal(imports,0);
         await page.getByLabel('Choose a CSV file').setInputFiles({name:'customer.csv',mimeType:'text/csv',buffer:Buffer.from('Name\nFixture Customer\n')});
         await page.getByRole('button',{name:'Preview import'}).click();
-        await page.getByText('New record',{exact:true}).waitFor();
+        await page.getByText('New customer',{exact:true}).waitFor();
         assert.equal(imports,0);
         await page.getByRole('button',{name:'Import customers',exact:true}).click();
         await page.getByRole('status').filter({hasText:'Import completed'}).waitFor();

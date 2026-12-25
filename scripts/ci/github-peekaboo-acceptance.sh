@@ -4,6 +4,7 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF_PROTECTED:-}" == true ]]
 [[ "${GITHUB_REPOSITORY:-}" == iamsamuelmanda/Enerlectra ]]
+[[ "${GITHUB_JOB:-}" == authenticated-peekaboo ]]
 case "${GITHUB_REF:-}" in
   refs/heads/prepare/current-platform-clean-history-24dec|refs/heads/main) ;;
   *) echo 'Ref is not an approved protected acceptance branch' >&2; exit 1 ;;

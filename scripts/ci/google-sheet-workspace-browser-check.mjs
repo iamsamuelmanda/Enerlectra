@@ -66,6 +66,7 @@ try{for(const width of [390,1360]){
   assert.equal(await page.getByRole('button',{name:'Open Gmail',exact:true}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Review Google access'}).count(),0);
   await page.getByText('Manage connection',{exact:true}).click();
+  await page.getByRole('button',{name:'Review Google access'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Review Google access'}).count(),1);
   await page.getByText('Manage connection',{exact:true}).click();
   assertions+=4;
