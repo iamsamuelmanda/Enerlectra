@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { IntegrationInboxRecord } from './integrationEventInbox.ts';
 import { projectIntegrationEvent } from './integrationEventProjection.ts';
+import { startAdaptivePoller } from './adaptivePoller.ts';
+import { onWorkSignal, signalWork } from './workSignal.ts';
 
 export type ClaimedIntegrationEvent = IntegrationInboxRecord & {
   lease_token: string; lease_expires_at: string; attempt_count: number;
@@ -104,30 +106,39 @@ export async function runIntegrationEventWorkerBatch(serviceDb: SupabaseClient, 
   return result.claimed;
 }
 
-/** Single-flight polling loop with immediate first poll and graceful shutdown. */
+/**
+ * Single-flight loop with an immediate first poll and graceful shutdown. Polls every
+ * `pollIntervalMs` while events are arriving or the server has just been written to (a provider
+ * notification is an API write), and backs off to `idlePollIntervalMs` when nothing is happening.
+ * Events retried after a failure are picked up on the next poll, at most `idlePollIntervalMs` late.
+ */
 export function startIntegrationEventWorker(serviceDb: SupabaseClient, options: {
-  pollIntervalMs?: number; batchSize?: number; leaseSeconds?: number;
+  pollIntervalMs?: number; idlePollIntervalMs?: number; activeWindowMs?: number; batchSize?: number; leaseSeconds?: number;
   maxAttempts?: number; retryAfterSeconds?: number;
   onError?: (error: unknown) => void;
+  subscribe?: (listener: (reason: string) => void) => () => void;
 } = {}): () => Promise<void> {
   const pollIntervalMs = Math.max(250, options.pollIntervalMs ?? 5000);
   const onError = options.onError ?? (() => undefined);
-  let stopped = false;
-  let inFlight: Promise<void> | null = null;
-  const tick = () => {
-    if (stopped || inFlight) return;
-    inFlight = runIntegrationEventWorkerBatch(serviceDb, {
-      limit: options.batchSize ?? 10, leaseSeconds: options.leaseSeconds ?? 60,
-      maxAttempts: options.maxAttempts ?? 8,
-      retryAfterSeconds: options.retryAfterSeconds ?? 60, onError,
-    }).then(() => undefined).catch(onError).finally(() => { inFlight = null; });
-  };
-  const timer = setInterval(tick, pollIntervalMs);
-  timer.unref?.();
-  tick();
+  const poller = startAdaptivePoller({
+    activeMs: pollIntervalMs,
+    idleMaxMs: options.idlePollIntervalMs ?? 60_000,
+    activeWindowMs: options.activeWindowMs,
+    onError,
+    run: async () => {
+      const claimed = await runIntegrationEventWorkerBatch(serviceDb, {
+        limit: options.batchSize ?? 10, leaseSeconds: options.leaseSeconds ?? 60,
+        maxAttempts: options.maxAttempts ?? 8,
+        retryAfterSeconds: options.retryAfterSeconds ?? 60, onError,
+      });
+      // Projected events can create Ellie wake-ups; let the agent worker look straight away.
+      if (claimed > 0) signalWork('integration-events');
+      return claimed;
+    },
+  });
+  const unsubscribe = (options.subscribe ?? onWorkSignal)(() => poller.wake());
   return async () => {
-    stopped = true;
-    clearInterval(timer);
-    if (inFlight) await inFlight;
+    unsubscribe();
+    await poller.stop();
   };
 }

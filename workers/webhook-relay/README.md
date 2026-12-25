@@ -2,9 +2,10 @@
 
 WhatsApp and payment providers send their notifications here instead of straight to the API
 server on Render. The Worker stores each one in Supabase and answers at once; the API server
-picks them up every 10 seconds and runs them through its own routes with the original bytes and
-signature headers. A notification is therefore not lost while the server is asleep, restarting
-or blocked.
+picks them up and runs them through its own routes with the original bytes and signature headers.
+When the Worker is set up to announce (below), the server drains each notification as soon as it
+is stored and otherwise checks once a minute; without announcements it checks every 10 seconds.
+A notification is therefore not lost while the server is asleep, restarting or blocked.
 
 | Provider | Address |
 |---|---|
@@ -34,6 +35,13 @@ The paths are the same as on the API server, so only the host changes in each pr
    `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` (the last two are the same values as
    `BYOC_WHATSAPP_APP_SECRET` and `BYOC_WHATSAPP_VERIFY_TOKEN` on Render).
 4. Change the webhook address in Meta, Lenco and pawaPay to the addresses above.
+5. Optional, recommended: let the Worker announce each stored notification. Pick a new random
+   value, set it as `WEBHOOK_RELAY_NUDGE_SECRET` on the Render API service, then
+   `wrangler secret put NUDGE_SECRET` (same value) and `wrangler secret put NUDGE_URL` with
+   `https://enerlectra.onrender.com/api/integrations/relay/nudge`. The announcement carries no data:
+   it only asks the server to drain now. If it fails, the notification is still stored and the
+   server's own check picks it up. Once the server has seen one announcement it checks every minute
+   instead of every 10 seconds (about 300 fewer database calls an hour while idle).
 
 To go back, point the providers at `https://app.enerlectra.com/api/integrations/...` again;
 the API server still accepts notifications directly.

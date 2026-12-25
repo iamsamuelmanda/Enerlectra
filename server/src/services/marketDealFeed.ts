@@ -1,3 +1,4 @@
+import { onWorkSignal } from './workSignal.js';
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createInferenceAdapter, type InferenceAdapter } from 'enerlectra-core/ai/inference-adapter.js';
@@ -532,18 +533,41 @@ export async function resolvePublishedLinks(db: SupabaseClient, options: {
 }
 const unresolvedLinks = new Set<string>();
 
-/** Collect every 15 minutes, check submissions and review a small batch every 3 minutes, all day. */
-export function startMarketDealFeed(db: SupabaseClient, onError: (error: unknown) => void, env = process.env) {
+/**
+ * Collect every 15 minutes and review what came in straight after each collection. Submissions
+ * from the public Market page are checked within a minute of being sent. A review also runs every
+ * 15 minutes on its own as a safety net. (It used to run every 3 minutes all day, mostly finding
+ * nothing new.)
+ */
+export function startMarketDealFeed(db: SupabaseClient, onError: (error: unknown) => void, env = process.env,
+  options: { subscribe?: (listener: (reason: string) => void) => () => void } = {}) {
   if (env.MARKET_DEAL_FEED_DISABLED === 'true') return () => undefined;
-  let collecting = false, reviewing = false;
-  const collect = () => { if (collecting) return; collecting = true; void collectMarketSources(db).catch(onError).finally(() => { collecting = false; }); };
+  let collecting = false, reviewing = false, reviewAgain = false;
+  let reviewSoon: ReturnType<typeof setTimeout> | null = null;
   const review = () => {
-    if (reviewing) return; reviewing = true;
+    if (reviewing) { reviewAgain = true; return; }
+    reviewing = true;
     void verifySubmissions(db).catch(onError).then(() => reviewMarketItems(db)).catch(onError)
-      .then(() => resolvePublishedLinks(db)).catch(onError).finally(() => { reviewing = false; });
+      .then(() => resolvePublishedLinks(db)).catch(onError).finally(() => {
+        reviewing = false;
+        if (reviewAgain) { reviewAgain = false; review(); }
+      });
   };
-  const first = setTimeout(() => { collect(); setTimeout(review, 60_000); }, 90_000);
-  const collector = setInterval(collect, 15 * 60_000), reviewer = setInterval(review, 3 * 60_000);
+  const collect = () => {
+    if (collecting) return; collecting = true;
+    void collectMarketSources(db).catch(onError).finally(() => { collecting = false; review(); });
+  };
+  const first = setTimeout(collect, 90_000);
+  const collector = setInterval(collect, 15 * 60_000);
+  const reviewer = setInterval(review, 15 * 60_000);
   for (const timer of [first, collector, reviewer]) timer.unref?.();
-  return () => { clearTimeout(first); clearInterval(collector); clearInterval(reviewer); };
+  const unsubscribe = (options.subscribe ?? onWorkSignal)((reason) => {
+    if (!reason.startsWith('POST /api/public/market') || reviewSoon) return;
+    reviewSoon = setTimeout(() => { reviewSoon = null; review(); }, 30_000);
+    reviewSoon.unref?.();
+  });
+  return () => {
+    unsubscribe(); clearTimeout(first); clearInterval(collector); clearInterval(reviewer);
+    if (reviewSoon) clearTimeout(reviewSoon);
+  };
 }

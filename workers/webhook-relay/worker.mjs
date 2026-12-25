@@ -72,7 +72,18 @@ export async function store(env, provider, path, headers, bytes, fetchImpl = fet
   return typeof outcome === 'string' ? outcome : 'ERROR';
 }
 
-export async function handle(request, env, fetchImpl = fetch) {
+/**
+ * Tells the API server that a notification is waiting, so it drains at once instead of on its next
+ * check. Optional: set NUDGE_URL (https://<api host>/api/integrations/relay/nudge) and NUDGE_SECRET
+ * (the same value as WEBHOOK_RELAY_NUDGE_SECRET on the server). A failed announcement changes
+ * nothing for the provider: the notification is already stored and the server's own check finds it.
+ */
+export function announce(env, fetchImpl = fetch) {
+  if (!env.NUDGE_URL || !env.NUDGE_SECRET) return null;
+  return fetchImpl(env.NUDGE_URL, { method: 'POST', headers: { 'x-relay-nudge': env.NUDGE_SECRET } }).then(() => undefined, () => undefined);
+}
+
+export async function handle(request, env, fetchImpl = fetch, ctx = undefined) {
   const url = new URL(request.url);
   const route = routeOf(request.method, url.pathname);
   if (!route) return new Response('Not found', { status: 404 });
@@ -88,9 +99,13 @@ export async function handle(request, env, fetchImpl = fetch) {
   if (route === 'LENCO' && !request.headers.get('x-lenco-signature')) return new Response('Unauthorized', { status: 401 });
   // A failure to store answers 503, so the provider sends the notification again later.
   const outcome = await store(env, route, url.pathname, request.headers, bytes, fetchImpl).catch(() => 'ERROR');
-  if (outcome === 'STORED') return new Response('OK', { status: 200 });
+  if (outcome === 'STORED') {
+    const announcement = announce(env, fetchImpl);
+    if (announcement) { if (ctx?.waitUntil) ctx.waitUntil(announcement); else await announcement; }
+    return new Response('OK', { status: 200 });
+  }
   if (outcome === 'INVALID') return new Response('Bad request', { status: 400 });
   return new Response('Try again', { status: 503 });
 }
 
-export default { fetch: (request, env) => handle(request, env) };
+export default { fetch: (request, env, ctx) => handle(request, env, fetch, ctx) };

@@ -1,3 +1,5 @@
+import { startAdaptivePoller } from './adaptivePoller.js';
+import { onWorkSignal } from './workSignal.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
 import {recoverCommittedActionResult} from './agentExecutionReceipt.js';
@@ -1913,74 +1915,76 @@ export async function dispatchAgentWakeups(
   return wakeups.length;
 }
 
-export async function runAgentWorkerBatch(
+type AgentMaterializerOptions = { limit?: number; onError: (error: unknown) => void };
+
+const notificationsOn = (flag: string) => process.env[flag] === 'true' && process.env.ELLIE_NOTIFICATIONS_ENABLED === 'true';
+
+/** Calls one materializer; resolves to how many records it created (0 when unknown or failed). */
+async function materialize(serviceDb: SupabaseClient, rpc: string, limit: number, failure: string, onError: (error: unknown) => void): Promise<number> {
+  try {
+    const result = await serviceDb.rpc(rpc, { p_limit: limit });
+    if (result.error) { onError(new Error(failure)); return 0; }
+    return typeof result.data === 'number' ? result.data : 0;
+  } catch (error) {
+    onError(error);
+    return 0;
+  }
+}
+
+/**
+ * The jobs that turn time passing (or a record changing) into Ellie work and notifications.
+ * `cadence` says how fine-grained their input is: `minute` jobs look at timestamps (an overdue
+ * work item, a schedule due at 14:05, a new monitoring alert), `daily` jobs look at dates (a
+ * warranty or contract deadline, a payment so many days overdue). Order is the original batch order.
+ */
+const AGENT_MATERIALIZERS: Array<{ key: string; cadence: 'minute' | 'daily'; run: (db: SupabaseClient, o: AgentMaterializerOptions) => Promise<number> }> = [
+  { key: 'operational-signals', cadence: 'minute', run: (db, o) => materialize(db, 'materialize_due_operational_signals', Math.min(o.limit ?? 20, 100), 'OPERATIONAL_SIGNAL_MATERIALIZATION_FAILED', o.onError) },
+  { key: 'contract-deadlines', cadence: 'daily', run: async (db, o) => notificationsOn('CONTRACT_DEADLINE_NOTIFICATIONS_ENABLED')
+    ? materialize(db, 'materialize_contract_deadline_notifications', Math.min(o.limit ?? 20, 100), 'CONTRACT_DEADLINE_NOTIFICATION_MATERIALIZATION_FAILED', o.onError) : 0 },
+  { key: 'agent-schedules', cadence: 'minute', run: (db, o) => materialize(db, 'materialize_due_agent_schedules', Math.min(o.limit ?? 20, 100), 'AGENT_SCHEDULE_MATERIALIZATION_FAILED', o.onError) },
+  { key: 'warranty-expiry', cadence: 'daily', run: async (db, o) => notificationsOn('WARRANTY_EXPIRY_NOTIFICATIONS_ENABLED')
+    ? materialize(db, 'materialize_warranty_expiry_notifications', Math.min(o.limit ?? 20, 100), 'WARRANTY_EXPIRY_NOTIFICATION_MATERIALIZATION_FAILED', o.onError) : 0 },
+  { key: 'monitoring-alerts', cadence: 'minute', run: async (db, o) => notificationsOn('MONITORING_ALERT_NOTIFICATIONS_ENABLED')
+    ? materialize(db, 'materialize_monitoring_alert_notifications', Math.min(o.limit ?? 20, 100), 'MONITORING_ALERT_NOTIFICATION_MATERIALIZATION_FAILED', o.onError) : 0 },
+  { key: 'portfolio-reports', cadence: 'minute', run: async (db, o) => {
+    if (!notificationsOn('PORTFOLIO_SCHEDULED_DELIVERY_ENABLED')) return 0;
+    try {
+      return await runDuePortfolioReportSchedules(db, { limit: Math.min(o.limit ?? 5, 20), onError: o.onError });
+    } catch (error) {
+      o.onError(error);
+      return 0;
+    }
+  } },
+  { key: 'collections-overdue', cadence: 'daily', run: async (db, o) => notificationsOn('COLLECTIONS_OVERDUE_NOTIFICATIONS_ENABLED')
+    ? materialize(db, 'materialize_collection_overdue_notifications', Math.min(o.limit ?? 20, 100), 'COLLECTIONS_OVERDUE_NOTIFICATION_MATERIALIZATION_FAILED', o.onError) : 0 },
+];
+
+/** Runs the materializers of one cadence (or all of them), in the original order. Resolves to how many records they created. */
+export async function runAgentMaterializers(
+  serviceDb: SupabaseClient,
+  cadence: 'minute' | 'daily' | 'all',
+  options: { limit?: number; onError?: (error: unknown) => void } = {},
+): Promise<number> {
+  const onError = options.onError ?? (() => undefined);
+  let created = 0;
+  for (const job of AGENT_MATERIALIZERS) {
+    if (cadence !== 'all' && job.cadence !== cadence) continue;
+    created += await job.run(serviceDb, { limit: options.limit, onError });
+  }
+  return created;
+}
+
+/** Dispatches due wake-ups and processes claimed runs. Resolves to how many items it handled. */
+export async function runAgentQueue(
   serviceDb: SupabaseClient,
   handlers: AgentStepHandlerRegistry = defaultAgentStepHandlers,
   options: { limit?: number; leaseSeconds?: number; onError?: (error: unknown) => void } = {},
-): Promise<number> {
+): Promise<{ wakeups: number; runs: number }> {
   const onError = options.onError ?? (() => undefined);
   const leaseSeconds = options.leaseSeconds ?? 90;
+  let wakeups = 0;
   try {
-    const { error: signalError } = await serviceDb.rpc('materialize_due_operational_signals', {
-      p_limit: Math.min(options.limit ?? 20, 100),
-    });
-    if (signalError) onError(new Error('OPERATIONAL_SIGNAL_MATERIALIZATION_FAILED'));
-  } catch (error) {
-    onError(error);
-  }
-  if (process.env.CONTRACT_DEADLINE_NOTIFICATIONS_ENABLED === 'true' && process.env.ELLIE_NOTIFICATIONS_ENABLED === 'true') {
-    try {
-      const result = await serviceDb.rpc('materialize_contract_deadline_notifications', {p_limit:Math.min(options.limit ?? 20,100)});
-      if (result.error) onError(new Error('CONTRACT_DEADLINE_NOTIFICATION_MATERIALIZATION_FAILED'));
-    } catch (error) { onError(error); }
-  }
-  try {
-    const { error: scheduleError } = await serviceDb.rpc('materialize_due_agent_schedules', {
-      p_limit: Math.min(options.limit ?? 20, 100),
-    });
-    if (scheduleError) onError(new Error('AGENT_SCHEDULE_MATERIALIZATION_FAILED'));
-  } catch (error) {
-    onError(error);
-  }
-  if (process.env.WARRANTY_EXPIRY_NOTIFICATIONS_ENABLED === 'true' && process.env.ELLIE_NOTIFICATIONS_ENABLED === 'true') {
-    try {
-      const result = await serviceDb.rpc('materialize_warranty_expiry_notifications', {
-        p_limit: Math.min(options.limit ?? 20, 100),
-      });
-      if (result.error) onError(new Error('WARRANTY_EXPIRY_NOTIFICATION_MATERIALIZATION_FAILED'));
-    } catch (error) {
-      onError(error);
-    }
-  }
-  if (process.env.MONITORING_ALERT_NOTIFICATIONS_ENABLED === 'true' && process.env.ELLIE_NOTIFICATIONS_ENABLED === 'true') {
-    try {
-      const result = await serviceDb.rpc('materialize_monitoring_alert_notifications', {
-        p_limit: Math.min(options.limit ?? 20, 100),
-      });
-      if (result.error) onError(new Error('MONITORING_ALERT_NOTIFICATION_MATERIALIZATION_FAILED'));
-    } catch (error) {
-      onError(error);
-    }
-  }
-  if (process.env.PORTFOLIO_SCHEDULED_DELIVERY_ENABLED === 'true' && process.env.ELLIE_NOTIFICATIONS_ENABLED === 'true') {
-    try {
-      await runDuePortfolioReportSchedules(serviceDb, {limit: Math.min(options.limit ?? 5, 20), onError});
-    } catch (error) {
-      onError(error);
-    }
-  }
-  if (process.env.COLLECTIONS_OVERDUE_NOTIFICATIONS_ENABLED === 'true' && process.env.ELLIE_NOTIFICATIONS_ENABLED === 'true') {
-    try {
-      const result = await serviceDb.rpc('materialize_collection_overdue_notifications', {
-        p_limit: Math.min(options.limit ?? 20, 100),
-      });
-      if (result.error) onError(new Error('COLLECTIONS_OVERDUE_NOTIFICATION_MATERIALIZATION_FAILED'));
-    } catch (error) {
-      onError(error);
-    }
-  }
-  try {
-    await dispatchAgentWakeups(serviceDb, { limit: options.limit ?? 20, onError });
+    wakeups = await dispatchAgentWakeups(serviceDb, { limit: options.limit ?? 20, onError });
   } catch (error) {
     onError(error);
   }
@@ -1995,17 +1999,43 @@ export async function runAgentWorkerBatch(
       }
     }
   }
-  return runs.length;
+  return { wakeups, runs: runs.length };
 }
 
+/** One full pass: every materializer, then wake-ups and runs. Resolves to the number of runs processed. */
+export async function runAgentWorkerBatch(
+  serviceDb: SupabaseClient,
+  handlers: AgentStepHandlerRegistry = defaultAgentStepHandlers,
+  options: { limit?: number; leaseSeconds?: number; onError?: (error: unknown) => void } = {},
+): Promise<number> {
+  await runAgentMaterializers(serviceDb, 'all', { limit: options.limit, onError: options.onError });
+  const { runs } = await runAgentQueue(serviceDb, handlers, options);
+  return runs;
+}
+
+/**
+ * Background loops for Ellie's runtime.
+ *
+ * - Queue (wake-ups and runs): every `pollIntervalMs` while there is work or the server has just
+ *   been written to; when nothing is happening the gap doubles up to `idlePollIntervalMs`.
+ *   A work signal (an API write, an integration event processed) looks again at once.
+ * - Minute materializers: every minute, and soon after a work signal.
+ * - Daily materializers: every 15 minutes, and soon after a work signal.
+ */
 export function startAgentWorker(
   serviceDb: SupabaseClient,
   options: {
     handlers?: AgentStepHandlerRegistry;
     pollIntervalMs?: number;
+    idlePollIntervalMs?: number;
+    /** How long the queue keeps its fast pace after a work signal (default 2 minutes). */
+    activeWindowMs?: number;
+    minuteMaterializerIntervalMs?: number;
+    dailyMaterializerIntervalMs?: number;
     batchSize?: number;
     leaseSeconds?: number;
     onError?: (error: unknown) => void;
+    subscribe?: (listener: (reason: string) => void) => () => void;
   } = {},
 ): () => Promise<void> {
   const handlers = options.handlers ?? defaultAgentStepHandlers;
@@ -2013,24 +2043,37 @@ export function startAgentWorker(
   const batchSize = options.batchSize ?? 5;
   const leaseSeconds = options.leaseSeconds ?? 90;
   const onError = options.onError ?? (() => undefined);
-  let stopped = false;
-  let inFlight: Promise<void> | null = null;
+  const subscribe = options.subscribe ?? onWorkSignal;
 
-  const tick = () => {
-    if (stopped || inFlight) return;
-    inFlight = runAgentWorkerBatch(serviceDb, handlers, { limit: batchSize, leaseSeconds, onError })
-      .then(() => undefined)
-      .catch(onError)
-      .finally(() => { inFlight = null; });
-  };
-
-  const timer = setInterval(tick, pollIntervalMs);
-  timer.unref?.();
-  tick();
+  const queue = startAdaptivePoller({
+    activeMs: pollIntervalMs,
+    idleMaxMs: options.idlePollIntervalMs ?? 60_000,
+    activeWindowMs: options.activeWindowMs,
+    onError,
+    run: async () => {
+      const { wakeups, runs } = await runAgentQueue(serviceDb, handlers, { limit: batchSize, leaseSeconds, onError });
+      return wakeups + runs;
+    },
+  });
+  // A materializer that creates something (a schedule's run, an overdue signal) wakes the queue.
+  const minute = startAdaptivePoller({
+    activeMs: options.minuteMaterializerIntervalMs ?? 60_000,
+    idleMaxMs: options.minuteMaterializerIntervalMs ?? 60_000,
+    minWakeGapMs: 15_000,
+    onError,
+    run: async () => { if (await runAgentMaterializers(serviceDb, 'minute', { limit: batchSize, onError }) > 0) queue.wake(); return 0; },
+  });
+  const daily = startAdaptivePoller({
+    activeMs: options.dailyMaterializerIntervalMs ?? 15 * 60_000,
+    idleMaxMs: options.dailyMaterializerIntervalMs ?? 15 * 60_000,
+    minWakeGapMs: 30_000,
+    onError,
+    run: async () => { if (await runAgentMaterializers(serviceDb, 'daily', { limit: batchSize, onError }) > 0) queue.wake(); return 0; },
+  });
+  const unsubscribe = subscribe(() => { queue.wake(); minute.wake(); daily.wake(); });
 
   return async () => {
-    stopped = true;
-    clearInterval(timer);
-    if (inFlight) await inFlight;
+    unsubscribe();
+    await Promise.all([queue.stop(), minute.stop(), daily.stop()]);
   };
 }

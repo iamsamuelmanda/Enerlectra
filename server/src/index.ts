@@ -49,6 +49,7 @@ import { createPublicMarketFollowRouter } from './routes/publicMarketFollow.js';
 import { startMarketDealFeed } from './services/marketDealFeed.js';
 import { startPaygoTokenWatch } from './services/paygoTokenWatch.js';
 import { startWebhookRelayDrain } from './services/webhookRelayDrain.js';
+import { requestMaySignalWork, signalWork } from './services/workSignal.js';
 import { createPublicMarketRouter } from './routes/publicMarket.js';
 import { createPublicMarketCompanyRouter } from './routes/publicMarketCompanies.js';
 import { createPublicMarketSourcingRouter } from './routes/publicMarketSourcing.js';
@@ -267,6 +268,13 @@ app.use((req, res, next) => {
   next();
 });
 
+// A finished write to the API may have created work (an approval, a provider notification, a new
+// record with a deadline), so the background workers look at once instead of on their next poll.
+app.use((req, res, next) => {
+  if (requestMaySignalWork(req.method, req.path)) res.once('finish', () => signalWork(req.method + ' ' + req.path));
+  next();
+});
+
 async function getExchangeRate(from: string = 'USD', to: string = 'ZMW'): Promise<{ rate: number; live: boolean; error?: string }> {
   const FALLBACK_RATE = 28.45;
   const API_KEY = process.env.EXCHANGE_RATE_API_KEY;
@@ -307,19 +315,35 @@ app.get('/api/info', (_req, res) => {
   });
 });
 
-app.get('/api/health', async (_req, res) => {
-  const databaseCheck = await supabase
-    .from('organizations')
-    .select('id')
-    .limit(1);
+// Render checks /api/health every few seconds, day and night. Asking the database each time was
+// about 840 database calls an hour with nobody using the product, so the answer is reused for a
+// minute while the database is healthy and for 5 seconds while it is not (an outage still shows
+// within seconds and recovery is noticed quickly).
+const HEALTH_DB_HEALTHY_REUSE_MS = 60_000;
+const HEALTH_DB_UNHEALTHY_REUSE_MS = 5_000;
+let lastDatabaseCheck: { at: number; healthy: boolean } | null = null;
+let databaseCheckInFlight: Promise<{ at: number; healthy: boolean }> | null = null;
 
-  const databaseHealthy = !databaseCheck.error;
+async function databaseHealth(): Promise<{ at: number; healthy: boolean }> {
+  const reuseMs = lastDatabaseCheck?.healthy ? HEALTH_DB_HEALTHY_REUSE_MS : HEALTH_DB_UNHEALTHY_REUSE_MS;
+  if (lastDatabaseCheck && Date.now() - lastDatabaseCheck.at < reuseMs) return lastDatabaseCheck;
+  databaseCheckInFlight ??= Promise.resolve(supabase.from('organizations').select('id').limit(1))
+    .then((result) => !result.error, () => false)
+    .then((healthy) => (lastDatabaseCheck = { at: Date.now(), healthy }))
+    .finally(() => { databaseCheckInFlight = null; });
+  return databaseCheckInFlight;
+}
+
+app.get('/api/health', async (_req, res) => {
+  const databaseCheck = await databaseHealth();
+  const databaseHealthy = databaseCheck.healthy;
   const statusCode = databaseHealthy ? 200 : 503;
 
   res.status(statusCode).json({
     status: databaseHealthy ? 'healthy' : 'unhealthy',
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
+    databaseCheckedAt: new Date(databaseCheck.at).toISOString(),
     environment: process.env.NODE_ENV || 'development',
     services: {
       supabase: databaseHealthy,
@@ -327,10 +351,20 @@ app.get('/api/health', async (_req, res) => {
       prometheus: true,
       posthog: true,
     },
-    ...(databaseCheck.error
+    ...(!databaseHealthy
       ? { databaseError: 'Canonical database health check failed' }
       : {}),
   });
+});
+
+// The webhook relay announces each notification it has stored, so the drain runs at once.
+// Off unless WEBHOOK_RELAY_NUDGE_SECRET is set; the relay sends the same value.
+app.post('/api/integrations/relay/nudge', (req, res) => {
+  const expected = process.env.WEBHOOK_RELAY_NUDGE_SECRET;
+  if (!expected) { res.status(404).json({ error: 'API endpoint not found' }); return; }
+  if (!constantTimeTokenMatches(req.header('x-relay-nudge'), expected)) { res.status(401).json({ error: 'UNAUTHORIZED' }); return; }
+  webhookRelayDrain.nudge();
+  res.status(202).end();
 });
 
 app.get('/api/exchange-rate/:from/:to', async (req, res) => {
@@ -533,9 +567,8 @@ const stopPaygoTokenWatch = process.env.NODE_ENV === 'test' ? undefined
 void stopPaygoTokenWatch;
 // Webhook relay: notifications kept at Cloudflare while this server was unavailable are run
 // through this server's own notification routes (see services/webhookRelayDrain.ts).
-const stopWebhookRelayDrain = process.env.NODE_ENV === 'test' ? undefined
+const webhookRelayDrain = process.env.NODE_ENV === 'test' ? { nudge: () => undefined, stop: async () => undefined }
   : startWebhookRelayDrain(supabase, 'http://127.0.0.1:' + PORT, (error) => logger.error({ err: error }, 'Webhook relay drain failed'));
-void stopWebhookRelayDrain;
 
 // WhatsApp Cloud API webhook is handled by the tenant-scoped integration ingress route.
 
@@ -583,7 +616,7 @@ setupExpressErrorHandler(posthog, app);
 process.once('SIGTERM', async () => {
   logger.info('Finishing active requests before shutdown');
   if (stopIdentityResolutionWorker) clearInterval(stopIdentityResolutionWorker);
-  const stopped = await Promise.allSettled([drainHttpServer(httpServer), stopAgentWorker(), stopIntegrationEventWorker()]);
+  const stopped = await Promise.allSettled([drainHttpServer(httpServer), stopAgentWorker(), stopIntegrationEventWorker(), webhookRelayDrain.stop()]);
   if (stopped.some(task => task.status === 'rejected')) logger.warn('A worker failed to stop cleanly');
   await posthog.shutdown();
   process.exit(0);
