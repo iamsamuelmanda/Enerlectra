@@ -1002,3 +1002,26 @@
 .customer-import-row-fix small{color:#a44d37}
 .customer-import-row small{font-size:12px;line-height:1.5}
 @media(min-width:621px){.customer-import-row{grid-template-columns:1fr 1fr minmax(220px,280px)}}
+
+/* Statement preview: its wide CSV table is the only horizontally scrollable region. */
+details:has(> section[aria-label="Import settlement statement"]) {
+  min-width: 0;
+  max-width: 100%;
+}
+section[aria-label="Import settlement statement"],
+section[aria-label="Import settlement statement"] .form-stack {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+section[aria-label="Import settlement statement"] .table-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+section[aria-label="Import settlement statement"] :is(p, li) {
+  overflow-wrap: anywhere;
+}
+section[aria-label="Import settlement statement"] :is(.field-wrap, input[type="file"]) {
+  min-width: 0;
+  max-width: 100%;
+}
