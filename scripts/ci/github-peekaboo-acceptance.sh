@@ -20,6 +20,27 @@ test_ref="${SUPABASE_TEST_PROJECT_REF:?Missing protected CI variable SUPABASE_TE
 unset SUPABASE_TEST_URL SUPABASE_TEST_ANON_KEY SUPABASE_TEST_SERVICE_ROLE_KEY SUPABASE_TEST_PROJECT_REF
 unset SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY ALLOW_PRODUCTION_ONBOARDING_TESTS
 
+# Reuse the exact environment for the preflight and the required party/payment suite.
+# This catches missing context before the first fixture writes rather than after a skipped test.
+party_test_env=(
+  "SUPABASE_TEST_URL=$test_url"
+  "SUPABASE_TEST_ANON_KEY=$test_anon"
+  "SUPABASE_TEST_SERVICE_ROLE_KEY=$test_service"
+  "SUPABASE_TEST_PROJECT_REF=$test_ref"
+  "SUPABASE_URL=$test_url"
+  "SUPABASE_ANON_KEY=$test_anon"
+  "SUPABASE_SERVICE_ROLE_KEY=$test_service"
+  "REQUIRE_PARTY_RELATIONSHIP_TESTS=true"
+  "ONBOARDING_TEST_API_URL=http://127.0.0.1:4173"
+)
+if [ -f test/platform-payment-peekaboo.live.test.mjs ]; then
+  env "${party_test_env[@]}" node --input-type=module -e '
+    import { canRunProtectedPaymentCandidate } from "./test/helpers/protected-payment-ci.mjs";
+    if (!canRunProtectedPaymentCandidate(process.env)) throw new Error("Protected payment candidate environment is incomplete; no fixtures started.");
+    console.log("Protected payment candidate context verified.");
+  '
+fi
+
 SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_TEST_PROJECT_REF="$test_ref" node --input-type=module <<'NODE'
 const url = process.env.SUPABASE_TEST_URL;
 const anon = process.env.SUPABASE_TEST_ANON_KEY;
@@ -140,10 +161,7 @@ done
 
 # Optional domain-specific live suites run only for candidates that carry them.
 if [ -f test/party-relationship-api.live.test.mjs ]; then
-  env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
-    SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
-    SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
-    REQUIRE_PARTY_RELATIONSHIP_TESTS=true ONBOARDING_TEST_API_URL=http://127.0.0.1:4173 \
+  env "${party_test_env[@]}" \
     node --import tsx --test-reporter=tap --test test/party-relationship-api.live.test.mjs | tee /tmp/peekaboo-party.tap
   node scripts/ci/assert-complete-tap.mjs /tmp/peekaboo-party.tap
 fi
