@@ -68,7 +68,9 @@ test('signed-in Peekaboo: no-token case, statement replay and reversal, real quo
     await panel.getByText('ZMW 25.50',{exact:true}).waitFor();
     await panel.getByText('Token or credit: Not recorded').waitFor();
     await panel.getByRole('button',{name:'Prepare payment acknowledgement'}).click();
-    await panel.getByRole('button',{name:'Share or copy acknowledgement'}).click();
+    await panel.getByText('No single WhatsApp chat is linked to this customer',{exact:false}).waitFor();
+    await panel.getByRole('button',{name:'Share from this phone instead (not tracked)'}).click();
+    await panel.getByText(/Receipt shared from a staff phone/).waitFor();
     const receipt=await page.evaluate(()=>window.ciReceipt);
     assert.match(receipt,/Recorded by staff/); assert.match(receipt,/Not a tax invoice/); assert.ok(receipt.includes(label));
     const evidence=()=>req('/capability-operations/customer-support/records/'+support.id+'/payments');

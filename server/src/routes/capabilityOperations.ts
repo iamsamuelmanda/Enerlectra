@@ -21,6 +21,12 @@ import {monitoringAlertNextStep, MONITORING_NEXT_STEPS as monitoringNextStep, mo
 import {NATIVE_RECORD_DOMAINS as D} from '../services/nativeRecordDomains.js';
 import {ACCEPTED_QUOTE_DETAILS_KEY,normalizeAcceptedQuote,prepareAcceptedQuoteLink,readAcceptedQuoteHistory,type AcceptedQuote} from '../services/acceptedQuoteHandoff.js';
 import {canSeeFieldVisit,fieldVisitAssigneeScope} from '../services/fieldVisitAccess.js';
+type PaymentReceipt={id:string;channel:'WHATSAPP_BUSINESS'|'STAFF_SHARE';messageId?:string;requestId?:string;confirmed?:false;recordedBy:string;recordedAt:string};
+/** Receipts linked to a payment check: WhatsApp messages from the business number, or unconfirmed staff shares. */
+function paymentReceipts(details:unknown):PaymentReceipt[]{
+ const value=details&&typeof details==='object'&&!Array.isArray(details)?(details as Record<string,unknown>).receipts:null;
+ return Array.isArray(value)?value.filter((item):item is PaymentReceipt=>Boolean(item)&&typeof item==='object'&&(item.channel==='WHATSAPP_BUSINESS'||item.channel==='STAFF_SHARE')&&typeof item.recordedAt==='string'):[];
+}
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -99,6 +105,20 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
  router.use('/service-cases/:capability/:sourceId/visits',createServiceCaseVisitsRouter(authDb,serviceDb));
  router.use('/field-service/:visitId/reports',createFieldServiceReportsRouter(authDb,serviceDb));
  async function ctx(req:Request){return resolver.resolve({accessToken:bearer(req),organizationId:req.header('x-organization-id')||undefined,correlationId:req.header('x-correlation-id')||crypto.randomUUID(),requestId:req.header('x-request-id')||crypto.randomUUID(),source:'api'});}
+ // The customer's linked WhatsApp chat for a receipt, and until when WhatsApp lets the business write freely.
+ async function whatsappReceiptContact(t:Awaited<ReturnType<typeof ctx>>,customerId:string){
+  const {data:contacts,error}=await serviceDb.from('communication_contacts').select('id,display_name')
+   .eq('organization_id',t.organizationId).eq('customer_id',customerId).eq('verification_status','VERIFIED').eq('channel','WHATSAPP').limit(2);
+  if(error)throw error;
+  // Two linked chats: staff choose in Messages rather than the receipt guessing.
+  if(!contacts||contacts.length!==1)return null;
+  const {data:last,error:lastError}=await serviceDb.from('communication_messages').select('occurred_at')
+   .eq('organization_id',t.organizationId).eq('contact_id',contacts[0].id).eq('channel','WHATSAPP').eq('direction','INBOUND')
+   .order('occurred_at',{ascending:false}).limit(1).maybeSingle();
+  if(lastError)throw lastError;
+  const windowEndsAt=last?.occurred_at&&Number.isFinite(Date.parse(last.occurred_at))?new Date(Date.parse(last.occurred_at)+24*60*60*1000).toISOString():null;
+  return {id:contacts[0].id,name:contacts[0].display_name??null,windowEndsAt};
+ }
  const keyOf=(s:string)=>keys.includes(s as Key)?s as Key:null;
  function gate(t:Awaited<ReturnType<typeof ctx>>,k:Key,mode:'read'|'write',res:Response){if(!t.operatingContext.capabilities.includes(k)){err(res,409,'Capability is not enabled','CAPABILITY_NOT_ENABLED');return false;}const p=D[k][mode];if(!t.permissions.includes(p)){err(res,403,'Required permission is missing','MISSING_PERMISSION');return false;}return true;}
  // One reviewed intake contract for any quote source. This links evidence
@@ -875,6 +895,17 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   ['CUSTOMER','/customers/:caseId/payments'],
   ['INVOICE','/invoices/:caseId/payments'],
  ] as const){
+  // Which payments belong to this customer, case or invoice (the same rule as the payment list).
+  const paymentSourceScope=async(t:Awaited<ReturnType<typeof ctx>>,sourceId:string)=>{
+   const table=paymentSource==='SUPPORT'?'customer_support_cases':paymentSource==='CUSTOMER'?'customers':'invoices';
+   const {data,error}=await serviceDb.from(table).select(paymentSource==='CUSTOMER'?'id':paymentSource==='SUPPORT'?'customer_id':'customer_id,collection_obligation_id').eq('organization_id',t.organizationId).eq('id',sourceId).maybeSingle();
+   if(error)throw error;if(!data)return null;
+   const row=data as unknown as {id?:string;customer_id?:string;collection_obligation_id?:string};
+   const customerId=paymentSource==='CUSTOMER'?String(row.id):String(row.customer_id);
+   const matchField=paymentSource==='SUPPORT'?'support_case_id':paymentSource==='CUSTOMER'?'customer_id':'collection_obligation_id';
+   const matchId=paymentSource==='INVOICE'?String(row.collection_obligation_id):sourceId;
+   return {customerId,matchField,matchId};
+  };
   const paymentPermission=(t:Awaited<ReturnType<typeof ctx>>,mode:'read'|'write',res:Response)=>{
    if(paymentSource==='SUPPORT')return gate(t,'CUSTOMER_SUPPORT','read',res)&&(mode==='read'||gate(t,'CUSTOMER_SUPPORT','write',res));
    if(paymentSource==='CUSTOMER')return gate(t,'CUSTOMER_MANAGEMENT',mode,res);
@@ -925,6 +956,17 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   const matchId=paymentSource==='INVOICE'?source.collection_obligation_id:req.params.caseId;
   const {data,error}=await serviceDb.from('payment_reconciliation_cases').select('id,transaction_amount,currency,status,details,service_delivery_status,collection_allocation_id,collection_obligation_id').eq('organization_id',t.organizationId).eq('customer_id',customerId).eq(matchField,matchId).order('created_at',{ascending:false}).limit(50);
   if(error)throw error;
+  // Receipts: a WhatsApp receipt's status comes from the sent message itself; a share from a staff phone stays unconfirmed.
+  const receiptRows=(data??[]).flatMap((row:any)=>paymentReceipts(row.details));
+  const messageIds=[...new Set(receiptRows.map(entry=>entry.messageId).filter((id):id is string=>typeof id==='string'))];
+  const canMessage=t.permissions.includes('communication.read')&&t.permissions.includes('communication.send');
+  const sentMessages=new Map<string,{status:string;at:string}>();
+  if(messageIds.length&&t.permissions.includes('communication.read')){
+   const sent=await serviceDb.from('communication_messages').select('id,delivery_status,occurred_at').eq('organization_id',t.organizationId).in('id',messageIds);
+   if(sent.error)throw sent.error;
+   for(const message of sent.data??[])sentMessages.set(message.id,{status:message.delivery_status,at:message.occurred_at});
+  }
+  const receiptContact=canMessage?await whatsappReceiptContact(t,customerId):null;
   const {data:org,error:orgError}=await serviceDb.from('organizations').select('name').eq('id',t.organizationId).maybeSingle();
   if(orgError)throw orgError;
   const obligations=new Map<string,{id:string;title:string;status:string;currency:string;paid:number;remaining:number}>();
@@ -933,7 +975,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    if(owed.error)throw owed.error;
    for(const row of owed.data??[]){const paid=Number(row.amount_allocated);obligations.set(row.id,{id:row.id,title:row.description,status:row.status,currency:row.currency,paid,remaining:(Math.round(Number(row.amount_due)*100)-Math.round(paid*100))/100});}
   }
-  return res.json({enabled:true,currency:paymentSource==='INVOICE'?source.currency:null,obligations:paymentSource==='INVOICE'?[]:[...obligations.values()].filter(row=>['OPEN','PARTIALLY_PAID'].includes(row.status)),businessName:org?.name??null,
+  return res.json({enabled:true,receiptContact,currency:paymentSource==='INVOICE'?source.currency:null,obligations:paymentSource==='INVOICE'?[]:[...obligations.values()].filter(row=>['OPEN','PARTIALLY_PAID'].includes(row.status)),businessName:org?.name??null,
     canMarkTokenPending:paymentSource==='SUPPORT'&&t.permissions.includes('work.execute')&&
       t.permissions.includes(D.PAYMENT_RECONCILIATION.write),
     canRecord:paymentSource==='SUPPORT'?t.permissions.includes('work.execute'):paymentSource==='INVOICE'?source.status==='ISSUED'&&t.permissions.includes('sales.write'):t.permissions.includes('customer.write'),records:(data??[]).map(row=>{
@@ -942,9 +984,63 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    const statement=object(details.statementEvidence)?details.statementEvidence:{};
    return {id:row.id,amount:row.transaction_amount,currency:row.currency,reference:staff.paymentReference??null,
     recordedByStaff:object(details.staffRecording),paidAt:staff.paidAt??null,paymentStatus:statement.status??null,
-    balance:obligations.get(row.collection_obligation_id)??null,corrected:Boolean(details.balanceCorrection),reconciliationStatus:row.status,tokenStatus:row.service_delivery_status,applied:Boolean(row.collection_allocation_id)};
+    balance:obligations.get(row.collection_obligation_id)??null,corrected:Boolean(details.balanceCorrection),reconciliationStatus:row.status,tokenStatus:row.service_delivery_status,applied:Boolean(row.collection_allocation_id),
+    receipts:paymentReceipts(details).map(entry=>({channel:entry.channel,at:entry.recordedAt,status:entry.channel==='WHATSAPP_BUSINESS'?(sentMessages.get(String(entry.messageId))?.status??'UNKNOWN'):null}))};
   })});
  }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not load payment evidence','STAFF_PAYMENT_READ_FAILED');}});
+ // Link a receipt to a staff-recorded payment. A WhatsApp receipt is sent first through the same
+ // send path as a case reply (POST /communications/whatsapp/send: business number, 24-hour window,
+ // idempotency) and is linked here only if it went to this customer and names this payment. A share
+ // from a staff phone is kept as unconfirmed: it never counts as delivered.
+ router.post(paymentPath+'/:paymentId/receipts',async(req,res)=>{try{
+  const t=await ctx(req);if(!paymentPermission(t,'read',res))return;
+  if(!t.operatingContext.capabilities.includes('PAYMENT_RECONCILIATION'))return err(res,409,'Turn on Payment Reconciliation first','CAPABILITY_NOT_ENABLED');
+  const b=req.body;
+  const viaWhatsApp=object(b)&&Object.keys(b).length===1&&typeof b.messageId==='string'&&UUID.test(b.messageId);
+  const viaShare=object(b)&&Object.keys(b).length===2&&b.channel==='STAFF_SHARE'&&typeof b.requestId==='string'&&UUID.test(b.requestId);
+  if(!UUID.test(req.params.caseId)||!UUID.test(req.params.paymentId)||!viaWhatsApp&&!viaShare)
+   return err(res,422,'Choose the WhatsApp message you sent, or say the receipt was shared another way','PAYMENT_RECEIPT_INVALID');
+  if(viaWhatsApp&&(!t.permissions.includes('communication.read')||!t.permissions.includes('communication.send')))
+   return err(res,403,'Sending a receipt on WhatsApp needs message access','MISSING_PERMISSION');
+  if(!viaWhatsApp&&!t.permissions.includes('work.execute'))return err(res,403,'Your role can’t record receipts','MISSING_PERMISSION');
+  const scope=await paymentSourceScope(t,req.params.caseId);
+  if(!scope)return err(res,404,'The customer, case or invoice was not found','STAFF_PAYMENT_SOURCE_NOT_FOUND');
+  const {data:payment,error:paymentError}=await serviceDb.from('payment_reconciliation_cases').select('id,customer_id,transaction_amount,currency,details,updated_at')
+   .eq('organization_id',t.organizationId).eq('id',req.params.paymentId).eq('customer_id',scope.customerId).eq(scope.matchField,scope.matchId).maybeSingle();
+  if(paymentError)throw paymentError;
+  const details=object(payment?.details)?payment.details:{};
+  const staff=object(details.staffRecording)?details.staffRecording:null;
+  if(!payment||!staff)return err(res,404,'Payment not found here','PAYMENT_RECEIPT_PAYMENT_NOT_FOUND');
+  if(object(details.statementEvidence)&&details.statementEvidence.status==='REVERSED')return err(res,409,'This payment was reported reversed, so no receipt is sent','PAYMENT_RECEIPT_REVERSED');
+  const receipts=paymentReceipts(details);
+  let entry:PaymentReceipt;
+  if(viaWhatsApp){
+   const existing=receipts.find(item=>item.messageId===b.messageId);if(existing)return res.json({receipt:existing,duplicate:true});
+   const {data:message,error:messageError}=await serviceDb.from('communication_messages').select('id,contact_id,channel,direction,text_body,delivery_status')
+    .eq('organization_id',t.organizationId).eq('id',b.messageId).maybeSingle();
+   if(messageError)throw messageError;
+   if(!message||message.channel!=='WHATSAPP'||message.direction!=='OUTBOUND')return err(res,409,'That message wasn’t sent on WhatsApp from this business','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
+   if(message.delivery_status==='FAILED')return err(res,409,'That message wasn’t sent, so it isn’t a receipt','PAYMENT_RECEIPT_NOT_SENT');
+   const {data:contact,error:contactError}=await serviceDb.from('communication_contacts').select('id,customer_id,verification_status')
+    .eq('organization_id',t.organizationId).eq('id',message.contact_id).maybeSingle();
+   if(contactError)throw contactError;
+   if(!contact||contact.verification_status!=='VERIFIED'||contact.customer_id!==payment.customer_id)return err(res,409,'That message went to someone other than this payment’s customer','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
+   const text=String(message.text_body??'');
+   const reference=typeof staff.paymentReference==='string'?staff.paymentReference:'';
+   if(!text.includes(payment.currency+' '+Number(payment.transaction_amount).toFixed(2))||reference&&!text.includes(reference))
+    return err(res,409,'That message doesn’t name this payment’s amount and reference','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
+   entry={id:crypto.randomUUID(),channel:'WHATSAPP_BUSINESS',messageId:message.id,recordedBy:t.actorId,recordedAt:new Date().toISOString()};
+  }else{
+   const existing=receipts.find(item=>item.requestId===b.requestId);if(existing)return res.json({receipt:existing,duplicate:true});
+   entry={id:crypto.randomUUID(),channel:'STAFF_SHARE',requestId:String(b.requestId),confirmed:false,recordedBy:t.actorId,recordedAt:new Date().toISOString()};
+  }
+  if(receipts.length>=50)return err(res,409,'This payment has reached its receipt history limit','PAYMENT_RECEIPT_LIMIT');
+  const {data:saved,error:saveError}=await serviceDb.from('payment_reconciliation_cases').update({details:{...details,receipts:[...receipts,entry]},last_actor_id:t.actorId,updated_at:entry.recordedAt})
+   .eq('organization_id',t.organizationId).eq('id',payment.id).eq('updated_at',payment.updated_at).select('id').maybeSingle();
+  if(saveError)throw saveError;
+  if(!saved)return err(res,409,'The payment changed. Reload it; any WhatsApp message was still sent.','PAYMENT_RECEIPT_CHANGED');
+  return res.status(201).json({receipt:entry,duplicate:false});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'The receipt couldn’t be linked to the payment','PAYMENT_RECEIPT_FAILED');}});
  }
  router.get('/payment-attention',async(req,res)=>{try{
   const t=await ctx(req);
