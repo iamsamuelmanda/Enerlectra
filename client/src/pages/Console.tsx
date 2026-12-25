@@ -18,7 +18,7 @@ import WorkspaceSearch from '@/components/WorkspaceSearch';
 import WorkspaceNotificationBell from '@/components/WorkspaceNotificationBell';
 import { NOTIFICATION_HISTORY, useWorkspaceNotifications, type NotificationAccess } from '@/lib/workspace-notifications';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, ArrowLeft, ArrowRight, Bell, Building2, Check, ChevronDown, ClipboardCheck, CreditCard, History, Home, LayoutGrid, LogOut, MessageCircle, Plug, RefreshCw, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, Zap } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, Bell, Building2, Check, ChevronDown, ClipboardCheck, CreditCard, History, Home, LayoutGrid, LogOut, MessageCircle, Plug, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, Zap } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '@/lib/supabase';
 import type { Session } from '@supabase/supabase-js';
@@ -160,6 +160,8 @@ function Status({ value }: { value: string }) {
 
 const NO_PERMISSIONS: string[] = [];
 
+const ADD_BUSINESS_PATH = '/onboarding?add=business';
+
 export default function Console() {
   // Once a workspace is open, fetch the most-used screens quietly so they open instantly later.
   const prefetchedScreens = useRef(false);
@@ -198,6 +200,10 @@ export default function Console() {
   }, [organizationId]);
   const [organizationBusy, setOrganizationBusy] = useState(false);
   const [organizationSwitcherOpen, setOrganizationSwitcherOpen] = useState(false);
+  // An owner who already has a workspace can set up another business from the switcher.
+  const addingBusiness = path === '/onboarding' && searchParams.get('add') === 'business';
+  const knownOwnerName = typeof session?.user.user_metadata?.full_name === 'string' ? session.user.user_metadata.full_name.trim() : '';
+  const currentOrgName = organizations.find(org => org.id === organizationId)?.name || '';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [queue, setQueue] = useState<OperationalQueueItem[]>([]);
   const [workCentreItems, setWorkCentreItems] = useState<WorkCentreItem[]>([]);
@@ -571,6 +577,12 @@ export default function Console() {
         setWorkspaceFirstChoice({ scope: firstWorkUserId + ':' + createdId, job: pickedFirstWork || 'CHOOSE' });
       } else firstWorkIntent().clearSignup(firstWorkUserId);
       if (ownerName.trim()) void supabase.auth.updateUser({ data: { full_name: ownerName.trim() } }).catch(() => undefined);
+      if (addingBusiness && typeof createdId === 'string' && createdId) {
+        // An owner adding another business lands in it, with the same first-work choice a new owner gets.
+        setActiveOrganizationId(createdId);
+        window.location.assign('/workspace');
+        return;
+      }
       await loadOrganizations();
       navigate('/workspace', { replace: true });
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not create organization'); }
@@ -790,21 +802,21 @@ export default function Console() {
   // Same screen and message as the sign-in check, so opening Enerlectra reads as one step.
   if (!organizationsReady) return <AppLoading message={startupSlow ? "Finding your workspace is taking longer than usual." : OPENING_MESSAGE}>{startupSlow && <button type="button" className={buttonClass} onClick={() => { setStartupSlow(false); setOrganizationCheck(value => value + 1); void loadOrganizations().catch(() => undefined); }}>Retry organisation check</button>}</AppLoading>;
   if (organizationLoadError) return <main className="loading-screen"><span role="alert">{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Your Enerlectra identity is recognized, but its access is inactive.' : 'We could not load your organizations.'}</span><p>{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Do not create another account. Ask Enerlectra support to review your existing account access.' : organizationLoadError}</p><button className={buttonClass} onClick={() => void loadOrganizations().catch(() => undefined)}>Retry organization check</button></main>;
-  if (path === '/onboarding' && organizations.length > 0) return <Navigate to="/workspace" replace />;
+  if (path === '/onboarding' && organizations.length > 0 && !addingBusiness) return <Navigate to="/workspace" replace />;
   if (path === '/onboarding' || organizations.length === 0 && path.startsWith('/workspace')) return <main className="workspace-setup cp-workspace cp-workspace-setup">
     <header className="setup-head">
-      <div className="setup-head-row"><span className="setup-brand"><img src="/enerlectra-mark.svg" alt=""/> Enerlectra</span><button type="button" className="setup-signout" onClick={signOut}>Sign out</button></div>
+      <div className="setup-head-row"><span className="setup-brand"><img src="/enerlectra-mark.svg" alt=""/> Enerlectra</span>{addingBusiness ? <Link to="/workspace" className="setup-signout">Back to {currentOrgName || 'your workspace'}</Link> : <button type="button" className="setup-signout" onClick={signOut}>Sign out</button>}</div>
       <SetupProgress step={1}/>
     </header>
     <section className="setup-body" aria-labelledby="cp-setup-heading">
-      <h1 id="cp-setup-heading">You and your business</h1>
-      <p className="setup-lead">Two names and you’re in. Everything else comes from what you add.</p>
+      <h1 id="cp-setup-heading">{addingBusiness ? 'Add a business' : 'You and your business'}</h1>
+      <p className="setup-lead">{addingBusiness ? 'It gets its own customers, team and records. You can switch between businesses from the name at the top.' : 'Two names and you’re in. Everything else comes from what you add.'}</p>
       <form onSubmit={createOrganization} className="form-stack cp-setup-form">
-        <Field label="Your name" value={ownerName} onChange={setOwnerName} placeholder="e.g. Chanda Mwale" required/>
+        {!(addingBusiness && knownOwnerName) && <Field label="Your name" value={ownerName} onChange={setOwnerName} placeholder="e.g. Chanda Mwale" required/>}
         <Field label="Business name" value={organizationName} onChange={setOrganizationName} placeholder="e.g. Kabulonga Solar" required/>
         <button disabled={organizationBusy} className={buttonClass}>{organizationBusy ? 'Getting things ready…' : 'Continue'} <ArrowRight size={16} aria-hidden="true"/></button>
       </form>
-      <p className="setup-aside-link"><Link to={INVITATION_PATH} className="first-work-invite">Already invited? Enter your invitation code</Link></p>
+      {!addingBusiness && <p className="setup-aside-link"><Link to={INVITATION_PATH} className="first-work-invite">Already invited? Enter your invitation code</Link></p>}
     </section>
   </main>;
 
@@ -826,7 +838,7 @@ export default function Console() {
   const currentOrg = organizations.find(org => org.id === organizationId);
 
   const homeSelected = ['overview', 'messages', 'tools', 'activity', 'capability', 'customers', 'customer-detail', 'detail', 'work', 'verify'].includes(activeScreen);
-  const workspacePicker = <div className="org-switcher-wrap" onKeyDown={event => precisionMenuKeys(event, () => setOrganizationSwitcherOpen(false))} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOrganizationSwitcherOpen(false); }}><button type="button" className="org-switcher" aria-haspopup="menu" aria-expanded={organizationSwitcherOpen} aria-label="Switch organisation" title={currentOrg?.name} onClick={() => setOrganizationSwitcherOpen(open => !open)}><span className="org-avatar">{(currentOrg?.name || 'E').slice(0,1).toUpperCase()}</span><span><b>{currentOrg?.name || 'Organisation'}</b></span><ChevronDown size={15}/></button>{organizationSwitcherOpen && <div className="org-switcher-menu" role="menu" aria-label="Your organisations">{organizations.map(org => <button type="button" role="menuitem" key={org.id} className={org.id === organizationId ? 'active' : ''} aria-current={org.id === organizationId ? 'true' : undefined} onClick={() => selectOrganization(org.id)}><span className="org-switcher-option-avatar">{org.name.slice(0,1).toUpperCase()}</span><span><b>{org.name}</b><small>{org.roles.length ? org.roles.join(' · ') : 'Member'}</small></span>{org.id === organizationId ? <Check size={15}/> : null}</button>)}<button type="button" role="menuitem" onClick={() => { setOrganizationSwitcherOpen(false); openSettingsSection('security'); }}><ShieldCheck size={17}/><span><b>Security & access</b><small>Your access and organisation controls</small></span></button></div>}</div>;
+  const workspacePicker = <div className="org-switcher-wrap" onKeyDown={event => precisionMenuKeys(event, () => setOrganizationSwitcherOpen(false))} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOrganizationSwitcherOpen(false); }}><button type="button" className="org-switcher" aria-haspopup="menu" aria-expanded={organizationSwitcherOpen} aria-label="Switch organisation" title={currentOrg?.name} onClick={() => setOrganizationSwitcherOpen(open => !open)}><span className="org-avatar">{(currentOrg?.name || 'E').slice(0,1).toUpperCase()}</span><span><b>{currentOrg?.name || 'Organisation'}</b></span><ChevronDown size={15}/></button>{organizationSwitcherOpen && <div className="org-switcher-menu" role="menu" aria-label="Your organisations">{organizations.map(org => <button type="button" role="menuitem" key={org.id} className={org.id === organizationId ? 'active' : ''} aria-current={org.id === organizationId ? 'true' : undefined} onClick={() => selectOrganization(org.id)}><span className="org-switcher-option-avatar">{org.name.slice(0,1).toUpperCase()}</span><span><b>{org.name}</b><small>{org.roles.length ? org.roles.join(' · ') : 'Member'}</small></span>{org.id === organizationId ? <Check size={15}/> : null}</button>)}<button type="button" role="menuitem" onClick={() => { setOrganizationSwitcherOpen(false); navigate(ADD_BUSINESS_PATH); }}><Plus size={17}/><span><b>Add a business</b><small>Set up another business you run</small></span></button><button type="button" role="menuitem" onClick={() => { setOrganizationSwitcherOpen(false); openSettingsSection('security'); }}><ShieldCheck size={17}/><span><b>Security & access</b><small>Your access and organisation controls</small></span></button></div>}</div>;
 
   if (path === '/workspace' && pendingFirstWork === 'CHOOSE' && currentOrg?.roles.includes('OWNER')) {
     const stepKey = SETUP_STEP_KEY + firstWorkScope;
