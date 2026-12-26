@@ -34,7 +34,7 @@ try {
     let shared = '', applications=0, imports=0, reversals=0;
     const productId='aaaaaaaa-0000-4000-8000-000000000090', emptyId='aaaaaaaa-0000-4000-8000-000000000091',unknownId='aaaaaaaa-0000-4000-8000-000000000092';
     const quoteId='aaaaaaaa-0000-4000-8000-000000000093', locationId='aaaaaaaa-0000-4000-8000-000000000094';
-    const products=[[productId,'Fixture inverter','INV'],[emptyId,'Fixture batteries','BAT'],[unknownId,'Fixture cable','CBL']].map(([id,name,sku])=>({id,name,sku,unit:'each',status:'ACTIVE',sale_price:200,onHand:id===productId?6:0,low:id===productId}));
+    const products=[[productId,'Fixture inverter','INV'],[emptyId,'Fixture batteries','BAT'],[unknownId,'Fixture cable','CBL']].map(([id,name,sku])=>({id,name,sku,unit:'each',status:'ACTIVE',sale_price:200,onHand:id===productId?6:0,low:id===productId,levels:id===productId?[{locationId,quantity:6}]:[]}));
     const quote={id:quoteId,status:'SENT',quote_number:'QT-FIXTURE',customer_id:customerId,total:200,subtotal:200,tax_total:0,currency:'ZMW',updated_at:recent};
     const lines=[{line_number:1,product_id:productId,description:'Fixture inverter',quantity:4,unit_price:200,tax_rate:0,line_subtotal:800,line_tax:0}];
     const holds=[];
@@ -206,6 +206,7 @@ try {
       return route.fulfill({ json: { organizationId: org, items: [], records: [], customers: [], sites: [], assets: [], parties: [], members: [], imports: [], visits: [], total: 0 } });
     });
     const page = await context.newPage();
+    page.on('pageerror',error=>console.error('Browser error:',error.message));
     const errors = []; page.on('pageerror', (error) => errors.push(error.message));
 
     // 1. Open a case from the WhatsApp chat.
@@ -334,7 +335,7 @@ try {
     await page.getByRole('button',{name:'Open',exact:true}).click();
     await page.getByRole('link',{name:'Review shortages for purchase'}).click();
     await page.waitForURL(u=>u.pathname.endsWith('/STOCK') && u.searchParams.get('fromQuote')===quoteId);
-    await page.getByText(/Items with missing or stale stock were not added/).waitFor();
+    await page.getByText(/Items with missing or stale stock were not added/).waitFor().catch(async error => {console.error('Stock handoff page:',(await page.locator('body').innerText()).slice(0,2500));throw error;});
     const orderForm=page.locator('details').filter({has:page.getByText('New purchase order',{exact:true})});
     const orderProducts=orderForm.getByLabel('Product *',{exact:true});
     const orderQuantities=orderForm.getByLabel('Quantity *',{exact:true});
