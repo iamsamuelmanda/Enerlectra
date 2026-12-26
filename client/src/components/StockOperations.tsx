@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { getActiveOrganizationId } from '@/lib/api';
+import { getQuoteStockAvailability } from './QuoteStockHolds';
 import toast from 'react-hot-toast';
 import {
-  changeStockCount, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordFaultyOutcome, recordStockCountLine,
+  changeStockCount, getQuote, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordFaultyOutcome, recordStockCountLine,
   savePurchaseOrder, setPurchaseOrderStatus, startStockCount, swapStockUnit,
   type Party, type PurchaseOrder, type StockCount, type StockLocation, type StockProduct,
 } from '@/lib/operational-api';
@@ -47,6 +50,60 @@ export default function StockOperations({ permissions, products, locations, faul
   const [supplierId, setSupplierId] = useState(''); const [expectedOn, setExpectedOn] = useState('');
   const [poLines, setPoLines] = useState([{ productId: '', quantity: '', unitCost: '' }]);
   const [orderRequest, setOrderRequest] = useState(() => crypto.randomUUID());
+  const [orderNotes, setOrderNotes] = useState('');
+  const [params, setParams] = useSearchParams();
+  const fromQuote = params.get('fromQuote');
+  const organizationId = getActiveOrganizationId();
+  const orderDetails = useRef<HTMLDetailsElement>(null);
+  const canReadQuote = permissions.includes('sales.read');
+  const [sourceQuote, setSourceQuote] = useState<{id: string; number: string; organizationId: ReturnType<typeof getActiveOrganizationId>} | null>(null);
+  const [quoteReviewStatus, setQuoteReviewStatus] = useState('');
+  const [preparing, setPreparing] = useState(false);
+  useEffect(() => {
+    if (!fromQuote || !canOrder || !canReadQuote) return;
+    let active = true;
+    setPreparing(true);
+    setSourceQuote(null);
+    setPoLines([{productId:'',quantity:'',unitCost:''}]);
+    setQuoteReviewStatus('Checking the saved quote and current stock…');
+    void (async () => {
+      try {
+        const { quote, lines } = await getQuote(fromQuote);
+        if (quote.status !== 'DRAFT') throw new Error('Only a saved draft quote can be used to prepare a shortage order here. Review stock held for sent or accepted quotes first.');
+        const required = new Map<string, number>();
+        for (const line of lines) {
+          const quantity = Number(line.quantity);
+          if (line.product_id && Number.isFinite(quantity) && quantity > 0) required.set(line.product_id, (required.get(line.product_id) ?? 0) + quantity);
+        }
+        const availability = await getQuoteStockAvailability([...required.keys()]);
+        const proposed: typeof poLines = [];
+        let unknown = 0;
+        for (const [productId, quantity] of required) {
+          const levels = availability.levels.filter(level => level.product_id === productId);
+          const valid = levels.length > 0 && levels.every(level => level.available != null && String(level.available).trim() !== '' && Number.isFinite(Number(level.available)) && Number(level.available) >= 0
+            && Number.isFinite(Date.parse(level.checked_at)) && Date.now() - Date.parse(level.checked_at) <= 10 * 60_000);
+          if (!valid) { unknown++; continue; }
+          const available = levels.reduce((sum, level) => sum + Number(level.available), 0);
+          const shortage = Math.round(Math.max(0, quantity - available) * 1000) / 1000;
+          if (shortage > 0) proposed.push({ productId, quantity: String(shortage), unitCost: '' });
+        }
+        if (!active || getActiveOrganizationId() !== organizationId) return;
+        if (!proposed.length) {
+          setQuoteReviewStatus(unknown ? 'No confirmed shortage could be calculated. Some stock readings are missing or stale; check stock before ordering.' : 'No shortage found in the current stock readings.');
+          return;
+        }
+        setSourceQuote({id: quote.id, number: quote.quote_number, organizationId});
+        setPoLines(proposed);
+        setSupplierId(''); setExpectedOn(''); setOrderNotes('');
+        setQuoteReviewStatus('Shortages from ' + quote.quote_number + ' are ready to review. Choose a supplier and confirm their cost and expected delivery before saving a draft.' + (unknown ? ' Items with missing or stale stock were not added.' : ''));
+        if (orderDetails.current) { orderDetails.current.open = true; orderDetails.current.scrollIntoView({block:'start'}); }
+      } catch (err) {
+        if (active) setQuoteReviewStatus(err instanceof Error ? err.message : 'Could not prepare shortages from the quote.');
+      } finally { if (active) setPreparing(false); }
+    })();
+    return () => { active = false; };
+  }, [fromQuote, canOrder, organizationId, canReadQuote]);
+
   // Receiving
   const [receiving, setReceiving] = useState<PurchaseOrder | null>(null); const [receiveLocation, setReceiveLocation] = useState('');
   const [receiveQty, setReceiveQty] = useState<Record<number, string>>({}); const [receiveSerials, setReceiveSerials] = useState<Record<number, string>>({});
@@ -74,6 +131,7 @@ export default function StockOperations({ permissions, products, locations, faul
         <div className="native-record-copy" style={{ flex: '1 1 240px', minWidth: 0 }}><b>{order.po_number} · {order.supplierName || 'Supplier'}</b>
           <small>{orderStatus[order.status]} · {order.currency} {Number(order.total).toLocaleString()}{order.expected_on ? ' · expected ' + new Date(order.expected_on).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</small>
           <small>{order.lines.map(line => productName(line.product_id) + ' ' + Number(line.quantity_received) + '/' + Number(line.quantity_ordered)).join(' · ')}</small>
+          {order.notes && <small>{order.notes}</small>}
           {order.closed_reason && <small>{order.closed_reason}</small>}</div>
         <div className="button-row" style={{ flexWrap: 'wrap' }}>
           {canOrder && order.status === 'DRAFT' && <button className="button button-light" type="button" disabled={busy} onClick={() => void run(() => setPurchaseOrderStatus(order.id, { status: 'ORDERED' }), order.po_number + ' marked as ordered.')}>Mark as ordered</button>}
@@ -101,20 +159,24 @@ export default function StockOperations({ permissions, products, locations, faul
         <div className="button-row"><button className="button button-dark" disabled={busy}>Receive into stock</button><button className="button button-light" type="button" onClick={() => setReceiving(null)}>Close</button></div>
       </form>}
 
-      {canOrder && <details><summary>New purchase order</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => savePurchaseOrder({ id: orderRequest, supplierId, ...(expectedOn ? { expectedOn } : {}),
+
+      {quoteReviewStatus && <p className="muted" role="status">{quoteReviewStatus}</p>}
+      {canOrder && <details ref={orderDetails}><summary>New purchase order</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); if (sourceQuote && sourceQuote.organizationId !== getActiveOrganizationId()) { toast.error('The workspace changed. Review the quote again.'); return; } const notes = [sourceQuote ? 'Prepared from quote ' + sourceQuote.number + ' (' + sourceQuote.id + ')' : '', orderNotes.trim()].filter(Boolean).join('\n');
+        void run(() => savePurchaseOrder({ id: orderRequest, supplierId, ...(expectedOn ? { expectedOn } : {}), ...(notes ? {notes} : {}),
         lines: poLines.map(line => ({ productId: line.productId, quantity: Number(line.quantity), unitCost: Number(line.unitCost || 0) })) }), 'Draft order saved. Mark it as ordered when it is sent.',
-        () => { setOrderRequest(crypto.randomUUID()); setPoLines([{ productId: '', quantity: '', unitCost: '' }]); }); }}>
+        () => { setOrderRequest(crypto.randomUUID()); setPoLines([{ productId: '', quantity: '', unitCost: '' }]); setOrderNotes(''); setSourceQuote(null); setQuoteReviewStatus(''); setParams(current => { const next = new URLSearchParams(current); next.delete('fromQuote'); return next; }, {replace:true}); }); }}>
         <div className="two-fields">
           <label className="field-wrap"><span className="field-label">Supplier *</span><select className="field" required value={supplierId} onChange={event => setSupplierId(event.target.value)}><option value="">Choose a supplier</option>{suppliers.map(party => <option key={party.id} value={party.id}>{party.display_name}</option>)}</select></label>
-          <label className="field-wrap"><span className="field-label">Expected delivery</span><input className="field" type="date" value={expectedOn} onChange={event => setExpectedOn(event.target.value)}/></label>
+          <label className="field-wrap"><span className="field-label">Expected delivery</span><input className="field" type="date" required={Boolean(sourceQuote)} value={expectedOn} onChange={event => setExpectedOn(event.target.value)}/></label>
         </div>
         {suppliers.length === 0 && <small className="muted">Add the supplier under Customers and contacts first (role: Supplier).</small>}
         {poLines.map((line, index) => <div key={index} className="two-fields">
           <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={line.productId} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, productId: event.target.value, unitCost: item.unitCost || String(products.find(product => product.id === event.target.value)?.unit_cost ?? '') } : item))}><option value="">Choose</option>{products.filter(product => product.status === 'ACTIVE').map(product => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}</select></label>
           <div className="two-fields"><label className="field-wrap"><span className="field-label">Quantity *</span><input className="field" type="number" min="0" step="any" required value={line.quantity} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, quantity: event.target.value } : item))}/></label>
-            <label className="field-wrap"><span className="field-label">Unit cost</span><input className="field" type="number" min="0" step="0.01" value={line.unitCost} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, unitCost: event.target.value } : item))}/></label></div>
+            <label className="field-wrap"><span className="field-label">Unit cost</span><input className="field" type="number" min="0" step="0.01" required={Boolean(sourceQuote)} value={line.unitCost} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, unitCost: event.target.value } : item))}/></label></div>
         </div>)}
-        <div className="button-row"><button className="button button-light" type="button" onClick={() => setPoLines(current => [...current, { productId: '', quantity: '', unitCost: '' }])}>Add a line</button><button className="button button-dark" disabled={busy}>Save draft order</button></div>
+        <label className="field-wrap"><span className="field-label">Supplier quotation or order reference</span><textarea className="field" rows={2} maxLength={1700} value={orderNotes} onChange={event => setOrderNotes(event.target.value)}/></label>
+        <div className="button-row"><button className="button button-light" type="button" onClick={() => setPoLines(current => [...current, { productId: '', quantity: '', unitCost: '' }])}>Add a line</button><button className="button button-dark" disabled={busy || preparing}>Save draft order</button></div>
       </form></details>}
     </section>
 

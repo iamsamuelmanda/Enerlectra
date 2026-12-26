@@ -320,6 +320,9 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     </section>}
 
     {openQuote && permissions.includes('stock.read') && <QuoteStockHolds key={openQuote.quote.id} quoteId={openQuote.quote.id} status={openQuote.quote.status} lines={openQuote.lines} locations={stockLocations} onChange={reloadStock}/>}
+    {openQuote?.quote.status === 'DRAFT' && permissions.includes('stock.read') && permissions.includes('purchasing.write') && openQuote.lines.some(line => line.product_id) && (
+      <Link className="button button-light" to={'/workspace/capabilities/STOCK?fromQuote=' + encodeURIComponent(openQuote.quote.id)}>Review shortages for purchase</Link>
+    )}
 
     {openInvoice && <section className="native-capability-section" aria-live="polite"><header><div><div className="eyebrow">INVOICE {openInvoice.invoice.invoice_number} · {paymentStatus[openInvoice.invoice.paymentStatus]}</div><h2>{customerName(openInvoice.invoice.customer_id)}</h2></div><button className="button button-light" type="button" onClick={() => setOpenInvoice(null)}>Close</button></header>
       <div className="native-record-list">{openInvoice.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openInvoice.invoice.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openInvoice.invoice.currency)}</small></div></article>)}</div>
