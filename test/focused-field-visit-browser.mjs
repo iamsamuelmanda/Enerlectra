@@ -176,7 +176,7 @@ try{
    await failAction.click();
    await page.getByText('Status: Failed',{exact:true}).waitFor();
    await openAssignedVisit();
-   const saved=page.getByLabel('Saved visit outcome');
+   const saved=page.getByLabel('Saved job outcome');
    await saved.getByText('Could not enter the locked test site.',{exact:false}).waitFor();
  }
  assert.equal(failureRequests,4);
