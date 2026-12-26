@@ -165,7 +165,9 @@ test('signed-in Peekaboo: two equipment brands, one offline, through one fault-t
     const warrantyWithoutDecision = await as('/capability-operations/monitoring/records/' + fault + '/resolution', 'POST', { outcome: 'Replaced the AC input relay', evidence: [{ type: 'FIX_EVIDENCE', reference: 'CI visit report' }], cost: { amount: 1200, currency: 'ZMW', borneBy: 'WARRANTY' } }, [409]);
     assert.equal(warrantyWithoutDecision.code, 'WARRANTY_DECISION_REQUIRED');
     await as('/capability-operations/WARRANTY/records/' + claim.claim.id + '/outcome', 'PATCH', { status: 'UNDER_REVIEW', outcome: 'CI review started', evidence: [{ type: 'SERVICE_NOTE', reference: 'CI review' }] });
-    await as('/capability-operations/warranty/records/' + claim.claim.id + '/decision', 'POST', { decision: 'APPROVED', coverageId: victronCover.id, note: 'Fault date inside the manufacturer warranty.', evidenceReference: 'CI synthetic approval' });
+    const approved = await as('/capability-operations/warranty/records/' + claim.claim.id + '/decision', 'POST', { decision: 'APPROVED', coverageId: victronCover.id, note: 'Fault date inside the manufacturer warranty.', evidenceReference: 'CI synthetic approval' }, [201]);
+    assert.equal(approved.record.status, 'APPROVED');
+    assert.equal(approved.review.coverageId, victronCover.id);
     assert.equal((await as('/resources/assets/' + victron.id + '/lifecycle')).nextAction.kind, 'RECORD_RESOLUTION');
     await as('/capability-operations/monitoring/records/' + fault + '/resolution', 'POST', { outcome: 'Replaced the AC input relay', evidence: [{ type: 'FIX_EVIDENCE', reference: 'CI visit report' }], cost: { amount: 1200, currency: 'ZMW', borneBy: 'WARRANTY' } });
     life = await as('/resources/assets/' + victron.id + '/lifecycle');

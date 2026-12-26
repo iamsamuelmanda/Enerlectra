@@ -149,7 +149,9 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     const passed = await req('/capability-operations/commissioning/' + commissioning.id + '/tests', 'POST',
       { testCode: 'INSULATION', testName: 'Insulation resistance', isRequired: true, result: 'PASS', evidence, finalize: true }, [201]);
     assert.equal(passed.runStatus, 'PASSED');
-    const actor = await ok(admin.from('actors').select('id').eq('auth_user_id', reviewer.userId).single());
+    // Signing into Supabase does not create an application actor. Seed the independent
+    // synthetic second owner explicitly; the authenticated acceptance below still uses the real API.
+    const actor = await ok(admin.from('actors').insert({ auth_user_id: reviewer.userId, actor_type: 'HUMAN', email: reviewer.email, status: 'ACTIVE' }).select('id').single());
     const ownerRole = await ok(admin.from('memberships').select('role_id').eq('organization_id', org).single());
     const member = await ok(admin.from('memberships').insert({ organization_id: org, actor_id: actor.id, role_id: ownerRole.role_id, status: 'ACTIVE' }).select('id').single());
     await ok(admin.from('membership_roles').upsert({ membership_id: member.id, role_id: ownerRole.role_id }, { onConflict: 'membership_id,role_id' }));
