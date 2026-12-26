@@ -70,6 +70,7 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     await req('/sales/quotes/' + quoteId + '/status', 'POST', { status: 'SENT' });
     for (const [productId, quantity] of [[inverter.id, 1], [cable.id, 20]])
       await req('/stock/quote-holds', 'POST', { id: randomUUID(), quoteId, productId, locationId: store.id, quantity });
+    // The three untaxed lines sum to ZMW 11,000; assert the persisted total before the UI check.
     const sent = (await req('/sales/quotes/' + quoteId)).quote;
     assert.equal(Number(sent.total), 11000, 'Quote total matches the three untaxed fixture lines');
     const { review, token } = await req('/sales/quotes/' + quoteId + '/customer-review', 'POST', { expectedVersion: sent.updated_at }, [201]);
