@@ -10,8 +10,8 @@ import EllieInlineHelper from './EllieInlineHelper';
 import QuoteStockHolds,{getQuoteStockAvailability,type QuoteStockLevel} from './QuoteStockHolds';
 import InvoiceAfterSales from './InvoiceAfterSales';
 import {
-  acceptQuote, createInvoice, getInvoice, getParty, getQuote, getSalesSummary, getStockSummary, saveQuote, setQuoteStatus, voidInvoice,
-  type CreditNote, type Invoice, type Quote, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
+  acceptQuote, createInvoice, getInvoice, getParty, getQuote, getQuoteEnquiry, getSalesSummary, getStockSummary, saveQuote, setQuoteStatus, voidInvoice,
+  type CreditNote, type Invoice, type Quote, type QuoteEnquiry, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
 } from '@/lib/operational-api';
 
 // Quotes and invoices (migration 240). Totals are worked out by the server from the lines.
@@ -70,11 +70,12 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [editing, setEditing] = useState<{ kind: 'quote' | 'invoice'; id: string } | null>(null);
   const [prospectRecipient,setProspectRecipient]=useState<{id:string;name:string}|null>(null);
   const [preparingProspect,setPreparingProspect]=useState(false);
+  const [enquiry,setEnquiry]=useState<QuoteEnquiry|null>(null);
   const [customerId, setCustomerId] = useState(''); const [siteId, setSiteId] = useState(''); const [dateValue, setDateValue] = useState(''); const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   // Open document
   const [customerApproved,setCustomerApproved]=useState(false);
-  const [openQuote, setOpenQuote] = useState<{ quote: Quote; lines: SalesLine[] } | null>(null);
+  const [openQuote, setOpenQuote] = useState<{ quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null } | null>(null);
   const [openInvoice, setOpenInvoice] = useState<{ invoice: Invoice; lines: SalesLine[]; creditNotes?: CreditNote[] } | null>(null);
   const [acceptedBy, setAcceptedBy] = useState(''); const [acceptanceReference, setAcceptanceReference] = useState(''); const [dueDate, setDueDate] = useState('');
   const [acceptRequest, setAcceptRequest] = useState(() => crypto.randomUUID()); const [reason, setReason] = useState('');
@@ -105,13 +106,14 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   useEffect(() => { void reloadStock(); },[reloadStock]);
   const customerName = (id: string|null) => customers.find(customer => customer.id === id)?.name || 'Customer';
   const quoteRecipientName = (quote:Quote) => quote.customer_id ? (quote.customerName || customerName(quote.customer_id)) : (quote.prospectName || 'Saved prospect');
-  const startEditor = useCallback((kind: 'quote' | 'invoice', from?: { quote: Quote; lines: SalesLine[] }, prefill?: { customerId?: string; siteId?: string; prospect?:{id:string;name:string} }) => {
+  const startEditor = useCallback((kind: 'quote' | 'invoice', from?: { quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null }, prefill?: { customerId?: string; siteId?: string; prospect?:{id:string;name:string}; enquiry?:QuoteEnquiry|null }) => {
     setEditing({ kind, id: from?.quote.id ?? crypto.randomUUID() }); setOpenQuote(null); setOpenInvoice(null);
     setCustomerId(from?.quote.customer_id ?? prefill?.customerId ?? '');
     setProspectRecipient(kind==='quote' ? (from?.quote.prospect_party_id&&!from.quote.customer_id ? {id:from.quote.prospect_party_id,name:from.quote.prospectName||'Saved prospect'} : prefill?.prospect??null) : null);
     setSiteId(from?.quote.site_id ?? prefill?.siteId ?? '');
     setDateValue(from?.quote.valid_until ?? '');
     setNotes(from?.quote.notes ?? '');
+    setEnquiry(kind==='quote'?(from?.enquiry??prefill?.enquiry??null):null);
     setLines(from ? from.lines.map(line => ({ productId: line.product_id ?? '', description: line.description, quantity: String(Number(line.quantity)), unitPrice: String(Number(line.unit_price)), taxRate: String(Number(line.tax_rate)) })) : [emptyLine()]);
   }, []);
   useEffect(() => {
@@ -122,15 +124,18 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     const presetSite = routeParams.get('siteId') || '';
     const presetKind = routeParams.get('kind') === 'invoice' ? 'invoice' : 'quote';
     const prospectId = routeParams.get('prospectId');
+    const enquiryId = routeParams.get('enquiryId');
     appliedPrefill.current = true;
-    const clear=()=>{const next=new URLSearchParams(routeParams);next.delete('start');next.delete('customerId');next.delete('siteId');next.delete('kind');next.delete('prospectId');setRouteParams(next,{replace:true});};
-    if(prospectId){
+    const clear=()=>{const next=new URLSearchParams(routeParams);next.delete('start');next.delete('customerId');next.delete('siteId');next.delete('kind');next.delete('prospectId');next.delete('enquiryId');setRouteParams(next,{replace:true});};
+    if(prospectId||enquiryId){
       if(presetKind!=='quote'){toast.error('Prepare a quote first; an invoice needs a customer.');clear();return;}
       let active=true;const organizationId=getActiveOrganizationId();setPreparingProspect(true);
-      void getParty(prospectId).then(result=>{
-        if(!active||result.organizationId!==organizationId||getActiveOrganizationId()!==organizationId)return;
-        startEditor('quote',undefined,{prospect:{id:result.party.id,name:result.party.display_name}});setView('quotes');
-      }).catch(error=>{if(active)toast.error(error instanceof Error?error.message:'Could not open the saved prospect');}).finally(()=>{if(active){setPreparingProspect(false);clear();}});
+      void (async()=>{
+        const party=prospectId?await getParty(prospectId):null;
+        const source=enquiryId?await getQuoteEnquiry(enquiryId,prospectId?{prospectId}:{customerId:presetCustomer}):null;
+        if(!active||getActiveOrganizationId()!==organizationId||(party&&party.organizationId!==organizationId)||(source&&source.organizationId!==organizationId))return;
+        startEditor('quote',undefined,{customerId:presetCustomer,siteId:presetSite,prospect:party?{id:party.party.id,name:party.party.display_name}:undefined,enquiry:source?.enquiry});setView('quotes');
+      })().catch(error=>{if(active)toast.error(error instanceof Error?error.message:'Could not open the original enquiry');}).finally(()=>{if(active){setPreparingProspect(false);clear();}});
       return ()=>{active=false;};
     }
     startEditor(presetKind, undefined, { customerId: presetCustomer, siteId: presetSite });
@@ -147,7 +152,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     event.preventDefault(); if (!editing) return; setSaving(true);
     try {
       if (editing.kind === 'quote') {
-        const result = await saveQuote({ id: editing.id, ...(prospectRecipient?{prospectPartyId:prospectRecipient.id}:{customerId}), ...(siteId ? { siteId } : {}), ...(dateValue ? { validUntil: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
+        const result = await saveQuote({ id: editing.id, ...(prospectRecipient?{prospectPartyId:prospectRecipient.id}:{customerId}), ...(enquiry?{sourceEnquiryMessageId:enquiry.id}:{}), ...(siteId ? { siteId } : {}), ...(dateValue ? { validUntil: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
         toast.success('Quote ' + result.quote.quote_number + ' saved.'); setEditing(null); await load(); await openQuoteDetail(result.quote.id);
       } else {
         const result = await createInvoice({ id: editing.id, customerId, ...(siteId ? { siteId } : {}), ...(dateValue ? { dueDate: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
@@ -246,8 +251,9 @@ export default function SalesWorkspace({ permissions, organizationName, customer
 
     {editing && <section className="native-capability-section"><header><div><div className="eyebrow">{editing.kind === 'quote' ? 'QUOTE' : 'DIRECT INVOICE'}</div><h2>{editing.kind === 'quote' ? 'Write a quote' : 'Create an invoice'}</h2></div><button className="button button-light" type="button" onClick={() => setEditing(null)}>Cancel</button></header>
       <form className="panel form-stack" onSubmit={submitEditor}>
+        {enquiry&&<EnquiryContext enquiry={enquiry}/>}
         <div className="two-fields">
-          {prospectRecipient?<div className="field-wrap"><span className="field-label">Prospect</span><strong>{prospectRecipient.name}</strong><small className="muted">Their existing contact stays a prospect until the quote is accepted.</small></div>:<label className="field-wrap"><span className="field-label">Customer *</span><select className="field" required value={customerId} onChange={event => { setCustomerId(event.target.value); setSiteId(''); }}><option value="">Choose a customer</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>}
+          {prospectRecipient?<div className="field-wrap"><span className="field-label">Prospect</span><strong>{prospectRecipient.name}</strong><small className="muted">Their existing contact stays a prospect until the quote is accepted.</small></div>:<label className="field-wrap"><span className="field-label">Customer *</span><select className="field" required value={customerId} onChange={event => { setCustomerId(event.target.value); setSiteId(''); setEnquiry(null); }}><option value="">Choose a customer</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>}
           <label className="field-wrap"><span className="field-label">Site</span><select className="field" disabled={Boolean(prospectRecipient)} value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">No site</option>{sites.filter(site => !customerId || !site.customer_id || site.customer_id === customerId).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
         </div>
         <label className="field-wrap"><span className="field-label">{editing.kind === 'quote' ? 'Valid until' : 'Due date (default: 14 days)'}</span><input className="field" type="date" value={dateValue} onChange={event => setDateValue(event.target.value)}/></label>
@@ -296,6 +302,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <div className="native-record-list">{openQuote.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openQuote.quote.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openQuote.quote.currency)}</small></div></article>)}</div>
       <p><strong>Total {money(openQuote.quote.total, openQuote.quote.currency)}</strong> <span className="muted">({money(openQuote.quote.subtotal, openQuote.quote.currency)} + VAT {money(openQuote.quote.tax_total, openQuote.quote.currency)}){openQuote.quote.valid_until ? ' · valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</span></p>
       {openQuote.quote.accepted_by_name && <p className="muted">Accepted by {openQuote.quote.accepted_by_name}{openQuote.quote.acceptance_reference ? ' · ' + openQuote.quote.acceptance_reference : ''}</p>}
+      {openQuote.enquiry&&<EnquiryContext enquiry={openQuote.enquiry}/>}
       <EllieInlineHelper
         title={openQuote.quote.status === 'DRAFT' ? 'Send this quote via WhatsApp' : openQuote.quote.status === 'SENT' ? 'Follow up to win this quote' : 'Quote summary'}
         summary={openQuote.quote.status === 'DRAFT'
@@ -372,4 +379,12 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         : <div className="native-record-list">{invoices.map(invoice => <article key={invoice.id}><Receipt size={18}/><div className="native-record-copy"><b>{invoice.invoice_number} · {invoice.customerName || customerName(invoice.customer_id)}</b><small>{paymentStatus[invoice.paymentStatus]} · {money(invoice.total, invoice.currency)}{invoice.outstanding > 0 ? ' · ' + money(invoice.outstanding, invoice.currency) + ' to collect' : ''} · due {new Date(invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small></div><button className="button button-light" type="button" onClick={() => void openInvoiceDetail(invoice.id)}>Open</button></article>)}</div>}
     </section>}
   </div>;
+}
+
+function EnquiryContext({enquiry}:{enquiry:QuoteEnquiry}) {
+ return <aside className="notice" aria-label="Original enquiry"><strong>Original enquiry</strong>
+  <small className="muted block">{enquiry.channel==='WHATSAPP'?'WhatsApp':enquiry.channel} · {new Date(enquiry.at).toLocaleString()}</small>
+  <p className="whitespace-pre-wrap break-words">{enquiry.text||'The customer sent a non-text message. Check the conversation for details.'}</p>
+  <small className="muted">For staff only. Not included in the quote shared with the customer.</small>
+ </aside>;
 }

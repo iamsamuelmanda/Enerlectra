@@ -45,10 +45,11 @@ try{
    if(p==='/api/resources/sites')return json({sites:[{id:site,name:'Fixture site',customer_id:customer,status:'ACTIVE'}],total:1,pages:1});
    if(p==='/api/stock/summary')return json({products:[],locations:[]});
    if(p==='/api/sales/summary')return json({quotes:[quote,...(prospectQuote?[prospectQuote]:[])],invoices:invoices?[invoice]:[],outstanding:invoices?250:0,canWrite:true});
+   if(p==='/api/sales/quote-enquiry/'+id(16)){assert.equal(u.searchParams.get('prospectId'),prospectParty);return json({organizationId:org,enquiry:{id:id(16),channel:'WHATSAPP',text:'How much is a controller?',at:version}});}
    if(p==='/api/sales/quotes/'+quoteId)return json({quote,lines});
-   if(prospectQuote&&p==='/api/sales/quotes/'+prospectQuote.id)return json({quote:prospectQuote,lines:prospectLines});
+   if(prospectQuote&&p==='/api/sales/quotes/'+prospectQuote.id)return json({quote:prospectQuote,lines:prospectLines,enquiry:{id:id(16),channel:'WHATSAPP',text:'How much is a controller?',at:version}});
    if(p==='/api/sales/quotes'&&req.method()==='POST'){
-     const b=req.postDataJSON();assert.equal(b.prospectPartyId,prospectParty);assert.ok(!('customerId' in b));assert.equal(prospectQuote,null);
+     const b=req.postDataJSON();assert.equal(b.prospectPartyId,prospectParty);assert.equal(b.sourceEnquiryMessageId,id(16));assert.ok(!JSON.stringify(b).includes('How much is a controller?'));assert.ok(!('customerId' in b));assert.equal(prospectQuote,null);
      assert.equal(b.lines[0].description,'Replacement controller');assert.equal(b.lines[0].quantity,1);assert.equal(b.lines[0].unitPrice,100);
      prospectQuote={id:b.id,quote_number:'Q-PROSPECT',customer_id:null,prospect_party_id:prospectParty,prospectName:'Fixture prospect',site_id:null,status:'DRAFT',currency:'ZMW',total:100,subtotal:100,tax_total:0,updated_at:version};
      prospectLines=[{line_number:1,description:'Replacement controller',quantity:1,unit_price:100,tax_rate:0,line_subtotal:100,line_tax:0}];
@@ -179,11 +180,13 @@ try{
   const prospective=sharePage.getByRole('region',{name:'Conversation with Fixture prospect'});
   await prospective.getByRole('button',{name:'Prepare quote'}).click();
   await sharePage.getByText('Their existing contact stays a prospect until the quote is accepted.').waitFor();
+  await sharePage.getByRole('complementary',{name:'Original enquiry'}).getByText('How much is a controller?').waitFor();
   await sharePage.getByLabel('Description',{exact:false}).first().fill('Replacement controller');
   await sharePage.getByLabel('Unit price',{exact:false}).first().fill('100');
   await sharePage.getByLabel('VAT %',{exact:true}).fill('0');
   await sharePage.getByRole('button',{name:'Save quote',exact:true}).click();
   await sharePage.getByText('Prospect — not a customer yet',{exact:true}).waitFor();
+  await sharePage.getByRole('complementary',{name:'Original enquiry'}).getByText('How much is a controller?').waitFor();
   assert.equal(prospectQuote.prospect_party_id,prospectParty);assert.equal(prospectQuote.customer_id,null);assert.equal(invoices,1);
   await Promise.all([staff.close(),receiver.close()]);
  }

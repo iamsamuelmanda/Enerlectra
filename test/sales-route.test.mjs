@@ -147,3 +147,29 @@ test('a saved prospect quotes without a customer; recipient names stay scoped an
  assert.equal((await call(restricted,'POST','/quotes',{id:req,prospectPartyId:prospect,lines:[]})).status,403);
  assert.equal(restricted.calls.length,0);
 });
+
+test('only communication-authorized sales staff see the exact source enquiry; its text is never added to quote notes',async()=>{
+ const message='00000000-0000-4000-8000-000000000010';
+ const allowed=database(['sales.read','sales.write','communication.read','customer.read']);
+ allowed.rows.quotes[0].source_enquiry_message_id=message;
+ const original=allowed.rpc;
+ allowed.rpc=async(name,args)=>{
+   if(name==='read_quote_enquiry'){
+     allowed.calls.push({name,args});
+     return {data:{id:message,text:'Private budget discussion',channel:'WHATSAPP',at:today},error:null};
+   }
+   return original(name,args);
+ };
+ const detail=await call(allowed,'GET','/quotes/'+quote);
+ assert.equal(detail.status,200);assert.equal(detail.data.enquiry.text,'Private budget discussion');
+ assert.ok(!JSON.stringify(detail.data.quote).includes('Private budget discussion'));
+ assert.ok(!('source_enquiry_message_id' in detail.data.quote));
+ assert.deepEqual(allowed.calls[0],{name:'read_quote_enquiry',args:{p_org:org,p_actor:actor,p_message:message,p_customer:cust,p_prospect:null}});
+ const limited=database(['sales.read','sales.write','customer.read']);limited.rows.quotes[0].source_enquiry_message_id=message;
+ const restricted=await call(limited,'GET','/quotes/'+quote);assert.equal(restricted.status,200);assert.equal(restricted.data.enquiry,null);
+ assert.equal(limited.calls.length,0);
+ const denied=await call(limited,'POST','/quotes',{id:req,customerId:cust,sourceEnquiryMessageId:message,lines:[]});
+ assert.equal(denied.status,403);assert.equal(limited.calls.length,0);
+ const save=await call(allowed,'POST','/quotes',{id:req,customerId:cust,sourceEnquiryMessageId:message,lines:[]});
+ assert.equal(save.status,201);assert.equal(allowed.calls.at(-1).args.p_payload.sourceEnquiryMessageId,message);
+});

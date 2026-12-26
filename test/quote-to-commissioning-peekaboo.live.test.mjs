@@ -169,13 +169,18 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     const {partyId}=await req('/communications/contacts/'+contact.id+'/prospect','POST',{name:'CI prospective customer'},[201]);
     const inbox=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
     assert.equal(inbox.kind,'PROSPECT');assert.equal(inbox.prospectPartyId,partyId);assert.equal(inbox.customerId,null);
+    const source=await req('/sales/quote-enquiry/'+initialMessage.id+'?prospectId='+partyId);
+    assert.equal(source.enquiry.id,initialMessage.id);assert.equal(source.enquiry.text,'Synthetic enquiry for a controller');
     const quoteLines=[{description:'CI controller',quantity:1,unitPrice:100}];
     const matchingCustomers=()=>ok(admin.from('customers').select('id,party_id').eq('organization_id',org).eq('party_id',partyId));
     async function presentProspectQuote(decision){
-      const id=randomUUID();const saved=await req('/sales/quotes','POST',{id,prospectPartyId:partyId,lines:quoteLines},[201]);
+      const id=randomUUID();const saved=await req('/sales/quotes','POST',{id,prospectPartyId:partyId,sourceEnquiryMessageId:initialMessage.id,lines:quoteLines},[201]);
       assert.equal(saved.quote.customer_id,null);assert.equal(saved.quote.prospect_party_id,partyId);assert.equal((await matchingCustomers()).length,0);
       await req('/sales/quotes/'+id+'/status','POST',{status:'SENT'});
-      const current=(await req('/sales/quotes/'+id)).quote;
+      const detail=await req('/sales/quotes/'+id);
+      assert.equal(detail.enquiry.id,initialMessage.id);assert.equal(detail.enquiry.text,'Synthetic enquiry for a controller');
+      assert.ok(!JSON.stringify(detail.quote).includes('Synthetic enquiry for a controller'));
+      const current=detail.quote;
       const issued=await req('/sales/quotes/'+id+'/customer-review','POST',{expectedVersion:current.updated_at},[201]);
       const decisionResponse=await fetch(local+'/api/public/quote-review/decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:issued.token,decision,name:'CI prospective customer'})});
       assert.equal(decisionResponse.status,200);assert.equal((await decisionResponse.json()).decision,decision);
@@ -189,7 +194,9 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     const finalized=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
     const canonicalCustomers=await matchingCustomers();assert.equal(canonicalCustomers.length,1);
     assert.equal(finalized.invoice.customer_id,canonicalCustomers[0].id);
-    const acceptedQuote=(await req('/sales/quotes/'+acceptedProspect.id)).quote;
+    const acceptedDetail=await req('/sales/quotes/'+acceptedProspect.id);
+    assert.equal(acceptedDetail.enquiry.id,initialMessage.id);
+    const acceptedQuote=acceptedDetail.quote;
     assert.equal(acceptedQuote.status,'ACCEPTED');assert.equal(acceptedQuote.customer_id,canonicalCustomers[0].id);assert.equal(acceptedQuote.prospect_party_id,partyId);
     const rebound=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
     assert.equal(rebound.customerId,canonicalCustomers[0].id);assert.equal(rebound.kind,'CUSTOMER');

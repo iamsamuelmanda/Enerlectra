@@ -195,6 +195,8 @@ function ConversationThread({ conversation, scope, permissions, smsMode, onBack,
   const count = messages?.length ?? 0;
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [count]);
 
+  const lastInbound=(messages??[]).filter(m=>m.direction==='INBOUND').at(-1);
+  const navigate=useNavigate();
   const inboundWhatsApp = (messages ?? []).filter((m) => m.channel === 'WHATSAPP' && m.direction === 'INBOUND');
   const lastInboundWhatsApp = inboundWhatsApp[inboundWhatsApp.length - 1];
   const whatsappWindowOpen = Boolean(lastInboundWhatsApp && Date.now() - Date.parse(lastInboundWhatsApp.occurred_at) < DAY_MS);
@@ -231,7 +233,8 @@ function ConversationThread({ conversation, scope, permissions, smsMode, onBack,
     {canSend && conversation.kind !== 'NEW_CONTACT' && conversation.contactId && <TopicChips conversation={conversation} scope={scope} onChanged={onChanged} />}
     {channel === 'WHATSAPP' && conversation.kind === 'CUSTOMER' && lastInboundWhatsApp && <CaseFromChat key={lastInboundWhatsApp.id} messageId={lastInboundWhatsApp.id} scope={scope} permissions={permissions} />}
     {conversation.kind === 'NEW_CONTACT' && <NewContactBar conversation={conversation} scope={scope} permissions={permissions} onDone={async () => { await onChanged(); }} onIgnored={onBack} />}
-    {conversation.kind === 'PROSPECT' && <ProspectBar conversation={conversation} scope={scope} permissions={permissions} onDone={async () => { await onChanged(); }} />}
+    {conversation.kind === 'PROSPECT' && <ProspectBar enquiryMessageId={lastInbound?.id} loading={messages===null} conversation={conversation} scope={scope} permissions={permissions} onDone={async () => { await onChanged(); }} />}
+    {conversation.kind==='CUSTOMER'&&conversation.customerId&&lastInbound&&permissions.includes('sales.write')&&<div className="button-row"><button type="button" className="button button-light" onClick={()=>navigate('/workspace/capabilities/SALES?start=1&customerId='+encodeURIComponent(conversation.customerId!)+'&enquiryId='+encodeURIComponent(lastInbound.id))}>Prepare quote</button></div>}
     {failed && !messages && <p role="alert">Could not load this conversation. <button type="button" className="button button-light" onClick={() => void load()}>Try again</button></p>}
     {!messages && !failed && <p role="status">Loading…</p>}
     {messages && <ol className="inbox-messages">{messages.map((message) => <li key={message.id} className={message.direction === 'INBOUND' ? 'is-in' : 'is-out'}>
@@ -432,8 +435,8 @@ function NewContactBar({ conversation, scope, permissions, onDone, onIgnored }: 
 }
 
 /** Inside a prospect's chat: when they buy, make them a customer. */
-function ProspectBar({ conversation, scope, permissions, onDone }: {
-  conversation: Conversation; scope: ApiWriteScope; permissions: string[]; onDone: () => Promise<void>;
+function ProspectBar({ conversation, scope, permissions, onDone, enquiryMessageId, loading }: {
+  conversation: Conversation; scope: ApiWriteScope; permissions: string[]; onDone: () => Promise<void>; enquiryMessageId?:string; loading:boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -449,7 +452,7 @@ function ProspectBar({ conversation, scope, permissions, onDone }: {
   };
   return <div className="chat-new-bar is-prospect" aria-label="Prospect">
     <p><b>Prospect.</b> Interested, not a customer yet.</p>
-    <div className="button-row">{canQuote&&<button type="button" className="button button-dark" onClick={()=>navigate('/workspace/capabilities/SALES?start=1&prospectId='+encodeURIComponent(conversation.prospectPartyId!))}>Prepare quote</button>}{canConvert&&<button type="button" className="button button-light" disabled={busy} onClick={() => void make()}>{busy ? 'Saving…' : 'Make customer'}</button>}</div>
+    <div className="button-row">{canQuote&&<button type="button" className="button button-dark" disabled={loading} onClick={()=>navigate('/workspace/capabilities/SALES?start=1&prospectId='+encodeURIComponent(conversation.prospectPartyId!)+(enquiryMessageId?'&enquiryId='+encodeURIComponent(enquiryMessageId):''))}>Prepare quote</button>}{canConvert&&<button type="button" className="button button-light" disabled={busy} onClick={() => void make()}>{busy ? 'Saving…' : 'Make customer'}</button>}</div>
     {error && <p role="alert">{error}</p>}
   </div>;
 }

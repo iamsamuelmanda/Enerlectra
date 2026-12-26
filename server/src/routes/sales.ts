@@ -27,6 +27,8 @@ const ERRORS_LIST: [string, number, string][] = [
   ['SALES_QUOTE_RECIPIENT_REQUIRED',422,'Choose either a saved prospect or a customer'],
   ['SALES_PROSPECT_INVALID',422,'Choose an active prospect in this business'],
   ['SALES_PROSPECT_AUTHORITY_REQUIRED',403,'Your role cannot access prospect records'],
+  ['SALES_ENQUIRY_AUTHORITY_REQUIRED',403,'Your role cannot access conversations'],
+  ['SALES_ENQUIRY_INVALID',422,'The enquiry does not match this quote recipient'],
   ['CONTACT_CUSTOMER_AUTHORITY_REQUIRED',403,'A teammate with customer and contact access must confirm this prospect became a customer'],
   ['SALES_SITE_INVALID', 422, 'Choose an active site for this customer'],
   ['SALES_PRODUCT_INVALID', 422, 'Choose a product from your stock list'],
@@ -251,16 +253,35 @@ export function createSalesRouter(db: SupabaseClient): Router {
     }catch(error){return fail(res,error,'Could not raise an invoice from the customer approval');}
   });
 
+  const enquiryContext=async(t:Tenant,messageId:string,customerId:string|null,prospectId:string|null)=>{
+    if(!t.permissions.includes('communication.read'))return null;
+    return rpc('read_quote_enquiry',{p_org:t.organizationId,p_actor:t.actorId,p_message:messageId,p_customer:customerId,p_prospect:prospectId});
+  };
+  router.get('/quote-enquiry/:messageId',async(req,res)=>{
+    try{
+      const t=await resolve(req);if(!gate(t,'write',res))return;
+      const customer=typeof req.query.customerId==='string'?req.query.customerId:null;
+      const prospect=typeof req.query.prospectId==='string'?req.query.prospectId:null;
+      if(!UUID.test(req.params.messageId)||!!customer===!!prospect||(customer&&!UUID.test(customer))||(prospect&&!UUID.test(prospect)))return res.status(422).json({error:'Choose the original enquiry recipient'});
+      if(!t.permissions.includes('communication.read'))return res.status(403).json({error:'Your role cannot access conversations'});
+      const enquiry=await enquiryContext(t,req.params.messageId,customer,prospect);
+      if(!enquiry)return res.status(404).json({error:'Enquiry not found for this recipient'});
+      return res.json({enquiry,organizationId:t.organizationId});
+    }catch(error){return fail(res,error,'Could not load the original enquiry');}
+  });
+
   router.get('/quotes/:quoteId', async (req, res) => {
     try {
       const t = await resolve(req);
       if (!gate(t, 'read', res)) return;
       if (!UUID.test(req.params.quoteId)) return res.status(404).json({ error: 'Quote not found', code: 'SALES_QUOTE_NOT_FOUND' });
-      const { data, error } = await db.from('quotes').select(QUOTE_COLUMNS).eq('organization_id', t.organizationId).eq('id', req.params.quoteId).maybeSingle();
+      const { data, error } = await db.from('quotes').select(`${QUOTE_COLUMNS},source_enquiry_message_id` as const).eq('organization_id', t.organizationId).eq('id', req.params.quoteId).maybeSingle();
       if (error) throw error;
       if (!data) return res.status(404).json({ error: 'Quote not found', code: 'SALES_QUOTE_NOT_FOUND' });
       const names=await prospectNames(t,data.prospect_party_id?[data.prospect_party_id]:[]);
-      return res.json({ quote: {...data,prospectName:names.get(data.prospect_party_id)??null}, lines: await lines(t, 'QUOTE', data.id) });
+      const {source_enquiry_message_id:source,...quote}=data;
+      const enquiry=source?await enquiryContext(t,source,data.customer_id??null,data.prospect_party_id??null):null;
+      return res.json({ quote: {...quote,prospectName:names.get(data.prospect_party_id)??null}, lines: await lines(t, 'QUOTE', data.id), enquiry });
     } catch (error) { return fail(res, error, 'Could not load this quote'); }
   });
 
@@ -297,6 +318,10 @@ export function createSalesRouter(db: SupabaseClient): Router {
     if(b.prospectPartyId!==undefined){
       if(typeof b.prospectPartyId!=='string'||!UUID.test(b.prospectPartyId)||b.customerId)return invalid('SALES_QUOTE_RECIPIENT_REQUIRED');
       if(!t.permissions.includes('relationship.read'))throw new Error('SALES_PROSPECT_AUTHORITY_REQUIRED');
+    }
+    if(b.sourceEnquiryMessageId!==undefined){
+      if(typeof b.sourceEnquiryMessageId!=='string'||!UUID.test(b.sourceEnquiryMessageId))return invalid('SALES_ENQUIRY_INVALID');
+      if(!t.permissions.includes('communication.read'))throw new Error('SALES_ENQUIRY_AUTHORITY_REQUIRED');
     }
     const { id, ...payload } = b;
     const quote = await rpc('save_quote', { p_organization_id: t.organizationId, p_actor_id: t.actorId, p_quote_id: id, p_payload: payload });
