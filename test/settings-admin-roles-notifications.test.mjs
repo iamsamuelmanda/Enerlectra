@@ -24,7 +24,7 @@ test('Workspace exposes roles and receipt-only notification reads', async () => 
   const notifications = await read('client/src/lib/workspace-notifications.ts');
   const consoleSource = await read('client/src/pages/Console.tsx');
   assert.match(people, /Role permissions/);
-  assert.match(people, /people<\{roles:RoleDefinition\[\]\}>\('\/roles'\)/);
+  assert.match(people, /people<\{\s*roles:\s*RoleDefinition\[\]\s*\}>\('\/roles'\)/);
   assert.match(people, /request<T>\(\{\s*organizationId,\s*userId\s*\},\s*path,\s*init\)/);
   assert.match(people, /'X-Organization-ID':\s*scope\.organizationId/);
   assert.match(notifications, /\/intelligence\/ellie\/notifications/);
@@ -35,6 +35,8 @@ test('Workspace exposes roles and receipt-only notification reads', async () => 
   assert.match(consoleSource, /capabilitySelectionPayload/);
   assert.match(consoleSource, /aria-pressed=\{selected\}/);
   assert.match(consoleSource, /\{selected\?'On':'Off'\}/);
-  assert.match(consoleSource, /title: 'Service and repairs', keys: \['FIELD_SERVICE'/);
+  const taxonomy=await read('client/src/lib/work-area-taxonomy.ts');
+  assert.match(consoleSource,/WORK_AREA_GROUPS\.map/);
+  assert.match(taxonomy,/label: 'Service and repairs',\s*keys: \['FIELD_SERVICE'/);
   assert.doesNotMatch(consoleSource, /Commercial operations|Save business operations|More tasks needed:/);
 });

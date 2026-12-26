@@ -774,8 +774,10 @@
 .portfolio-report-measures p{grid-column:1/-1;margin:0;color:#758172;font-size:11px}
 .portfolio-report-comparison{overflow:auto;border:1px solid #e5eae3;border-radius:10px;background:#fff}.portfolio-report-comparison table{width:100%;min-width:480px;border-collapse:collapse;font-size:12px}.portfolio-report-comparison th,.portfolio-report-comparison td{padding:10px 12px;border-bottom:1px solid #edf0eb;text-align:right;white-space:nowrap}.portfolio-report-comparison thead th{background:#f7f9f5;color:#758172;font-size:10px;font-weight:700;text-transform:uppercase}.portfolio-report-comparison th:first-child,.portfolio-report-comparison td:first-child{text-align:left}.portfolio-report-comparison tbody th{color:#364437;font-weight:600}.portfolio-report-comparison tbody tr:last-child th,.portfolio-report-comparison tbody tr:last-child td{border-bottom:0}
 .portfolio-report-timestamp{margin:0}
-.native-record-filters{display:grid;grid-template-columns:minmax(180px,1fr) minmax(140px,.45fr) auto;align-items:end;gap:10px;padding:13px;border:1px solid #e5eae3;border-radius:12px;background:#fbfcfa}
-.native-record-filters .field-wrap{margin:0}
+.native-record-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:13px;border:1px solid #e5eae3;border-radius:12px;background:#fbfcfa}
+.native-record-filters .field-wrap{margin:0;flex:1 1 160px;min-width:0}
+.native-record-filters .field-wrap:first-child{flex:2 1 220px}
+.native-record-filters .button-row{margin:0;flex:0 0 auto}
 .native-record-filters .button{min-height:39px;white-space:nowrap}
 .native-record-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:5px}
 .native-record-expanded{flex:1 1 100%;min-width:0;padding:14px;border:1px solid #e5eae3;border-radius:12px;background:#fff}
@@ -1037,4 +1039,13 @@ section[aria-label="Import settlement statement"] :is(p, li) {
 section[aria-label="Import settlement statement"] :is(.field-wrap, input[type="file"]) {
   min-width: 0;
   max-width: 100%;
+}
+
+/* Print only the deliberately opened quote or invoice, not the customer's workspace. */
+@media print {
+  body:has(.sales-document-preview) * { visibility: hidden !important; }
+  body:has(.sales-document-preview) .sales-document-preview,
+  body:has(.sales-document-preview) .sales-document-preview * { visibility: visible !important; }
+  body:has(.sales-document-preview) .sales-document-preview { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: 100%; background: white; color: black; border: 0; box-shadow: none; }
+  body:has(.sales-document-preview) .sales-print-hidden { display: none !important; }
 }

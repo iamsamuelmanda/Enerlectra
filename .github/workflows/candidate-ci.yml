@@ -4,6 +4,7 @@ on:
     branches:
       - prepare/current-platform-clean-history-24dec
       - migration/gitlab-*
+      - ux/ai-studio-product-experience
       - main
 permissions:
   contents: read

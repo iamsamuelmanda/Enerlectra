@@ -1,5 +1,5 @@
 import EllieMarketReview from '@/components/EllieMarketReview';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, ChevronDown, ListChecks, Mic, Plus, Send, Volume2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiGet, apiPost, apiPostAudio } from '@/lib/api';
@@ -11,7 +11,21 @@ import EllieNativeActionReview from '@/components/EllieNativeActionReview';
 import EllieMessageContext from '@/components/EllieMessageContext';
 import { readEllieVoicePreference } from '@/lib/ellie-voice-preference';
 import { ellieMessageDisplayText } from '@/lib/ellie-message-display';
+import { smartPromptsForModel, type SituationalSignal } from '@/lib/home-role-brief';
 import './ellie-dispatch.css';
+
+type EllieAwarenessResponse = {
+  organizationId: string;
+  counts?: {
+    enabledCapabilityCount?: number;
+  };
+  situational?: {
+    operatingModelKeys?: string[];
+    operatingModelLabels?: string[];
+    enabledCapabilityCount?: number;
+    signals?: SituationalSignal[];
+  };
+};
 
 type EllieResult = { inference: { summary: string; rationale: string; recommendationType: string; confidence: number; evidenceUsed: string[]; targetSituationId?: string }; memoryCount: number; note?: string; conversationId?: string };
 type EllieConversation = { id: string; title: string; status: string; last_message_at: string | null };
@@ -53,10 +67,33 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
   const [canProposeNative, setCanProposeNative] = useState(false);
   const [proposalBusy, setProposalBusy] = useState<string | null>(null);
   const [proposalNotice, setProposalNotice] = useState<{ messageId: string; text: string } | null>(null);
+  const [awareness, setAwareness] = useState<EllieAwarenessResponse | null>(null);
   const mediaRecorder = useRef<MediaRecorder | null>(null);
   const audioChunks = useRef<Blob[]>([]);
   const unmounted = useRef(false);
   const voiceSessionActive = useRef(false);
+
+  const loadAwareness = useCallback(async () => {
+    try {
+      const result = await apiGet<EllieAwarenessResponse>('/intelligence/ellie/brief');
+      if (!unmounted.current) setAwareness(result);
+    } catch {
+      // Keep Ellie usable silently if background context fetch fails.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAwareness();
+    const refreshQuietly = () => {
+      if (document.visibilityState === 'visible') void loadAwareness();
+    };
+    document.addEventListener('visibilitychange', refreshQuietly);
+    window.addEventListener('focus', refreshQuietly);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshQuietly);
+      window.removeEventListener('focus', refreshQuietly);
+    };
+  }, [organizationId, loadAwareness]);
   useEffect(() => {
     unmounted.current = false;
     const loadVoices = () => setSpeechVoices(window.speechSynthesis?.getVoices?.() || []);
@@ -127,7 +164,9 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
     setConversationLoading(false);
     setWorking(true); setError('');
     // A retry already has a message in the thread. Never render it twice.
-    if (!retryMessageId) setPendingQuestion(value.trim());
+    if (!retryMessageId) {
+      setPendingQuestion(value.trim());
+    }
     let accepted = false;
     let activeId = activeConversationRef.current || conversationId;
     try {
@@ -304,7 +343,7 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
       <header className="ellie-dialog-header">
         <div className="ellie-chat-identity">
           <span className="ellie-dispatch-mark"><EllieFlowmark className="ellie-chat-flowmark"/></span>
-          <div><h1 id="ellie-page-title">Ellie</h1><p>Ask about your business</p></div>
+          <div><h1 id="ellie-page-title">Ellie</h1><p>Investigate, understand and plan next steps</p></div>
           <EllieActivitySignal organizationId={organizationId} canApprove={canApprove} canReadSituations={canReadSituations} checking={checking}/>
         </div>
         <div className="ellie-dialog-toolbar">
@@ -325,11 +364,34 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
         </details>}
         <div className="ellie-dispatch-thread" role="region" aria-label="Conversation" aria-busy={conversationLoading || working}>
           {conversationLoading && <p className="ellie-dialog-working" role="status"><span className="home-loader" aria-hidden="true"/> Opening your conversation…</p>}
-          {!conversationLoading && conversationMessages.length === 0 && !working && !error && <div className="ellie-dialog-empty">
-            <EllieFlowmark className="ellie-empty-flowmark"/>
-            <h2>{canSend ? 'What do you need to understand?' : 'Ellie is read-only for your role'}</h2>
-            <p>{canSend ? 'Ask about work, records or changes in your organisation.' : conversations.length ? 'Choose a saved conversation to read it.' : 'You don’t have any saved conversations in this workspace.'}</p>
-          </div>}
+          {!conversationLoading && conversationMessages.length === 0 && !working && !error && (() => {
+            const modelLabels = awareness?.situational?.operatingModelLabels ?? [];
+            const areaCount = awareness?.situational?.enabledCapabilityCount ?? awareness?.counts?.enabledCapabilityCount ?? 0;
+            const prompts = smartPromptsForModel(
+              awareness?.situational?.operatingModelKeys ?? [],
+              awareness?.situational?.signals ?? [],
+            );
+            const contextLine = modelLabels.length
+              ? `Aware of ${modelLabels.join(' · ')}${areaCount ? ` · ${areaCount} work areas` : ''}`
+              : areaCount
+                ? `Aware of ${areaCount} active work areas`
+                : '';
+            return <div className="ellie-dialog-empty">
+              <EllieFlowmark className="ellie-empty-flowmark"/>
+              <h2>{canSend ? 'What should we work through?' : 'Ellie is read-only for your role'}</h2>
+              <p>{canSend ? 'Ask Ellie to explain patterns, spot what’s out of place, or plan your next step.' : conversations.length ? 'Choose a saved conversation to read it.' : 'You don’t have any saved conversations in this workspace.'}</p>
+              {contextLine && <p className="ellie-awareness-line">{contextLine}</p>}
+              {canSend && prompts.length > 0 && (
+                <div className="ellie-starter-prompts" aria-label="Suggested questions">
+                  {prompts.map(prompt => (
+                    <button key={prompt} type="button" className="ellie-starter-prompt" disabled={working} onClick={() => void sendToEllie(prompt)}>
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>;
+          })()}
           {conversationMessages.map(item => {
             const displayText = ellieMessageDisplayText(item.content, item.role);
             const actions = nativeActionIds(item);

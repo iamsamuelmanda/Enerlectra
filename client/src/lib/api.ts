@@ -98,13 +98,13 @@ export function apiPut<T>(path: string, body: unknown, scope?: ApiWriteScope): P
 export function apiPatch<T>(path: string, body: unknown, scope?: ApiWriteScope): Promise<T> { return request<T>(path, 'PATCH', body, scope); }
 export function apiDelete<T>(path: string): Promise<T> { return request<T>(path, 'DELETE'); }
 
-export async function apiPostAudio<T>(path: string, audio: Blob): Promise<T> {
+export async function apiPostBinary<T>(path: string, blob: Blob, fallbackContentType = 'application/octet-stream'): Promise<T> {
   const { data, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) throw sessionError;
   const accessToken = data.session?.access_token;
-  if (!accessToken) throw new Error('Your session has expired. Sign in again.');
+  if (!accessToken) throw new ApiRequestError('Your session has expired. Sign in again.', 401, 'UNAUTHENTICATED');
   const organizationId = getActiveOrganizationId();
-  if (!organizationId) throw new Error('Choose an organization before continuing.');
+  if (!organizationId) throw new Error('Choose an organization before continuing. (ORGANIZATION_CONTEXT_REQUIRED)');
   const requestId = crypto.randomUUID();
   const response = await fetch(`/api${path}`, {
     method: 'POST',
@@ -114,16 +114,20 @@ export async function apiPostAudio<T>(path: string, audio: Blob): Promise<T> {
       'X-Request-ID': requestId,
       'X-Correlation-ID': requestId,
       'X-Organization-ID': organizationId,
-      'Content-Type': audio.type || 'audio/webm',
+      'Content-Type': blob.type || fallbackContentType,
     },
-    body: audio,
+    body: blob,
     credentials: 'same-origin',
   });
   const payload = await response.json().catch(() => undefined);
   if (!response.ok) {
     const details = payload && typeof payload === 'object' ? payload as ApiErrorPayload : undefined;
-    throw new Error(details?.error || `Transcription request failed (${response.status})`);
+    throw presentApiError(details, response.status);
   }
-  if (!payload) throw new Error('The transcription service returned an invalid response.');
+  if (!payload) throw new Error('The API returned an empty or invalid response.');
   return payload as T;
+}
+
+export async function apiPostAudio<T>(path: string, audio: Blob): Promise<T> {
+  return apiPostBinary<T>(path, audio, 'audio/webm');
 }
