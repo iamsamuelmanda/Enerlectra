@@ -21,6 +21,12 @@ import {monitoringAlertNextStep, MONITORING_NEXT_STEPS as monitoringNextStep, mo
 import {NATIVE_RECORD_DOMAINS as D} from '../services/nativeRecordDomains.js';
 import {ACCEPTED_QUOTE_DETAILS_KEY,normalizeAcceptedQuote,prepareAcceptedQuoteLink,readAcceptedQuoteHistory,type AcceptedQuote} from '../services/acceptedQuoteHandoff.js';
 import {canSeeFieldVisit,fieldVisitAssigneeScope} from '../services/fieldVisitAccess.js';
+type PaymentReceipt={id:string;channel:'WHATSAPP_BUSINESS'|'STAFF_SHARE';messageId?:string;requestId?:string;confirmed?:false;recordedBy:string;recordedAt:string};
+/** Receipts linked to a payment check: WhatsApp messages from the business number, or unconfirmed staff shares. */
+function paymentReceipts(details:unknown):PaymentReceipt[]{
+ const value=details&&typeof details==='object'&&!Array.isArray(details)?(details as Record<string,unknown>).receipts:null;
+ return Array.isArray(value)?value.filter((item):item is PaymentReceipt=>Boolean(item)&&typeof item==='object'&&(item.channel==='WHATSAPP_BUSINESS'||item.channel==='STAFF_SHARE')&&typeof item.recordedAt==='string'):[];
+}
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -99,6 +105,28 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
  router.use('/service-cases/:capability/:sourceId/visits',createServiceCaseVisitsRouter(authDb,serviceDb));
  router.use('/field-service/:visitId/reports',createFieldServiceReportsRouter(authDb,serviceDb));
  async function ctx(req:Request){return resolver.resolve({accessToken:bearer(req),organizationId:req.header('x-organization-id')||undefined,correlationId:req.header('x-correlation-id')||crypto.randomUUID(),requestId:req.header('x-request-id')||crypto.randomUUID(),source:'api'});}
+ // The customer's linked WhatsApp chat for a receipt, and until when WhatsApp lets the business write freely.
+ async function whatsappReceiptContact(t:Awaited<ReturnType<typeof ctx>>,customerId:string){
+  const {data:contacts,error}=await serviceDb.from('communication_contacts').select('id,display_name')
+   .eq('organization_id',t.organizationId).eq('customer_id',customerId).eq('verification_status','VERIFIED').eq('channel','WHATSAPP').limit(2);
+  if(error)throw error;
+  // Two linked chats: staff choose in Messages rather than the receipt guessing.
+  if(!contacts||contacts.length!==1)return null;
+  const {data:last,error:lastError}=await serviceDb.from('communication_messages').select('occurred_at')
+   .eq('organization_id',t.organizationId).eq('contact_id',contacts[0].id).eq('channel','WHATSAPP').eq('direction','INBOUND')
+   .order('occurred_at',{ascending:false}).limit(1).maybeSingle();
+  if(lastError)throw lastError;
+  const windowEndsAt=last?.occurred_at&&Number.isFinite(Date.parse(last.occurred_at))?new Date(Date.parse(last.occurred_at)+24*60*60*1000).toISOString():null;
+  return {id:contacts[0].id,name:contacts[0].display_name??null,windowEndsAt};
+ }
+ const equipmentEventErrors:Array<[string,number,string]>=[
+ ['EQUIPMENT_EVENT_FROM_FUTURE',422,'The reading time is in the future. Check the device clock.'],
+ ['EQUIPMENT_EVENT_IDENTITY_CONFLICT',409,'The serial number does not match this equipment record.'],
+ ['EQUIPMENT_EVENT_SITE_CONFLICT',409,'This equipment is recorded at a different site.'],
+ ['EQUIPMENT_EVENT_ASSET_NOT_FOUND',404,'Equipment not found in this workspace.'],
+ ['EQUIPMENT_EVENT_SITE_NOT_FOUND',404,'Site not found in this workspace.'],
+ ['EQUIPMENT_EVENT_INVALID',422,'Monitoring event requires source identity, alert code, title, valid severity and observedAt'],
+];
  const keyOf=(s:string)=>keys.includes(s as Key)?s as Key:null;
  function gate(t:Awaited<ReturnType<typeof ctx>>,k:Key,mode:'read'|'write',res:Response){if(!t.operatingContext.capabilities.includes(k)){err(res,409,'Capability is not enabled','CAPABILITY_NOT_ENABLED');return false;}const p=D[k][mode];if(!t.permissions.includes(p)){err(res,403,'Required permission is missing','MISSING_PERMISSION');return false;}return true;}
  // One reviewed intake contract for any quote source. This links evidence
@@ -590,7 +618,80 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    return err(res,503,'Monitoring alerts are temporarily unavailable','MONITORING_ATTENTION_UNAVAILABLE');
   }
  });
- router.post('/monitoring/events',async(req,res)=>{try{const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;const b=req.body;if(!object(b)||typeof b.sourceKey!=='string'||!b.sourceKey.trim()||b.sourceKey.length>120||typeof b.sourceEventId!=='string'||!b.sourceEventId.trim()||b.sourceEventId.length>200||typeof b.alertCode!=='string'||!b.alertCode.trim()||b.alertCode.length>120||typeof b.title!=='string'||!b.title.trim()||b.title.length>250||typeof b.severity!=='string'||!['INFO','LOW','MEDIUM','HIGH','CRITICAL'].includes(b.severity.toUpperCase())||typeof b.observedAt!=='string'||!Number.isFinite(Date.parse(b.observedAt)))return err(res,422,'Monitoring event requires source identity, alert code, title, valid severity and observedAt','MONITORING_EVENT_INVALID');if(b.details!==undefined&&!object(b.details))return err(res,400,'details must be an object','MONITORING_EVENT_INVALID');for(const f of Object.keys(b))if(!['sourceKey','sourceEventId','alertCode','title','severity','observedAt','siteId','assetId','details'].includes(f))return err(res,400,'Unsupported monitoring event field: '+f,'MONITORING_EVENT_FIELD_NOT_ALLOWED');for(const [field,table] of [['siteId','sites'],['assetId','assets']] as const)if(!await validateTenantResource(t,table,b[field],field,res))return;if(!await validateResourceLinks(t,b,res))return;const row={organization_id:t.organizationId,source_key:b.sourceKey.trim(),source_event_id:b.sourceEventId.trim(),alert_code:b.alertCode.trim(),title:b.title.trim(),severity:b.severity.toUpperCase(),observed_at:new Date(b.observedAt).toISOString(),site_id:b.siteId??null,asset_id:b.assetId??null,details:b.details??{},created_by:t.actorId,last_actor_id:t.actorId};const inserted=await serviceDb.from('monitoring_alerts').upsert(row,{onConflict:'organization_id,source_key,source_event_id',ignoreDuplicates:true}).select('*').maybeSingle();if(inserted.error)throw inserted.error;if(inserted.data)return res.status(201).json({capability:'MONITORING',duplicate:false,alert:inserted.data});const existing=await serviceDb.from('monitoring_alerts').select('*').eq('organization_id',t.organizationId).eq('source_key',row.source_key).eq('source_event_id',row.source_event_id).maybeSingle();if(existing.error)throw existing.error;if(!existing.data)return err(res,503,'Monitoring event was not persisted; retry with the same source event ID','MONITORING_EVENT_PERSISTENCE_UNCONFIRMED');return res.status(200).json({capability:'MONITORING',duplicate:true,alert:existing.data});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not ingest monitoring event','MONITORING_EVENT_INGEST_FAILED');}});
+ router.post('/monitoring/events',async(req,res)=>{try{const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;const b=req.body;if(!object(b)||typeof b.sourceKey!=='string'||!b.sourceKey.trim()||b.sourceKey.length>120||typeof b.sourceEventId!=='string'||!b.sourceEventId.trim()||b.sourceEventId.length>200||typeof b.alertCode!=='string'||!b.alertCode.trim()||b.alertCode.length>120||typeof b.title!=='string'||!b.title.trim()||b.title.length>250||typeof b.severity!=='string'||!['INFO','LOW','MEDIUM','HIGH','CRITICAL'].includes(b.severity.toUpperCase())||typeof b.observedAt!=='string'||!Number.isFinite(Date.parse(b.observedAt)))return err(res,422,'Monitoring event requires source identity, alert code, title, valid severity and observedAt','MONITORING_EVENT_INVALID');if(b.details!==undefined&&!object(b.details))return err(res,400,'details must be an object','MONITORING_EVENT_INVALID');for(const f of Object.keys(b))if(!['sourceKey','sourceEventId','alertCode','title','severity','observedAt','siteId','assetId','details','manufacturer','serialNumber','evidenceClass','channel'].includes(f))return err(res,400,'Unsupported monitoring event field: '+f,'MONITORING_EVENT_FIELD_NOT_ALLOWED');for(const f of ['manufacturer','serialNumber'] as const)if(b[f]!==undefined&&b[f]!==null&&(typeof b[f]!=='string'||!b[f].trim()||b[f].length>120))return err(res,422,'Manufacturer and serial number must be 1-120 characters','MONITORING_EVENT_INVALID');
+ // A signed-in person can record what they saw or what a customer told them. Only an authorized
+ // connection can deliver verified readings, so that claim is never accepted here.
+ const evidenceClass=b.evidenceClass===undefined?'STAFF_OBSERVATION':b.evidenceClass;if(evidenceClass==='VERIFIED_TELEMETRY')return err(res,422,'Verified readings can only come from a connected monitoring system','EQUIPMENT_TELEMETRY_REQUIRES_CONNECTION');if(typeof evidenceClass!=='string'||!['STAFF_OBSERVATION','CUSTOMER_REPORT'].includes(evidenceClass))return err(res,422,'Choose who observed this: staff or the customer','MONITORING_EVENT_INVALID');const channel=b.channel===undefined?'MANUAL':b.channel;if(typeof channel!=='string'||!['MANUAL','WHATSAPP'].includes(channel))return err(res,422,'Choose how this report arrived','MONITORING_EVENT_INVALID');
+ for(const [field,table] of [['siteId','sites'],['assetId','assets']] as const)if(!await validateTenantResource(t,table,b[field],field,res))return;if(!await validateResourceLinks(t,b,res))return;
+ const {data,error}=await serviceDb.rpc('record_equipment_event',{p_organization_id:t.organizationId,p_actor_id:t.actorId,p_channel:channel,p_evidence_class:evidenceClass,p_connection_id:null,p_source_key:b.sourceKey.trim(),p_source_event_id:b.sourceEventId.trim(),p_alert_code:b.alertCode.trim(),p_title:b.title.trim(),p_severity:b.severity.toUpperCase(),p_observed_at:new Date(b.observedAt).toISOString(),p_asset_id:b.assetId??null,p_manufacturer:b.manufacturer??null,p_serial:b.serialNumber??null,p_site_id:b.siteId??null,p_details:b.details??{}});
+ if(error){const known=equipmentEventErrors.find(([code])=>String(error.message??'').includes(code));if(known)return err(res,known[1],known[2],known[0]);throw error;}
+ const result=data as {duplicate?:boolean;alert?:unknown}|null;if(!result?.alert)return err(res,503,'Monitoring event was not persisted; retry with the same source event ID','MONITORING_EVENT_PERSISTENCE_UNCONFIRMED');
+ return res.status(result.duplicate?200:201).json({capability:'MONITORING',duplicate:!!result.duplicate,alert:result.alert});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not ingest monitoring event','MONITORING_EVENT_INGEST_FAILED');}});
+ // From an equipment fault to the next record, without typing anything again. Each step links back
+ // to the fault, reuses a record that is already open for this equipment, and never touches the unit.
+ async function loadFault(t:Awaited<ReturnType<typeof ctx>>,id:string,res:Response){
+  if(!UUID.test(id)){err(res,404,'Fault not found','MONITORING_FAULT_NOT_FOUND');return null;}
+  const {data,error}=await serviceDb.from('monitoring_alerts').select('*').eq('organization_id',t.organizationId).eq('id',id).maybeSingle();if(error)throw error;
+  if(!data){err(res,404,'Fault not found','MONITORING_FAULT_NOT_FOUND');return null;}
+  if(!data.asset_id){err(res,409,'Link this report to its equipment first','EQUIPMENT_FAULT_UNLINKED');return null;}
+  const asset=await serviceDb.from('assets').select('id,site_id,customer_id,manufacturer,model,serial_number').eq('organization_id',t.organizationId).eq('id',data.asset_id).maybeSingle();if(asset.error)throw asset.error;
+  if(!asset.data){err(res,409,'Link this report to its equipment first','EQUIPMENT_FAULT_UNLINKED');return null;}
+  return {alert:data,asset:asset.data};
+ }
+ async function linkToFault(t:Awaited<ReturnType<typeof ctx>>,alert:any,patch:Record<string,string>){
+  const {error}=await serviceDb.from('monitoring_alerts').update({details:{...(object(alert.details)?alert.details:{}),...patch},last_actor_id:t.actorId}).eq('organization_id',t.organizationId).eq('id',alert.id).eq('updated_at',alert.updated_at);
+  if(error)throw error;
+ }
+ router.post('/monitoring/records/:id/case',async(req,res)=>{try{
+  const t=await ctx(req);if(!gate(t,'MONITORING','read',res)||!gate(t,'CUSTOMER_SUPPORT','write',res))return;
+  const fault=await loadFault(t,req.params.id,res);if(!fault)return;const {alert,asset}=fault;
+  const linked=typeof alert.details?.caseId==='string'?await serviceDb.from('customer_support_cases').select('*').eq('organization_id',t.organizationId).eq('id',alert.details.caseId).maybeSingle():{data:null,error:null};if(linked.error)throw linked.error;
+  if(linked.data)return res.json({duplicate:true,case:linked.data});
+  const open=await serviceDb.from('customer_support_cases').select('*').eq('organization_id',t.organizationId).eq('asset_id',asset.id).in('status',['OPEN','ASSIGNED','IN_PROGRESS','WAITING_CUSTOMER']).order('created_at',{ascending:false}).limit(1);if(open.error)throw open.error;
+  if(open.data?.[0]){await linkToFault(t,alert,{caseId:open.data[0].id});return res.json({duplicate:true,case:open.data[0]});}
+  if(!asset.customer_id)return err(res,409,'This equipment has no customer. Add the customer to the equipment first.','EQUIPMENT_CUSTOMER_REQUIRED');
+  const priority=alert.severity==='CRITICAL'?'URGENT':alert.severity==='HIGH'?'HIGH':alert.severity==='INFO'?'LOW':'NORMAL';
+  const {data,error}=await serviceDb.from('customer_support_cases').insert({organization_id:t.organizationId,customer_id:asset.customer_id,site_id:asset.site_id??alert.site_id??null,asset_id:asset.id,category:'Equipment fault',priority,title:('Equipment fault: '+alert.title).slice(0,250),details:{monitoringAlertId:alert.id,evidenceClass:alert.evidence_class??'STAFF_OBSERVATION',observedAt:alert.observed_at},created_by:t.actorId,last_actor_id:t.actorId}).select('*').single();if(error)throw error;
+  await linkToFault(t,alert,{caseId:data.id});
+  return res.status(201).json({duplicate:false,case:data});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not open a case for this fault','EQUIPMENT_FAULT_CASE_FAILED');}});
+ router.post('/monitoring/records/:id/warranty-claim',async(req,res)=>{try{
+  const t=await ctx(req);if(!gate(t,'MONITORING','read',res)||!gate(t,'WARRANTY','write',res))return;
+  if(!t.permissions.includes('asset.read'))return err(res,403,'Equipment access is required to check warranty coverage','MISSING_PERMISSION');
+  const fault=await loadFault(t,req.params.id,res);if(!fault)return;const {alert,asset}=fault;
+  const open=await serviceDb.from('warranty_claims').select('*').eq('organization_id',t.organizationId).eq('asset_id',asset.id).in('status',['OPEN','UNDER_REVIEW','APPROVED','IN_REPAIR']).order('created_at',{ascending:false}).limit(1);if(open.error)throw open.error;
+  if(open.data?.[0]){await linkToFault(t,alert,{warrantyClaimId:open.data[0].id});return res.json({duplicate:true,claim:open.data[0]});}
+  // Eligibility is judged on the day the fault happened.
+  const day=String(alert.observed_at).slice(0,10);
+  const cover=await serviceDb.from('asset_warranty_coverages').select('policy_reference,starts_on,ends_on').eq('organization_id',t.organizationId).eq('asset_id',asset.id).eq('status','ACTIVE').lte('starts_on',day).gte('ends_on',day).limit(1);if(cover.error)throw cover.error;
+  const coverage=cover.data?.[0];if(!coverage)return err(res,409,'No saved warranty covers this equipment on the day of the fault','WARRANTY_NOT_COVERED');
+  const {data,error}=await serviceDb.from('warranty_claims').insert({organization_id:t.organizationId,customer_id:asset.customer_id,site_id:asset.site_id??alert.site_id??null,asset_id:asset.id,defect_description:(alert.title+' (reported '+day+')').slice(0,2000),title:('Warranty: '+alert.title).slice(0,250),details:{monitoringAlertId:alert.id,manufacturer:asset.manufacturer,model:asset.model,serialNumber:asset.serial_number,policyReference:coverage.policy_reference,coverageEndsOn:coverage.ends_on,caseId:typeof alert.details?.caseId==='string'?alert.details.caseId:null},created_by:t.actorId,last_actor_id:t.actorId}).select('*').single();if(error)throw error;
+  await linkToFault(t,alert,{warrantyClaimId:data.id});
+  return res.status(201).json({duplicate:false,claim:data});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not raise the warranty claim','EQUIPMENT_FAULT_CLAIM_FAILED');}});
+ router.post('/monitoring/records/:id/resolution',async(req,res)=>{try{
+  const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;
+  const b=req.body;if(!object(b)||Object.keys(b).some(f=>!['outcome','evidence','cost'].includes(f))||typeof b.outcome!=='string'||!b.outcome.trim()||b.outcome.trim().length>2000||!Array.isArray(b.evidence)||!b.evidence.length||b.evidence.length>10||b.evidence.some((x:unknown)=>!object(x)||typeof x.type!=='string'||!x.type.trim()||typeof x.reference!=='string'||!x.reference.trim()||x.reference.length>300))return err(res,422,'Say what fixed it and add evidence','EQUIPMENT_RESOLUTION_INVALID');
+  let cost: {amount:number;currency:string;borneBy:string}|null=null;
+  const suppliedCost=b.cost;
+  if(suppliedCost!==null&&suppliedCost!==undefined){
+   if(!object(suppliedCost)||Object.keys(suppliedCost).some(f=>!['amount','currency','borneBy'].includes(f))||typeof suppliedCost.amount!=='number'||!Number.isFinite(suppliedCost.amount)||suppliedCost.amount<0||suppliedCost.amount>=1e12||Number(suppliedCost.amount.toFixed(2))!==suppliedCost.amount||typeof suppliedCost.currency!=='string'||!/^[A-Z]{3}$/.test(suppliedCost.currency)||typeof suppliedCost.borneBy!=='string'||!['WARRANTY','CUSTOMER','COMPANY'].includes(suppliedCost.borneBy))return err(res,422,'Enter the cost, its currency and who paid','EQUIPMENT_RESOLUTION_COST_INVALID');
+   cost={amount:suppliedCost.amount,currency:suppliedCost.currency,borneBy:suppliedCost.borneBy};
+  }
+  const {data:alert,error}=await serviceDb.from('monitoring_alerts').select('*').eq('organization_id',t.organizationId).eq('id',req.params.id).maybeSingle();if(error)throw error;
+  if(!UUID.test(req.params.id)||!alert)return err(res,404,'Fault not found','MONITORING_FAULT_NOT_FOUND');
+  if(alert.owner_id&&alert.owner_id!==t.actorId&&!t.permissions.includes('work.assign'))return err(res,403,'Only the alert owner or an authorised manager can update this alert','MONITORING_OWNER_REQUIRED');
+  if(!['OPEN','ACKNOWLEDGED','INVESTIGATING','ESCALATED'].includes(alert.status))return err(res,409,'This fault is already closed','EQUIPMENT_FAULT_CLOSED');
+  if(cost?.borneBy==='WARRANTY'){
+   if(!alert.asset_id)return err(res,409,'Link this report to its equipment first','EQUIPMENT_FAULT_UNLINKED');
+   const claim=await serviceDb.from('warranty_claims').select('id').eq('organization_id',t.organizationId).eq('asset_id',alert.asset_id).in('status',['APPROVED','IN_REPAIR','RESOLVED','CLOSED']).limit(1);if(claim.error)throw claim.error;
+   if(!claim.data?.length)return err(res,409,'Record the warranty decision before saying the warranty paid','WARRANTY_DECISION_REQUIRED');
+  }
+  const now=new Date().toISOString();
+  const updated=await serviceDb.from('monitoring_alerts').update({status:'RESOLVED',outcome:b.outcome.trim(),evidence:b.evidence.map((x:any)=>({type:x.type.trim(),reference:x.reference.trim()})),resolved_at:now,resolution_cost:cost?.amount??null,resolution_currency:cost?.currency??null,cost_borne_by:cost?.borneBy??null,last_actor_id:t.actorId}).eq('organization_id',t.organizationId).eq('id',alert.id).eq('status',alert.status).select('*').maybeSingle();if(updated.error)throw updated.error;
+  if(!updated.data)return err(res,409,'This fault changed while you were recording it. Reload and try again.','CAPABILITY_CONCURRENT_UPDATE');
+  return res.json({record:updated.data});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not record the fix','EQUIPMENT_RESOLUTION_FAILED');}});
  router.post('/monitoring/records/:id/work',async(req,res)=>{try{
   const t=await ctx(req);if(!gate(t,'MONITORING','write',res))return;
   if(!UUID.test(req.params.id))return err(res,400,'Invalid monitoring alert ID','MONITORING_ALERT_ID_INVALID');
@@ -875,6 +976,17 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   ['CUSTOMER','/customers/:caseId/payments'],
   ['INVOICE','/invoices/:caseId/payments'],
  ] as const){
+  // Which payments belong to this customer, case or invoice (the same rule as the payment list).
+  const paymentSourceScope=async(t:Awaited<ReturnType<typeof ctx>>,sourceId:string)=>{
+   const table=paymentSource==='SUPPORT'?'customer_support_cases':paymentSource==='CUSTOMER'?'customers':'invoices';
+   const {data,error}=await serviceDb.from(table).select(paymentSource==='CUSTOMER'?'id':paymentSource==='SUPPORT'?'customer_id':'customer_id,collection_obligation_id').eq('organization_id',t.organizationId).eq('id',sourceId).maybeSingle();
+   if(error)throw error;if(!data)return null;
+   const row=data as unknown as {id?:string;customer_id?:string;collection_obligation_id?:string};
+   const customerId=paymentSource==='CUSTOMER'?String(row.id):String(row.customer_id);
+   const matchField=paymentSource==='SUPPORT'?'support_case_id':paymentSource==='CUSTOMER'?'customer_id':'collection_obligation_id';
+   const matchId=paymentSource==='INVOICE'?String(row.collection_obligation_id):sourceId;
+   return {customerId,matchField,matchId};
+  };
   const paymentPermission=(t:Awaited<ReturnType<typeof ctx>>,mode:'read'|'write',res:Response)=>{
    if(paymentSource==='SUPPORT')return gate(t,'CUSTOMER_SUPPORT','read',res)&&(mode==='read'||gate(t,'CUSTOMER_SUPPORT','write',res));
    if(paymentSource==='CUSTOMER')return gate(t,'CUSTOMER_MANAGEMENT',mode,res);
@@ -925,6 +1037,17 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   const matchId=paymentSource==='INVOICE'?source.collection_obligation_id:req.params.caseId;
   const {data,error}=await serviceDb.from('payment_reconciliation_cases').select('id,transaction_amount,currency,status,details,service_delivery_status,collection_allocation_id,collection_obligation_id').eq('organization_id',t.organizationId).eq('customer_id',customerId).eq(matchField,matchId).order('created_at',{ascending:false}).limit(50);
   if(error)throw error;
+  // Receipts: a WhatsApp receipt's status comes from the sent message itself; a share from a staff phone stays unconfirmed.
+  const receiptRows=(data??[]).flatMap((row:any)=>paymentReceipts(row.details));
+  const messageIds=[...new Set(receiptRows.map(entry=>entry.messageId).filter((id):id is string=>typeof id==='string'))];
+  const canMessage=t.permissions.includes('communication.read')&&t.permissions.includes('communication.send');
+  const sentMessages=new Map<string,{status:string;at:string}>();
+  if(messageIds.length&&t.permissions.includes('communication.read')){
+   const sent=await serviceDb.from('communication_messages').select('id,delivery_status,occurred_at').eq('organization_id',t.organizationId).in('id',messageIds);
+   if(sent.error)throw sent.error;
+   for(const message of sent.data??[])sentMessages.set(message.id,{status:message.delivery_status,at:message.occurred_at});
+  }
+  const receiptContact=canMessage?await whatsappReceiptContact(t,customerId):null;
   const {data:org,error:orgError}=await serviceDb.from('organizations').select('name').eq('id',t.organizationId).maybeSingle();
   if(orgError)throw orgError;
   const obligations=new Map<string,{id:string;title:string;status:string;currency:string;paid:number;remaining:number}>();
@@ -933,7 +1056,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    if(owed.error)throw owed.error;
    for(const row of owed.data??[]){const paid=Number(row.amount_allocated);obligations.set(row.id,{id:row.id,title:row.description,status:row.status,currency:row.currency,paid,remaining:(Math.round(Number(row.amount_due)*100)-Math.round(paid*100))/100});}
   }
-  return res.json({enabled:true,currency:paymentSource==='INVOICE'?source.currency:null,obligations:paymentSource==='INVOICE'?[]:[...obligations.values()].filter(row=>['OPEN','PARTIALLY_PAID'].includes(row.status)),businessName:org?.name??null,
+  return res.json({enabled:true,receiptContact,currency:paymentSource==='INVOICE'?source.currency:null,obligations:paymentSource==='INVOICE'?[]:[...obligations.values()].filter(row=>['OPEN','PARTIALLY_PAID'].includes(row.status)),businessName:org?.name??null,
     canMarkTokenPending:paymentSource==='SUPPORT'&&t.permissions.includes('work.execute')&&
       t.permissions.includes(D.PAYMENT_RECONCILIATION.write),
     canRecord:paymentSource==='SUPPORT'?t.permissions.includes('work.execute'):paymentSource==='INVOICE'?source.status==='ISSUED'&&t.permissions.includes('sales.write'):t.permissions.includes('customer.write'),records:(data??[]).map(row=>{
@@ -942,9 +1065,63 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    const statement=object(details.statementEvidence)?details.statementEvidence:{};
    return {id:row.id,amount:row.transaction_amount,currency:row.currency,reference:staff.paymentReference??null,
     recordedByStaff:object(details.staffRecording),paidAt:staff.paidAt??null,paymentStatus:statement.status??null,
-    balance:obligations.get(row.collection_obligation_id)??null,corrected:Boolean(details.balanceCorrection),reconciliationStatus:row.status,tokenStatus:row.service_delivery_status,applied:Boolean(row.collection_allocation_id)};
+    balance:obligations.get(row.collection_obligation_id)??null,corrected:Boolean(details.balanceCorrection),reconciliationStatus:row.status,tokenStatus:row.service_delivery_status,applied:Boolean(row.collection_allocation_id),
+    receipts:paymentReceipts(details).map(entry=>({channel:entry.channel,at:entry.recordedAt,status:entry.channel==='WHATSAPP_BUSINESS'?(sentMessages.get(String(entry.messageId))?.status??'UNKNOWN'):null}))};
   })});
  }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not load payment evidence','STAFF_PAYMENT_READ_FAILED');}});
+ // Link a receipt to a staff-recorded payment. A WhatsApp receipt is sent first through the same
+ // send path as a case reply (POST /communications/whatsapp/send: business number, 24-hour window,
+ // idempotency) and is linked here only if it went to this customer and names this payment. A share
+ // from a staff phone is kept as unconfirmed: it never counts as delivered.
+ router.post(paymentPath+'/:paymentId/receipts',async(req,res)=>{try{
+  const t=await ctx(req);if(!paymentPermission(t,'read',res))return;
+  if(!t.operatingContext.capabilities.includes('PAYMENT_RECONCILIATION'))return err(res,409,'Turn on Payment Reconciliation first','CAPABILITY_NOT_ENABLED');
+  const b=req.body;
+  const viaWhatsApp=object(b)&&Object.keys(b).length===1&&typeof b.messageId==='string'&&UUID.test(b.messageId);
+  const viaShare=object(b)&&Object.keys(b).length===2&&b.channel==='STAFF_SHARE'&&typeof b.requestId==='string'&&UUID.test(b.requestId);
+  if(!UUID.test(req.params.caseId)||!UUID.test(req.params.paymentId)||!viaWhatsApp&&!viaShare)
+   return err(res,422,'Choose the WhatsApp message you sent, or say the receipt was shared another way','PAYMENT_RECEIPT_INVALID');
+  if(viaWhatsApp&&(!t.permissions.includes('communication.read')||!t.permissions.includes('communication.send')))
+   return err(res,403,'Sending a receipt on WhatsApp needs message access','MISSING_PERMISSION');
+  if(!viaWhatsApp&&!t.permissions.includes('work.execute'))return err(res,403,'Your role can’t record receipts','MISSING_PERMISSION');
+  const scope=await paymentSourceScope(t,req.params.caseId);
+  if(!scope)return err(res,404,'The customer, case or invoice was not found','STAFF_PAYMENT_SOURCE_NOT_FOUND');
+  const {data:payment,error:paymentError}=await serviceDb.from('payment_reconciliation_cases').select('id,customer_id,transaction_amount,currency,details,updated_at')
+   .eq('organization_id',t.organizationId).eq('id',req.params.paymentId).eq('customer_id',scope.customerId).eq(scope.matchField,scope.matchId).maybeSingle();
+  if(paymentError)throw paymentError;
+  const details=object(payment?.details)?payment.details:{};
+  const staff=object(details.staffRecording)?details.staffRecording:null;
+  if(!payment||!staff)return err(res,404,'Payment not found here','PAYMENT_RECEIPT_PAYMENT_NOT_FOUND');
+  if(object(details.statementEvidence)&&details.statementEvidence.status==='REVERSED')return err(res,409,'This payment was reported reversed, so no receipt is sent','PAYMENT_RECEIPT_REVERSED');
+  const receipts=paymentReceipts(details);
+  let entry:PaymentReceipt;
+  if(viaWhatsApp){
+   const existing=receipts.find(item=>item.messageId===b.messageId);if(existing)return res.json({receipt:existing,duplicate:true});
+   const {data:message,error:messageError}=await serviceDb.from('communication_messages').select('id,contact_id,channel,direction,text_body,delivery_status')
+    .eq('organization_id',t.organizationId).eq('id',b.messageId).maybeSingle();
+   if(messageError)throw messageError;
+   if(!message||message.channel!=='WHATSAPP'||message.direction!=='OUTBOUND')return err(res,409,'That message wasn’t sent on WhatsApp from this business','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
+   if(message.delivery_status==='FAILED')return err(res,409,'That message wasn’t sent, so it isn’t a receipt','PAYMENT_RECEIPT_NOT_SENT');
+   const {data:contact,error:contactError}=await serviceDb.from('communication_contacts').select('id,customer_id,verification_status')
+    .eq('organization_id',t.organizationId).eq('id',message.contact_id).maybeSingle();
+   if(contactError)throw contactError;
+   if(!contact||contact.verification_status!=='VERIFIED'||contact.customer_id!==payment.customer_id)return err(res,409,'That message went to someone other than this payment’s customer','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
+   const text=String(message.text_body??'');
+   const reference=typeof staff.paymentReference==='string'?staff.paymentReference:'';
+   if(!text.includes(payment.currency+' '+Number(payment.transaction_amount).toFixed(2))||reference&&!text.includes(reference))
+    return err(res,409,'That message doesn’t name this payment’s amount and reference','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
+   entry={id:crypto.randomUUID(),channel:'WHATSAPP_BUSINESS',messageId:message.id,recordedBy:t.actorId,recordedAt:new Date().toISOString()};
+  }else{
+   const existing=receipts.find(item=>item.requestId===b.requestId);if(existing)return res.json({receipt:existing,duplicate:true});
+   entry={id:crypto.randomUUID(),channel:'STAFF_SHARE',requestId:String(b.requestId),confirmed:false,recordedBy:t.actorId,recordedAt:new Date().toISOString()};
+  }
+  if(receipts.length>=50)return err(res,409,'This payment has reached its receipt history limit','PAYMENT_RECEIPT_LIMIT');
+  const {data:saved,error:saveError}=await serviceDb.from('payment_reconciliation_cases').update({details:{...details,receipts:[...receipts,entry]},last_actor_id:t.actorId,updated_at:entry.recordedAt})
+   .eq('organization_id',t.organizationId).eq('id',payment.id).eq('updated_at',payment.updated_at).select('id').maybeSingle();
+  if(saveError)throw saveError;
+  if(!saved)return err(res,409,'The payment changed. Reload it; any WhatsApp message was still sent.','PAYMENT_RECEIPT_CHANGED');
+  return res.status(201).json({receipt:entry,duplicate:false});
+ }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'The receipt couldn’t be linked to the payment','PAYMENT_RECEIPT_FAILED');}});
  }
  router.get('/payment-attention',async(req,res)=>{try{
   const t=await ctx(req);
@@ -1083,7 +1260,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
  if([body.ownerId,body.assignedTo].some(id=>typeof id==='string'&&id!==t.actorId)&&!t.permissions.includes('work.assign'))return err(res,403,'Assigning work to another team member requires assignment access','MISSING_PERMISSION');
  if(!await validateActiveMember(t,body.ownerId,'ownerId',res,k==='MONITORING'))return;
  if(k==='MAINTENANCE'&&!validMaintenanceRecurrence(body.recurrence))return err(res,422,'Choose one-time work or a whole repeat interval from 1 to 365 days','MAINTENANCE_RECURRENCE_INVALID');
- if(!await validateActiveMember(t,body.assignedTo,'assignedTo',res))return;if(k==='FIELD_SERVICE'){const start=body.scheduledStart,end=body.scheduledEnd;if(start!==undefined&&start!==null&&(typeof start!=='string'||!Number.isFinite(Date.parse(start))))return err(res,422,'scheduledStart must be a valid date-time','FIELD_SERVICE_SCHEDULE_INVALID');if(end!==undefined&&end!==null&&(typeof end!=='string'||!Number.isFinite(Date.parse(end))))return err(res,422,'scheduledEnd must be a valid date-time','FIELD_SERVICE_SCHEDULE_INVALID');if(typeof start==='string'&&typeof end==='string'&&start&&end&&Date.parse(end)<=Date.parse(start))return err(res,422,'scheduledEnd must be later than scheduledStart','FIELD_SERVICE_SCHEDULE_INVALID');}if(k==='CUSTOMER_SUPPORT'){if(typeof body.category!=='string'||!body.category.trim()||body.category.trim().length>100)return err(res,422,'A support category of 1–100 characters is required','CUSTOMER_SUPPORT_CATEGORY_INVALID');if(body.priority!==undefined&&!['LOW','NORMAL','HIGH','URGENT'].includes(String(body.priority).toUpperCase()))return err(res,422,'priority must be LOW, NORMAL, HIGH or URGENT','CUSTOMER_SUPPORT_PRIORITY_INVALID');if(body.priority!==undefined)body.priority=String(body.priority).toUpperCase();}if(k==='WARRANTY'&&(typeof body.defectDescription!=='string'||!body.defectDescription.trim()||body.defectDescription.trim().length>4000))return err(res,422,'A warranty defect description of 1–4000 characters is required','WARRANTY_DEFECT_DESCRIPTION_INVALID');if(k==='CONTRACT_MANAGEMENT'){const from=body.effectiveFrom,to=body.effectiveTo;const validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;if(from!==undefined&&from!==null&&!validDate(from))return err(res,422,'effectiveFrom must be a valid YYYY-MM-DD date','CONTRACT_EFFECTIVE_DATE_INVALID');if(to!==undefined&&to!==null&&!validDate(to))return err(res,422,'effectiveTo must be a valid YYYY-MM-DD date','CONTRACT_EFFECTIVE_DATE_INVALID');if(from&&to&&to<from)return err(res,422,'effectiveTo cannot precede effectiveFrom','CONTRACT_DATE_RANGE_INVALID');}if(body.details!==undefined&&!object(body.details))return err(res,400,'details must be an object','CAPABILITY_RECORD_INVALID');if(k==='MAINTENANCE'&&typeof body.dueAt==='string')body.dueAt=maintenanceDueAtInput(body.dueAt);if(k==='MAINTENANCE'&&body.dueAt!==undefined&&body.dueAt!==null&&!maintenanceOccurrenceDate({scheduledFor:body.dueAt}))return err(res,422,'Choose a valid planned maintenance date and time','MAINTENANCE_DATE_REQUIRED');if(k==='MAINTENANCE'&&object(body.recurrence)&&Object.hasOwn(body.recurrence,'intervalDays')&&!maintenanceOccurrenceDate({scheduledFor:body.dueAt}))return err(res,422,'Set the planned maintenance date before saving a repeating plan','MAINTENANCE_RECURRENCE_DATE_REQUIRED');if(body.filters!==undefined&&!object(body.filters))return err(res,400,'filters must be an object','CAPABILITY_RECORD_INVALID');if(body.obligations!==undefined&&!Array.isArray(body.obligations))return err(res,400,'obligations must be an array','CAPABILITY_RECORD_INVALID');if(body.metrics!==undefined&&!Array.isArray(body.metrics))return err(res,400,'metrics must be an array','CAPABILITY_RECORD_INVALID');if(body.dimensions!==undefined&&!Array.isArray(body.dimensions))return err(res,400,'dimensions must be an array','CAPABILITY_RECORD_INVALID');if(body.safetyChecks!==undefined&&!Array.isArray(body.safetyChecks))return err(res,400,'safetyChecks must be an array','CAPABILITY_RECORD_INVALID');if(k==='REMOTE_SERVICE'&&body.safetyChecks!==undefined)return err(res,409,'Safety checks must be recorded through the verified check workflow','REMOTE_SERVICE_CHECKS_REQUIRE_VERIFICATION');if(k==='PAYMENT_RECONCILIATION'&&object(body.details)&&['staffRecording','statementEvidence','statementEvidenceHistory','balanceCorrection','csvImport'].some(key=>Object.hasOwn(body.details as Record<string,unknown>,key)))return err(res,422,'Record payment evidence through the payment or statement action','PAYMENT_EVIDENCE_RESERVED');if(k==='PORTFOLIO_REPORTING'){if(!Array.isArray(body.metrics)||body.metrics.length===0||body.metrics.some(metric=>typeof metric!=='string'||!PORTFOLIO_METRICS.some(spec=>spec.key===metric)))return err(res,422,'Choose at least one supported report measure','PORTFOLIO_REPORT_METRICS_INVALID');for(const key of body.metrics as string[]){const metric=PORTFOLIO_METRICS.find(spec=>spec.key===key);if(!metric||!t.permissions.includes(metric.permission)||('capability' in metric&&!t.operatingContext.capabilities.includes(metric.capability)))return err(res,403,'A selected report measure is not available with your current access','PORTFOLIO_REPORT_METRIC_ACCESS_REQUIRED');}if(!validPortfolioDimensions(body.dimensions??[],body.metrics as string[]))return err(res,422,'Choose a supported report breakdown for every selected measure','PORTFOLIO_REPORT_DIMENSION_INVALID');if(object(body.filters)){const filterKeys=Object.keys(body.filters),from=body.filters.createdFrom,to=body.filters.createdTo,validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;if(filterKeys.some(key=>!['createdFrom','createdTo'].includes(key))||from!==undefined&&!validDate(from)||to!==undefined&&!validDate(to))return err(res,422,'Report date filters must be valid YYYY-MM-DD dates','PORTFOLIO_REPORT_FILTER_INVALID');if(typeof from==='string'&&typeof to==='string'&&from>to)return err(res,422,'Report start date must be on or before its end date','PORTFOLIO_REPORT_DATE_RANGE_INVALID');}}const row:Record<string,unknown>={};for(const [field,value] of Object.entries(body))row[snake(field)]=value;if(k==='MAINTENANCE'&&Object.hasOwn(body,'recurrence'))row.recurrence=body.recurrence??{};row.organization_id=t.organizationId;row.created_by=t.actorId;row.last_actor_id=t.actorId;const {data,error}=await serviceDb.from(spec.table).insert(row).select('*').single();if(error)throw error;return res.status(201).json({capability:k,record:data});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not create capability record','CAPABILITY_CREATE_FAILED');}});
+ if(!await validateActiveMember(t,body.assignedTo,'assignedTo',res))return;if(k==='FIELD_SERVICE'){const start=body.scheduledStart,end=body.scheduledEnd;if(start!==undefined&&start!==null&&(typeof start!=='string'||!Number.isFinite(Date.parse(start))))return err(res,422,'scheduledStart must be a valid date-time','FIELD_SERVICE_SCHEDULE_INVALID');if(end!==undefined&&end!==null&&(typeof end!=='string'||!Number.isFinite(Date.parse(end))))return err(res,422,'scheduledEnd must be a valid date-time','FIELD_SERVICE_SCHEDULE_INVALID');if(typeof start==='string'&&typeof end==='string'&&start&&end&&Date.parse(end)<=Date.parse(start))return err(res,422,'scheduledEnd must be later than scheduledStart','FIELD_SERVICE_SCHEDULE_INVALID');}if(k==='CUSTOMER_SUPPORT'){if(typeof body.category!=='string'||!body.category.trim()||body.category.trim().length>100)return err(res,422,'A support category of 1–100 characters is required','CUSTOMER_SUPPORT_CATEGORY_INVALID');if(body.priority!==undefined&&!['LOW','NORMAL','HIGH','URGENT'].includes(String(body.priority).toUpperCase()))return err(res,422,'priority must be LOW, NORMAL, HIGH or URGENT','CUSTOMER_SUPPORT_PRIORITY_INVALID');if(body.priority!==undefined)body.priority=String(body.priority).toUpperCase();}if(k==='WARRANTY'&&(typeof body.defectDescription!=='string'||!body.defectDescription.trim()||body.defectDescription.trim().length>4000))return err(res,422,'A warranty defect description of 1–4000 characters is required','WARRANTY_DEFECT_DESCRIPTION_INVALID');if(k==='CONTRACT_MANAGEMENT'){const from=body.effectiveFrom,to=body.effectiveTo;const validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;if(from!==undefined&&from!==null&&!validDate(from))return err(res,422,'effectiveFrom must be a valid YYYY-MM-DD date','CONTRACT_EFFECTIVE_DATE_INVALID');if(to!==undefined&&to!==null&&!validDate(to))return err(res,422,'effectiveTo must be a valid YYYY-MM-DD date','CONTRACT_EFFECTIVE_DATE_INVALID');if(from&&to&&to<from)return err(res,422,'effectiveTo cannot precede effectiveFrom','CONTRACT_DATE_RANGE_INVALID');}if(body.details!==undefined&&!object(body.details))return err(res,400,'details must be an object','CAPABILITY_RECORD_INVALID');if(k==='MAINTENANCE'&&typeof body.dueAt==='string')body.dueAt=maintenanceDueAtInput(body.dueAt);if(k==='MAINTENANCE'&&body.dueAt!==undefined&&body.dueAt!==null&&!maintenanceOccurrenceDate({scheduledFor:body.dueAt}))return err(res,422,'Choose a valid planned maintenance date and time','MAINTENANCE_DATE_REQUIRED');if(k==='MAINTENANCE'&&object(body.recurrence)&&Object.hasOwn(body.recurrence,'intervalDays')&&!maintenanceOccurrenceDate({scheduledFor:body.dueAt}))return err(res,422,'Set the planned maintenance date before saving a repeating plan','MAINTENANCE_RECURRENCE_DATE_REQUIRED');if(body.filters!==undefined&&!object(body.filters))return err(res,400,'filters must be an object','CAPABILITY_RECORD_INVALID');if(body.obligations!==undefined&&!Array.isArray(body.obligations))return err(res,400,'obligations must be an array','CAPABILITY_RECORD_INVALID');if(body.metrics!==undefined&&!Array.isArray(body.metrics))return err(res,400,'metrics must be an array','CAPABILITY_RECORD_INVALID');if(body.dimensions!==undefined&&!Array.isArray(body.dimensions))return err(res,400,'dimensions must be an array','CAPABILITY_RECORD_INVALID');if(body.safetyChecks!==undefined&&!Array.isArray(body.safetyChecks))return err(res,400,'safetyChecks must be an array','CAPABILITY_RECORD_INVALID');if(k==='REMOTE_SERVICE'&&body.safetyChecks!==undefined)return err(res,409,'Safety checks must be recorded through the verified check workflow','REMOTE_SERVICE_CHECKS_REQUIRE_VERIFICATION');if(k==='INSTALLATION'&&object(body.details)&&Object.hasOwn(body.details,'nativeQuoteHandoff'))return err(res,422,'Link the accepted native quote from Sales','QUOTE_INSTALL_DETAILS_RESERVED');if(k==='PAYMENT_RECONCILIATION'&&object(body.details)&&['staffRecording','statementEvidence','statementEvidenceHistory','balanceCorrection','csvImport'].some(key=>Object.hasOwn(body.details as Record<string,unknown>,key)))return err(res,422,'Record payment evidence through the payment or statement action','PAYMENT_EVIDENCE_RESERVED');if(k==='PORTFOLIO_REPORTING'){if(!Array.isArray(body.metrics)||body.metrics.length===0||body.metrics.some(metric=>typeof metric!=='string'||!PORTFOLIO_METRICS.some(spec=>spec.key===metric)))return err(res,422,'Choose at least one supported report measure','PORTFOLIO_REPORT_METRICS_INVALID');for(const key of body.metrics as string[]){const metric=PORTFOLIO_METRICS.find(spec=>spec.key===key);if(!metric||!t.permissions.includes(metric.permission)||('capability' in metric&&!t.operatingContext.capabilities.includes(metric.capability)))return err(res,403,'A selected report measure is not available with your current access','PORTFOLIO_REPORT_METRIC_ACCESS_REQUIRED');}if(!validPortfolioDimensions(body.dimensions??[],body.metrics as string[]))return err(res,422,'Choose a supported report breakdown for every selected measure','PORTFOLIO_REPORT_DIMENSION_INVALID');if(object(body.filters)){const filterKeys=Object.keys(body.filters),from=body.filters.createdFrom,to=body.filters.createdTo,validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;if(filterKeys.some(key=>!['createdFrom','createdTo'].includes(key))||from!==undefined&&!validDate(from)||to!==undefined&&!validDate(to))return err(res,422,'Report date filters must be valid YYYY-MM-DD dates','PORTFOLIO_REPORT_FILTER_INVALID');if(typeof from==='string'&&typeof to==='string'&&from>to)return err(res,422,'Report start date must be on or before its end date','PORTFOLIO_REPORT_DATE_RANGE_INVALID');}}const row:Record<string,unknown>={};for(const [field,value] of Object.entries(body))row[snake(field)]=value;if(k==='MAINTENANCE'&&Object.hasOwn(body,'recurrence'))row.recurrence=body.recurrence??{};row.organization_id=t.organizationId;row.created_by=t.actorId;row.last_actor_id=t.actorId;const {data,error}=await serviceDb.from(spec.table).insert(row).select('*').single();if(error)throw error;return res.status(201).json({capability:k,record:data});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not create capability record','CAPABILITY_CREATE_FAILED');}});
  router.patch('/:capability/records/:id',async(req,res)=>{try{
   const t=await ctx(req),k=keyOf(req.params.capability);if(!k)return err(res,404,'Unknown capability','CAPABILITY_UNKNOWN');if(!gate(t,k,'write',res))return;
   const b=req.body;if(!object(b)||!Object.keys(b).length)return err(res,400,'Provide at least one record change','CAPABILITY_EDIT_INVALID');

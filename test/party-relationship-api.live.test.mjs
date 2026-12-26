@@ -1,5 +1,7 @@
 // Intentionally registered only on the separately selected payments acceptance candidate.
 import './platform-payment-peekaboo.live.test.mjs';
+import './quote-to-commissioning-peekaboo.live.test.mjs';
+import './equipment-lifecycle-peekaboo.live.test.mjs';
 import './agreement-relationships.live.test.mjs';
 import './native-support-harness.live.test.mjs';
 import './organization-scoped-actions.live.test.mjs';

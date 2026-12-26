@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { apiGet, apiPost } from '@/lib/api';
+import { ApiRequestError, apiGet, apiPost } from '@/lib/api';
 
 type Balance = { id:string; title:string; currency:string; paid:number; remaining:number };
 type Payment = {
   id: string; amount: number; currency: string; paidAt: string | null; reference: string | null;
   recordedByStaff: boolean; paymentStatus: string | null; reconciliationStatus: string; tokenStatus: string; applied: boolean; corrected:boolean; balance: Balance | null;
+  receipts?: Receipt[];
 };
-type Evidence = { enabled: boolean; businessName: string | null; records: Payment[]; canRecord: boolean; canMarkTokenPending?:boolean; obligations: Balance[]; currency?:string|null };
+type Receipt = { channel: 'WHATSAPP_BUSINESS' | 'STAFF_SHARE'; at: string; status: string | null };
+type ReceiptContact = { id: string; name: string | null; windowEndsAt: string | null };
+type Evidence = { enabled: boolean; businessName: string | null; records: Payment[]; canRecord: boolean; canMarkTokenPending?:boolean; obligations: Balance[]; currency?:string|null; receiptContact?: ReceiptContact | null };
+// A WhatsApp receipt shows what WhatsApp reported for the message itself.
+const SENT: Record<string, string> = { QUEUED:'Sending', UNKNOWN:'Not confirmed yet', SENT:'Sent', DELIVERED:'Delivered', READ:'Read', FAILED:'Not sent' };
+const receiptLine = (receipt: Receipt) => receipt.channel === 'WHATSAPP_BUSINESS'
+  ? 'Receipt sent from your business WhatsApp · ' + (SENT[receipt.status ?? 'UNKNOWN'] ?? receipt.status ?? 'Not confirmed yet')
+  : 'Receipt shared from a staff phone · Enerlectra can’t confirm it arrived';
 const states: Record<string, string> = { NOT_TRACKED:'Not recorded', PENDING:'Pending', DELIVERED:'Delivered', FAILED:'Not delivered' };
 const paymentState = (payment: Payment) => payment.paymentStatus === 'REVERSED' ? 'Reversal reported' :
   payment.paymentStatus === 'CONFIRMED' && ['MATCHED','PARTIALLY_MATCHED','RESOLVED'].includes(payment.reconciliationStatus) ?
@@ -23,6 +31,9 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
   const [busy,setBusy] = useState(false);
   const [open,setOpen] = useState(false);
   const [ack,setAck] = useState('');
+  const [ackPayment,setAckPayment] = useState<Payment | null>(null);
+  // An unconfirmed WhatsApp send is retried with the same key, so the receipt can never go out twice.
+  const pendingReceipt = useRef<{key:string; text:string} | null>(null);
   const pending = useRef<{key:string; payload:string} | null>(null);
   const pendingTokens = useRef(new Map<string,string>());
   const load = useCallback(async () => {
@@ -67,11 +78,35 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
     const content=[evidence.businessName,'Payment acknowledgement',money(payment),when(payment.paidAt),
       payment.reference ? 'Reference: '+payment.reference : null,payment.balance ? 'Remaining balance: '+payment.balance.currency+' '+payment.balance.remaining.toFixed(2) : null,paymentState(payment),'Not a tax invoice.']
       .filter(Boolean).join('\n');
-    setAck(content);
+    setAck(content);setAckPayment(payment);
   };
+  const linkReceipt=async(payment:Payment,body:Record<string,string>)=>apiPost(path+'/'+encodeURIComponent(payment.id)+'/receipts',body);
+  const contact=evidence.receiptContact??null;
+  const windowOpen=Boolean(contact?.windowEndsAt&&Date.parse(contact.windowEndsAt)>Date.now());
+  const sendReceipt=async()=>{
+    if(busy||!ack||!ackPayment||!contact||!windowOpen)return;
+    const key=pendingReceipt.current?.text===ack?pendingReceipt.current.key:crypto.randomUUID();
+    pendingReceipt.current={key,text:ack};setBusy(true);setError('');setNotice('');
+    try{
+      const sent=await apiPost<{message:{id:string}}>('/communications/whatsapp/send',{contactId:contact.id,textBody:ack,idempotencyKey:'receipt:'+ackPayment.id+':'+key});
+      pendingReceipt.current=null;
+      try{await linkReceipt(ackPayment,{messageId:sent.message.id});setNotice('Sent from your business WhatsApp. Its delivery shows on the payment.');}
+      catch{setNotice('Sent from your business WhatsApp, but it couldn’t be linked to this payment. It shows in the customer’s chat.');}
+      if(source==='support')await apiPost('/communications/support-cases/'+encodeURIComponent(caseId)+'/whatsapp-replies',{messageId:sent.message.id}).catch(()=>undefined);
+      setAck('');setAckPayment(null);
+    }catch(e){
+      const notSent=e instanceof ApiRequestError&&e.confirmedNotSent;
+      if(notSent)pendingReceipt.current=null;
+      const reason=e instanceof Error?e.message:'The receipt was not sent.';
+      setError(notSent||!(e instanceof ApiRequestError)||e.status<500?'Not sent. '+reason:reason+' Sending again uses the same message, so it can’t go out twice.');
+    }finally{setBusy(false);await load();}
+  };
+  // Fallback only: Enerlectra can't see whether a share from a staff phone arrived, so it's kept as unconfirmed.
   const share=async()=>{
-    if(navigator.share){try{await navigator.share({text:ack});}catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setError('Could not open sharing. Copy the message below.');}}
-    else try{await navigator.clipboard.writeText(ack);setNotice('Copied. Choose the customer’s WhatsApp chat to share it.');}catch{setError('Select and copy the message below.');}
+    let shared=false;
+    if(navigator.share){try{await navigator.share({text:ack});shared=true;}catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setError('Could not open sharing. Copy the message below.');}}
+    else try{await navigator.clipboard.writeText(ack);shared=true;setNotice('Copied. Paste it into the customer’s chat. Enerlectra can’t confirm it arrived.');}catch{setError('Select and copy the message below.');}
+    if(shared&&ackPayment){try{await linkReceipt(ackPayment,{channel:'STAFF_SHARE',requestId:crypto.randomUUID()});}catch{/* the share itself already happened */}await load();}
   };
   return <section className="panel form-stack" aria-label="Payment and token evidence">
     <h4>Payments and tokens</h4>
@@ -81,6 +116,7 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
         {payment.reference && <p>Reference: {payment.reference}</p>}
         {payment.balance && <p>{payment.balance.title}: {payment.balance.currency} {payment.balance.paid.toFixed(2)} applied · {payment.balance.remaining.toFixed(2)} still owed</p>}
         <p>Token or credit: {states[payment.tokenStatus]??'Not recorded'}</p>
+        {(payment.receipts??[]).map((receipt,index)=><p key={index} className="muted">{receiptLine(receipt)} · {when(receipt.at)}</p>)}
         <p>{payment.paymentStatus==='REVERSED' ? payment.corrected?'Finance corrected the balance. The original record is retained.':'Ask finance to review any amount already applied.' :
           !payment.applied ? 'Not yet applied to the customer’s balance from this payment check.' :
             payment.tokenStatus==='DELIVERED'?'Payment applied to the balance.':'Payment applied. Check token delivery separately.'}</p>
@@ -91,7 +127,11 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
       </li>)}</ul>}
     {ack && <div className="form-stack">
       <label>Payment acknowledgement<textarea className="field" readOnly rows={7} value={ack}/></label>
-      <button type="button" className="button button-light" onClick={()=>void share()}>Share or copy acknowledgement</button>
+      {contact ? windowOpen
+        ? <button type="button" className="button button-dark" disabled={busy} onClick={()=>void sendReceipt()}>{busy?'Sending…':'Send from business WhatsApp'+(contact.name?' to '+contact.name:'')}</button>
+        : <p className="muted">WhatsApp lets your business number write for 24 hours after the customer’s last message, and that time has passed. When they write again, you can send it from here.</p>
+        : <p className="muted">No single WhatsApp chat is linked to this customer, so the receipt can’t go from your business number. Link their chat in Messages first.</p>}
+      <button type="button" className="button button-light" onClick={()=>void share()}>Share from this phone instead (not tracked)</button>
     </div>}
     {evidence.canRecord && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Record a payment</button>}
     {open && <form className="form-stack" onSubmit={event=>void submit(event)}>

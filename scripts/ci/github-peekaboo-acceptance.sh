@@ -6,7 +6,7 @@ set -euo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == iamsamuelmanda/Enerlectra ]]
 [[ "${GITHUB_JOB:-}" == authenticated-peekaboo ]]
 case "${GITHUB_REF:-}" in
-  refs/heads/prepare/current-platform-clean-history-24dec|refs/heads/main) ;;
+  refs/heads/prepare/current-platform-clean-history-24dec|refs/heads/main|refs/heads/migration/gitlab-release-verification) ;;
   *) echo 'Ref is not an approved protected acceptance branch' >&2; exit 1 ;;
 esac
 [[ "$(git rev-parse HEAD)" == "${GITHUB_SHA:?Missing exact candidate SHA}" ]]

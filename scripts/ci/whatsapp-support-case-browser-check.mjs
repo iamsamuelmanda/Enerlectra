@@ -108,8 +108,18 @@ try {
           if(!payments.some(item=>item.id===body.requestId))payments.push({id:body.requestId,amount:body.amount,currency:body.currency,reference:body.paymentReference,paidAt:body.paidAt,recordedByStaff:true,paymentStatus:null,reconciliationStatus:'OPEN',tokenStatus:'NOT_TRACKED',applied:false,balance:null});
           return route.fulfill({json:{record:payments[0]}});
         }
-        return route.fulfill({json:{enabled:true,businessName:'Sunrise Solar',canRecord:true,canMarkTokenPending:true,obligations:[{id:obligationId,title:'Fixture amount owed',currency:'ZMW',remaining:balance(),paid:100-balance()}],
-          records:payments.map(item=>({...item,corrected:reversals>0,balance:{title:'Fixture amount owed',currency:'ZMW',remaining:balance(),paid:100-balance()}}))}});
+        return route.fulfill({json:{enabled:true,businessName:'Sunrise Solar',receiptContact:{id:contactId,name:'Mwila Banda',windowEndsAt:new Date(Date.now()+3600000).toISOString()},canRecord:true,canMarkTokenPending:true,obligations:[{id:obligationId,title:'Fixture amount owed',currency:'ZMW',remaining:balance(),paid:100-balance()}],
+          records:payments.map(item=>({...item,receipts:item.receipts??[],corrected:reversals>0,balance:{title:'Fixture amount owed',currency:'ZMW',remaining:balance(),paid:100-balance()}}))}});
+      }
+      if(p==='/api/capability-operations/customer-support/records/'+caseId+'/payments/'+payments[0]?.id+'/receipts'){
+        const body=req.postDataJSON(),payment=payments[0];payment.receipts??=[];
+        if(body.messageId){
+          const sent=thread.find(m=>m.id===body.messageId);
+          assert.ok(sent&&sent.direction==='OUTBOUND','Only a sent business message is linked as a receipt');
+          assert.match(sent.text_body,/ZMW 25\.50/);assert.match(sent.text_body,/TEST-TX/);
+          payment.receipts.push({channel:'WHATSAPP_BUSINESS',at:recent,status:sent.delivery_status});
+        }else{assert.equal(body.channel,'STAFF_SHARE');payment.receipts.push({channel:'STAFF_SHARE',at:recent,status:null});}
+        return route.fulfill({status:201,json:{receipt:{channel:body.messageId?'WHATSAPP_BUSINESS':'STAFF_SHARE'}}});
       }
       if(p==='/api/capability-operations/customer-support/records/'+caseId+'/payments/'+payments[0]?.id+'/token-pending'){
         assert.equal(req.postDataJSON().expectedStatus,'NOT_TRACKED');
@@ -153,7 +163,7 @@ try {
       if (p === '/api/communications/whatsapp/send') {
         const body = req.postDataJSON(); sends.push(body);
         assert.equal(body.contactId, contactId);
-        assert.match(body.idempotencyKey, new RegExp('^case:' + caseId + ':'));
+        assert.match(body.idempotencyKey, new RegExp('^(case:' + caseId + '|receipt:' + (payments[0]?.id ?? 'none') + '):'));
         if (/fail/i.test(body.textBody)) return route.fulfill({ status: 422, json: { error: 'WhatsApp did not accept this message.', confirmedNotSent: true } });
         const message = { id: 'w-out-' + sends.length, channel: 'WHATSAPP', direction: 'OUTBOUND', message_type: 'text', text_body: body.textBody, delivery_status: 'SENT', occurred_at: new Date().toISOString() };
         thread.push(message);
@@ -226,8 +236,16 @@ try {
     await paymentPanel.getByText('Token or credit: Not recorded').waitFor();
     await paymentPanel.getByRole('button',{name:'Mark token as pending'}).click();
     await paymentPanel.getByText('Token or credit: Pending').waitFor();
+    // The receipt goes from the business number first; its delivery shows on the payment.
     await paymentPanel.getByRole('button',{name:'Prepare payment acknowledgement'}).click();
-    await paymentPanel.getByRole('button',{name:'Share or copy acknowledgement'}).click();
+    await paymentPanel.getByRole('button',{name:'Send from business WhatsApp to Mwila Banda'}).click();
+    await paymentPanel.getByText('Sent from your business WhatsApp. Its delivery shows on the payment.').waitFor();
+    await paymentPanel.getByText(/Receipt sent from your business WhatsApp · Sent/).waitFor();
+    assert.match(sends.at(-1).textBody,/ZMW 25\.50/);
+    // A share from a staff phone stays a fallback and is never shown as delivered.
+    await paymentPanel.getByRole('button',{name:'Prepare payment acknowledgement'}).click();
+    await paymentPanel.getByRole('button',{name:'Share from this phone instead (not tracked)'}).click();
+    await paymentPanel.getByText(/Receipt shared from a staff phone · Enerlectra can’t confirm it arrived/).waitFor();
     shared=await page.evaluate(()=>window.sampleAcknowledgement);
     assert.match(shared,/Sunrise Solar/);assert.match(shared,/Recorded by staff/);assert.match(shared,/Not a tax invoice/);
     assert.equal(payments.length,1);
@@ -260,7 +278,7 @@ try {
     await page.goto(origin+'/workspace/capabilities/CUSTOMER_SUPPORT?recordId='+caseId,{waitUntil:'domcontentloaded'});
     await page.getByRole('region',{name:'Payment and token evidence'}).getByText(/Reversal reported/).waitFor();
     await page.getByRole('region',{name:'Payment and token evidence'}).getByText('Token or credit: Pending').waitFor();
-    assert.equal(sends.length,2,'Payment screens did not send any WhatsApp messages');
+    assert.equal(sends.length,3,'Payment screens sent only the one business-number receipt');
 
     await page.goto(origin+'/workspace/capabilities/SALES',{waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:'New quote',exact:true}).click();

@@ -1085,3 +1085,54 @@ test('an owner still sees every site visit',async()=>{
   const list=await invoke(createCapabilityOperationsRouter(authDb,serviceDb),'GET','/:capability/records',{}, {capability:'FIELD_SERVICE'});
   assert.equal(list.body.records.length,2);
 });
+
+test('a payment receipt goes from the business WhatsApp number, is linked only when it names this payment, and a staff share stays unconfirmed',async()=>{
+ const {authDb,serviceDb}=databases();
+ const caseId='e1a2b3c4-0000-4000-8000-000000000011',paymentId='e1a2b3c4-0000-4000-8000-000000000012';
+ const contactId='e1a2b3c4-0000-4000-8000-000000000013',otherContact='e1a2b3c4-0000-4000-8000-000000000014';
+ const sentId='e1a2b3c4-0000-4000-8000-000000000015',wrongPerson='e1a2b3c4-0000-4000-8000-000000000016',vague='e1a2b3c4-0000-4000-8000-000000000017',failed='e1a2b3c4-0000-4000-8000-000000000018';
+ for(const key of ['communication.read','communication.send'])serviceDb.tables.role_permissions.push({role_id:ids.role,permissions:{key}});
+ serviceDb.tables.customer_support_cases=[{id:caseId,organization_id:ids.organization,customer_id:ids.customer,status:'OPEN',details:{}}];
+ serviceDb.tables.payment_reconciliation_cases.push({id:paymentId,organization_id:ids.organization,customer_id:ids.customer,support_case_id:caseId,status:'OPEN',
+  transaction_amount:25.5,currency:'ZMW',provider_transaction_reference:'TEST-TX',service_delivery_status:'NOT_TRACKED',
+  details:{staffRecording:{method:'MOBILE_MONEY',paymentReference:'TEST-TX'}},updated_at:'2026-12-24T07:00:00.000Z'});
+ serviceDb.tables.communication_contacts=[
+  {id:contactId,organization_id:ids.organization,customer_id:ids.customer,verification_status:'VERIFIED',channel:'WHATSAPP',display_name:'Amina'},
+  {id:otherContact,organization_id:ids.organization,customer_id:'someone-else',verification_status:'VERIFIED',channel:'WHATSAPP',display_name:'Other'},
+ ];
+ const receipt='Test business\nPayment acknowledgement\nZMW 25.50\nReference: TEST-TX\nNot a tax invoice.';
+ serviceDb.tables.communication_messages=[
+  {id:'e1a2b3c4-0000-4000-8000-000000000019',organization_id:ids.organization,contact_id:contactId,channel:'WHATSAPP',direction:'INBOUND',text_body:'I paid',occurred_at:new Date(Date.now()-3600000).toISOString()},
+  {id:sentId,organization_id:ids.organization,contact_id:contactId,channel:'WHATSAPP',direction:'OUTBOUND',text_body:receipt,delivery_status:'DELIVERED',occurred_at:new Date().toISOString()},
+  {id:wrongPerson,organization_id:ids.organization,contact_id:otherContact,channel:'WHATSAPP',direction:'OUTBOUND',text_body:receipt,delivery_status:'SENT',occurred_at:new Date().toISOString()},
+  {id:vague,organization_id:ids.organization,contact_id:contactId,channel:'WHATSAPP',direction:'OUTBOUND',text_body:'Thanks, received',delivery_status:'SENT',occurred_at:new Date().toISOString()},
+  {id:failed,organization_id:ids.organization,contact_id:contactId,channel:'WHATSAPP',direction:'OUTBOUND',text_body:receipt,delivery_status:'FAILED',occurred_at:new Date().toISOString()},
+ ];
+ const router=createCapabilityOperationsRouter(authDb,serviceDb);
+ const path='/customer-support/records/:caseId/payments/:paymentId/receipts',params={caseId,paymentId};
+ const payment=serviceDb.tables.payment_reconciliation_cases.find(row=>row.id===paymentId);
+ for(const [messageId,code] of [[wrongPerson,'PAYMENT_RECEIPT_MESSAGE_MISMATCH'],[vague,'PAYMENT_RECEIPT_MESSAGE_MISMATCH'],[failed,'PAYMENT_RECEIPT_NOT_SENT']]){
+  const r=await invoke(router,'post',path,{messageId},params);assert.equal(r.statusCode,409,code);assert.equal(r.body.code,code);
+ }
+ assert.equal((await invoke(router,'post',path,{messageId:sentId,extra:true},params)).statusCode,422);
+ assert.equal(payment.details.receipts,undefined,'Nothing is linked from a rejected message');
+ const linked=await invoke(router,'post',path,{messageId:sentId},params);
+ assert.equal(linked.statusCode,201,JSON.stringify(linked.body));assert.equal(linked.body.receipt.channel,'WHATSAPP_BUSINESS');
+ payment.updated_at=linked.body.receipt.recordedAt;
+ assert.equal((await invoke(router,'post',path,{messageId:sentId},params)).body.duplicate,true);
+ const shared=await invoke(router,'post',path,{channel:'STAFF_SHARE',requestId:'e1a2b3c4-0000-4000-8000-00000000001a'},params);
+ assert.equal(shared.statusCode,201);assert.equal(shared.body.receipt.confirmed,false);
+ payment.updated_at=shared.body.receipt.recordedAt;
+ const list=await invoke(router,'get','/customer-support/records/:caseId/payments',{}, {caseId});
+ assert.equal(list.statusCode,200,JSON.stringify(list.body));
+ assert.equal(list.body.receiptContact.id,contactId);assert.ok(Date.parse(list.body.receiptContact.windowEndsAt)>Date.now());
+ const row=list.body.records.find(item=>item.id===paymentId);
+ assert.deepEqual(row.receipts.map(item=>[item.channel,item.status]),[['WHATSAPP_BUSINESS','DELIVERED'],['STAFF_SHARE',null]],'Delivery comes from the message; a share is never delivered');
+ assert.equal(row.tokenStatus,'NOT_TRACKED','A receipt never touches token delivery');
+ payment.details.statementEvidence={status:'REVERSED'};
+ assert.equal((await invoke(router,'post',path,{channel:'STAFF_SHARE',requestId:'e1a2b3c4-0000-4000-8000-00000000001b'},params)).body.code,'PAYMENT_RECEIPT_REVERSED');
+ serviceDb.tables.role_permissions=serviceDb.tables.role_permissions.filter(row=>row.permissions.key!=='communication.send');
+ authDb.tables.role_permissions=serviceDb.tables.role_permissions;
+ delete payment.details.statementEvidence;
+ assert.equal((await invoke(router,'post',path,{messageId:sentId},params)).statusCode,403,'Sending needs message access');
+});

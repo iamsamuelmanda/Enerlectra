@@ -11,6 +11,15 @@ const QUOTE_COLUMNS = 'id,quote_number,customer_id,site_id,status,valid_until,cu
 const CREDIT_COLUMNS = 'id,credit_number,invoice_id,customer_id,reason,subtotal,tax_total,total,reduced_balance,refund_due,refund_status,refund_reference,refunded_at,created_at';
 const INVOICE_COLUMNS = 'id,invoice_number,customer_id,site_id,quote_id,status,issue_date,due_date,currency,notes,subtotal,tax_total,total,collection_obligation_id,void_reason,created_at,updated_at';
 const ERRORS_LIST: [string, number, string][] = [
+  ['QUOTE_INSTALL_DENIED',403,'Installation access is required'],
+  ['QUOTE_INSTALL_DISABLED',409,'Turn on Installations first'],
+  ['QUOTE_INSTALL_NOT_ACCEPTED',409,'Only the current accepted quote with an open invoice can be handed off'],
+  ['QUOTE_INSTALL_SITE_MISMATCH',422,'Confirm the installation site for this customer and quote'],
+  ['QUOTE_INSTALL_EQUIPMENT_REQUIRED',422,'Select the quoted equipment for the installation'],
+  ['QUOTE_INSTALL_ALREADY_LINKED',409,'This quote is already linked to an installation. Open the linked order.'],
+  ['QUOTE_INSTALL_TARGET_MISMATCH',409,'The existing installation does not match this customer and site or already has a quote'],
+  ['QUOTE_REVIEW_ALREADY_DECIDED', 409, 'The customer already responded to this quote version.'],
+  ['QUOTE_REVIEW_UNAVAILABLE', 409, 'This quote review no longer matches the current quote.'],
   ['SALES_CAPABILITY_REQUIRED', 409, 'Turn on Quotes & invoices to use them'],
   ['SALES_AUTHORITY_REQUIRED', 403, 'Your role cannot change quotes or invoices'],
   ['SALES_REQUEST_CONFLICT', 409, 'This was already recorded with different details'],
@@ -127,6 +136,108 @@ export function createSalesRouter(db: SupabaseClient): Router {
         canWrite: t.permissions.includes('sales.write'),
       });
     } catch (error) { return fail(res, error, 'Could not load quotes and invoices'); }
+  });
+
+  const canHandoff=(t:Tenant)=>t.operatingContext.capabilities.includes('INSTALLATION')&&
+    ['site.read','customer.read','work.execute'].every(permission=>t.permissions.includes(permission));
+  router.get('/quotes/:quoteId/installation-handoff',async(req,res)=>{
+    try{
+      res.set('Cache-Control','private, no-store');
+      const t=await resolve(req);if(!gate(t,'read',res))return;
+      if(!canHandoff(t))return res.json({enabled:false});
+      if(!UUID.test(req.params.quoteId))return res.status(404).json({error:'Quote not found'});
+      const q=await db.from('quotes').select('id,status,site_id,customer_id').eq('organization_id',t.organizationId).eq('id',req.params.quoteId).maybeSingle();
+      if(q.error)throw q.error;if(!q.data||q.data.status!=='ACCEPTED')return res.json({enabled:false});
+      const linked=await db.from('native_quote_installation_handoffs').select('installation_id').eq('organization_id',t.organizationId).eq('quote_id',req.params.quoteId).maybeSingle();
+      if(linked.error)throw linked.error;
+      const issued=await db.from('invoices').select('id,currency,collection_obligation_id')
+       .eq('organization_id',t.organizationId).eq('quote_id',req.params.quoteId).eq('status','ISSUED').maybeSingle();
+      if(issued.error)throw issued.error;
+      let payment:null|{currency:string;applied:number;outstanding:number;status:string}=null;
+      if(issued.data){
+       const balance=await db.from('collection_obligations').select('customer_id,currency,amount_due,amount_allocated,status')
+        .eq('organization_id',t.organizationId).eq('id',issued.data.collection_obligation_id).maybeSingle();
+       if(balance.error)throw balance.error;
+       if(balance.data?.customer_id===q.data.customer_id&&balance.data.currency===issued.data.currency){
+        const due=Number(balance.data.amount_due),applied=Number(balance.data.amount_allocated);
+        if(Number.isFinite(due)&&Number.isFinite(applied)&&due>=0&&applied>=0&&applied<=due)
+         payment={currency:balance.data.currency,applied,outstanding:(Math.round(due*100)-Math.round(applied*100))/100,status:balance.data.status};
+       }
+      }
+      const checkSite=typeof req.query.siteId==='string'?req.query.siteId:q.data.site_id;
+      if(!checkSite)return res.json({enabled:true,installationId:linked.data?.installation_id??null,installations:[],payment});
+      if(!UUID.test(checkSite)||q.data.site_id&&checkSite!==q.data.site_id)return res.status(422).json({error:'Choose the site shown on the quote'});
+      const rows=await db.from('installation_orders').select('id,title,status').eq('organization_id',t.organizationId).eq('customer_id',q.data.customer_id)
+        .eq('site_id',checkSite).in('status',['OPEN','PLANNED','SCHEDULED','IN_PROGRESS','ON_HOLD']).order('created_at',{ascending:false}).limit(30);
+      if(rows.error)throw rows.error;
+      return res.json({enabled:true,installationId:linked.data?.installation_id??null,installations:rows.data??[],payment});
+    }catch(error){return fail(res,error,'Could not check the installation handoff');}
+  });
+  router.post('/quotes/:quoteId/installation-handoff',async(req,res)=>{
+    try{
+      const t=await resolve(req);if(!gate(t,'write',res))return;
+      if(!canHandoff(t))return res.status(403).json({error:'Installation access is required'});
+      const b=body(req);
+      if(!UUID.test(req.params.quoteId)||!b||Object.keys(b).some(key=>!['expectedVersion','siteId','installationId','lineNumbers'].includes(key))||
+         typeof b.expectedVersion!=='string'||b.expectedVersion.length>35||!Number.isFinite(Date.parse(b.expectedVersion))||
+         typeof b.siteId!=='string'||!UUID.test(b.siteId)||
+         (b.installationId!=null&&(typeof b.installationId!=='string'||!UUID.test(b.installationId)))||
+         !Array.isArray(b.lineNumbers)||b.lineNumbers.length<1||b.lineNumbers.length>100||
+         b.lineNumbers.some(line=>!Number.isInteger(line)||line<1||line>200))
+        return res.status(422).json({error:'Confirm the site and choose the equipment from this quote'});
+      const result=await rpc('handoff_native_quote_to_installation',{p_org:t.organizationId,p_actor:t.actorId,p_quote:req.params.quoteId,
+        p_version:b.expectedVersion,p_site:b.siteId,p_existing:b.installationId??null,p_lines:b.lineNumbers});
+      await audit(t,'sales.quote.installation_handoff','quote',req.params.quoteId,{installationId:result.installationId,duplicate:result.duplicate});
+      return res.status(result.duplicate?200:201).json(result);
+    }catch(error){return fail(res,error,'Could not hand off this quote to Installation');}
+  });
+
+  router.get('/quotes/:quoteId/customer-review', async (req,res)=>{
+    try{
+      const t=await resolve(req);if(!gate(t,'read',res))return;
+      if(!UUID.test(req.params.quoteId))return res.status(404).json({error:'Quote not found'});
+      res.set('Cache-Control','private, no-store');
+      const result=await db.from('quote_customer_review_links').select('id,quote_version,created_at,expires_at,revoked_at,decision,decided_at,decided_by_name,finalized_invoice_id')
+        .eq('organization_id',t.organizationId).eq('quote_id',req.params.quoteId).order('created_at',{ascending:false}).limit(30);
+      if(result.error)throw result.error;
+      return res.json({reviews:result.data??[]});
+    }catch(error){return fail(res,error,'Could not load customer decisions');}
+  });
+  router.post('/quotes/:quoteId/customer-review',async(req,res)=>{
+    try{
+      const t=await resolve(req);if(!gate(t,'write',res))return;
+      const b=body(req);
+      if(!UUID.test(req.params.quoteId)||!b||Object.keys(b).some(key=>key!=='expectedVersion')||
+       typeof b.expectedVersion!=='string'||b.expectedVersion.length>35||!Number.isFinite(Date.parse(b.expectedVersion)))
+        return res.status(422).json({error:'Reload and review the current quote before sharing'});
+      const token=crypto.randomBytes(32).toString('base64url');
+      const data=await rpc('issue_quote_customer_review',{p_org:t.organizationId,p_actor:t.actorId,p_quote:req.params.quoteId,
+        p_version:b.expectedVersion,p_token_hash:crypto.createHash('sha256').update(token).digest('hex')});
+      res.set('Cache-Control','private, no-store');
+      return res.status(201).json({review:data,token});
+    }catch(error){return fail(res,error,'Could not create the customer review link');}
+  });
+  router.post('/quotes/:quoteId/customer-review/:linkId/revoke',async(req,res)=>{
+    try{
+      const t=await resolve(req);if(!gate(t,'write',res))return;
+      if(!UUID.test(req.params.quoteId)||!UUID.test(req.params.linkId)||Object.keys(body(req)??{}).length)
+        return res.status(422).json({error:'Choose a customer review link'});
+      await rpc('revoke_quote_customer_review',{p_org:t.organizationId,p_actor:t.actorId,p_quote:req.params.quoteId,p_link:req.params.linkId});
+      return res.json({revoked:true});
+    }catch(error){return fail(res,error,'Could not revoke the review link');}
+  });
+  router.post('/quotes/:quoteId/customer-review/:linkId/finalize',async(req,res)=>{
+    try{
+      const t=await resolve(req);if(!gate(t,'write',res))return;
+      if(!t.operatingContext.capabilities.includes('COLLECTIONS'))return res.status(409).json({error:'Turn on Collections to raise the invoice'});
+      const b=body(req);
+      if(!UUID.test(req.params.quoteId)||!UUID.test(req.params.linkId)||!b||Object.keys(b).some(key=>key!=='dueDate')||
+        (b.dueDate!=null&&(typeof b.dueDate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.dueDate))))
+        return res.status(422).json({error:'Check the approval and invoice due date'});
+      const invoice=await rpc('finalize_quote_customer_review',{p_org:t.organizationId,p_actor:t.actorId,p_quote:req.params.quoteId,p_link:req.params.linkId,p_due:b.dueDate??null});
+      await audit(t,'sales.quote.customer_review_finalized','quote',req.params.quoteId,{invoiceId:invoice.id});
+      return res.json({invoice});
+    }catch(error){return fail(res,error,'Could not raise an invoice from the customer approval');}
   });
 
   router.get('/quotes/:quoteId', async (req, res) => {

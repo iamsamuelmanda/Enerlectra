@@ -7,7 +7,7 @@ export function canRunProtectedPaymentCandidate(env) {
     env.GITHUB_REPOSITORY === 'iamsamuelmanda/Enerlectra' &&
     env.GITHUB_JOB === 'authenticated-peekaboo' &&
     env.GITHUB_REF_PROTECTED === 'true' &&
-    ['refs/heads/prepare/current-platform-clean-history-24dec', 'refs/heads/main'].includes(env.GITHUB_REF) &&
+    ['refs/heads/prepare/current-platform-clean-history-24dec', 'refs/heads/main', 'refs/heads/migration/gitlab-release-verification'].includes(env.GITHUB_REF) &&
     env.SUPABASE_TEST_PROJECT_REF === 'nbtsjtemfvnrnohmbzie' &&
     env.SUPABASE_TEST_URL === 'https://nbtsjtemfvnrnohmbzie.supabase.co' &&
     env.ONBOARDING_TEST_API_URL === 'http://127.0.0.1:4173';
