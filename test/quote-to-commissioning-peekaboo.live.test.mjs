@@ -71,6 +71,7 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     for (const [productId, quantity] of [[inverter.id, 1], [cable.id, 20]])
       await req('/stock/quote-holds', 'POST', { id: randomUUID(), quoteId, productId, locationId: store.id, quantity });
     const sent = (await req('/sales/quotes/' + quoteId)).quote;
+    assert.equal(Number(sent.total), 11000, 'Quote total matches the three untaxed fixture lines');
     const { review, token } = await req('/sales/quotes/' + quoteId + '/customer-review', 'POST', { expectedVersion: sent.updated_at }, [201]);
 
     // The customer opens the private link on a phone and approves, without signing in.
@@ -80,7 +81,7 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     const customerPage = await page.context().browser().newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
       .then(context => context.newPage());
     await customerPage.goto(appOrigin + '/quote-review#' + token);
-    await customerPage.getByText(/Total ZMW 11500\.00/).waitFor();
+    await customerPage.getByText(/Total ZMW 11000\.00/).waitFor();
     await customerPage.getByRole('button', { name: 'Approve this quote' }).click();
     await customerPage.getByLabel('Your name').fill('Synthetic Customer');
     await customerPage.getByRole('button', { name: 'Confirm approval' }).click();
@@ -90,7 +91,7 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
 
     // Staff raise the invoice from the customer's approval: no names or amounts retyped.
     const { invoice } = await req('/sales/quotes/' + quoteId + '/customer-review/' + review.id + '/finalize', 'POST', {});
-    assert.equal(Number(invoice.total), 11500);
+    assert.equal(Number(invoice.total), 11000);
     const accepted = (await req('/sales/quotes/' + quoteId)).quote;
     assert.equal(accepted.status, 'ACCEPTED'); assert.equal(accepted.accepted_by_name, 'Synthetic Customer');
     const handoff = await req('/sales/quotes/' + quoteId + '/installation-handoff', 'POST',
