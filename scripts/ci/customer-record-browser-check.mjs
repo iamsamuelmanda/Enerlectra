@@ -100,7 +100,7 @@ try {
         if (shots) await page.screenshot({ path: shots + '/warranty-claim-form.png', fullPage: true });
         assert.equal(await form.getByRole('combobox', { name: 'Equipment' }).inputValue(), 'a1', 'the equipment is already chosen');
         assert.equal(await form.getByRole('combobox', { name: 'Customer' }).inputValue(), customerId, 'the customer is already chosen');
-        assert.equal(await form.getByLabel(/^Record title/).inputValue(), 'Warranty claim: Victron MultiPlus inverter');
+        assert.equal(await form.getByLabel(/^Claim title/).inputValue(), 'Warranty claim: Victron MultiPlus inverter');
         assert.equal(await form.getByLabel(/^Defect description/).inputValue(), '', 'only the fault is left to describe');
         assert.equal(new URL(page.url()).searchParams.get('start'), null, 'the start link is used once');
         await page.locator('article').filter({ hasText: 'Inverter cuts out at night' }).getByText('Victron MultiPlus inverter · Serial HQ2201 · installed Mar 4, 2026').waitFor();

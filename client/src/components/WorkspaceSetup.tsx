@@ -203,8 +203,8 @@ export default function WorkspaceSetup({
     try {
       await onSaveSetup({ models, workAreas: selectedAreas });
       go(3);
-    } catch {
-      setError('We couldn’t save that operating setup. Check your connection and try again.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'We couldn’t save that operating setup. Check your connection and try again.');
     } finally {
       setBusy(false);
     }
@@ -216,8 +216,8 @@ export default function WorkspaceSetup({
     try {
       await onSaveSetup(currentPayload(false));
       go(4);
-    } catch {
-      setError('We couldn’t save your role and team setup. Check your connection and try again.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'We couldn’t save your role and team setup. Check your connection and try again.');
     } finally {
       setBusy(false);
     }

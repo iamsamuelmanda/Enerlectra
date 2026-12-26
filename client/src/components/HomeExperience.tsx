@@ -211,7 +211,9 @@ export default function HomeExperience({
       ? [{ workArea: 'MAINTENANCE', title: 'Schedule maintenance', description: 'Plan recurring or one-off site servicing.', href: '/workspace/capabilities/MAINTENANCE?start=1', Icon: Wrench }]
       : []),
     ...(canStart('FIELD_SERVICE', ['work.execute'])
-      ? [{ workArea: 'FIELD_SERVICE', title: 'Book a service or repair job', description: 'Assign a technician visit and log verified completion.', href: '/workspace/capabilities/FIELD_SERVICE?start=1', Icon: Wrench }]
+      ? (permissions.includes('work.assign') || permissions.includes('organization.manage')
+        ? [{ workArea: 'FIELD_SERVICE', title: 'Book a service or repair job', description: 'Assign a technician visit and log verified completion.', href: '/workspace/capabilities/FIELD_SERVICE?start=1', Icon: Wrench }]
+        : [{ workArea: 'FIELD_SERVICE', title: 'Open my assigned visits', description: 'See your own service jobs and record the work you complete.', href: '/workspace/capabilities/FIELD_SERVICE', Icon: Wrench }])
       : []),
     ...(canStart('PAYMENT_RECONCILIATION', ['organization.manage'])
       ? [{ workArea: 'PAYMENT_RECONCILIATION', title: 'Check a payment', description: 'Compare bank or mobile-money deposits against receipts.', href: '/workspace/capabilities/PAYMENT_RECONCILIATION', Icon: CreditCard }]

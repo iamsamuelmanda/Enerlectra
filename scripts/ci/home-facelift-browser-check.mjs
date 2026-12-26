@@ -103,20 +103,20 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
   try {
     await page.goto(origin+'/workspace');
     const home=page.locator('.home-facelift');
-    const needs=home.getByRole('region',{name:'Needs you'});
-    const start=home.getByRole('region',{name:'Work areas'});
-    await home.getByRole('heading',{name:'Home',exact:true}).waitFor();
+    const needs=home.getByRole('region',{name:technician?'Assigned visits & alerts':viewer?'Open alerts':'Needs dispatch or review'});
+    const start=home.getByRole('region',{name:technician?'Field tools & records':viewer?'View-only work areas':'Active work areas'});
+    await home.getByRole('heading',{name:technician?'Today’s field work':viewer?'Business overview':'Daily operations',exact:true}).waitFor();
     const switcher=page.getByRole('button',{name:'Switch organisation'});
     await switcher.waitFor();
     assert.equal(await home.getByRole('heading',{name:org.name,exact:true}).count(),0,'The shell names the workspace; Home names the page.');
     if(mode==='slow') {
       await needs.getByText('Checking what needs your attention…').waitFor();
-      assert.equal(await home.getByText('Nothing needs your attention right now.').count(),0);
+      assert.equal(await home.getByText('All caught up right now.').count(),0);
       blockPermission=false;
     }
     if(mode==='fail') {
       await needs.getByRole('alert').filter({hasText:'monitoring alerts'}).waitFor();
-      assert.equal(await needs.getByText('Nothing needs your attention right now.').count(),0);
+      assert.equal(await needs.getByText('All caught up right now.').count(),0);
       const caseLink = needs.getByRole('link',{name:/Inverter restart/});
       await caseLink.waitFor();
       const count = suffix => calls.filter(path => path.endsWith(suffix)).length;
@@ -160,15 +160,15 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       await needs.getByRole('link',{name:/Inspect a returned inverter/}).waitFor();
       await needs.getByRole('button',{name:'Show fewer'}).click();
     } else if(mode==='emptyAccess') {
-      await needs.getByText('Home has no attention feeds for your access.').waitFor();
+      await needs.getByText('Nothing assigned to your role here.').waitFor();
       assert.equal(await needs.locator('.cp-clear-mark').evaluate(el=>getComputedStyle(el).backgroundColor),
         'rgb(244, 246, 241)', 'Unchecked areas must not look like a confirmed success');
     }
-    else if(mode!=='fail') await needs.getByText('No items in the checks shown here.').waitFor();
-    if(operator) await needs.getByText(/Open Contracts and Payment follow-ups under Work areas/).waitFor();
-    else assert.equal(await needs.getByText(/Open Contracts and Payment follow-ups under Work areas/).count(),0,'Do not name inaccessible work areas');
+    else if(mode!=='fail') await needs.getByText('All caught up right now.').waitFor();
+    if(operator) await needs.getByText(/More deadlines live inside Work areas below./).waitFor();
+    else assert.equal(await needs.getByText(/More deadlines live inside Work areas below./).count(),0,'Do not name inaccessible work areas');
 
-    const connectedTools = home.getByRole('region', { name: 'Tools' });
+    const connectedTools = home.getByRole('region', { name: 'Tools', exact:true });
     const messages = connectedTools.getByRole('button', { name: 'Messages', exact: true });
     if (operator) {
       await messages.waitFor();
@@ -185,14 +185,14 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     } else {
       const firstAction=start.getByRole('button').first();
       await firstAction.waitFor();
-      assert.equal((await firstAction.innerText()).trim(),technician?'Site visits':'Customer support');
+      assert.equal((await firstAction.innerText()).trim(),technician?'Service & repair jobs':operator?'Payment follow-ups':'Monitoring');
       const first=await firstAction.boundingBox();
-      assert.ok(first && first.y<800,'First useful action should be visible without scrolling');
+      const quickAction=home.locator('section[aria-labelledby="home-ordinary-work"] a').first(); const quick=await quickAction.count()?await quickAction.boundingBox():null; assert.ok(first && (first.y+first.height<=height || (quick && quick.y+quick.height<=height)), `First useful action must be visible without scrolling (directory=${first?.y}, quick=${quick?.y})`);
       if(width<500)assert.ok(first.height>=44,'Touch target should be at least 44 CSS px');
     }
     const a=await needs.boundingBox(), b=await start.boundingBox();
     assert.ok(a&&b);
-    assert.ok(b.y>=a.y+a.height,'Work areas follow, rather than compete with, the responsibility queue');
+    assert.ok(viewer ? a.y>=b.y+b.height : b.y>=a.y+a.height,'Role-specific directory and attention are ordered without overlap');
     assert.equal(await home.getByText(/connections need attention|available to you\b|of \d+ enabled|Record work/i).count(),0);
     assert.equal(await home.getByRole('button',{name:'Warehouse',exact:true}).count(),Number(warehouse));
     assert.equal(calls.includes('/api/operations/work'),false);
@@ -221,7 +221,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     if(operator&&mode==='populated'){
       await needs.getByRole('link',{name:/High inverter temperature/}).click();
       await page.waitForURL(url=>url.pathname+url.search===monitorHref);
-      await page.getByRole('heading',{name:'Monitoring alerts',level:1}).waitFor();
+      await page.getByRole('heading',{name:'Equipment alerts',level:1}).waitFor();
       const alert=page.getByRole('article',{name:'High inverter temperature at East Clinic'});
       await alert.getByRole('heading',{name:'High inverter temperature at East Clinic',level:2}).waitFor();
       assert.equal(await alert.getByText(monitoringNextStep,{exact:true}).count(),1);
@@ -237,7 +237,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       await needs.getByRole('link',{name:/Inverter restart/}).click();
       await page.waitForURL(url=>url.pathname+url.search===supportHref);
     } else if(technician) {
-      await start.getByRole('button',{name:'Site visits'}).click();
+      await start.getByRole('button',{name:'Service & repair jobs'}).click();
       await page.waitForURL('**/workspace/capabilities/FIELD_SERVICE');
     }
     if(mode==='slow'){
@@ -245,7 +245,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       await needs.getByText('You’re offline.',{exact:false}).waitFor();
       assert.equal(await start.getByRole('button').count(),0);
       await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-      await needs.getByText('No items in the checks shown here.').waitFor();
+      await needs.getByText('All caught up right now.').waitFor();
     }
     assert.deepEqual(errors,[]);
     console.log('PASS',role,width,mode);

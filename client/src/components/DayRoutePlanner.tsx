@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import './day-route.css';
 import { MapPin, Navigation } from 'lucide-react';
 import type { NativeCapabilityRecord, Site } from '@/lib/operational-api';
-import { localDayKey, planRoute, visitsForDay, type RouteOrder, type RouteStop, type RouteVisit } from '@/lib/day-route';
+import { localDayKey, mapsRouteUrl, mapsStopUrl, routeMapStopLimit, planRoute, visitsForDay, type RouteOrder, type RouteStop, type RouteVisit } from '@/lib/day-route';
 import { GOOGLE_MAPS_API_KEY } from '@/lib/google-maps';
 import { InAppRouteMap } from './SiteMapComponents';
 
@@ -37,6 +37,7 @@ export default function DayRoutePlanner({ visits, sites, currentActorId }: Props
   const today = visitsForDay(routeVisits, day, mine && currentActorId ? currentActorId : null);
   const stops = planRoute(today, sites, order);
   const total = stops.reduce((sum, stop) => sum + (stop.kmFromPrevious ?? 0), 0);
+  const routeUrl = mapsRouteUrl(stops);
   const locatedStops = useMemo(() => stops.map(stopCoords).filter((s): s is { lat: number; lng: number; label: string } => Boolean(s)), [stops]);
   const unlocated = stops.filter(stop => !stop.site || (typeof stop.site.latitude !== 'number' && !stop.site.address?.trim())).length;
 
@@ -86,6 +87,7 @@ export default function DayRoutePlanner({ visits, sites, currentActorId }: Props
         <ol className="day-route-stops">
           {stops.map((stop, index) => {
             const coords = stopCoords(stop);
+            const directions = mapsStopUrl(stop);
             return <li key={stop.visit.id}>
               <span className="day-route-number">{index + 1}</span>
               <span className="day-route-copy">
@@ -93,15 +95,18 @@ export default function DayRoutePlanner({ visits, sites, currentActorId }: Props
                 <small>{[time(stop.visit.scheduledStart), stop.site?.name, stop.site?.address].filter(Boolean).join(' · ') || 'No site on this visit'}</small>
                 <small>{stop.kmFromPrevious !== null && stop.kmFromPrevious < 0.5 ? 'Same place as the previous stop' : stop.kmFromPrevious !== null ? `About ${stop.kmFromPrevious >= 10 ? Math.round(stop.kmFromPrevious) : stop.kmFromPrevious} km from the previous stop` : stop.site && typeof stop.site.latitude === 'number' ? 'First stop' : 'No map location on this site'}</small>
               </span>
+              {directions && <a className="button button-light" href={directions} target="_blank" rel="noreferrer"><MapPin size={14} aria-hidden="true"/> Directions</a>}
               {coords && GOOGLE_MAPS_API_KEY && (
                 <button type="button" className="button button-light" disabled={locating} onClick={() => openSingleStop(stop)}>
-                  <MapPin size={14} aria-hidden="true"/> {locating ? 'Locating…' : 'Directions'}
+                  <MapPin size={14} aria-hidden="true"/> {locating ? 'Locating…' : 'View route in app'}
                 </button>
               )}
             </li>;
           })}
         </ol>
         <p className="muted">{stops.length} {stops.length === 1 ? 'stop' : 'stops'}{total > 0 ? ` · about ${Math.round(total)} km in a straight line between sites` : ''}.{unlocated ? ` ${unlocated} ${unlocated === 1 ? 'visit has' : 'visits have'} no site location; add one on the site to include it on the map.` : ''}</p>
+        {routeUrl && <a className="button button-dark" href={routeUrl} target="_blank" rel="noreferrer"><Navigation size={15} aria-hidden="true"/> Open the route in Google Maps</a>}
+        {stops.length > routeMapStopLimit && <p className="muted">Google Maps takes {routeMapStopLimit} stops at a time. Use Directions for the remaining stops.</p>}
         {gpsError && <small role="alert" className="text-amber-800">{gpsError}</small>}
         {locatedStops.length >= 2 && GOOGLE_MAPS_API_KEY && (
           <button

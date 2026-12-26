@@ -240,7 +240,7 @@ export default function QuickPaymentSheet({
     }
     const methodLabel = providerLabel(method);
     const cleanedRef = reference.trim() || '';
-    const refToSend = cleanedRef || (method === 'CASH' ? `CASH-${Date.now().toString().slice(-6)}` : undefined);
+    const refToSend = cleanedRef || undefined;
 
     setSaving(true);
     setError('');
@@ -263,13 +263,13 @@ export default function QuickPaymentSheet({
 
   const submitToken = async (event: FormEvent) => {
     event.preventDefault();
-    if (!savedResult || !tokenHint.trim()) return;
+    if (!savedResult || !/^\d{4}$/.test(tokenHint.trim())) { setError('Enter only the last four digits of the token already delivered.'); return; }
     setSavingToken(true);
     setError('');
     try {
       await recordPaygoToken(savedResult.account.id, {
         id: tokenRequestId,
-        tokenHint: tokenHint.trim(),
+        tokenHint: `…${tokenHint.trim()}`,
         deliveredVia,
         days: Number(savedResult.payment.days_bought || 0) || undefined,
         paymentId: savedResult.payment.id,
@@ -295,7 +295,9 @@ export default function QuickPaymentSheet({
         currency: savedResult.payment.currency || savedResult.account.currency,
         daysAdded: Number(savedResult.payment.days_bought || 0),
         paidUntil: savedResult.payment.paid_until_after,
-        tokenHint: tokenSaved ? tokenHint.trim() : undefined,
+        tokenHint: tokenSaved ? `…${tokenHint.trim()}` : undefined,
+        receivedAt: savedResult.payment.received_at,
+        reference: savedResult.payment.payment_reference,
         paysOff: savedResult.payment.status_after === 'PAID_OFF',
       })
     : '';
@@ -303,7 +305,7 @@ export default function QuickPaymentSheet({
   const copyReceipt = async () => {
     try {
       await navigator.clipboard.writeText(receiptText);
-      toast.success('Receipt message copied for WhatsApp or SMS.');
+      toast.success('Acknowledgement copied. Delivery is not tracked by Enerlectra.');
     } catch {
       toast.error('Could not copy automatically. Select the text below to copy.');
     }
@@ -518,7 +520,7 @@ export default function QuickPaymentSheet({
             <div className="quick-pay-success-card" role="status">
               <div className="quick-pay-success-title">
                 <CheckCircle2 size={20} aria-hidden="true" />
-                {fmtMoney(savedResult.payment.amount, savedResult.payment.currency)} saved ({savedResult.methodLabel})
+                {fmtMoney(savedResult.payment.amount, savedResult.payment.currency)} recorded by staff
               </div>
               <p className="m-0">
                 <strong>{Number(savedResult.payment.days_bought || 0)} days added.</strong>{' '}
@@ -528,10 +530,11 @@ export default function QuickPaymentSheet({
                     ? `Paid up to ${new Date(savedResult.payment.paid_until_after).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.`
                     : 'Deposit progress updated.'}
               </p>
+              <p className="muted">Not verified against a provider record. The selected method is a note for this screen only.</p>
               <p className="quick-pay-receipt-box">{receiptText}</p>
               <div className="quick-pay-actions">
                 <button type="button" className="button button-light" onClick={() => void copyReceipt()}>
-                  <Copy size={15} /> Copy SMS / WhatsApp receipt
+                  <Copy size={15} /> Copy acknowledgement (not tracked)
                 </button>
               </div>
             </div>
@@ -545,8 +548,9 @@ export default function QuickPaymentSheet({
                     <input
                       className="field"
                       value={tokenHint}
-                      onChange={event => setTokenHint(event.target.value)}
-                      placeholder="e.g. …4821"
+                      onChange={event => setTokenHint(event.target.value.replace(/\D/g, '').slice(0, 4))}
+                      inputMode="numeric" maxLength={4} pattern="[0-9]{4}"
+                      placeholder="e.g. 4821"
                       required
                     />
                   </label>
@@ -563,7 +567,7 @@ export default function QuickPaymentSheet({
                 </div>
                 {error && <p className="quick-pay-error" role="alert">{error}</p>}
                 <div className="quick-pay-actions">
-                  <button type="submit" className="button button-dark" disabled={savingToken || !tokenHint.trim()}>
+                  <button type="submit" className="button button-dark" disabled={savingToken || !/^\d{4}$/.test(tokenHint.trim())}>
                     {savingToken ? 'Saving token…' : 'Record token'}
                   </button>
                   <button type="button" className="button button-light" onClick={onClose}>

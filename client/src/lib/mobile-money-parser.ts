@@ -343,6 +343,8 @@ export function buildCustomerPaymentReceiptText(params: {
   daysAdded: number;
   paidUntil: string | null;
   tokenHint?: string;
+  receivedAt?: string;
+  reference?: string | null;
   paysOff?: boolean;
 }): string {
   const amt = `${params.currency} ${Number(params.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -351,6 +353,8 @@ export function buildCustomerPaymentReceiptText(params: {
     : params.paidUntil
       ? `${params.daysAdded} day${params.daysAdded === 1 ? '' : 's'} added. Paid up to ${new Date(params.paidUntil).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.`
       : `${params.daysAdded} day${params.daysAdded === 1 ? '' : 's'} added.`;
-  const tokenLine = params.tokenHint ? ` Token: ${params.tokenHint}.` : '';
-  return `${params.businessName}: Thank you ${params.customerName}! Received ${amt} for account ${params.accountNumber}. ${statusLine}${tokenLine}`;
+  const tokenLine = params.tokenHint ? ` Token ending ${params.tokenHint.slice(-4)} recorded as delivered.` : '';
+  const dateLine = params.receivedAt ? ` Date: ${new Date(params.receivedAt).toLocaleDateString('en-GB')}.` : '';
+  const referenceLine = params.reference ? ` Reference: ${params.reference}.` : '';
+  return `${params.businessName}: Thank you ${params.customerName}! Staff recorded ${amt} for account ${params.accountNumber}.${dateLine}${referenceLine} ${statusLine}${tokenLine} Payment acknowledgement; not provider-verified or a tax invoice.`;
 }

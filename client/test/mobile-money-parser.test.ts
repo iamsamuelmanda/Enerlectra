@@ -98,5 +98,7 @@ test('suggestPaygoPresets and projectPaygoPayment handle deposits, top-ups, and 
     tokenHint: '…4821',
   });
   assert.ok(receipt.includes('PG-1048'));
-  assert.ok(receipt.includes('…4821'));
+  assert.ok(receipt.includes('Token ending 4821 recorded as delivered'));
+  assert.ok(receipt.includes('not provider-verified or a tax invoice'));
+  assert.doesNotMatch(receipt, /Token: /);
 });

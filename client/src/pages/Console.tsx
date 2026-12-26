@@ -869,12 +869,19 @@ export default function Console() {
   const workspacePicker = <div className="org-switcher-wrap" onKeyDown={event => precisionMenuKeys(event, () => setOrganizationSwitcherOpen(false))} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOrganizationSwitcherOpen(false); }}><button type="button" className="org-switcher" aria-haspopup="menu" aria-expanded={organizationSwitcherOpen} aria-label="Switch organisation" title={currentOrg?.name} onClick={() => setOrganizationSwitcherOpen(open => !open)}><span className="org-avatar">{(currentOrg?.name || 'E').slice(0,1).toUpperCase()}</span><span><b>{currentOrg?.name || 'Organisation'}</b></span><ChevronDown size={15}/></button>{organizationSwitcherOpen && <div className="org-switcher-menu" role="menu" aria-label="Your organisations">{organizations.map(org => <button type="button" role="menuitem" key={org.id} className={org.id === organizationId ? 'active' : ''} aria-current={org.id === organizationId ? 'true' : undefined} onClick={() => selectOrganization(org.id)}><span className="org-switcher-option-avatar">{org.name.slice(0,1).toUpperCase()}</span><span><b>{org.name}</b><small>{org.roles.length ? org.roles.join(' · ') : 'Member'}</small></span>{org.id === organizationId ? <Check size={15}/> : null}</button>)}<button type="button" role="menuitem" onClick={() => { setOrganizationSwitcherOpen(false); navigate(ADD_BUSINESS_PATH); }}><Plus size={17}/><span><b>Add a business</b><small>Set up another business you run</small></span></button><button type="button" role="menuitem" onClick={() => { setOrganizationSwitcherOpen(false); openSettingsSection('security'); }}><ShieldCheck size={17}/><span><b>Security & access</b><small>Your access and organisation controls</small></span></button></div>}</div>;
 
   if (path === '/workspace' && pendingFirstWork === 'CHOOSE' && currentOrg?.roles.includes('OWNER')) {
+    if (permissionStatus === 'error') return <main className="loading-screen"><p role="alert">We couldn’t load your business setup.</p><button type="button" className="button button-dark" onClick={() => void loadOperatingContext()}>Try again</button></main>;
+    if (permissionStatus === 'loading' || !context) return <AppLoading message={OPENING_MESSAGE}/>;
     const stepKey = SETUP_STEP_KEY + firstWorkScope;
     const saved = Number(localStorage.getItem(stepKey));
     const remember = (step: number) => localStorage.setItem(stepKey, String(step));
     const finishSetup = () => { localStorage.removeItem(stepKey); dismissFirstWork(); };
     const saveWorkspaceSetup = async (input: WorkspaceSetupSaveInput) => {
+      const savingOrganizationId = organizationId;
+      const savingUserId = session?.user.id;
       const before = await getOrganizationContext();
+      const { data: auth } = await supabase.auth.getSession();
+      if (!before.canManage) throw new Error('Your role cannot change this business setup. Ask a workspace administrator.');
+      if (before.organizationId !== savingOrganizationId || getActiveOrganizationId() !== savingOrganizationId || auth.session?.user.id !== savingUserId) throw new Error('Your workspace or sign-in changed. Reopen setup before saving.');
       const current = before.operatingContext;
       const cfg = (current.profileConfiguration || {}) as Record<string, unknown>;
       const draftCurrency = (() => {
@@ -906,7 +913,7 @@ export default function Console() {
       };
       const payloadCapabilities = capabilitySelectionPayload(
         capabilities.map(([key]) => key),
-        input.workAreas,
+        [...new Set([...selectedEnabledCapabilities(current), ...input.workAreas])],
         current.capabilityConfiguration || {},
       );
       const savedContext = await updateOrganizationContext({
@@ -914,6 +921,7 @@ export default function Console() {
         profileConfiguration: nextCfg,
         capabilities: payloadCapabilities,
       });
+      if (savedContext.organizationId !== savingOrganizationId || getActiveOrganizationId() !== savingOrganizationId) throw new Error('Your workspace changed while saving. Reopen setup.');
       if (input.setupCompleted) {
         try { sessionStorage.removeItem(SETUP_CURRENCY_KEY + organizationId); } catch { /* Storage is optional. */ }
       }
