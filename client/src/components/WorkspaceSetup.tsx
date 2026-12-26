@@ -465,8 +465,8 @@ export default function WorkspaceSetup({
               >
                 <Mail size={20} aria-hidden="true" />
                 <span>
-                  <b>Google (Gmail, Sheets & Calendar)</b>
-                  <small>Bring supplier emails, existing sheets or visit schedules in</small>
+                  <b>Google (Gmail and Sheets)</b>
+                  <small>Bring supplier emails and existing spreadsheets in</small>
                 </span>
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
