@@ -1,9 +1,11 @@
 import SalesQuoteCustomerReview from './SalesQuoteCustomerReview';
 import SalesQuoteInstallation from './SalesQuoteInstallation';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { FileText, Printer, Receipt, Trash2 } from 'lucide-react';
+import { Copy, FileText, Printer, Receipt, Trash2, X } from 'lucide-react';
 import CasePaymentEvidence from './CasePaymentEvidence';
+import EllieInlineHelper from './EllieInlineHelper';
 import QuoteStockHolds,{getQuoteStockAvailability,type QuoteStockLevel} from './QuoteStockHolds';
 import InvoiceAfterSales from './InvoiceAfterSales';
 import {
@@ -15,7 +17,6 @@ import {
 const quoteStatus: Record<string, string> = { DRAFT: 'Draft', SENT: 'Sent', ACCEPTED: 'Accepted', DECLINED: 'Declined', EXPIRED: 'Expired', CANCELLED: 'Cancelled' };
 const paymentStatus: Record<string, string> = { UNPAID: 'Not paid yet', PART_PAID: 'Part paid', PAID: 'Paid', OVERDUE: 'Overdue', VOID: 'Void' };
 const money = (value: number | string, currency = 'ZMW') => currency + ' ' + Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string));
 type DraftLine = { productId: string; description: string; quantity: string; unitPrice: string; taxRate: string };
 const emptyLine = (): DraftLine => ({ productId: '', description: '', quantity: '1', unitPrice: '', taxRate: '16' });
 export function draftTotals(lines: DraftLine[]) {
@@ -24,17 +25,29 @@ export function draftTotals(lines: DraftLine[]) {
   return { subtotal, tax, total: subtotal + tax };
 }
 
-// A clean document the customer can receive, printed or saved as PDF from the browser.
-function printDocument(kind: 'Quote' | 'Invoice', number: string, organizationName: string, customer: string, rows: SalesLine[], totals: { subtotal: number | string; tax: number | string; total: number | string }, currency: string, details: string[]) {
-  const win = window.open('', '_blank', 'noopener=no,width=820,height=1000');
-  if (!win) { toast.error('Allow pop-ups to print this ' + kind.toLowerCase()); return; }
-  win.document.write(`<!doctype html><html><head><title>${escapeHtml(kind + ' ' + number)}</title><style>body{font:14px/1.5 system-ui,sans-serif;color:#111;margin:40px}h1{font-size:22px;margin:0}table{width:100%;border-collapse:collapse;margin:24px 0}th,td{text-align:left;padding:8px;border-bottom:1px solid #ddd}td.n,th.n{text-align:right}.t{margin-left:auto;width:280px}.t div{display:flex;justify-content:space-between;padding:4px 0}.b{font-weight:700;border-top:2px solid #111}</style></head><body>
-<h1>${escapeHtml(organizationName)}</h1><p><strong>${escapeHtml(kind)} ${escapeHtml(number)}</strong><br>For ${escapeHtml(customer)}<br>${details.map(escapeHtml).join('<br>')}</p>
-<table><thead><tr><th>Description</th><th class="n">Qty</th><th class="n">Unit price</th><th class="n">VAT</th><th class="n">Amount</th></tr></thead><tbody>
-${rows.map(row => `<tr><td>${escapeHtml(row.description)}</td><td class="n">${escapeHtml(Number(row.quantity))}</td><td class="n">${escapeHtml(money(row.unit_price, currency))}</td><td class="n">${escapeHtml(Number(row.tax_rate))}%</td><td class="n">${escapeHtml(money(Number(row.line_subtotal) + Number(row.line_tax), currency))}</td></tr>`).join('')}
-</tbody></table><div class="t"><div><span>Subtotal</span><span>${escapeHtml(money(totals.subtotal, currency))}</span></div><div><span>VAT</span><span>${escapeHtml(money(totals.tax, currency))}</span></div><div class="b"><span>Total</span><span>${escapeHtml(money(totals.total, currency))}</span></div></div>
-<script>window.onload=()=>window.print()</script></body></html>`);
-  win.document.close();
+type PreviewDoc = {
+  kind: 'Quote' | 'Invoice';
+  number: string;
+  organizationName: string;
+  customer: string;
+  rows: SalesLine[];
+  totals: { subtotal: number | string; tax: number | string; total: number | string };
+  currency: string;
+  details: string[];
+};
+
+function formatPreviewSummary(doc: PreviewDoc) {
+  return [
+    `${doc.organizationName} — ${doc.kind} ${doc.number}`,
+    `For: ${doc.customer}`,
+    ...doc.details,
+    '',
+    ...doc.rows.map(row => `${row.description}: ${Number(row.quantity)} × ${money(row.unit_price, doc.currency)} (+${Number(row.tax_rate)}% VAT) = ${money(Number(row.line_subtotal) + Number(row.line_tax), doc.currency)}`),
+    '',
+    `Subtotal: ${money(doc.totals.subtotal, doc.currency)}`,
+    `VAT: ${money(doc.totals.tax, doc.currency)}`,
+    `Total: ${money(doc.totals.total, doc.currency)}`,
+  ].join('\n');
 }
 
 export default function SalesWorkspace({ permissions, organizationName, customers, sites }: { permissions: string[]; organizationName: string; customers: { id: string; name: string }[]; sites: Site[] }) {
@@ -62,6 +75,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [openInvoice, setOpenInvoice] = useState<{ invoice: Invoice; lines: SalesLine[]; creditNotes?: CreditNote[] } | null>(null);
   const [acceptedBy, setAcceptedBy] = useState(''); const [acceptanceReference, setAcceptanceReference] = useState(''); const [dueDate, setDueDate] = useState('');
   const [acceptRequest, setAcceptRequest] = useState(() => crypto.randomUUID()); const [reason, setReason] = useState('');
+  const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
 
   const load = useCallback(async () => {
     setBusy(true); setError('');
@@ -82,14 +96,33 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     } catch { setStockCheckedAt(null);setQuoteStock([]); }
     finally { setStockLoading(false); }
   },[canReadStock]);
+  const [routeParams, setRouteParams] = useSearchParams();
+  const appliedPrefill = useRef(false);
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void reloadStock(); },[reloadStock]);
   const customerName = (id: string) => customers.find(customer => customer.id === id)?.name || 'Customer';
-  const startEditor = (kind: 'quote' | 'invoice', from?: { quote: Quote; lines: SalesLine[] }) => {
+  const startEditor = useCallback((kind: 'quote' | 'invoice', from?: { quote: Quote; lines: SalesLine[] }, prefill?: { customerId?: string; siteId?: string }) => {
     setEditing({ kind, id: from?.quote.id ?? crypto.randomUUID() }); setOpenQuote(null); setOpenInvoice(null);
-    setCustomerId(from?.quote.customer_id ?? ''); setSiteId(from?.quote.site_id ?? ''); setDateValue(from?.quote.valid_until ?? ''); setNotes(from?.quote.notes ?? '');
+    setCustomerId(from?.quote.customer_id ?? prefill?.customerId ?? '');
+    setSiteId(from?.quote.site_id ?? prefill?.siteId ?? '');
+    setDateValue(from?.quote.valid_until ?? '');
+    setNotes(from?.quote.notes ?? '');
     setLines(from ? from.lines.map(line => ({ productId: line.product_id ?? '', description: line.description, quantity: String(Number(line.quantity)), unitPrice: String(Number(line.unit_price)), taxRate: String(Number(line.tax_rate)) })) : [emptyLine()]);
-  };
+  }, []);
+  useEffect(() => {
+    if (appliedPrefill.current || busy || !canWrite) return;
+    const shouldStart = routeParams.get('start') === '1';
+    if (!shouldStart) return;
+    const presetCustomer = routeParams.get('customerId') || '';
+    const presetSite = routeParams.get('siteId') || '';
+    const presetKind = routeParams.get('kind') === 'invoice' ? 'invoice' : 'quote';
+    appliedPrefill.current = true;
+    startEditor(presetKind, undefined, { customerId: presetCustomer, siteId: presetSite });
+    setView(presetKind === 'invoice' ? 'invoices' : 'quotes');
+    const next = new URLSearchParams(routeParams);
+    next.delete('start'); next.delete('customerId'); next.delete('siteId'); next.delete('kind');
+    setRouteParams(next, { replace: true });
+  }, [busy, canWrite, routeParams, setRouteParams, startEditor]);
   const setLine = (index: number, change: Partial<DraftLine>) => setLines(current => current.map((line, i) => {
     if (i !== index) return line;
     const next = { ...line, ...change };
@@ -119,17 +152,86 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     finally { setSaving(false); }
   };
   const totals = draftTotals(lines);
+  const openQuotes = quotes.filter(q => q.status === 'DRAFT' || q.status === 'SENT');
+  const openQuotesValue = openQuotes.reduce((sum, q) => sum + Number(q.total || 0), 0);
+  const overdueInvoices = invoices.filter(i => i.paymentStatus === 'OVERDUE');
+  const overdueValue = overdueInvoices.reduce((sum, i) => sum + Number(i.outstanding || 0), 0);
 
   return <div className="form-stack" data-sales-workspace>
     {error && <div className="notice" role="alert"><p>{error}</p><button className="button button-light" type="button" onClick={() => void load()}>Try again</button></div>}
-    <div className="button-row">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Sales summary">
+      <div className="panel">
+        <div className="eyebrow">AWAITING DECISION</div>
+        <p className="mt-1 text-lg font-semibold">{money(openQuotesValue)}</p>
+        <p className="muted text-xs">{openQuotes.length} open {openQuotes.length === 1 ? 'quote' : 'quotes'}</p>
+      </div>
+      <div className="panel">
+        <div className="eyebrow">STILL TO COLLECT</div>
+        <p className="mt-1 text-lg font-semibold">{money(outstanding)}</p>
+        <p className="muted text-xs">{invoices.filter(i => i.outstanding > 0).length} unpaid invoices</p>
+      </div>
+      <div className={overdueInvoices.length > 0 ? 'panel border-amber-300 bg-amber-50/50' : 'panel'}>
+        <div className="eyebrow">OVERDUE</div>
+        <p className="mt-1 text-lg font-semibold">{money(overdueValue)}</p>
+        <p className="muted text-xs">{overdueInvoices.length} {overdueInvoices.length === 1 ? 'invoice' : 'invoices'} past due{refundsDue.length ? ' · ' + refundsDue.length + ' refund due' : ''}</p>
+      </div>
+    </div>
+    {refundsDue.length > 0 && <p className="notice text-sm">{refundsDue.length} {refundsDue.length === 1 ? 'refund is' : 'refunds are'} due to customers: {refundsDue.map(item => item.credit_number).join(', ')}.</p>}
+    <div className="button-row flex flex-wrap gap-2">
       <button className={'button ' + (view === 'quotes' ? 'button-dark' : 'button-light')} type="button" onClick={() => setView('quotes')}>Quotes ({quotes.length})</button>
       <button className={'button ' + (view === 'invoices' ? 'button-dark' : 'button-light')} type="button" onClick={() => setView('invoices')}>Invoices ({invoices.length})</button>
-      {canWrite && <><button className="button button-light" type="button" onClick={() => startEditor('quote')}><FileText size={15}/> New quote</button><button className="button button-light" type="button" onClick={() => startEditor('invoice')}><Receipt size={15}/> Counter sale invoice</button></>}
+      {canWrite && <><button className="button button-light" type="button" onClick={() => startEditor('quote')}><FileText size={15}/> New quote</button><button className="button button-light" type="button" onClick={() => startEditor('invoice')}><Receipt size={15}/> New invoice</button></>}
     </div>
-    <p className="muted">{money(outstanding)} still to collect across open invoices.{refundsDue.length ? ' ' + refundsDue.length + (refundsDue.length === 1 ? ' refund is' : ' refunds are') + ' due to customers: ' + refundsDue.map(item => item.credit_number).join(', ') + '.' : ''}</p>
 
-    {editing && <section className="native-capability-section"><header><div><div className="eyebrow">{editing.kind === 'quote' ? 'QUOTE' : 'COUNTER SALE'}</div><h2>{editing.kind === 'quote' ? 'Write a quote' : 'Raise an invoice'}</h2></div><button className="button button-light" type="button" onClick={() => setEditing(null)}>Cancel</button></header>
+    {previewDoc && <section className="panel form-stack sales-document-preview" aria-label="Document preview">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="eyebrow">{previewDoc.kind.toUpperCase()} PREVIEW</div>
+          <h3>{previewDoc.organizationName} — {previewDoc.kind} {previewDoc.number}</h3>
+        </div>
+        <button className="button button-light sales-print-hidden" type="button" onClick={() => setPreviewDoc(null)}><X size={15}/> Close preview</button>
+      </div>
+      <p className="muted">For <b>{previewDoc.customer}</b>{previewDoc.details.length ? ' · ' + previewDoc.details.join(' · ') : ''}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th className="py-2 pr-3">Description</th>
+              <th className="py-2 pr-3 text-right">Qty</th>
+              <th className="py-2 pr-3 text-right">Unit price</th>
+              <th className="py-2 pr-3 text-right">VAT</th>
+              <th className="py-2 text-right">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {previewDoc.rows.map(row => (
+              <tr key={row.line_number} className="border-b border-slate-100">
+                <td className="py-2 pr-3">{row.description}</td>
+                <td className="py-2 pr-3 text-right">{Number(row.quantity)}</td>
+                <td className="py-2 pr-3 text-right">{money(row.unit_price, previewDoc.currency)}</td>
+                <td className="py-2 pr-3 text-right">{Number(row.tax_rate)}%</td>
+                <td className="py-2 text-right font-medium">{money(Number(row.line_subtotal) + Number(row.line_tax), previewDoc.currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="ml-auto w-full max-w-xs space-y-1 text-sm">
+        <div className="flex justify-between"><span className="muted">Subtotal</span><span>{money(previewDoc.totals.subtotal, previewDoc.currency)}</span></div>
+        <div className="flex justify-between"><span className="muted">VAT</span><span>{money(previewDoc.totals.tax, previewDoc.currency)}</span></div>
+        <div className="flex justify-between border-t border-slate-300 pt-1 text-base font-semibold"><span>Total</span><span>{money(previewDoc.totals.total, previewDoc.currency)}</span></div>
+      </div>
+      <div className="button-row flex flex-wrap gap-2 sales-print-hidden">
+        <button className="button button-dark" type="button" onClick={() => window.print()}><Printer size={15}/> Print or save as PDF</button>
+        <button className="button button-light" type="button" onClick={() => {
+          void navigator.clipboard?.writeText(formatPreviewSummary(previewDoc))
+            .then(() => toast.success('Summary copied for WhatsApp or email.'))
+            .catch(() => toast.error('Could not copy summary.'));
+        }}><Copy size={15}/> Copy summary</button>
+      </div>
+    </section>}
+
+    {editing && <section className="native-capability-section"><header><div><div className="eyebrow">{editing.kind === 'quote' ? 'QUOTE' : 'DIRECT INVOICE'}</div><h2>{editing.kind === 'quote' ? 'Write a quote' : 'Create an invoice'}</h2></div><button className="button button-light" type="button" onClick={() => setEditing(null)}>Cancel</button></header>
       <form className="panel form-stack" onSubmit={submitEditor}>
         <div className="two-fields">
           <label className="field-wrap"><span className="field-label">Customer *</span><select className="field" required value={customerId} onChange={event => { setCustomerId(event.target.value); setSiteId(''); }}><option value="">Choose a customer</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
@@ -167,7 +269,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
               <label className="field-wrap"><span className="field-label">Quantity *</span><input className="field" type="number" min="0" step="any" required value={line.quantity} onChange={event => setLine(index, { quantity: event.target.value })}/></label>
               <label className="field-wrap"><span className="field-label">Unit price *</span><input className="field" type="number" min="0" step="0.01" required value={line.unitPrice} onChange={event => setLine(index, { unitPrice: event.target.value })}/></label>
             </div>
-            <div className="button-row"><label className="field-wrap"><span className="field-label">VAT %</span><input className="field" type="number" min="0" max="100" step="any" value={line.taxRate} onChange={event => setLine(index, { taxRate: event.target.value })}/></label>
+            <div className="flex flex-wrap items-end justify-between gap-2"><label className="field-wrap flex-1 min-w-[120px]"><span className="field-label">VAT %</span><input className="field" type="number" min="0" max="100" step="any" value={line.taxRate} onChange={event => setLine(index, { taxRate: event.target.value })}/></label>
               {lines.length > 1 && <button className="button button-light" type="button" aria-label={'Remove line ' + (index + 1)} onClick={() => setLines(current => current.filter((_, i) => i !== index))}><Trash2 size={15}/> Remove</button>}</div>
           </div>;})}
           <button className="button button-light" type="button" onClick={() => setLines(current => [...current, emptyLine()])}>Add a line</button>
@@ -181,8 +283,19 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <div className="native-record-list">{openQuote.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openQuote.quote.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openQuote.quote.currency)}</small></div></article>)}</div>
       <p><strong>Total {money(openQuote.quote.total, openQuote.quote.currency)}</strong> <span className="muted">({money(openQuote.quote.subtotal, openQuote.quote.currency)} + VAT {money(openQuote.quote.tax_total, openQuote.quote.currency)}){openQuote.quote.valid_until ? ' · valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</span></p>
       {openQuote.quote.accepted_by_name && <p className="muted">Accepted by {openQuote.quote.accepted_by_name}{openQuote.quote.acceptance_reference ? ' · ' + openQuote.quote.acceptance_reference : ''}</p>}
+      <EllieInlineHelper
+        title={openQuote.quote.status === 'DRAFT' ? 'Send this quote via WhatsApp' : openQuote.quote.status === 'SENT' ? 'Follow up to win this quote' : 'Quote summary'}
+        summary={openQuote.quote.status === 'DRAFT'
+          ? `Ready to share: ${money(openQuote.quote.total, openQuote.quote.currency)} including VAT. Copy this summary to send in seconds.`
+          : openQuote.quote.status === 'SENT'
+            ? `Worth ${money(openQuote.quote.total, openQuote.quote.currency)} waiting on ${customerName(openQuote.quote.customer_id)}. A quick follow-up message helps close it faster.`
+            : `Quote total is ${money(openQuote.quote.total, openQuote.quote.currency)}.`}
+        draftLabel="Customer message draft"
+        draftText={`Hi ${customerName(openQuote.quote.customer_id)}, here is your solar quote ${openQuote.quote.quote_number} from ${organizationName}.\n\n${openQuote.lines.map(l => `• ${l.description} (${Number(l.quantity)}): ${money(Number(l.line_subtotal) + Number(l.line_tax), openQuote.quote.currency)}`).join('\n')}\n\nTotal (incl. VAT): ${money(openQuote.quote.total, openQuote.quote.currency)}${openQuote.quote.valid_until ? '\nValid until: ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}\n\nReply to accept and we will book your installation date.`}
+        actions={canWrite && openQuote.quote.status === 'DRAFT' ? [{ label: 'Mark quote as sent', onApply: () => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'SENT' }), 'Marked as sent.', () => openQuoteDetail(openQuote.quote.id)) }] : []}
+      />
       <div className="button-row">
-        <button className="button button-light" type="button" onClick={() => printDocument('Quote', openQuote.quote.quote_number, organizationName, customerName(openQuote.quote.customer_id), openQuote.lines, { subtotal: openQuote.quote.subtotal, tax: openQuote.quote.tax_total, total: openQuote.quote.total }, openQuote.quote.currency, openQuote.quote.valid_until ? ['Valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] : [])}><Printer size={15}/> Print or save as PDF</button>
+        <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Quote', number: openQuote.quote.quote_number, organizationName, customer: customerName(openQuote.quote.customer_id), rows: openQuote.lines, totals: { subtotal: openQuote.quote.subtotal, tax: openQuote.quote.tax_total, total: openQuote.quote.total }, currency: openQuote.quote.currency, details: openQuote.quote.valid_until ? ['Valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] : [] })}><Printer size={15}/> Preview or share</button>
         {canWrite && openQuote.quote.status === 'DRAFT' && <><button className="button button-light" type="button" onClick={() => startEditor('quote', openQuote)}>Edit</button><button className="button button-dark" type="button" disabled={saving} onClick={() => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'SENT' }), 'Marked as sent.', () => openQuoteDetail(openQuote.quote.id))}>Mark as sent</button></>}
         {canWrite && openQuote.quote.status === 'SENT' && <button className="button button-light" type="button" disabled={saving} onClick={() => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'DRAFT' }), 'Back to draft.', () => openQuoteDetail(openQuote.quote.id))}>Back to draft</button>}
       </div>
@@ -191,7 +304,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       {openQuote.quote.status==='ACCEPTED'&&<SalesQuoteInstallation key={openQuote.quote.id+':installation'} quote={openQuote.quote}
         lines={openQuote.lines} sites={sites} canWrite={canWrite}/>}
       {canWrite && !customerApproved && ['DRAFT', 'SENT'].includes(openQuote.quote.status) && <div className="two-fields">
-        <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void act(() => acceptQuote(openQuote.quote.id, { invoiceId: acceptRequest, acceptedByName: acceptedBy, ...(acceptanceReference.trim() ? { acceptanceReference: acceptanceReference.trim() } : {}), ...(dueDate ? { dueDate } : {}) }), 'Quote accepted. The invoice is raised and in Collections.', async () => { setOpenQuote(null); setView('invoices'); }); }}>
+        <form className="panel form-stack" onSubmit={event => { event.preventDefault(); const nextInvoiceId = acceptRequest; void act(() => acceptQuote(openQuote.quote.id, { invoiceId: nextInvoiceId, acceptedByName: acceptedBy, ...(acceptanceReference.trim() ? { acceptanceReference: acceptanceReference.trim() } : {}), ...(dueDate ? { dueDate } : {}) }), 'Quote accepted. Opening the new invoice.', async () => { setView('invoices'); await openInvoiceDetail(nextInvoiceId); }); }}>
           <h3>Customer accepted</h3>
           <label className="field-wrap"><span className="field-label">Who accepted *</span><input className="field" required value={acceptedBy} onChange={event => setAcceptedBy(event.target.value)} placeholder="e.g. Mr Banda, farm manager"/></label>
           <label className="field-wrap"><span className="field-label">How (optional)</span><input className="field" value={acceptanceReference} onChange={event => setAcceptanceReference(event.target.value)} placeholder="e.g. Signed copy, WhatsApp message"/></label>
@@ -212,10 +325,22 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <div className="native-record-list">{openInvoice.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openInvoice.invoice.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openInvoice.invoice.currency)}</small></div></article>)}</div>
       <p><strong>Total {money(openInvoice.invoice.total, openInvoice.invoice.currency)}</strong> · paid {money(openInvoice.invoice.paid, openInvoice.invoice.currency)} · {money(openInvoice.invoice.outstanding, openInvoice.invoice.currency)} to collect · due {new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</p>
       {openInvoice.invoice.void_reason && <p className="muted">Voided: {openInvoice.invoice.void_reason}</p>}
-      <p className="muted">Receipts and payment follow-up for this invoice are in Collections.</p>
+      {openInvoice.invoice.status !== 'VOID' && Number(openInvoice.invoice.outstanding) > 0 && (
+        <EllieInlineHelper
+          title={openInvoice.invoice.paymentStatus === 'OVERDUE' ? 'Overdue payment reminder' : 'Payment request draft'}
+          summary={`${money(openInvoice.invoice.outstanding, openInvoice.invoice.currency)} still to collect from ${customerName(openInvoice.invoice.customer_id)}. Copy this reminder for WhatsApp or SMS, then record the receipt in Payment follow-ups.`}
+          draftLabel="Payment reminder draft"
+          draftText={`Hi ${customerName(openInvoice.invoice.customer_id)}, invoice ${openInvoice.invoice.invoice_number} from ${organizationName} has ${money(openInvoice.invoice.outstanding, openInvoice.invoice.currency)} remaining (due ${new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}). Please share your mobile-money or bank reference once sent so we can confirm it right away.`}
+        />
+      )}
+      <p className="muted">Receipts and payment follow-up for this invoice are in Payment follow-ups.</p>
       <CasePaymentEvidence key={openInvoice.invoice.id} caseId={openInvoice.invoice.id} source="invoice"/>
       <InvoiceAfterSales invoice={openInvoice.invoice} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
-      <div className="button-row"><button className="button button-light" type="button" onClick={() => printDocument('Invoice', openInvoice.invoice.invoice_number, organizationName, customerName(openInvoice.invoice.customer_id), openInvoice.lines, { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, openInvoice.invoice.currency, ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})])}><Printer size={15}/> Print or save as PDF</button></div>
+      <div className="button-row flex flex-wrap gap-2">
+        <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Invoice', number: openInvoice.invoice.invoice_number, organizationName, customer: customerName(openInvoice.invoice.customer_id), rows: openInvoice.lines, totals: { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, currency: openInvoice.invoice.currency, details: ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] })}><Printer size={15}/> Preview or share</button>
+        {openInvoice.invoice.collection_obligation_id && <Link className="button button-light" to={'/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id)}>Open payment follow-up</Link>}
+        {openInvoice.invoice.quote_id && <Link className="button button-light" to={'/workspace/capabilities/INSTALLATION?' + new URLSearchParams({ start: '1', customerId: openInvoice.invoice.customer_id, ...(openInvoice.invoice.site_id ? { siteId: openInvoice.invoice.site_id } : {}), title: 'Install for ' + openInvoice.invoice.invoice_number }).toString()}>Plan installation</Link>}
+      </div>
       {canWrite && openInvoice.invoice.status === 'ISSUED' && Number(openInvoice.invoice.paid) === 0 && <details><summary>Void this invoice</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void act(() => voidInvoice(openInvoice.invoice.id, { reason }), 'Invoice voided.', () => openInvoiceDetail(openInvoice.invoice.id)); }}>
         <label className="field-wrap"><span className="field-label">Reason *</span><input className="field" required value={reason} onChange={event => setReason(event.target.value)} placeholder="e.g. Raised for the wrong customer"/></label>
         <button className="button button-dark" disabled={saving}>Void invoice</button>
@@ -227,7 +352,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         : <div className="native-record-list">{quotes.map(quote => <article key={quote.id}><FileText size={18}/><div className="native-record-copy"><b>{quote.quote_number} · {quote.customerName || customerName(quote.customer_id)}</b><small>{quoteStatus[quote.status]} · {money(quote.total, quote.currency)} · updated {new Date(quote.updated_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small></div><button className="button button-light" type="button" onClick={() => void openQuoteDetail(quote.id)}>Open</button></article>)}</div>}
     </section>
     : <section className="native-capability-section"><header><div><div className="eyebrow">INVOICES</div><h2>Invoices</h2></div></header>
-      {busy && invoices.length === 0 ? <p className="muted" role="status">Loading invoices…</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Accept a quote or raise a counter sale invoice.</p>
+      {busy && invoices.length === 0 ? <p className="muted" role="status">Loading invoices…</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Accept a quote or create a new invoice.</p>
         : <div className="native-record-list">{invoices.map(invoice => <article key={invoice.id}><Receipt size={18}/><div className="native-record-copy"><b>{invoice.invoice_number} · {invoice.customerName || customerName(invoice.customer_id)}</b><small>{paymentStatus[invoice.paymentStatus]} · {money(invoice.total, invoice.currency)}{invoice.outstanding > 0 ? ' · ' + money(invoice.outstanding, invoice.currency) + ' to collect' : ''} · due {new Date(invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small></div><button className="button button-light" type="button" onClick={() => void openInvoiceDetail(invoice.id)}>Open</button></article>)}</div>}
     </section>}
   </div>;

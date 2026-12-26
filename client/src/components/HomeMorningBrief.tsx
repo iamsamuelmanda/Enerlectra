@@ -1,0 +1,277 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AlertCircle, ArrowRight, Banknote, Headset, MapPin, UserPlus, Wrench } from 'lucide-react';
+import EllieFlowmark from '@/components/EllieFlowmark';
+import { apiGet } from '@/lib/api';
+import { normalizeBusinessModelKeys } from '@/lib/operating-model-blueprints';
+import {
+  buildMorningBriefSummary,
+  formatRelativeUpdate,
+  greetingForHour,
+  selectUniqueSituationalCues,
+  type HomeRoleMode,
+  type SituationalSignal,
+} from '@/lib/home-role-brief';
+
+type BriefApiResponse = {
+  organizationId: string;
+  summary?: string;
+  generatedAt?: string;
+  counts?: {
+    outOfCreditCount?: number;
+    awaitingDepositCount?: number;
+    activePaygoCount?: number;
+    unmatchedPaymentsCount?: number;
+    openSituationsCount?: number;
+    openWorkCount?: number;
+    customerCount?: number;
+    enabledCapabilityCount?: number;
+  };
+  situational?: {
+    operatingModelLabels?: string[];
+    teamStructure?: string;
+    primaryRole?: string;
+    enabledCapabilityCount?: number;
+    signals?: SituationalSignal[];
+  };
+};
+
+type Props = {
+  organizationId: string;
+  userName?: string;
+  roleMode: HomeRoleMode;
+  businessModels: readonly string[];
+  enabledCapabilities: readonly string[];
+  permissions: readonly string[];
+  refreshKey: number;
+  onOpenQuickPay: () => void;
+};
+
+export default function HomeMorningBrief({
+  organizationId,
+  userName,
+  roleMode,
+  businessModels,
+  enabledCapabilities,
+  permissions,
+  refreshKey,
+  onOpenQuickPay,
+}: Props) {
+  const [data, setData] = useState<BriefApiResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    setError(false);
+    try {
+      const response = await apiGet<BriefApiResponse>('/intelligence/ellie/brief');
+      setData(response);
+      setNowMs(Date.now());
+    } catch {
+      if (!quiet) setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load(false);
+  }, [organizationId, refreshKey, attempt, load]);
+
+  // Update quietly in the background as time passes or when returning to this tab.
+  useEffect(() => {
+    const refreshQuietly = () => {
+      if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+        void load(true);
+      }
+    };
+    const tick = window.setInterval(refreshQuietly, 60_000);
+    document.addEventListener('visibilitychange', refreshQuietly);
+    window.addEventListener('focus', refreshQuietly);
+    return () => {
+      window.clearInterval(tick);
+      document.removeEventListener('visibilitychange', refreshQuietly);
+      window.removeEventListener('focus', refreshQuietly);
+    };
+  }, [load]);
+
+  const validModels = normalizeBusinessModelKeys(businessModels);
+  const canRecordPaygo = enabledCapabilities.includes('PAYGO') && permissions.includes('paygo.write');
+  const canAddCustomer = enabledCapabilities.includes('CUSTOMER_MANAGEMENT') && permissions.includes('customer.write');
+  const canBookVisit = enabledCapabilities.includes('FIELD_SERVICE') && permissions.includes('work.execute');
+  const canCheckPayments = enabledCapabilities.includes('PAYMENT_RECONCILIATION') && permissions.includes('organization.manage');
+  const canOpenSupport = enabledCapabilities.includes('CUSTOMER_SUPPORT') && permissions.includes('work.execute');
+  const canOpenSites = enabledCapabilities.includes('SITE_MANAGEMENT') && permissions.includes('site.read');
+
+  const currentHour = new Date(nowMs).getHours();
+  const counts = data?.counts;
+  const brief = counts
+    ? buildMorningBriefSummary({
+        roleMode,
+        businessModels: validModels,
+        outOfCreditCount: counts.outOfCreditCount ?? 0,
+        awaitingDepositCount: counts.awaitingDepositCount ?? 0,
+        activePaygoCount: counts.activePaygoCount ?? 0,
+        unmatchedPaymentsCount: counts.unmatchedPaymentsCount ?? 0,
+        openSituationsCount: counts.openSituationsCount ?? 0,
+        openWorkCount: counts.openWorkCount ?? 0,
+        customerCount: counts.customerCount ?? 0,
+        enabledCapabilityCount: counts.enabledCapabilityCount ?? enabledCapabilities.length,
+        hour: currentHour,
+      })
+    : null;
+
+  // Surface only missing setup and out-of-place records here so we do not duplicate Needs you queues below.
+  const distinctCues = selectUniqueSituationalCues(
+    (data?.situational?.signals ?? []).filter(item => item.kind === 'OUT_OF_PLACE' || item.kind === 'MISSING'),
+    2,
+  );
+
+  const greeting = greetingForHour(currentHour, userName);
+  const updatedLabel = formatRelativeUpdate(data?.generatedAt, nowMs);
+
+  return (
+    <section className="home-brief-card" aria-labelledby="home-live-greeting">
+      <div className={`home-brief-top${error ? ' has-error' : ''}`}>
+        <EllieFlowmark className="home-brief-mark" compact />
+        <div className="home-brief-copy">
+          <div className="home-brief-eyebrow-row">
+            <span className="home-brief-eyebrow">{greeting}</span>
+            {!loading && !error && (
+              <span className="home-brief-live" aria-live="polite">
+                {updatedLabel}
+              </span>
+            )}
+          </div>
+          <h2 id="home-live-greeting">
+            {loading
+              ? 'Checking what’s happening right now…'
+              : error
+                ? 'Could not load your live workspace update.'
+                : brief?.headline || data?.summary || 'Ready for what’s next.'}
+          </h2>
+        </div>
+        {error && (
+          <button
+            type="button"
+            className="home-facelift-text-button"
+            onClick={() => setAttempt(value => value + 1)}
+          >
+            Try again
+          </button>
+        )}
+      </div>
+
+      {!loading && !error && brief && brief.metrics.length > 0 && (
+        <div className="home-brief-metrics" role="list" aria-label="Live business numbers">
+          {brief.metrics.map(metric => {
+            const inner = (
+              <>
+                <span className={`home-brief-metric-value${metric.tone === 'warning' ? ' is-warning' : metric.tone === 'positive' ? ' is-positive' : ''}`}>
+                  {metric.value}
+                </span>
+                <span className="home-brief-metric-label">{metric.label}</span>
+              </>
+            );
+            return (
+              <div key={metric.id} role="listitem" className="home-brief-metric-wrap">
+                {metric.href ? (
+                  <Link className="home-brief-metric" to={metric.href}>
+                    {inner}
+                  </Link>
+                ) : (
+                  <div className="home-brief-metric">{inner}</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {!loading && !error && distinctCues.length > 0 && (
+        <ul className="home-brief-cues" aria-label="Spotted by Ellie">
+          {distinctCues.map(cue => {
+            const badge = cue.kind === 'MISSING'
+              ? 'Setup gap'
+              : cue.id === 'stock-low'
+                ? 'Low stock'
+                : 'Flagged';
+            const content = (
+              <>
+                <AlertCircle size={15} className={cue.kind === 'OUT_OF_PLACE' ? 'is-anomaly' : 'is-missing'} aria-hidden="true" />
+                <span className="home-brief-cue-copy">
+                  <strong>{badge}:</strong> {cue.title}
+                </span>
+                {cue.href && <ArrowRight size={14} aria-hidden="true" />}
+              </>
+            );
+            return (
+              <li key={cue.id}>
+                {cue.href ? (
+                  <Link className="home-brief-cue-link" to={cue.href}>
+                    {content}
+                  </Link>
+                ) : (
+                  <div className="home-brief-cue-link">{content}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <div className="home-brief-actions" aria-label="Quick actions">
+        {canRecordPaygo && (
+          <button type="button" className="home-brief-action is-primary" onClick={onOpenQuickPay}>
+            <Banknote size={16} aria-hidden="true" />
+            Record payment
+          </button>
+        )}
+        {roleMode === 'FIELD_TECH' && canBookVisit && (
+          <Link className={`home-brief-action${!canRecordPaygo ? ' is-primary' : ''}`} to="/workspace/capabilities/FIELD_SERVICE?start=1">
+            <Wrench size={16} aria-hidden="true" />
+            Log visit / swap
+          </Link>
+        )}
+        {roleMode === 'FIELD_TECH' && canOpenSites && (
+          <Link className="home-brief-action" to="/workspace/capabilities/SITE_MANAGEMENT">
+            <MapPin size={16} aria-hidden="true" />
+            Find site pin
+          </Link>
+        )}
+        {roleMode !== 'FIELD_TECH' && (counts?.outOfCreditCount ?? 0) > 0 && enabledCapabilities.includes('PAYGO') && (
+          <Link className="home-brief-action" to="/workspace/capabilities/PAYGO?filter=OUT_OF_CREDIT">
+            Open out of credit
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        )}
+        {roleMode !== 'FIELD_TECH' && canCheckPayments && (counts?.unmatchedPaymentsCount ?? 0) > 0 && (
+          <Link className="home-brief-action" to="/workspace/capabilities/PAYMENT_RECONCILIATION">
+            Match payments
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        )}
+        {canAddCustomer && roleMode !== 'VIEWER' && (
+          <Link className="home-brief-action" to="/workspace/capabilities/CUSTOMER_MANAGEMENT?add=1">
+            <UserPlus size={15} aria-hidden="true" />
+            Add customer
+          </Link>
+        )}
+        {canOpenSupport && roleMode === 'OPS_LEAD' && (
+          <Link className="home-brief-action" to="/workspace/capabilities/CUSTOMER_SUPPORT?start=1">
+            <Headset size={15} aria-hidden="true" />
+            Support case
+          </Link>
+        )}
+        <Link className="home-brief-action" to="/workspace/ellie">
+          Open Ellie
+          <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+      </div>
+    </section>
+  );
+}

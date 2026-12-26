@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {getActiveOrganizationId} from '@/lib/api';
 import {flushVisitReports,queueVisitReport,queuedVisitReports} from '@/lib/visit-report-outbox';
 import {completeVisitFromReport,getVisitReport,listVisitReports,saveVisitReport,type NativeCapabilityRecord,type VisitReport,type VisitReportInput,type VisitReports} from '@/lib/operational-api';
+import EllieInlineHelper from './EllieInlineHelper';
 
 type Props={visit:NativeCapabilityRecord;onChanged:()=>void};
 const fresh=():VisitReportInput=>({workSummary:'',materialsDisposition:'NONE_USED',materials:[],acknowledgement:{status:'UNAVAILABLE',personName:null,note:null,reference:null},evidence:[{type:'VISIT_EVIDENCE',reference:''}],correctionReason:null});
@@ -39,7 +40,21 @@ export default function FieldServiceReport({visit,onChanged}:Props){
  {data.reports.length>0&&<details><summary>Report history ({data.total})</summary><div className="form-stack">{data.reports.map(report=><button className="button button-light" key={report.id} type="button" disabled={saving} onClick={()=>void viewHistory(report.id)}>Report {report.revision} · {new Date(report.created_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}{report.correction_reason?' · Correction':''}</button>)}{data.total>20&&<div className="button-row"><button className="button button-light" disabled={page===1} type="button" onClick={()=>setPage(value=>value-1)}>Newer reports</button><span>Page {page}</span><button className="button button-light" disabled={page*20>=data.total} type="button" onClick={()=>setPage(value=>value+1)}>Older reports</button></div>}</div></details>}
  </>}
  <dialog className="service-visit-dialog" ref={dialog} aria-labelledby={'visit-report-title-'+visit.id} onCancel={event=>{if(saving)event.preventDefault();}}><form className="form-stack" onSubmit={event=>void submit(event)}><h3 id={'visit-report-title-'+visit.id}>{data?.latest?'Correct visit report':'Record visit report'}</h3><p className="muted">Save a report first, then review it and complete the visit. Previous reports are retained.</p>
- <fieldset disabled={locked} className="visit-report-fields form-stack"><label className="field-wrap"><span className="field-label">What was done? *</span><textarea className="field" minLength={10} maxLength={4000} rows={4} required value={draft.workSummary} onChange={event=>setDraft(value=>({...value,workSummary:event.target.value}))}/></label>
+ <fieldset disabled={locked} className="visit-report-fields form-stack">
+ <EllieInlineHelper
+   title="Quick report draft"
+   summary="Save typing on your phone. Insert a starter summary based on this visit, then edit the readings and outcome before saving."
+   actions={[{
+     label: 'Insert starter summary',
+     onApply: () => setDraft(value => ({
+       ...value,
+       workSummary: value.workSummary.trim()
+         ? value.workSummary
+         : `Completed on-site inspection for "${visit.title}". Checked connections, inverter status and battery readings. System tested before leaving site.`,
+     })),
+   }]}
+ />
+ <label className="field-wrap"><span className="field-label">What was done? *</span><textarea className="field" minLength={10} maxLength={4000} rows={4} required value={draft.workSummary} onChange={event=>setDraft(value=>({...value,workSummary:event.target.value}))}/></label>
  <label className="field-wrap"><span className="field-label">Materials *</span><select className="field" value={draft.materialsDisposition} onChange={event=>setDraft(value=>({...value,materialsDisposition:event.target.value as VisitReportInput['materialsDisposition'],materials:event.target.value==='NONE_USED'?[]:[{description:'',quantity:1,unit:'',reference:null}]}))}><option value="NONE_USED">No materials used</option><option value="RECORDED">Record materials used</option></select></label>
  {draft.materials.map((item,index)=><div className="panel form-stack" key={index}><label className="field-wrap"><span className="field-label">Material {index+1} *</span><input className="field" required maxLength={200} value={item.description} onChange={event=>setDraft(value=>({...value,materials:value.materials.map((row,i)=>i===index?{...row,description:event.target.value}:row)}))}/></label><div className="two-fields"><label className="field-wrap"><span className="field-label">Quantity *</span><input className="field" type="number" min="0.001" max="999999999.999" step="0.001" required value={item.quantity} onChange={event=>setDraft(value=>({...value,materials:value.materials.map((row,i)=>i===index?{...row,quantity:Number(event.target.value)}:row)}))}/></label><label className="field-wrap"><span className="field-label">Unit *</span><input className="field" required maxLength={40} value={item.unit} placeholder="For example, metres or pieces" onChange={event=>setDraft(value=>({...value,materials:value.materials.map((row,i)=>i===index?{...row,unit:event.target.value}:row)}))}/></label></div><label className="field-wrap"><span className="field-label">Material reference</span><input className="field" maxLength={300} value={item.reference||''} onChange={event=>setDraft(value=>({...value,materials:value.materials.map((row,i)=>i===index?{...row,reference:event.target.value||null}:row)}))}/></label><button className="button button-light" type="button" disabled={draft.materials.length===1} onClick={()=>setDraft(value=>({...value,materials:value.materials.filter((_,i)=>i!==index)}))}>Remove material</button></div>)}
  {draft.materialsDisposition==='RECORDED'&&<button className="button button-light" type="button" disabled={draft.materials.length>=50} onClick={()=>setDraft(value=>({...value,materials:[...value.materials,{description:'',quantity:1,unit:'',reference:null}]}))}>Add material</button>}

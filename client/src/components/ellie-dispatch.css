@@ -221,3 +221,41 @@
 .ellie-dispatch.ellie-page .ellie-dialog-composer .ellie-chat-controls {margin-top: 0;}
 .ellie-dispatch .ellie-dialog-composer :is(button,.ellie-attach-button) {min-height: 38px;}
 
+/* Calm awareness line and 1-tap investigation starters inside Ellie's empty state */
+.ellie-dispatch .ellie-dialog-empty {
+  margin: clamp(20px, 8dvh, 72px) 0 28px;
+  max-width: 42rem;
+}
+.ellie-dispatch .ellie-awareness-line {
+  margin: 10px 0 0;
+  color: var(--ellie-muted);
+  font-size: 0.8125rem;
+}
+.ellie-starter-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.ellie-starter-prompt {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ellie-line);
+  background: #ffffff;
+  color: var(--ellie-evergreen);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 560;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.ellie-starter-prompt:hover:not(:disabled) {
+  border-color: #9bb298;
+  background: #f2f7f0;
+}
+.ellie-starter-prompt:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

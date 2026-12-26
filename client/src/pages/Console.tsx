@@ -11,14 +11,14 @@ import { lazyScreen, prefetchScreens } from '@/lib/lazy-screen';
 import { isWorkspaceMessageCapability } from '@/lib/workspace-message-sources';
 import HomeExperience from '@/components/HomeExperience';
 import FirstWorkGuide from '@/components/FirstWorkGuide';
-import WorkspaceSetup, { SetupProgress, WORK_AREA_NAMES } from '@/components/WorkspaceSetup';
+import WorkspaceSetup, { SetupProgress, type WorkspaceSetupSaveInput } from '@/components/WorkspaceSetup';
 import { firstWorkHref, firstWorkIntent, firstWorkJobs, isFirstWorkJob, mayStartFirstWork, type FirstWorkJob, type WorkspaceFirstWork } from '@/lib/first-work-intent';
 import { INVITATION_PATH } from '@/lib/invitation-recovery';
 import WorkspaceSearch from '@/components/WorkspaceSearch';
 import WorkspaceNotificationBell from '@/components/WorkspaceNotificationBell';
 import { NOTIFICATION_HISTORY, useWorkspaceNotifications, type NotificationAccess } from '@/lib/workspace-notifications';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, ArrowLeft, ArrowRight, Bell, Building2, Check, ChevronDown, ClipboardCheck, CreditCard, History, Home, LayoutGrid, LogOut, MessageCircle, Plug, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, Zap } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, Bell, Building2, Check, ChevronDown, ClipboardCheck, CreditCard, History, Home, HousePlug, LayoutGrid, LogOut, MessageCircle, Plug, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, Zap } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '@/lib/supabase';
 import type { Session } from '@supabase/supabase-js';
@@ -27,7 +27,19 @@ import { safeReturnPath } from '@/lib/return-path';
 import { refreshWorkspaceWhenVisible } from '@/lib/workspace-refresh';
 import { apiGet, getActiveOrganizationId, setActiveOrganizationId, clearActiveOrganizationId } from '@/lib/api';
 import { BUSINESS_MODELS, savedBusinessModels, workAreasAfterTurningOn, type BusinessModelKey } from '@/lib/business-models';
+import { roleBlueprintForKey, WORKSPACE_ROLE_KEYS, type TeamStructure, type WorkspaceRoleKey } from '@/lib/operating-model-blueprints';
 const SETUP_STEP_KEY = 'enerlectra.workspaceSetupStep.v1:';
+const SETUP_CURRENCY_KEY = 'enerlectra.setupCurrency.v1:';
+const SETUP_CURRENCIES = [
+  { code: 'ZMW', label: 'ZMW — Zambian Kwacha' },
+  { code: 'USD', label: 'USD — US Dollar' },
+  { code: 'KES', label: 'KES — Kenyan Shilling' },
+  { code: 'UGX', label: 'UGX — Ugandan Shilling' },
+  { code: 'TZS', label: 'TZS — Tanzanian Shilling' },
+  { code: 'NGN', label: 'NGN — Nigerian Naira' },
+  { code: 'ZAR', label: 'ZAR — South African Rand' },
+  { code: 'EUR', label: 'EUR — Euro' },
+] as const;
 import { listWorkspaceCapabilities, type WorkspaceCapability, type WorkspaceCapabilityRegistryEntry, type WorkspaceConnectionStatus } from '@/lib/operational-api';
 import { normalizeOperatingActivities, serializeOperatingActivities, legacyBusinessActivityNames, type OperatingActivity } from '@/lib/operating-model';
 import { authorizeAction, createAction, createActionAttempt, createVerification, getOperationalQueue, getOrganizationContext, listCustomers, createCustomer, transitionAction, transitionActionAttempt, updateOrganizationContext, type OperationalQueueItem, type OrganizationOperatingContext, type CapabilityActivation, type Customer, listWorkCentreItems, transitionWorkItem, type WorkCentreItem } from '@/lib/operational-api';
@@ -55,10 +67,8 @@ const loadConnectedWorkspaceTools = () => import('@/components/ConnectedWorkspac
 const ConnectedWorkspaceTools = lazyScreen(loadConnectedWorkspaceTools);
 const loadAutomationCenter = () => import('@/features/automation/AutomationCenter');
 const AutomationCenter = lazyScreen(loadAutomationCenter);
-const loadOperatingModelEditor = () => import('@/components/OperatingModelEditor');
-const OperatingModelEditor = lazyScreen(loadOperatingModelEditor);
-const loadBusinessModelPicker = () => import('@/components/BusinessModelPicker');
-const BusinessModelPicker = lazyScreen(loadBusinessModelPicker);
+const loadBusinessProfileConfigurator = () => import('@/components/BusinessProfileConfigurator');
+const BusinessProfileConfigurator = lazyScreen(loadBusinessProfileConfigurator);
 const loadPeopleTeamsSettings = () => import('@/components/PeopleTeamsSettings');
 const PeopleTeamsSettings = lazyScreen(loadPeopleTeamsSettings);
 const loadOrganizationAuditSettings = () => import('@/components/OrganizationAuditSettings');
@@ -87,51 +97,22 @@ const WorkspaceMessages = lazyScreen(loadWorkspaceMessages);
 const commonScreens = [loadWorkspaceMessages, loadNativeCapabilityWorkspace, loadCustomerExperience, loadConnectionsCenter, loadEllieConversationPage];
 const screenLoading = <p className="muted screen-loading" role="status">Loading…</p>;
 
+import { WORK_AREA_GROUPS, WORK_AREA_META } from '@/lib/work-area-taxonomy';
+
 type Organization = { id: string; name: string; roles: string[] };
 type Screen = 'notifications' | 'overview' | 'ellie' | 'more' | 'customers' | 'customer-detail' | 'detail' | 'work' | 'verify' | 'settings' | 'automation' | 'connections' | 'tools' | 'activity' | 'messages' | 'capability';
-type NativeCapabilityKey = typeof capabilities[number][0];
-function isNativeCapabilityKey(value: string): value is NativeCapabilityKey { return capabilities.some(([key]) => key === value); }
-const capabilities = [
-  ['CUSTOMER_MANAGEMENT', 'Customers'], ['SITE_MANAGEMENT', 'Sites'],
-  ['INSTALLATION', 'Installations'], ['COMMISSIONING', 'Commissioning'], ['WARRANTY', 'Warranty'],
-  ['MAINTENANCE', 'Maintenance'], ['FIELD_SERVICE', 'Site visits'],
-  ['PAYMENT_RECONCILIATION', 'Payment reconciliation'], ['COLLECTIONS', 'Payment follow-ups'],
-  ['CUSTOMER_SUPPORT', 'Customer support'], ['REMOTE_SERVICE', 'Remote service'],
-  ['MONITORING', 'Monitoring'], ['CONTRACT_MANAGEMENT', 'Contracts'],
-  ['PORTFOLIO_REPORTING', 'Reports'], ['STOCK', 'Stock'], ['PAYGO', 'Pay-as-you-go accounts'], ['SALES', 'Quotes and invoices'],
-] as const;
+type NativeCapabilityKey = keyof typeof WORK_AREA_META;
+const capabilityKeys = Object.keys(WORK_AREA_META) as NativeCapabilityKey[];
+function isNativeCapabilityKey(value: string): value is NativeCapabilityKey { return Object.prototype.hasOwnProperty.call(WORK_AREA_META, value); }
+const capabilities = capabilityKeys.map(key => [key, WORK_AREA_META[key].title] as const);
 
 // The same groups Home uses, so a work area is found in the same place on both pages.
-const capabilityGroups = [
-  { title: 'Customers', keys: ['CUSTOMER_MANAGEMENT', 'CUSTOMER_SUPPORT'] },
-  { title: 'Payments', keys: ['SALES', 'PAYMENT_RECONCILIATION', 'COLLECTIONS', 'PAYGO'] },
-  { title: 'Sites', keys: ['SITE_MANAGEMENT', 'MONITORING', 'STOCK'] },
-  { title: 'Contracts', keys: ['CONTRACT_MANAGEMENT'] },
-  { title: 'Installations', keys: ['INSTALLATION', 'COMMISSIONING'] },
-  { title: 'Service and repairs', keys: ['FIELD_SERVICE', 'MAINTENANCE', 'WARRANTY', 'REMOTE_SERVICE'] },
-  { title: 'Reports', keys: ['PORTFOLIO_REPORTING'] },
-] as const;
+const capabilityGroups = WORK_AREA_GROUPS.map(group => ({ title: group.label, keys: group.keys }));
 
 // These summaries describe purpose. Availability comes from the shared capability registry.
-const capabilityGuidance: Record<string, string> = {
-  CUSTOMER_MANAGEMENT: 'Keep customer details and follow-ups together.',
-  SITE_MANAGEMENT: 'Organise your business locations and equipment.',
-  INSTALLATION: 'Plan installations and see how each one is going.',
-  COMMISSIONING: 'Record checks, test results and handover decisions.',
-  WARRANTY: 'Manage equipment coverage and warranty claims.',
-  MAINTENANCE: 'Plan inspections, recurring maintenance and service work.',
-  FIELD_SERVICE: 'Coordinate site visits and record the work completed.',
-  PAYMENT_RECONCILIATION: 'Check payments against what the bank or mobile money provider says.',
-  COLLECTIONS: 'Keep track of what customers owe and follow up.',
-  CUSTOMER_SUPPORT: 'Track customer requests until they are sorted.',
-  REMOTE_SERVICE: 'Help customers and fix systems without a site visit.',
-  MONITORING: 'See equipment alerts and send someone to deal with them.',
-  CONTRACT_MANAGEMENT: 'Keep agreements, commitments and deadlines together.',
-  PORTFOLIO_REPORTING: 'Create reports from your business records.',
-  STOCK: 'Know what stock you hold, where it is and where each unit went.',
-  PAYGO: 'Run pay-as-you-go accounts: plans, payments, paid-up dates and tokens.',
-  SALES: 'Write quotes, record when they are accepted and send invoices.',
-};
+const capabilityGuidance: Record<string, string> = Object.fromEntries(
+  capabilityKeys.map(key => [key, WORK_AREA_META[key].guidance]),
+);
 const inputClass = 'field';
 const buttonClass = 'button button-dark';
 const secondaryClass = 'button button-light';
@@ -144,9 +125,7 @@ function Field({ label, value, onChange, placeholder, type = 'text', required = 
   return <label className="field-wrap"><span className="field-label">{label}</span><input className={inputClass} type={type} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} required={required} /></label>;
 }
 
-function ListField({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
-  return <label className="field-wrap"><span className="field-label">{label}</span><textarea className="field textarea list-field" rows={3} value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} /><span className="muted field-help">Enter one item per line. Existing comma-separated values are also recognised.</span></label>;
-}
+
 function Panel({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return <section className={'panel ' + className}>{children}</section>;
 }
@@ -188,6 +167,7 @@ export default function Console() {
   const organizationDiscoveryController = useRef<AbortController | null>(null);
   const [organizationName, setOrganizationName] = useState('');
   const [ownerName, setOwnerName] = useState('');
+  const [onboardingCurrency, setOnboardingCurrency] = useState('ZMW');
   const [workspaceFirstChoice, setWorkspaceFirstChoice] = useState<{ scope: string; job: WorkspaceFirstWork }>();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationsReady, setOrganizationsReady] = useState(false);
@@ -200,8 +180,10 @@ export default function Console() {
   }, [organizationId]);
   const [organizationBusy, setOrganizationBusy] = useState(false);
   const [organizationSwitcherOpen, setOrganizationSwitcherOpen] = useState(false);
-  // An owner who already has a workspace can set up another business from the switcher.
+  // An owner who already has a workspace can set up another business from the switcher,
+  // or launch a fresh First 5 Minutes business walkthrough.
   const addingBusiness = path === '/onboarding' && searchParams.get('add') === 'business';
+  const settingUpFirstFive = path === '/onboarding' && searchParams.get('setup') === 'first5';
   const knownOwnerName = typeof session?.user.user_metadata?.full_name === 'string' ? session.user.user_metadata.full_name.trim() : '';
   const currentOrgName = organizations.find(org => org.id === organizationId)?.name || '';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -249,12 +231,13 @@ export default function Console() {
   const [capabilityActivation, setCapabilityActivation] = useState<CapabilityActivation[]>([]);
   const [operatingActivities, setOperatingActivities] = useState<OperatingActivity[]>([]);
   const [businessModels, setBusinessModels] = useState<BusinessModelKey[]>([]);
+  const [teamStructure, setTeamStructure] = useState<TeamStructure>('TEAM');
+  const [plannedRoles, setPlannedRoles] = useState<WorkspaceRoleKey[]>([]);
+  const [setupCompletedAt, setSetupCompletedAt] = useState('');
   const [customerSegments, setCustomerSegments] = useState('');
   const [serviceResponsibilities, setServiceResponsibilities] = useState('');
   const [paymentModels, setPaymentModels] = useState('');
   const [operatingModelDescription, setOperatingModelDescription] = useState('');
-  const [editingProfile, setEditingProfile] = useState(false);
-  const closeProfileAfterSave = useRef(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [evidence, setEvidence] = useState('');
   const [verifyBusy, setVerifyBusy] = useState(false);
@@ -436,7 +419,14 @@ export default function Console() {
       const cfg = result.operatingContext.profileConfiguration || {};
       const asList = (key: string) => Array.isArray(cfg[key]) ? (cfg[key] as string[]).join('\n') : '';
       setOperatingActivities(normalizeOperatingActivities(cfg.operating_activities, cfg.business_activities));
-      setBusinessModels(savedBusinessModels(cfg.business_models));
+      setBusinessModels(savedBusinessModels(cfg.business_models ?? cfg.businessModels));
+      setTeamStructure(cfg.team_structure === 'SOLO' ? 'SOLO' : 'TEAM');
+      setPlannedRoles(
+        Array.isArray(cfg.planned_roles)
+          ? cfg.planned_roles.filter((r): r is WorkspaceRoleKey => typeof r === 'string' && WORKSPACE_ROLE_KEYS.includes(r as WorkspaceRoleKey))
+          : [],
+      );
+      setSetupCompletedAt(typeof cfg.setup_completed_at === 'string' ? cfg.setup_completed_at : '');
       setCustomerSegments(asList('customer_segments'));
       setServiceResponsibilities(asList('service_responsibilities'));
       setPaymentModels(asList('payment_models'));
@@ -573,16 +563,17 @@ export default function Console() {
       if (!response.ok) throw new Error(body?.message || body?.code || 'Could not create organization');
       const createdId = body?.organization?.id;
       if (typeof createdId === 'string' && createdId) {
+        try {
+          sessionStorage.setItem(SETUP_CURRENCY_KEY + createdId, onboardingCurrency);
+          localStorage.removeItem(SETUP_STEP_KEY + firstWorkUserId + ':' + createdId);
+        } catch { /* Storage is optional. */ }
         firstWorkIntent().startWorkspace(firstWorkUserId, createdId, pickedFirstWork);
         setWorkspaceFirstChoice({ scope: firstWorkUserId + ':' + createdId, job: pickedFirstWork || 'CHOOSE' });
+        setOrganizationId(createdId);
+        setActiveOrganizationId(createdId);
       } else firstWorkIntent().clearSignup(firstWorkUserId);
       if (ownerName.trim()) void supabase.auth.updateUser({ data: { full_name: ownerName.trim() } }).catch(() => undefined);
-      if (addingBusiness && typeof createdId === 'string' && createdId) {
-        // An owner adding another business lands in it, with the same first-work choice a new owner gets.
-        setActiveOrganizationId(createdId);
-        window.location.assign('/workspace');
-        return;
-      }
+      setOrganizationName('');
       await loadOrganizations();
       navigate('/workspace', { replace: true });
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not create organization'); }
@@ -619,6 +610,9 @@ export default function Console() {
     setProfileName('Operating profile');
     setSelectedCapabilities([]);
     setBusinessModels([]);
+    setTeamStructure('TEAM');
+    setPlannedRoles([]);
+    setSetupCompletedAt('');
     setOperatingActivities([]);
     setCustomerSegments('');
     setServiceResponsibilities('');
@@ -657,13 +651,66 @@ export default function Console() {
     const next = cleanProfileList(value);
     if (JSON.stringify(next) !== JSON.stringify(savedList(key))) profileChanges[key] = next;
   }
-  if (JSON.stringify([...businessModels].sort()) !== JSON.stringify(savedBusinessModels(profile.business_models).sort())) {
+  const savedProfileModels = savedBusinessModels(profile.business_models ?? profile.businessModels);
+  const textProfileDirty = Boolean(context && (nextProfileName !== priorProfileName || Object.keys(profileChanges).length > 0));
+  if (JSON.stringify([...businessModels].sort()) !== JSON.stringify([...savedProfileModels].sort())) {
     profileChanges.business_models = businessModels;
   }
   const profileDirty = Boolean(context && (nextProfileName !== priorProfileName || Object.keys(profileChanges).length > 0));
-  useEffect(() => {
-    if (closeProfileAfterSave.current && !saveBusy && !profileDirty) { closeProfileAfterSave.current = false; setEditingProfile(false); }
-  }, [saveBusy, profileDirty]);
+
+  const discardProfileChanges = () => {
+    if (!context) return;
+    const cfg = context.profileConfiguration || {};
+    const asList = (key: string) => Array.isArray(cfg[key]) ? (cfg[key] as string[]).join('\n') : '';
+    setProfileName(context.profileName || 'Operating profile');
+    setOperatingActivities(normalizeOperatingActivities(cfg.operating_activities, cfg.business_activities));
+    setBusinessModels(savedBusinessModels(cfg.business_models ?? cfg.businessModels));
+    setCustomerSegments(asList('customer_segments'));
+    setServiceResponsibilities(asList('service_responsibilities'));
+    setPaymentModels(asList('payment_models'));
+    setOperatingModelDescription(typeof cfg.operating_model_description === 'string' ? cfg.operating_model_description : '');
+  };
+
+  const saveProfileFromConfigurator = async (options?: { alignWorkAreas?: string[]; navigateHome?: boolean; suppressToast?: boolean }): Promise<boolean> => {
+    if (!context || saveBusy) return false;
+    const requestId = ++contextSaveRequest.current;
+    contextRequest.current += 1;
+    const savingOrganizationId = organizationId;
+    setSaveBusy(true);
+    try {
+      const enabled = selectedEnabledCapabilities(context);
+      const capabilityPayload = options?.alignWorkAreas?.length
+        ? capabilitySelectionPayload(capabilities.map(([key]) => key), workAreasAfterTurningOn(enabled, options.alignWorkAreas), context.capabilityConfiguration || {})
+        : [];
+      const response = await updateOrganizationContext({
+        profileName: nextProfileName,
+        profileConfiguration: { ...profile, ...profileChanges },
+        capabilities: capabilityPayload,
+      });
+      if (requestId !== contextSaveRequest.current || getActiveOrganizationId() !== savingOrganizationId || response.organizationId !== savingOrganizationId) return false;
+      contextRequest.current += 1;
+      setContext(response.operatingContext);
+      setCapabilityActivation(response.capabilityActivation || []);
+      setPermissionLookup(current=>current?.status==='ready'&&current.scope===permissionScope?{...current,canReadNotifications:response.canReadNotifications}:current);
+      setSelectedCapabilities(selectedEnabledCapabilities(response.operatingContext));
+      await loadWorkspaceCapabilities();
+      if (requestId !== contextSaveRequest.current || getActiveOrganizationId() !== savingOrganizationId) return false;
+      if (!options?.suppressToast) {
+        toast.success(
+          options?.alignWorkAreas?.length
+            ? `Business profile saved and ${options.alignWorkAreas.length} work ${options.alignWorkAreas.length === 1 ? 'area' : 'areas'} switched on.`
+            : 'Business profile saved.',
+        );
+      }
+      if (options?.navigateHome) navigate('/workspace');
+      return true;
+    } catch (error) {
+      if (requestId === contextSaveRequest.current) toast.error(error instanceof Error ? error.message : 'Could not save business profile.');
+      return false;
+    } finally {
+      if (requestId === contextSaveRequest.current) setSaveBusy(false);
+    }
+  };
 
   const saveContext = async (event: FormEvent) => {
     event.preventDefault();
@@ -690,35 +737,6 @@ export default function Console() {
       if (returningToTask) navigate(returnToPath, { replace: true });
       else if (quickBusinessProfile) navigate('/workspace');
     } catch (error) { if (requestId === contextSaveRequest.current) toast.error(error instanceof Error ? error.message : 'Could not save operating settings'); }
-    finally { if (requestId === contextSaveRequest.current) setSaveBusy(false); }
-  };
-
-  // Saves the business type and switches on the work areas it needs, in one request.
-  // Work areas already on stay on; nothing is switched off here.
-  const turnOnWorkAreas = async (keys: string[]) => {
-    if (!context || saveBusy || keys.length === 0) return;
-    const requestId = ++contextSaveRequest.current;
-    contextRequest.current += 1;
-    const savingOrganizationId = organizationId;
-    setSaveBusy(true);
-    try {
-      const enabled = selectedEnabledCapabilities(context);
-      const response = await updateOrganizationContext({
-        profileName: nextProfileName,
-        profileConfiguration: { ...profile, ...profileChanges, business_models: businessModels },
-        capabilities: capabilitySelectionPayload(capabilities.map(([key]) => key), workAreasAfterTurningOn(enabled, keys), context.capabilityConfiguration || {}),
-      });
-      if (requestId !== contextSaveRequest.current || getActiveOrganizationId() !== savingOrganizationId || response.organizationId !== savingOrganizationId) return;
-      contextRequest.current += 1;
-      setContext(response.operatingContext);
-      setCapabilityActivation(response.capabilityActivation || []);
-      setPermissionLookup(current=>current?.status==='ready'&&current.scope===permissionScope?{...current,canReadNotifications:response.canReadNotifications}:current);
-      setSelectedCapabilities(selectedEnabledCapabilities(response.operatingContext));
-      await loadWorkspaceCapabilities();
-      if (requestId !== contextSaveRequest.current || getActiveOrganizationId() !== savingOrganizationId) return;
-      toast.success(keys.length === 1 ? '1 work area is on. You’ll find it on Home.' : keys.length + ' work areas are on. You’ll find them on Home.');
-      if (quickBusinessProfile) navigate('/workspace');
-    } catch (error) { if (requestId === contextSaveRequest.current) toast.error(error instanceof Error ? error.message : 'Could not turn on these work areas'); }
     finally { if (requestId === contextSaveRequest.current) setSaveBusy(false); }
   };
 
@@ -802,18 +820,28 @@ export default function Console() {
   // Same screen and message as the sign-in check, so opening Enerlectra reads as one step.
   if (!organizationsReady) return <AppLoading message={startupSlow ? "Finding your workspace is taking longer than usual." : OPENING_MESSAGE}>{startupSlow && <button type="button" className={buttonClass} onClick={() => { setStartupSlow(false); setOrganizationCheck(value => value + 1); void loadOrganizations().catch(() => undefined); }}>Retry organisation check</button>}</AppLoading>;
   if (organizationLoadError) return <main className="loading-screen"><span role="alert">{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Your Enerlectra identity is recognized, but its access is inactive.' : 'We could not load your organizations.'}</span><p>{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Do not create another account. Ask Enerlectra support to review your existing account access.' : organizationLoadError}</p><button className={buttonClass} onClick={() => void loadOrganizations().catch(() => undefined)}>Retry organization check</button></main>;
-  if (path === '/onboarding' && organizations.length > 0 && !addingBusiness) return <Navigate to="/workspace" replace />;
+  if (path === '/onboarding' && organizations.length > 0 && !addingBusiness && !settingUpFirstFive) return <Navigate to="/workspace" replace />;
   if (path === '/onboarding' || organizations.length === 0 && path.startsWith('/workspace')) return <main className="workspace-setup cp-workspace cp-workspace-setup">
     <header className="setup-head">
       <div className="setup-head-row"><span className="setup-brand"><img src="/enerlectra-mark.svg" alt=""/> Enerlectra</span>{addingBusiness ? <Link to="/workspace" className="setup-signout">Back to {currentOrgName || 'your workspace'}</Link> : <button type="button" className="setup-signout" onClick={signOut}>Sign out</button>}</div>
       <SetupProgress step={1}/>
     </header>
     <section className="setup-body" aria-labelledby="cp-setup-heading">
-      <h1 id="cp-setup-heading">{addingBusiness ? 'Add a business' : 'You and your business'}</h1>
-      <p className="setup-lead">{addingBusiness ? 'It gets its own customers, team and records. You can switch between businesses from the name at the top.' : 'Two names and you’re in. Everything else comes from what you add.'}</p>
+      <div className="setup-ellie-callout">
+        <EllieFlowmark className="setup-ellie-mark" compact/>
+        <p><strong>Ellie:</strong> {addingBusiness ? 'Let’s create a separate workspace for this business so its customers, stock and team stay clean.' : 'Welcome. Give me your name, your business name and main currency so we can set up the right workspace in five quick steps.'}</p>
+      </div>
+      <h1 id="cp-setup-heading">{addingBusiness ? 'Add a business' : 'Tell Ellie about you and your business'}</h1>
+      <p className="setup-lead">{addingBusiness ? 'It gets its own customers, team and records. You can switch between businesses from the name at the top.' : 'Your workspace starts empty by design—your choices next will decide which tools appear.'}</p>
       <form onSubmit={createOrganization} className="form-stack cp-setup-form">
         {!(addingBusiness && knownOwnerName) && <Field label="Your name" value={ownerName} onChange={setOwnerName} placeholder="e.g. Chanda Mwale" required/>}
         <Field label="Business name" value={organizationName} onChange={setOrganizationName} placeholder="e.g. Kabulonga Solar" required/>
+        <label className="field-wrap">
+          <span className="field-label">Main currency</span>
+          <select className={inputClass} value={onboardingCurrency} onChange={e => setOnboardingCurrency(e.target.value)}>
+            {SETUP_CURRENCIES.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
+          </select>
+        </label>
         <button disabled={organizationBusy} className={buttonClass}>{organizationBusy ? 'Getting things ready…' : 'Continue'} <ArrowRight size={16} aria-hidden="true"/></button>
       </form>
       {!addingBusiness && <p className="setup-aside-link"><Link to={INVITATION_PATH} className="first-work-invite">Already invited? Enter your invitation code</Link></p>}
@@ -845,28 +873,78 @@ export default function Console() {
     const saved = Number(localStorage.getItem(stepKey));
     const remember = (step: number) => localStorage.setItem(stepKey, String(step));
     const finishSetup = () => { localStorage.removeItem(stepKey); dismissFirstWork(); };
-    const enableWorkAreas = async (keys: string[], businessModels?: BusinessModelKey[]) => {
+    const saveWorkspaceSetup = async (input: WorkspaceSetupSaveInput) => {
       const before = await getOrganizationContext();
       const current = before.operatingContext;
-      const missing = keys.filter(key => !current.capabilities.includes(key));
-      if (missing.length === 0 && !businessModels) return;
-      await updateOrganizationContext({
-        profileName: current.profileName || 'Operating profile',
-        profileConfiguration: businessModels ? { ...(current.profileConfiguration || {}), business_models: businessModels } : (current.profileConfiguration || {}),
-        capabilities: missing.map(key => ({ key, status: 'ENABLED', configuration: current.capabilityConfiguration?.[key] || {} })),
+      const cfg = (current.profileConfiguration || {}) as Record<string, unknown>;
+      const draftCurrency = (() => {
+        try { return sessionStorage.getItem(SETUP_CURRENCY_KEY + organizationId) || ''; } catch { return ''; }
+      })();
+      const chosenTeam: TeamStructure = input.teamStructure ?? (cfg.team_structure === 'SOLO' ? 'SOLO' : 'TEAM');
+      const chosenFocus: WorkspaceRoleKey = input.primaryRoleFocus
+        ?? (typeof cfg.primary_role_focus === 'string' && WORKSPACE_ROLE_KEYS.includes(cfg.primary_role_focus as WorkspaceRoleKey)
+          ? (cfg.primary_role_focus as WorkspaceRoleKey)
+          : 'OWNER');
+      const roleBlueprint = roleBlueprintForKey(chosenFocus, input.models, chosenTeam);
+      const chosenPlanned: WorkspaceRoleKey[] = input.plannedRoles
+        ?? (Array.isArray(cfg.planned_roles)
+          ? cfg.planned_roles.filter((r): r is WorkspaceRoleKey => typeof r === 'string' && WORKSPACE_ROLE_KEYS.includes(r as WorkspaceRoleKey))
+          : []);
+      const modelLabels = input.models
+        .map(key => BUSINESS_MODELS.find(item => item.key === key)?.label)
+        .filter((label): label is string => Boolean(label));
+      const nextCfg: Record<string, unknown> = {
+        ...cfg,
+        business_models: input.models,
+        businessModels: input.models,
+        team_structure: chosenTeam,
+        primary_role_focus: chosenFocus,
+        primary_role_title: roleBlueprint?.label ?? 'Owner',
+        planned_roles: chosenTeam === 'SOLO' ? [] : chosenPlanned,
+        ...(draftCurrency && !cfg.currency ? { currency: draftCurrency } : {}),
+        ...(input.setupCompleted ? { setup_completed_at: new Date().toISOString() } : {}),
+      };
+      const payloadCapabilities = capabilitySelectionPayload(
+        capabilities.map(([key]) => key),
+        input.workAreas,
+        current.capabilityConfiguration || {},
+      );
+      const savedContext = await updateOrganizationContext({
+        profileName: modelLabels.length ? modelLabels.join(' & ') : (current.profileName || 'Operating profile'),
+        profileConfiguration: nextCfg,
+        capabilities: payloadCapabilities,
       });
+      if (input.setupCompleted) {
+        try { sessionStorage.removeItem(SETUP_CURRENCY_KEY + organizationId); } catch { /* Storage is optional. */ }
+      }
+      setContext(savedContext.operatingContext);
+      setCapabilityActivation(savedContext.capabilityActivation || []);
+      setSelectedCapabilities(selectedEnabledCapabilities(savedContext.operatingContext));
+      setBusinessModels(savedBusinessModels(savedContext.operatingContext.profileConfiguration?.business_models ?? savedContext.operatingContext.profileConfiguration?.businessModels));
+      setTeamStructure(chosenTeam);
+      setPlannedRoles(chosenTeam === 'SOLO' ? [] : chosenPlanned);
+      if (typeof nextCfg.setup_completed_at === 'string') setSetupCompletedAt(nextCfg.setup_completed_at);
       await loadWorkspaceCapabilities();
       void loadOperatingContext();
     };
     return <WorkspaceSetup businessName={currentOrg.name} offeredWorkAreas={capabilities.map(([key]) => key)}
-      initialStep={saved === 3 || saved === 4 ? saved : 2} onStep={remember}
-      onChooseModels={(models, keys) => enableWorkAreas(keys, models)}
-      onConnectTools={() => { remember(4); navigate('/workspace/settings/connections'); }}
-      onStartJob={async job => {
+      initialModels={businessModels}
+      initialWorkAreas={selectedCapabilities}
+      initialTeamStructure={context?.profileConfiguration?.team_structure === 'TEAM' ? 'TEAM' : 'SOLO'}
+      initialStep={saved === 3 || saved === 4 || saved === 5 ? saved : 2} onStep={remember}
+      onSaveSetup={saveWorkspaceSetup}
+      onConnectTools={() => { remember(5); navigate('/workspace/settings/connections'); }}
+      onStartJob={async (job, input) => {
         if (!canManage || !mayStartFirstWork(job, permissions)) return 'Your role can’t start this job here. A workspace administrator can check your access.';
-        await enableWorkAreas([job]); finishSetup(); navigate(firstWorkHref(job));
+        const nextAreas = input.workAreas.includes(job) ? input.workAreas : [...input.workAreas, job];
+        await saveWorkspaceSetup({ ...input, workAreas: nextAreas, setupCompleted: true });
+        finishSetup();
+        navigate(firstWorkHref(job));
       }}
-      onFinish={finishSetup}/>;
+      onFinish={async input => {
+        await saveWorkspaceSetup({ ...input, setupCompleted: true });
+        finishSetup();
+      }}/>;
   }
 
   const settingsMenuGroups: readonly { title: string; items: readonly (readonly [string, string, string, typeof Home])[] }[] = [
@@ -878,7 +956,8 @@ export default function Console() {
   ];
   // Each page is listed only for people who can use it; the pages still check access themselves.
   const settingsSectionAllowed = (section: string) => {
-    if (['organisation', 'capabilities', 'connections', 'security'].includes(section)) return canManage;
+    if (section === 'organisation') return canManage;
+    if (['capabilities', 'connections', 'security'].includes(section)) return canManage;
     if (section === 'people') return canManage || permissions.includes('organization.members.manage');
     if (section === 'billing') return permissions.includes('billing.read') || permissions.includes('billing.manage');
     if (section === 'approvals') return permissions.includes('action.authorize');
@@ -898,7 +977,7 @@ export default function Console() {
     {withSignOut && <section className="settings-hub-section" aria-label="Account"><ul><li><button type="button" onClick={signOut}><LogOut size={19} aria-hidden="true"/><span><strong>Sign out</strong></span><span/></button></li></ul></section>}
   </nav>;
 
-  return <div className="app-shell cp-workspace"><a className="cp-skip" href="#workspace-content" onClick={event => { event.preventDefault(); document.getElementById("workspace-content")?.focus(); }}>Skip to work</a><aside className="sidebar"><Brand/><div className="side-label">Workspace</div><nav className="side-nav" aria-label="Main navigation"><button type="button" className={homeSelected ? 'active' : ''} aria-current={activeScreen === 'overview' ? 'page' : undefined} onClick={() => nav('overview')}><Home size={22} strokeWidth={1.8} aria-hidden="true"/><span>Home</span></button>{permissions.includes('recommendation.read')&&<button type="button" className={activeScreen === 'ellie' ? 'active' : ''} aria-current={activeScreen === 'ellie' ? 'page' : undefined} onClick={() => nav('ellie')}><EllieFlowmark className="workspace-nav-flowmark" compact/><span>Ellie</span></button>}<button type="button" onClick={() => nav('more')} className={['more','settings','connections','automation'].includes(activeScreen) ? 'active' : ''} aria-current={activeScreen === 'more' ? 'page' : undefined}><LayoutGrid size={22} strokeWidth={1.8} aria-hidden="true"/><span>More</span></button></nav></aside><main className="main-area"><header className="app-topbar">{path !== '/workspace' && <button type="button" className="icon-button workspace-back-button" aria-label="Go back" title="Go back" onClick={() => { if (window.history.state?.idx > 0) navigate(-1); else navigate('/workspace'); }}><ArrowLeft size={18}/></button>}<div className="topbar-identity"><div className="mobile-workspace-picker cp-workspace-picker">{workspacePicker}</div></div><div className="topbar-actions"><WorkspaceSearch key={'search:' + session.user.id + ':' + organizationId} organizationId={organizationId} permissions={permissions} capabilityInventory={workspaceCapabilityRegistry} connectedCapabilities={workspaceCapabilities} canManageConnections={canManage} onNavigate={to => navigate(to)}/>{notificationAccess === 'allowed' && <WorkspaceNotificationBell key={session.user.id + ':' + organizationId} feed={notificationFeed}/>}<div className="account-menu-wrap" onKeyDown={event => precisionMenuKeys(event, () => setAccountMenuOpen(false))} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setAccountMenuOpen(false); }}><button type="button" className="user-chip organization-profile-chip" aria-label="Open profile and account options" aria-haspopup="menu" aria-expanded={accountMenuOpen} title="Profile and account options" data-tooltip="Profile and account options" onClick={() => setAccountMenuOpen(open => !open)}><UserRound size={18} strokeWidth={1.8}/><span>Profile</span></button>{accountMenuOpen && <div className="account-menu" role="menu" aria-label="Your profile"><div className="account-menu-who"><b>{typeof session.user.user_metadata?.full_name === 'string' && session.user.user_metadata.full_name.trim() ? session.user.user_metadata.full_name : session.user.email}</b>{typeof session.user.user_metadata?.full_name === 'string' && session.user.user_metadata.full_name.trim() && <small>{session.user.email}</small>}<small>{currentOrg?.name}</small></div>{settingsSectionAllowed('organisation') && <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); openSettingsSection('organisation'); }}><Building2 size={15}/>Business profile</button>}<button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); openSettingsSection('preferences'); }}><SlidersHorizontal size={15}/>Preferences</button></div>}</div></div></header><div className="content-area" id="workspace-content" tabIndex={-1}><Suspense fallback={screenLoading}>
+  return <div className="app-shell cp-workspace"><a className="cp-skip" href="#workspace-content" onClick={event => { event.preventDefault(); document.getElementById("workspace-content")?.focus(); }}>Skip to work</a><aside className="sidebar"><Brand/><div className="side-label">Workspace</div><nav className="side-nav" aria-label="Main navigation"><button type="button" className={homeSelected ? 'active' : ''} aria-current={activeScreen === 'overview' ? 'page' : undefined} onClick={() => nav('overview')}><HousePlug size={22} strokeWidth={1.8} aria-hidden="true"/><span>Home</span></button>{permissions.includes('recommendation.read')&&<button type="button" className={activeScreen === 'ellie' ? 'active' : ''} aria-current={activeScreen === 'ellie' ? 'page' : undefined} onClick={() => nav('ellie')}><EllieFlowmark className="workspace-nav-flowmark" compact/><span>Ellie</span></button>}<button type="button" onClick={() => nav('more')} className={['more','settings','connections','automation'].includes(activeScreen) ? 'active' : ''} aria-current={activeScreen === 'more' ? 'page' : undefined}><LayoutGrid size={22} strokeWidth={1.8} aria-hidden="true"/><span>More</span></button></nav></aside><main className="main-area"><header className="app-topbar">{path !== '/workspace' && <button type="button" className="icon-button workspace-back-button" aria-label="Go back" title="Go back" onClick={() => { if (window.history.state?.idx > 0) navigate(-1); else navigate('/workspace'); }}><ArrowLeft size={18}/></button>}<div className="topbar-identity"><div className="mobile-workspace-picker cp-workspace-picker">{workspacePicker}</div></div><div className="topbar-actions"><WorkspaceSearch key={'search:' + session.user.id + ':' + organizationId} organizationId={organizationId} permissions={permissions} capabilityInventory={workspaceCapabilityRegistry} connectedCapabilities={workspaceCapabilities} canManageConnections={canManage} onNavigate={to => navigate(to)}/>{notificationAccess === 'allowed' && <WorkspaceNotificationBell key={session.user.id + ':' + organizationId} feed={notificationFeed}/>}<div className="account-menu-wrap" onKeyDown={event => precisionMenuKeys(event, () => setAccountMenuOpen(false))} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setAccountMenuOpen(false); }}><button type="button" className="user-chip organization-profile-chip" aria-label="Open profile and account options" aria-haspopup="menu" aria-expanded={accountMenuOpen} title="Profile and account options" data-tooltip="Profile and account options" onClick={() => setAccountMenuOpen(open => !open)}><UserRound size={18} strokeWidth={1.8}/><span>Profile</span></button>{accountMenuOpen && <div className="account-menu" role="menu" aria-label="Your profile"><div className="account-menu-who"><b>{typeof session.user.user_metadata?.full_name === 'string' && session.user.user_metadata.full_name.trim() ? session.user.user_metadata.full_name : session.user.email}</b>{typeof session.user.user_metadata?.full_name === 'string' && session.user.user_metadata.full_name.trim() && <small>{session.user.email}</small>}<small>{currentOrg?.name}</small></div>{settingsSectionAllowed('organisation') && <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); openSettingsSection('organisation'); }}><Building2 size={15}/>Business profile</button>}<button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); openSettingsSection('preferences'); }}><SlidersHorizontal size={15}/>Preferences</button></div>}</div></div></header><div className="content-area" id="workspace-content" tabIndex={-1}><Suspense fallback={screenLoading}>
     {activeScreen === 'notifications' && <OrganizationNotificationHistory key={session.user.id + ':' + organizationId} feed={notificationFeed} onRetryAccess={() => { setPermissionLookup(undefined); void loadOperatingContext(); void loadWorkspaceCapabilities(); }}/> }
     {queueError && (activeScreen === 'detail' || activeScreen === 'work' || activeScreen === 'verify') && <Panel><p role="alert">{queueError}</p><button type="button" className={secondaryClass} onClick={() => void loadQueue()}>Retry situations</button></Panel>}
     {activeScreen === 'capability' && (() => { const rawKey = path.split('/').pop() || ''; if (!isNativeCapabilityKey(rawKey)) return <Panel><h2>Capability not found</h2><p className="muted">This is not a registered Enerlectra capability.</p><button className={secondaryClass} onClick={() => nav('overview')}>Return to Home</button></Panel>; const activation = capabilityActivation.find(item => item.key === rawKey); const entry = workspaceCapabilityRegistry.find(item => item.kind === 'NATIVE' && item.key === rawKey); if (!activation || !entry) return <div className="home-empty"><span className="home-loader"/><p>Loading capability permissions and operational coverage…</p></div>; return <NativeCapabilityWorkspace key={organizationId + ':' + rawKey} capabilityKey={rawKey} organizationName={currentOrg?.name || 'your organisation'} activation={activation} enabled={entry.enabled} authorized={entry.authorized} permissions={permissions} onBack={() => navigate('/workspace')} onOpenWork={item => navigate('/workspace/work/' + item.id)} onOpenSituation={item => { setSelectedSituation(item); navigate('/workspace/situation/' + item.id); }} onOpenCustomer={customerId => navigate('/workspace/customers/' + customerId, { state: { customerList: rawKey === 'CUSTOMER_MANAGEMENT' ? window.location.search : '' } })} />; })()}
@@ -912,7 +991,7 @@ export default function Console() {
     {activeScreen === 'overview' && visibleFirstWork && currentOrg?.roles.includes('OWNER') && <FirstWorkGuide key={firstWorkScope} job={visibleFirstWork}
       capabilityStatus={workspaceCapabilityInventoryStatus} permissionStatus={permissionStatus} permissions={permissions} capabilities={workspaceCapabilityRegistry}
       canManage={canManage} activating={firstSetup?.scope === firstWorkScope && firstSetup.busy} activationError={firstSetup?.scope === firstWorkScope ? firstSetup.error : ''} onActivate={job => void startFirstWork(job)} onDismiss={dismissFirstWork} onPause={() => selectWorkspaceFirstWork('CHOOSE')} onRetry={() => { void loadWorkspaceCapabilities(); void loadOperatingContext(); }}/>}
-    {activeScreen === 'overview' && <HomeExperience organizationId={organizationId} organizationName={currentOrg?.name || 'your organisation'} onRetryCapabilities={() => void loadWorkspaceCapabilities()} onRetryPermissions={loadOperatingContext} permissionStatus={permissionStatus} capabilityInventory={workspaceCapabilityRegistry} capabilityInventoryStatus={workspaceCapabilityInventoryStatus} permissions={permissions} roles={currentOrg?.roles ?? []} businessModels={businessModels} onOpenMessages={() => navigate('/workspace/messages')} onOpenCapability={(key,kind,connectionId) => { if (kind === 'NATIVE') { navigate('/workspace/capabilities/' + encodeURIComponent(key)); return; } const source = workspaceCapabilities.find(item => item.key === key && (!connectionId || item.connectionId === connectionId)); if (source) { navigate('/workspace/' + (isWorkspaceMessageCapability(source) ? 'messages/' : 'tools/') + encodeURIComponent(source.key) + '?connection=' + encodeURIComponent(source.connectionId)); return; } const pending = workspaceCapabilityRegistry.find(item => item.kind === 'CONNECTED' && item.enabled && item.authorized && item.readiness === 'PARTIAL' && item.key === key && item.connectionId === connectionId && permissions.includes(item.requiredPermission)); if (!canManage || !pending || !connectionId) return; if (key === 'google.gmail') navigate('/workspace/messages/google.gmail?connection=' + encodeURIComponent(connectionId)); if (key === 'google.sheets') navigate('/workspace/tools/google.sheets?connection=' + encodeURIComponent(connectionId)); }}/> }
+    {activeScreen === 'overview' && <HomeExperience organizationId={organizationId} organizationName={currentOrg?.name || 'your organisation'} userName={typeof session?.user?.user_metadata?.full_name === 'string' ? session.user.user_metadata.full_name : session?.user?.email?.split('@')[0]} onRetryCapabilities={() => void loadWorkspaceCapabilities()} onRetryPermissions={loadOperatingContext} permissionStatus={permissionStatus} capabilityInventory={workspaceCapabilityRegistry} capabilityInventoryStatus={workspaceCapabilityInventoryStatus} permissions={permissions} roles={currentOrg?.roles ?? []} businessModels={businessModels} teamStructure={teamStructure} plannedRoles={plannedRoles} setupCompletedAt={setupCompletedAt} onOpenMessages={() => navigate('/workspace/messages')} onOpenCapability={(key,kind,connectionId) => { if (kind === 'NATIVE') { navigate('/workspace/capabilities/' + encodeURIComponent(key)); return; } const source = workspaceCapabilities.find(item => item.key === key && (!connectionId || item.connectionId === connectionId)); if (source) { navigate('/workspace/' + (isWorkspaceMessageCapability(source) ? 'messages/' : 'tools/') + encodeURIComponent(source.key) + '?connection=' + encodeURIComponent(source.connectionId)); return; } const pending = workspaceCapabilityRegistry.find(item => item.kind === 'CONNECTED' && item.enabled && item.authorized && item.readiness === 'PARTIAL' && item.key === key && item.connectionId === connectionId && permissions.includes(item.requiredPermission)); if (!canManage || !pending || !connectionId) return; if (key === 'google.gmail') navigate('/workspace/messages/google.gmail?connection=' + encodeURIComponent(connectionId)); if (key === 'google.sheets') navigate('/workspace/tools/google.sheets?connection=' + encodeURIComponent(connectionId)); }}/> }
     {activeScreen === 'detail' && <><button className="back-link" onClick={()=>nav('overview')}><ArrowLeft size={15}/> Back to workspace</button>{activeSituation ? <><PageTitle eyebrow="SITUATION / DETAIL" title={activeSituation.title} description={activeSituation.summary || 'Review the evidence, recommendation and work connected to this situation.'} action={<Status value={activeSituation.severity}/>}/><div className="detail-grid"><Panel><div className="panel-head"><div><div className="eyebrow">SITUATION RECORD</div><h2>What we know</h2></div><Status value={activeSituation.status}/></div><div className="detail-facts"><div><span>Situation type</span><b>{activeSituation.situation_type.replaceAll('_',' ')}</b></div><div><span>Opened</span><b>{activeSituation.opened_at ? new Date(activeSituation.opened_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : 'Not provided'}</b></div><div><span>Customer reference</span><b>{activeSituation.customer_id || 'Not linked'}</b></div><div><span>Site reference</span><b>{activeSituation.site_id || 'Not linked'}</b></div><div><span>Asset reference</span><b>{activeSituation.asset_id || 'Not linked'}</b></div></div><div className="form-divider"/><div className="eyebrow">RECOMMENDATIONS</div>{activeSituation.recommendations.length ? activeSituation.recommendations.map(rec=><div className="recommendation" key={rec.id}><b>{rec.summary}</b><small>{rec.rationale || 'No rationale supplied.'}</small><span>{rec.confidence == null ? 'Confidence not provided' : Math.round(rec.confidence*100)+'% confidence'}</span></div>) : <p className="muted">No recommendation is recorded for this situation.</p>}</Panel><Panel><div className="eyebrow">WORK ITEMS</div><h2>What needs to happen</h2>{activeSituation.workItems.length ? activeSituation.workItems.map(work=><div className="work-card" key={work.id}><div className="work-card-head"><b>{work.title || work.work_type.replaceAll('_',' ')}</b><Status value={work.status}/></div><p>{work.priority} priority · {work.assigned_actor_id ? 'Assigned' : 'Unassigned'} · {work.due_at ? 'Due '+new Date(work.due_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : 'No due time'}</p>{work.actions.map(action=><div className="action-row" key={action.id}><span><b>{action.action_type.replaceAll('_',' ')}</b><small>{action.consequence_class} · {action.status}</small></span>{action.status === 'PROPOSED' && permissions.includes('action.authorize') ? <button className={secondaryClass} disabled={actionBusy===action.id} onClick={()=>void runAction(action)}>Authorize</button> : action.status !== 'SUCCEEDED' && permissions.includes('work.execute') ? <button className={secondaryClass} disabled={actionBusy===action.id} onClick={()=>void runAction(action)}>{actionBusy===action.id?'Updating…':action.status==='AUTHORIZED'?'Start work':'Update work'}</button> : <Status value={action.status}/>}</div>)}<button className={buttonClass} onClick={()=>nav('work')}>Open field investigation <ArrowRight size={15}/></button></div>) : <><p className="muted">No work item is attached yet.</p><button className={buttonClass} disabled={actionBusy!==''} onClick={()=>void propose(activeSituation)}>{actionBusy?'Proposing…':'Propose investigation'} <ArrowRight size={15}/></button></>}</Panel></div><Panel className="next-step-panel"><div><div className="eyebrow">NEXT STEP</div><h3>Keep the outcome connected to its evidence.</h3><p className="muted">When work is complete, record what was observed and submit it for verification. Evidence alone does not silently close a situation.</p></div><button className={buttonClass} onClick={()=>nav('verify')}>Record verification <ClipboardCheck size={16}/></button></Panel></> : <div className="empty-state">This situation is not in the current organization queue. Refresh or return to the workspace.</div>}</>}
     {activeScreen === 'work' && workCentreError && <Panel><p role="alert">{workCentreError}</p><button className={secondaryClass} onClick={() => void loadWorkCentre()}>Retry record</button></Panel>}
     {activeScreen === 'work' && workCentreBusy && !activeSituation && !activeWorkItem && <p role="status">Loading record…</p>}
@@ -938,7 +1017,8 @@ export default function Console() {
         : settingsAccess === 'error' ? <Panel><p role="alert">We couldn’t check your settings access.</p><button type="button" className={secondaryClass} onClick={() => { setPermissionLookup(undefined); void loadOperatingContext(); }}>Try again</button></Panel>
         : <>
       {((settingsSection === 'people' && !canManage && !permissions.includes('organization.members.manage'))
-        || (['organisation', 'capabilities'].includes(settingsSection) && !canManage)
+        || (settingsSection === 'organisation' && !canManage)
+        || (settingsSection === 'capabilities' && !canManage)
         || (settingsSection === 'ellie' && !canManage && !permissions.includes('recommendation.read')))
         && <Panel><p>You don’t have access to these settings. Ask your organisation admin if you need access.</p></Panel>}
       {settingsSection === 'audit' && !permissions.includes('audit.read') ? <Panel><div className="notice"><ShieldCheck size={18}/> Your membership does not grant permission to read organisation audit history.</div></Panel> : null}
@@ -951,31 +1031,37 @@ export default function Console() {
       {settingsSection === 'notifications' && canReadNotificationFeed ? <><OrganizationNotificationSettings key={session.user.id + ':' + organizationId}/><Link className={secondaryClass} to={NOTIFICATION_HISTORY}>View notification history</Link></> : null}
       {settingsSection === 'connections' && searchParams.get('firstWork') === '1' && visibleFirstWork === 'CUSTOMER_SUPPORT' && canManage && <p className="muted">Connecting WhatsApp or Gmail is optional for support work. <Link to="/workspace" replace>Back to your first job</Link></p>}
       {settingsSection === 'connections' ? <ConnectionsCenter key={permissionScope} userId={session.user.id} organizationId={organizationId} canManage={canManage} onConnectionsChanged={loadWorkspaceCapabilities} onOpenWhatsApp={id=>navigate('/workspace/messages/whatsapp.inbox?connection='+encodeURIComponent(id))} onOpenGoogleReader={id=>navigate('/workspace/messages/google.gmail?connection='+encodeURIComponent(id))}/> : null}
-      {settingsSection === 'people' && (canManage || permissions.includes('organization.members.manage')) ? <PeopleTeamsSettings key={permissionScope} organizationId={organizationId} userId={session.user.id}/> : null}
-      {settingsSection === 'organisation' && canManage && !editingProfile && !quickBusinessProfile ? <section className="settings-single-column profile-summary" aria-label="Saved business profile">
-        <dl>
-          <div><dt>Business name</dt><dd>{currentOrg?.name}</dd></div>
-          <div><dt>What you do</dt><dd>{businessModels.length ? businessModels.map(key => BUSINESS_MODELS.find(model => model.key === key)?.label ?? key).join(', ') : <span className="muted">Not added yet</span>}</dd></div>
-          <div><dt>About the business</dt><dd>{operatingModelDescription.trim() || <span className="muted">Not added yet</span>}</dd></div>
-          <div><dt>Work areas on</dt><dd>{context && selectedEnabledCapabilities(context).length ? selectedEnabledCapabilities(context).map(key => WORK_AREA_NAMES[key] ?? key).join(', ') : <span className="muted">None yet</span>}</dd></div>
-        </dl>
-        <div className="button-row"><button type="button" className={buttonClass} onClick={() => setEditingProfile(true)}>Edit</button><button type="button" className={secondaryClass} onClick={() => openSettingsSection('capabilities')}>Change work areas</button></div>
-      </section> : null}
-      {settingsSection === 'organisation' && canManage && (editingProfile || quickBusinessProfile) ? <form onSubmit={event => { closeProfileAfterSave.current = true; void saveContext(event); }} className="settings-single-column">
-        <div className="settings-profile">{quickBusinessProfile && <h1>What does your business do?</h1>}
-          <BusinessModelPicker selected={businessModels} onChange={setBusinessModels} workAreas={capabilities} enabled={context ? selectedEnabledCapabilities(context) : []} busy={saveBusy} onTurnOn={keys => void turnOnWorkAreas(keys)}/>
-          <label className="field-wrap"><span id="business-profile-summary-label">What does your business do? (optional)</span><textarea aria-labelledby="business-profile-summary-label" className="field" rows={3} value={operatingModelDescription} onChange={event=>setOperatingModelDescription(event.target.value)} placeholder="For example: We install solar systems and look after them for local businesses."/></label>
-          {!quickBusinessProfile && <details className="settings-profile-details"><summary>More business details (optional)</summary>
-            <Field label="Profile name" value={profileName} onChange={setProfileName} placeholder="Operating profile"/>
-            <OperatingModelEditor value={operatingActivities} onChange={setOperatingActivities}/>
-            <ListField label="Types of customers" value={customerSegments} onChange={setCustomerSegments} placeholder="Households, businesses, public institutions"/>
-            <ListField label="Services you provide" value={serviceResponsibilities} onChange={setServiceResponsibilities} placeholder="Installation, maintenance"/>
-            <ListField label="How customers pay" value={paymentModels} onChange={setPaymentModels} placeholder="Upfront, by instalment, on a service contract"/>
-          </details>}
-          <button className={buttonClass} disabled={saveBusy || !profileDirty}>{saveBusy ? 'Saving…' : quickBusinessProfile ? 'Save and return to Home' : 'Save business profile'} <ArrowRight size={16}/></button>
-          {quickBusinessProfile ? <Link className={secondaryClass} to="/workspace">Skip for now</Link> : <button type="button" className={secondaryClass} disabled={saveBusy} onClick={() => setEditingProfile(false)}>Cancel</button>}
-        </div>
-      </form> : null}
+      {settingsSection === 'people' && (canManage || permissions.includes('organization.members.manage')) ? <PeopleTeamsSettings key={permissionScope} organizationId={organizationId} userId={session.user.id} businessModels={businessModels} teamStructure={teamStructure} plannedRoles={plannedRoles}/> : null}
+      {settingsSection === 'organisation' && (canManage) ? (
+        <BusinessProfileConfigurator
+          organizationName={currentOrg?.name || 'Your business'}
+          canManage={canManage}
+          quickBusinessProfile={quickBusinessProfile}
+          workAreas={capabilities}
+          enabledCapabilities={context ? selectedEnabledCapabilities(context) : []}
+          savedBusinessModels={savedProfileModels}
+          businessModels={businessModels}
+          onBusinessModelsChange={setBusinessModels}
+          operatingModelDescription={operatingModelDescription}
+          onOperatingModelDescriptionChange={setOperatingModelDescription}
+          profileName={profileName}
+          onProfileNameChange={setProfileName}
+          operatingActivities={operatingActivities}
+          onOperatingActivitiesChange={setOperatingActivities}
+          customerSegments={customerSegments}
+          onCustomerSegmentsChange={setCustomerSegments}
+          serviceResponsibilities={serviceResponsibilities}
+          onServiceResponsibilitiesChange={setServiceResponsibilities}
+          paymentModels={paymentModels}
+          onPaymentModelsChange={setPaymentModels}
+          textProfileDirty={textProfileDirty}
+          profileDirty={profileDirty}
+          saveBusy={saveBusy}
+          onSaveProfile={saveProfileFromConfigurator}
+          onDiscardProfile={discardProfileChanges}
+          onManageWorkAreas={() => openSettingsSection('capabilities')}
+        />
+      ) : null}
       {settingsSection === 'capabilities' && canManage ? <form onSubmit={saveContext} className="settings-single-column">
         {returningToTask ? <div className="notice">You opened this from a task in your workspace. Saving returns you straight back to that task.</div> : null}
         {firstWorkFocus && <p className="muted">Choose {firstWorkJobs[firstWorkFocus].workArea}, then save to open that work area.</p>}
