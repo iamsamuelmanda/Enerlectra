@@ -1,0 +1,131 @@
+#!/usr/bin/env node
+// Real staff/customer screens against synthetic intercepted records. No messages or money.
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+const base=process.env.BASE_URL||'http://127.0.0.1:4191';assert.equal(new URL(base).hostname,'127.0.0.1');
+const auth=process.env.VITE_SUPABASE_URL||'https://stub-project.supabase.co';
+const storageKey='sb-'+new URL(auth).hostname.split('.')[0]+'-auth-token';
+const id=n=>'aaaaaaaa-0000-4000-8000-'+String(n).padStart(12,'0');
+const [org,customer,site,quoteId,linkId,invoiceId,installId,productId]=[1,2,3,4,5,6,7,8].map(id);
+const user={id:id(9),aud:'authenticated',role:'authenticated',email:'owner@example.test',app_metadata:{},user_metadata:{}};
+const session={access_token:'fixture-token',refresh_token:'fixture-refresh',expires_at:Math.floor(Date.now()/1000)+3600,token_type:'bearer',user};
+const permissions=['organization.read','organization.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read'];
+const keys=['SALES','INSTALLATION','COLLECTIONS','CUSTOMER_MANAGEMENT','SITE_MANAGEMENT','STOCK'];
+const browser=await chromium.launch({...(process.env.BROWSER_PATH?{executablePath:process.env.BROWSER_PATH}:{}),args:['--no-sandbox']});
+try{
+ for(const width of [390,1280]){
+  const staff=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
+  const receiver=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
+  const token='a'.repeat(43),version=new Date().toISOString(),expiresAt=new Date(Date.now()+86400000).toISOString();
+  const quote={id:quoteId,status:'SENT',quote_number:'Q-FIXTURE',customer_id:customer,site_id:site,currency:'ZMW',
+   total:250,subtotal:250,tax_total:0,valid_until:expiresAt.slice(0,10),updated_at:version};
+  const lines=[{line_number:1,description:'Fixture inverter',quantity:1,unit_price:250,line_subtotal:250,line_tax:0,product_id:productId}];
+  const invoice={id:invoiceId,status:'ISSUED',invoice_number:'INV-FIXTURE',quote_id:quoteId,customer_id:customer,site_id:site,currency:'ZMW',
+    total:250,subtotal:250,tax_total:0,paid:0,outstanding:250,paymentStatus:'UNPAID',issue_date:version,due_date:expiresAt};
+  let review=null,issued=0,invoices=0,handoffs=0,decisionCalls=0;
+  await staff.addInitScript(({storageKey,session,org})=>{
+   localStorage.setItem(storageKey,JSON.stringify(session));
+   sessionStorage.setItem('enerlectra.activeOrganizationId',org);
+   Object.defineProperty(navigator,'share',{value:async data=>{window.fixtureShare=data.url;}});
+  },{storageKey,session,org});
+  await staff.route('**/*',async route=>{
+   const req=route.request(),u=new URL(req.url()),p=u.pathname;
+   if(u.origin===auth&&p.startsWith('/auth/v1/'))return route.fulfill({json:user});
+   if(u.origin!==base)return route.abort();
+   if(!p.startsWith('/api/'))return route.continue();
+   const json=data=>route.fulfill({json:data});
+   if(p==='/api/onboarding/organizations')return json({organizations:[{id:org,name:'Fixture Solar',roles:['OWNER']}]});
+   if(p==='/api/organization/context')return json({organizationId:org,canManage:true,permissions,capabilityActivation:keys.map(key=>({key,state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[],explanation:'Synthetic fixture'})),
+      operatingContext:{profileName:'Installer',capabilities:keys,capabilityConfiguration:{},capabilityStatuses:Object.fromEntries(keys.map(key=>[key,'ENABLED'])),policies:{}}});
+   if(p==='/api/workspace/capabilities')return json({organizationId:org,capabilities:[],registry:{entries:keys.map(key=>({key,label:key,kind:'NATIVE',enabled:true,authorized:true,readiness:'AVAILABLE'})),connections:[],connectionsVisible:true}});
+   if(p==='/api/resources/customers')return json({customers:[{id:customer,name:'Fixture customer',status:'ACTIVE'}],organizationId:org,total:1});
+   if(p==='/api/resources/sites')return json({sites:[{id:site,name:'Fixture site',customer_id:customer,status:'ACTIVE'}],total:1,pages:1});
+   if(p==='/api/stock/summary')return json({products:[],locations:[]});
+   if(p==='/api/sales/summary')return json({quotes:[quote],invoices:invoices?[invoice]:[],outstanding:invoices?250:0,canWrite:true});
+   if(p==='/api/sales/quotes/'+quoteId)return json({quote,lines});
+   if(p==='/api/sales/invoices/'+invoiceId)return json({invoice,lines});
+   if(p==='/api/sales/quotes/'+quoteId+'/customer-review'){
+    if(req.method()==='GET')return json({reviews:review?[review]:[]});
+    assert.deepEqual(req.postDataJSON(),{expectedVersion:version});issued++;
+    review={id:linkId,quote_version:version,expires_at:expiresAt,revoked_at:null,decision:null};
+    return json({review:{id:linkId,expiresAt},token});
+   }
+   if(p==='/api/sales/quotes/'+quoteId+'/customer-review/'+linkId+'/finalize'){
+    assert.equal(review.decision,'APPROVED');assert.equal(invoices,0);
+    assert.deepEqual(req.postDataJSON(),{});invoices++;
+    review.finalized_invoice_id=invoiceId;quote.status='ACCEPTED';quote.updated_at=expiresAt;
+    return json({invoice});
+   }
+   if(p==='/api/sales/quotes/'+quoteId+'/installation-handoff'){
+    if(req.method()==='GET')return json({enabled:true,installationId:handoffs?installId:null,installations:[],payment:{currency:'ZMW',applied:0,outstanding:250,status:'OPEN'}});
+    assert.equal(invoices,1);assert.equal(handoffs,0);
+    assert.deepEqual(req.postDataJSON(),{siteId:site,expectedVersion:expiresAt,installationId:null,lineNumbers:[1]});
+    handoffs++;return json({installationId:installId,duplicate:false});
+   }
+   if(p==='/api/capability-operations/INSTALLATION/records')return json({actorId:user.id,records:[{
+    id:installId,customer_id:customer,site_id:site,title:'Installation for quote Q-FIXTURE',status:'OPEN',updated_at:version,created_at:version,
+    details:{nativeQuoteHandoff:{quoteNumber:'Q-FIXTURE',equipment:[{lineNumber:1,description:'Fixture inverter',quantity:1}]}}
+   }],total:1});
+   if(p.includes('whatsapp/send')||p.includes('settlement')||p.includes('charge'))assert.fail('Unexpected external action '+p);
+   return json({organizationId:org,items:[],records:[],customers:[],sites:[],assets:[],parties:[],members:[],imports:[],visits:[],total:0});
+  });
+  const sharePage=await staff.newPage();
+  await sharePage.goto(base+'/workspace/capabilities/SALES',{waitUntil:'domcontentloaded'});
+  await sharePage.getByRole('button',{name:'Open',exact:true}).click();
+  const staffReview=sharePage.getByRole('region',{name:'Customer quote approval'});
+  await staffReview.getByRole('button',{name:'Create review link'}).click();
+  const url=await staffReview.getByLabel('Private review link').inputValue();
+  assert.equal(new URL(url).hash,'#'+token);assert.equal(new URL(url).search,'');
+  await staffReview.getByRole('button',{name:'Share on WhatsApp or copy link'}).click();
+  assert.equal(await sharePage.evaluate(()=>window.fixtureShare),url);
+  assert.equal(issued,1);
+  await receiver.route('**/*',async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.origin!==base)return route.abort();
+   if(u.pathname.startsWith('/api/')){
+    assert.equal(req.method(),'POST');assert.ok(!req.url().includes(token));assert.ok(!req.headers().authorization);
+    assert.equal(req.postDataJSON().token,token);
+    if(u.pathname.endsWith('/resolve'))return route.fulfill({json:{businessName:'Fixture Solar',quoteNumber:'Q-FIXTURE',currency:'ZMW',
+      total:250,subtotal:250,tax:0,expiresAt,lines:[{description:'Fixture inverter',quantity:1,unitPrice:250,lineTotal:250}]}});
+    assert.equal(u.pathname,'/api/public/quote-review/decide');
+    assert.deepEqual(req.postDataJSON(),{token,decision:'APPROVED',name:'Fixture customer'});
+    decisionCalls++;
+    review={...review,decision:'APPROVED',decided_at:version,decided_by_name:'Fixture customer'};
+    return route.fulfill({json:{decision:'APPROVED',decidedAt:version}});
+   }
+   return route.continue();
+  });
+  const customerPage=await receiver.newPage();
+  await customerPage.goto(url,{waitUntil:'domcontentloaded'});
+  await customerPage.getByRole('heading',{name:'Fixture Solar'}).waitFor();
+  assert.equal(new URL(customerPage.url()).hash,'');
+  await customerPage.getByRole('button',{name:'Approve this quote'}).click();
+  await customerPage.getByLabel('Your name').fill('Fixture customer');
+  await customerPage.getByRole('button',{name:'Confirm approval'}).click();
+  await customerPage.getByRole('heading',{name:'Approval recorded'}).waitFor();
+  assert.equal(decisionCalls,1);assert.equal(invoices,0);assert.equal(handoffs,0);
+  await staffReview.getByRole('button',{name:'Check for customer response'}).click();
+  await staffReview.getByText(/name supplied/).waitFor();
+  assert.equal(await sharePage.getByRole('button',{name:'Accept and raise invoice',exact:true}).count(),0);
+  await staffReview.getByRole('button',{name:'Raise invoice from customer approval'}).click();
+  await sharePage.getByText(/INVOICE INV-FIXTURE/).waitFor();
+  assert.equal(invoices,1);assert.equal(handoffs,0);
+  await sharePage.goto(base+'/workspace/capabilities/SALES',{waitUntil:'domcontentloaded'});
+  await sharePage.getByRole('button',{name:'Open',exact:true}).click();
+  const handoff=sharePage.getByRole('region',{name:'Handoff to Installation'});
+  await handoff.getByText(/ZMW 0.00 applied · ZMW 250.00 outstanding/).waitFor();
+  await handoff.getByText(/This quote has no deposit rule/).waitFor();
+  await handoff.getByRole('checkbox',{name:/Fixture inverter/}).check();
+  await handoff.getByLabel('Installation order').selectOption('new');
+  await handoff.getByRole('checkbox',{name:/checked this customer/}).check();
+  await handoff.getByRole('button',{name:'Hand off to Installation'}).click();
+  await handoff.getByRole('link',{name:'Open the linked installation'}).click();
+  await sharePage.waitForURL(u=>u.searchParams.get('recordId')===installId);
+  const nativeEquipment=sharePage.getByRole('region',{name:'Equipment handed off from Sales'});
+  await sharePage.getByText(/Accepted quote/).first().click();
+  await nativeEquipment.getByText('1 × Fixture inverter').waitFor();
+  assert.equal(handoffs,1);assert.equal(invoices,1);
+  await Promise.all([staff.close(),receiver.close()]);
+ }
+ console.log('Native quote review browser check passed: staff sharing, customer approval, explicit invoice and linked Installation on phone and desktop.');
+} finally {await browser.close();}

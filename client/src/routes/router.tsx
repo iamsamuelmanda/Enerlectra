@@ -6,6 +6,7 @@ import { lazyScreen } from '@/lib/lazy-screen';
 import AppLoading from '@/components/AppLoading';
 
 // Pages most people rarely open download only when they are opened.
+const QuoteReview = lazyScreen(() => import('@/pages/QuoteReview'));
 const Onboarding = lazyScreen(() => import('@/pages/Onboarding'));
 const PasswordReset = lazyScreen(() => import('@/pages/PasswordReset'));
 const Legal = lazyScreen(() => import('@/pages/Legal'));
@@ -14,6 +15,7 @@ const AcceptOrganizationInvitation = lazyScreen(() => import('@/pages/AcceptOrga
 export default function Router() {
   return <Suspense fallback={<AppLoading/>}><Routes>
     <Route path="/" element={<Navigate to="/workspace" replace />} />
+    <Route path="/quote-review" element={<QuoteReview />} />
     <Route path="/signin" element={<SignIn />} />
     <Route path="/legal/:kind" element={<Legal />} />
     <Route path="/reset-password" element={<PasswordReset />} />
