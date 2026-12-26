@@ -97,20 +97,28 @@ async function run(mode) {
     if(path==='/organization/context'){
       if(method==='PUT'){
         const payload=req.postDataJSON();
+        assert.ok(!lostAccess, 'A member who cannot manage the workspace never saves setup');
+        profileChanges++;
+        const next = new Set(payload.capabilities.filter(item => item.status === 'ENABLED').map(item => item.key));
+        assert.ok(payload.capabilities.every(item => ['ENABLED','DISABLED'].includes(item.status)));
+        assert.equal(new Set(payload.capabilities.map(item=>item.key)).size,payload.capabilities.length);
         if(decidesLater){
-          profileChanges++;
           assert.deepEqual(payload.profileConfiguration.business_models,['PAYGO_PROVIDER','MINI_GRID']);
           assert.equal(Object.hasOwn(payload.profileConfiguration,'business_type'),false);
-          assert.ok(payload.capabilities.length>0 && payload.capabilities.every(item=>item.status==='ENABLED'));
-          assert.ok(payload.capabilities.some(item=>item.key==='PAYGO') && payload.capabilities.some(item=>item.key==='MONITORING'));
-          profileConfiguration=payload.profileConfiguration;
-          return route.fulfill({json:contextData()});
+          assert.ok(next.has('PAYGO') && next.has('MONITORING'));
+        } else {
+          const job = customer?'CUSTOMER_MANAGEMENT':field?'FIELD_SERVICE':'CUSTOMER_SUPPORT';
+          const newAreas=[...next].filter(key=>!enabled.has(key));
+          assert.ok([...enabled].every(key=>next.has(key)), 'Setup preserves already enabled work areas');
+          assert.ok(newAreas.every(key=>key===job), 'Only the selected job may turn on a new work area');
+          if(newAreas.length){
+            capabilityChanges++;
+            if(signup&&capabilityChanges===1) return route.fulfill({status:503,json:{error:'Temporary fixture outage'}});
+          }
         }
-        capabilityChanges++;
-        assert.deepEqual(payload.capabilities,[{key:customer?'CUSTOMER_MANAGEMENT':'CUSTOMER_SUPPORT',status:'ENABLED',configuration:{}}]);
-        assert.equal(payload.profileName,'Sample operations');
-        if(signup&&capabilityChanges===1) return route.fulfill({status:503,json:{error:'Temporary fixture outage'}});
-        enabled.add(customer?'CUSTOMER_MANAGEMENT':'CUSTOMER_SUPPORT');
+        if(payload.profileConfiguration.setup_completed_at) assert.ok(Number.isFinite(Date.parse(payload.profileConfiguration.setup_completed_at)));
+        profileConfiguration=payload.profileConfiguration;
+        enabled=next;
       }
       return route.fulfill({json:contextData()});
     }
@@ -146,7 +154,7 @@ async function run(mode) {
         await page.getByText('Your workspace took too long to load. Check your connection and try again.',{exact:true}).waitFor({timeout:30000});
         assert.equal(await page.getByRole('heading',{name:'You and your business'}).count(),0);
         await page.getByRole('button',{name:'Retry organization check',exact:true}).click();
-        await page.getByRole('heading',{name:'Home',exact:true}).waitFor();
+        await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
         releaseDiscovery();
         assert.equal(discoveryReads,2);
       }
@@ -194,8 +202,8 @@ async function run(mode) {
     await page.getByLabel('Your name').fill('Chanda Mwale');
     await page.getByLabel('Business name').fill(name);
     await page.getByRole('button',{name:'Continue',exact:true}).click();
-    await page.getByRole('heading',{name:'What does '+name+' do?'}).waitFor();
-    await page.getByText('Step 2 of 4').waitFor();
+    await page.getByRole('heading',{name:'How does '+name+' operate?'}).waitFor();
+    await page.getByText(/Step 2 of 5/).waitFor();
     assert.equal(workspaceCreates,1);
     assert.equal(capabilityChanges,0,'A new workspace starts with nothing switched on');
     assert.equal(await page.getByRole('button',{name:/invite (a |your )?teammate/i}).count(),0);
@@ -203,18 +211,21 @@ async function run(mode) {
     if(decidesLater){
       await setup.getByRole('button',{name:/^Pay-as-you-go solar/}).click();
       await setup.getByRole('button',{name:/^Mini-grid operator/}).click();
-      await setup.getByText(/^Switches on: .*Pay-as-you-go accounts/).waitFor();
+      await setup.getByRole('button',{name:'Pay-as-you-go accounts',exact:true}).waitFor();
       await page.screenshot({path:outDir+'/'+mode+'-step2.png',fullPage:true});
-      await setup.getByRole('button',{name:'Continue',exact:true}).click();
-      await page.getByRole('heading',{name:'Connect the tools you already use'}).waitFor();
-      await page.screenshot({path:outDir+'/'+mode+'-step3.png'});
+      await setup.getByRole('button',{name:'Apply & continue',exact:true}).click();
+      await page.getByRole('heading',{name:'How do you run daily work?'}).waitFor();
       assert.equal(profileChanges,1,'The business type and its work areas are saved together');
-      await page.reload({waitUntil:'domcontentloaded'});
-      await page.getByRole('heading',{name:'Connect the tools you already use'}).waitFor();
       await setup.getByRole('button',{name:'Continue',exact:true}).click();
-      await page.getByRole('heading',{name:'Start with one job'}).waitFor();
+      await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor();
+      assert.equal(profileChanges,2,'The team plan is saved without invitations');
+      await page.screenshot({path:outDir+'/'+mode+'-step3.png'});
+      await page.reload({waitUntil:'domcontentloaded'});
+      await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor();
+      await setup.getByRole('button',{name:'Continue',exact:true}).click();
+      await page.getByRole('heading',{name:'Start your first real job'}).waitFor();
       await page.screenshot({path:outDir+'/'+mode+'.png'});
-      await setup.getByRole('button',{name:'Go to my workspace'}).click();
+      await setup.getByRole('button',{name:'Open my workspace Home'}).click();
       await page.getByRole('heading',{name:'Work areas'}).waitFor();
       assert.equal(await page.locator('.workspace-setup').count(),0);
       await page.reload({waitUntil:'domcontentloaded'});
@@ -222,11 +233,18 @@ async function run(mode) {
       assert.equal(await page.locator('.workspace-setup').count(),0,'Setup does not come back once finished');
     } else {
       await setup.getByRole('button',{name:'Skip',exact:true}).click();
-      await page.getByRole('heading',{name:'Connect the tools you already use'}).waitFor();
+      await page.getByRole('heading',{name:'How do you run daily work?'}).waitFor();
       await setup.getByRole('button',{name:'Continue',exact:true}).click();
-      await page.getByRole('heading',{name:'Start with one job'}).waitFor();
+      if(lostAccess){
+        await setup.getByRole('alert').filter({hasText:'Your role cannot change this business setup'}).waitFor();
+        assert.equal(profileChanges,0); assert.equal(capabilityChanges,0);
+        return console.log('PASS',mode);
+      }
+      await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor();
+      await setup.getByRole('button',{name:'Continue',exact:true}).click();
+      await page.getByRole('heading',{name:'Start your first real job'}).waitFor();
       assert.equal(capabilityChanges,0,'Skipping turns nothing on');
-      const job=setup.getByRole('button',{name:customer?/^Add your customers/:field?/^Book a site visit/:/^Help a customer/});
+      const job=setup.getByRole('button',{name:customer?/^Bring in your customers/:field?/^Book a service or repair job/:/^Help a customer/});
       if(!customer) await page.screenshot({path:outDir+'/'+mode+'.png'});
       await job.click();
       if(customerDenied || lostAccess){
@@ -235,23 +253,24 @@ async function run(mode) {
         assert.equal(imports,0);
       } else if(customer){
         await page.waitForURL('**/workspace/capabilities/CUSTOMER_MANAGEMENT?view=import');
-        await page.getByRole('heading',{name:'Add many customers at once'}).waitFor();
+        await page.getByRole('heading',{name:'Bring your customers in'}).waitFor();
         assert.equal(capabilityChanges,1,'Starting a job switches on its work area');
         assert.equal(previews,0);
         assert.equal(imports,0);
-        await page.getByLabel('Choose a CSV file').setInputFiles({name:'customer.csv',mimeType:'text/csv',buffer:Buffer.from('Name\nFixture Customer\n')});
-        await page.getByRole('button',{name:'Preview import'}).click();
+        await page.getByRole('tab',{name:/^Spreadsheet/}).click();
+        await page.getByLabel('Choose a spreadsheet file').setInputFiles({name:'customer.csv',mimeType:'text/csv',buffer:Buffer.from('Name\nFixture Customer\n')});
+        await page.getByRole('button',{name:'Check for duplicates before saving'}).click();
         await page.getByText('New customer',{exact:true}).waitFor();
         assert.equal(imports,0);
-        await page.getByRole('button',{name:'Import customers',exact:true}).click();
-        await page.getByRole('status').filter({hasText:'Import completed'}).waitFor();
+        await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
+        await page.getByRole('status').filter({hasText:'Customers saved'}).waitFor();
         assert.equal(imports,1);
         await page.getByRole('button',{name:/^Back to (relationships|customers)$/}).click();
         await page.locator('button.native-record-open').filter({hasText:'Fixture Customer'}).waitFor();
         assert.equal(imports,1);
         await page.getByRole('button',{name:'Home',exact:true}).click();
-        await page.getByRole('region',{name:'Start work',exact:true}).getByRole('link',{name:/Import customers/}).click();
-        await page.getByRole('heading',{name:'Add many customers at once'}).waitFor();
+        await page.getByRole('region',{name:'Start work',exact:true}).getByRole('link',{name:/Bring customers in/}).click();
+        await page.getByRole('heading',{name:'Bring your customers in'}).waitFor();
         assert.equal(imports,1,'Reopening ordinary work from Home does not re-import records');
       } else if(field || connected){
         const destination=field?'FIELD_SERVICE':'CUSTOMER_SUPPORT';
@@ -279,5 +298,5 @@ async function run(mode) {
   } finally {releaseDiscovery();await context.close();}
 }
 
-try{for(const mode of ['signup','connected','field','returning','startup-recovery','denied','later','customer','customer-denied']) await run(mode);}
+try{for(const mode of (process.env.FIRST_WORK_TEST_MODES?.split(',') || ['signup','connected','field','returning','startup-recovery','denied','later','customer','customer-denied'])) await run(mode);}
 finally{await browser.close();}

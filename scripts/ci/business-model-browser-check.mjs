@@ -53,42 +53,28 @@ try {
     page.on('pageerror', error => pageErrors.push(error.message));
     const opened = await page.goto(origin + '/workspace/settings/organisation', { waitUntil: 'commit' });
     assert.ok(opened?.ok(), 'business profile document returned successful HTTP');
-    const saved = page.getByRole('region', { name: 'Saved business profile' });
-    await saved.getByText('Business name', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('heading', { name: 'What kind of energy business do you run?' }).count(), 0, 'the profile opens as a summary, not a form');
+    const profile = page.getByRole('form', { name: 'Business profile configuration' });
+    await profile.getByRole('heading', { name: 'Operating model' }).waitFor();
+    assert.equal(await profile.getByRole('button', {name:'Edit',exact:true}).count(),0,'Business profile edits directly');
     if (process.env.SETTINGS_SHOTS) await page.screenshot({ path: process.env.SETTINGS_SHOTS + '/profile-' + page.viewportSize().width + '.png', fullPage: true });
-    await saved.getByRole('button', { name: 'Edit', exact: true }).click();
-    await page.getByRole('heading', { name: 'What kind of energy business do you run?' }).waitFor();
-    assert.equal(await page.locator('.business-model-plan').count(), 0, 'no suggestion before a choice');
-
-    await page.getByRole('button', { name: /^Shop, distributor or wholesaler/ }).click();
-    const plan = page.locator('.business-model-plan');
-    for (const label of ['Stock', 'Quotes and invoices', 'Payment follow-ups']) await plan.getByText(label, { exact: true }).waitFor();
-    assert.equal(await plan.locator('li').count(), DISTRIBUTOR.length);
-    const turnOn = page.getByRole('button', { name: 'Turn on 7 work areas' });
-    await turnOn.click();
-    await page.getByText('All of these are already on.').waitFor();
-    assert.equal(puts.length, 1, 'one request saves the type and the work areas');
-    assert.deepEqual(puts[0].profileConfiguration.business_models, ['DISTRIBUTOR']);
-    assert.equal(puts[0].profileConfiguration.operating_model_description, 'We sell solar kits in Lusaka', 'other profile answers are kept');
-    assert.deepEqual(new Set(enabled), new Set([...DISTRIBUTOR, 'MONITORING']), 'adds the recommendation and keeps what was on');
-    assert.equal(puts[0].capabilities.length, 17, 'every work area is stated, so nothing is left ambiguous');
-
-    // Adding a second kind of business only offers what is still missing.
-    await page.getByRole('button', { name: /^Pay-as-you-go solar/ }).click();
-    await page.getByRole('button', { name: 'Turn on 4 work areas' }).waitFor();
-    for (const label of ['Pay-as-you-go accounts', 'Remote service', 'Site visits', 'Sites']) {
-      const row = plan.locator('li', { hasText: label });
-      if (await row.count()) assert.match(await row.innerText(), /Will be turned on/);
-    }
-    // Wait for a new committed document, then the saved profile and its
-    // persisted state below. No waiting on unrelated resource-load events.
-    const reloaded = await page.reload({ waitUntil: 'commit' });
-    assert.ok(reloaded?.ok(), 'reloaded business profile returned successful HTTP');
-    await saved.getByText('Shop, distributor or wholesaler', { exact: true }).waitFor();
-    await saved.getByRole('button', { name: 'Edit', exact: true }).click();
-    assert.equal(await page.getByRole('button', { name: /^Shop, distributor or wholesaler/ }).getAttribute('aria-pressed'), 'true', 'the saved choice is read back');
-    assert.equal(await page.getByRole('button', { name: /^Pay-as-you-go solar/ }).getAttribute('aria-pressed'), 'false', 'an unsaved choice is not kept');
+    await profile.getByRole('button', { name: /^Shop, distributor or wholesaler/ }).click();
+    const plan = profile.locator('.bp-areas-summary');
+    for (const label of ['Stock','Quotes and invoices','Payment follow-ups']) assert.ok((await plan.innerText()).includes(label));
+    await profile.getByRole('checkbox',{name:/Also switch on.*recommended work/}).waitFor();
+    await profile.getByRole('button',{name:'Save business profile'}).click();
+    await profile.getByText('All changes saved',{exact:true}).waitFor();
+    assert.equal(puts.length,1,'One request saves the model and work areas');
+    assert.deepEqual(puts[0].profileConfiguration.business_models,['DISTRIBUTOR']);
+    assert.equal(puts[0].profileConfiguration.operating_model_description,'We sell solar kits in Lusaka','other answers retained');
+    assert.deepEqual(new Set(enabled),new Set([...DISTRIBUTOR,'MONITORING']),'Recommendations add to existing work areas');
+    assert.equal(puts[0].capabilities.length,17,'Every work area is stated');
+    await profile.getByRole('button',{name:/^Pay-as-you-go solar/}).click();
+    await profile.getByRole('button',{name:'Discard'}).waitFor();
+    const reloaded=await page.reload({waitUntil:'commit'});
+    assert.ok(reloaded?.ok());
+    await profile.getByRole('heading',{name:'Operating model'}).waitFor();
+    assert.equal(await profile.getByRole('button',{name:/^Shop, distributor or wholesaler/}).getAttribute('aria-pressed'),'true','Saved choice read back');
+    assert.equal(await profile.getByRole('button',{name:/^Pay-as-you-go solar/}).getAttribute('aria-pressed'),'false','Unsaved choice not retained');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 1, 'no sideways scrolling at ' + viewport.width + ' px');
     assert.deepEqual(pageErrors, []);

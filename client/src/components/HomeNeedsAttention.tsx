@@ -61,9 +61,9 @@ const validApprovals = (value: Approvals) => Array.isArray(value.approvals);
 const rowIcons = { assignment: UserRoundCheck, monitoring: TriangleAlert, approval: ClipboardCheck };
 const initialLimit = 3;
 
-type Props = { organizationId: string; assignmentCapabilities: readonly string[]; otherAttentionAreas: readonly string[]; canReadMonitoring: boolean; canRouteMonitoring: boolean; canApprove: boolean };
+type Props = { organizationId: string; assignmentCapabilities: readonly string[]; otherAttentionAreas: readonly string[]; canReadMonitoring: boolean; canRouteMonitoring: boolean; canApprove: boolean; heading?: string };
 
-export default function HomeNeedsAttention({ organizationId, assignmentCapabilities, otherAttentionAreas, canReadMonitoring, canRouteMonitoring, canApprove }: Props) {
+export default function HomeNeedsAttention({ organizationId, assignmentCapabilities, otherAttentionAreas, canReadMonitoring, canRouteMonitoring, canApprove, heading = 'Needs you' }: Props) {
   const [attempts, setAttempts] = useState({ native: 0, monitor: 0, approval: 0 });
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -118,7 +118,7 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
     }));
   }
   return <section className="home-facelift-lead-section" aria-labelledby="home-attention">
-    <h2 id="home-attention">Needs you</h2>
+    <h2 id="home-attention">{heading}</h2>
     {availableRows.length > 0 && <ul className="home-facelift-list">{availableRows.map((row,index) => {
       const Icon = rowIcons[row.kind];
       const lead = index === 0 && (row.urgent || row.kind === 'assignment' || row.kind === 'approval');
@@ -129,10 +129,8 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
     })}</ul>}
     {loading && <p role="status" className="home-facelift-note">Checking what needs your attention…</p>}
     {failed.length > 0 && <p role="alert" className="home-facelift-note">Could not check {failed.map(key => feeds[key].label).join(', ')}. <button type="button" className="home-facelift-text-button" onClick={retryFailed}>Try again</button></p>}
-    {!loading && !failed.length && !availableRows.length && !more.length && <div className="cp-clear-state"><span className="cp-clear-mark" aria-hidden="true">{enabled ? '✓' : '–'}</span><p className="home-facelift-note">{enabled ? 'No items in the checks shown here.' : 'Home has no attention feeds for your access.'}</p></div>}
-    {otherAttentionAreas.length > 0
-      ? <p className="home-facelift-note">Home doesn’t check every work area. Open {new Intl.ListFormat('en').format(otherAttentionAreas)} under Work areas for deadlines and follow-ups.</p>
-      : enabled && <p className="home-facelift-note">This list only includes checks available on Home. Check your work areas for other updates.</p>}
+    {!loading && !failed.length && !availableRows.length && !more.length && <div className="cp-clear-state"><span className="cp-clear-mark" aria-hidden="true">{enabled ? '✓' : '–'}</span><p className="home-facelift-note">{enabled ? 'All caught up right now.' : 'Nothing assigned to your role here.'}</p></div>}
+    {otherAttentionAreas.length > 0 && <p className="home-facelift-note text-xs">More deadlines live inside Work areas below.</p>}
     {uniqueRows.length > initialLimit && <button type="button" className="home-facelift-text-button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Show fewer' : 'Show more'}</button>}
     {more.length > 0 && (expanded || uniqueRows.length <= initialLimit) && <ul className="home-facelift-source-links">{more.map(source => <li key={source.key}><Link to={source.href}>See more in {source.label}</Link></li>)}</ul>}
   </section>;

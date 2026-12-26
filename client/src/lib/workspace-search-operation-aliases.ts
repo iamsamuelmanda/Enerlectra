@@ -3,7 +3,7 @@ type AliasCopy = { title: string; detail: string };
 
 const paymentAliases = new Set(['payment', 'payments', 'check payments']);
 const equipmentAliases = new Set(['equipment', 'gear', 'systems']);
-const visitAliases = new Set(['book a visit', 'site visit']);
+const visitAliases = new Set(['book a visit', 'site visit', 'repair', 'repairs', 'service']);
 const normalize = (query: string) => query.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\?$/, '').trim();
 
 export const isEquipmentSearchAlias = (query: string) => equipmentAliases.has(normalize(query));
@@ -20,9 +20,9 @@ export function workspaceSearchOperationAliases(query: string, operations: reado
     } else if (paymentAliases.has(word) && operation.key === 'COLLECTIONS') {
       aliases.set(operation.key, { title: 'Payment follow-ups', detail: 'Follow up on amounts still due' });
     } else if (equipmentAliases.has(word) && operation.key === 'SITE_MANAGEMENT') {
-      aliases.set(operation.key, { title: 'Sites and assets', detail: 'Find business sites and equipment' });
+      aliases.set(operation.key, { title: 'Sites and equipment', detail: 'Find locations on the map and manage equipment' });
     } else if (visitAliases.has(word) && operation.key === 'FIELD_SERVICE') {
-      aliases.set(operation.key, { title: 'Field service', detail: 'Book and manage site visits' });
+      aliases.set(operation.key, { title: 'Service & repair jobs', detail: 'Book repair callouts, dispatch technicians and log reports' });
     }
   }
   return aliases;
