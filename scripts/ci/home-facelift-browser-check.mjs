@@ -112,12 +112,6 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     const needs=home.getByRole('region',{name:technician?'Assigned visits & alerts':viewer?'Open alerts':'Needs dispatch or review'});
     const start=home.getByRole('region',{name:technician?'Field tools & records':viewer?'View-only work areas':'Active work areas'});
     await home.getByRole('heading',{name:technician?'Today’s field work':viewer?'Business overview':'Daily operations',exact:true}).waitFor();
-    // A real-shaped brief must render without crashing or substituting unassigned
-    // organization totals for a technician's own work queue.
-    await home.getByRole('heading',{
-      name: technician ? 'Your assigned visits and alerts are below.' : viewer ? 'Review the work that needs your attention below.' : '9 open issues and 7 active tasks.',
-      exact:true,
-    }).waitFor();
     const switcher=page.getByRole('button',{name:'Switch organisation'});
     await switcher.waitFor();
     assert.equal(await home.getByRole('heading',{name:org.name,exact:true}).count(),0,'The shell names the workspace; Home names the page.');
@@ -126,6 +120,12 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       assert.equal(await home.getByText('All caught up right now.').count(),0);
       blockPermission=false;
     }
+    // A real-shaped brief must render without crashing or substituting unassigned
+    // organization totals for a technician's own work queue.
+    await home.getByRole('heading',{
+      name: technician ? 'Your assigned visits and alerts are below.' : viewer ? 'Review the work that needs your attention below.' : '9 open issues and 7 active tasks.',
+      exact:true,
+    }).waitFor();
     if(mode==='fail') {
       await needs.getByRole('alert').filter({hasText:'monitoring alerts'}).waitFor();
       assert.equal(await needs.getByText('All caught up right now.').count(),0);
