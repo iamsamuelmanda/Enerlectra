@@ -776,6 +776,6 @@ export async function addConnectedApp(body: { name: string; url: string; authHea
 export async function refreshConnectedApp(id: string) { return apiPost<{ refreshed: boolean }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/refresh', {}); }
 export async function setConnectedAppTool(id: string, tool: string, enabled: boolean) { return apiPatch<{ tool: { name: string; enabled: boolean } }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/tools/' + encodeURIComponent(tool), { enabled }); }
 export async function removeConnectedApp(id: string) { return apiDelete<{ removed: boolean }>('/integrations/connected-apps/' + encodeURIComponent(id)); }
-export async function runConnectedAppTool(id: string, tool: string, input: Record<string, unknown>, confirmed = false) {
-  return apiPost<{ ok: boolean; text: string; app: string }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/tools/' + encodeURIComponent(tool) + '/run', { input, confirmed });
+export async function runConnectedAppTool(id: string, tool: string, input: Record<string, unknown>, confirmed = false, attempt?:{id:string;scope:import('./api').ApiWriteScope}) {
+  return apiPost<{ ok: boolean; text: string; app: string; status?:'SUCCEEDED'|'FAILED'|'UNKNOWN';runId?:string;alreadySubmitted?:boolean }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/tools/' + encodeURIComponent(tool) + '/run', { input, confirmed, ...(attempt?{requestId:attempt.id}:{}) },attempt?.scope);
 }

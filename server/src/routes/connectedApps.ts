@@ -1,5 +1,5 @@
 import { Router, type Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { decryptConnectorCredentials, encryptConnectorCredentials } from '../services/integrationCredentialVault.js';
@@ -205,15 +205,54 @@ export function createConnectedAppsRouter(db: SupabaseClient, options: { client?
         if (req.body?.confirmed !== true) return res.status(409).json({ error: 'Confirm that this changes data in ' + app.name + '.', code: 'CONNECTED_APP_CONFIRM_REQUIRED' });
       }
       const input = checkToolInput(tool.input_schema ?? {}, req.body?.input ?? {});
+      if(!tool.reads_only){
+        const requestId=typeof req.body?.requestId==='string'?req.body.requestId:'';
+        if(!UUID.test(requestId))return res.status(422).json({error:'Start a confirmed change with a valid request ID.',code:'CONNECTED_APP_REQUEST_ID_REQUIRED'});
+        const fingerprint=createHash('sha256').update(toolContract({tool:tool.name,input})).digest('hex');
+        const lookup=()=>db.from('connected_app_tool_runs').select('id,tool_name,actor_id,status,input_fingerprint').eq('organization_id',t.organizationId).eq('app_id',app.id).eq('request_id',requestId).maybeSingle();
+        const replay=(row:any)=>{
+          if(!row||row.actor_id!==t.actorId||row.tool_name!==tool.name||row.input_fingerprint!==fingerprint)return res.status(409).json({error:'This request ID belongs to a different change.',code:'CONNECTED_APP_REQUEST_CONFLICT'});
+          const status=row.status==='PENDING'?'UNKNOWN':row.status;
+          return res.json({app:app.name,runId:row.id,status,ok:status==='SUCCEEDED',alreadySubmitted:true,text:status==='SUCCEEDED'?'The app previously reported success. This request was not sent again.':status==='FAILED'?'This request was stopped before the app was called. Review the connection and start a new confirmed request.':'The earlier change has no confirmed outcome. Check the connected app before taking further action. It was not sent again.'});
+        };
+        const existing=await lookup();if(existing.error)throw existing.error;if(existing.data)return replay(existing.data);
+        const claimed=await db.from('connected_app_tool_runs').insert({organization_id:t.organizationId,app_id:app.id,tool_name:tool.name,actor_id:t.actorId,run_by:'PERSON',status:'PENDING',request_id:requestId,input_fingerprint:fingerprint}).select('id').single();
+        if(claimed.error){if(claimed.error.code==='23505'){const raced=await lookup();if(raced.error)throw raced.error;return replay(raced.data);}throw claimed.error;}
+        if(!claimed.data?.id)throw new Error('CONNECTED_APP_RUN_RECORD_NOT_CONFIRMED');
+        const runId=claimed.data.id;
+        const finish=async(status:'SUCCEEDED'|'FAILED'|'UNKNOWN',error:string|null)=>{
+          try{const saved=await db.from('connected_app_tool_runs').update({status,error}).eq('organization_id',t.organizationId).eq('app_id',app.id).eq('id',runId).eq('status','PENDING').select('id').maybeSingle();return !saved.error&&Boolean(saved.data);}catch{return false;}
+        };
+        const uncertain=()=>res.json({app:app.name,runId,status:'UNKNOWN',ok:false,text:'The connected app did not confirm a saved outcome. Check the connected app; this request cannot run again.'});
+        // A durable claim precedes the provider call; check authority and the
+        // exact enabled tool once more before crossing the external boundary.
+        let fresh:any;
+        try{
+          const current=await tenant(req);
+          const refreshed=await loadApp(t.organizationId,app.id);
+          const currentTool=await db.from('connected_app_tools').select('name,input_schema,reads_only,enabled').eq('organization_id',t.organizationId).eq('app_id',app.id).eq('name',tool.name).maybeSingle();
+          if(current.organizationId!==t.organizationId||current.actorId!==t.actorId||!current.permissions.includes('organization.manage')||!refreshed||refreshed.status!=='ACTIVE'||refreshed.url!==app.url||refreshed.auth_header!==app.auth_header||refreshed.credential_ciphertext!==app.credential_ciphertext||currentTool.error||!currentTool.data?.enabled||currentTool.data.reads_only||toolContract(currentTool.data.input_schema)!==toolContract(tool.input_schema))throw new Error('CONNECTED_APP_AUTHORITY_CHANGED');
+          fresh=target(refreshed);
+        }catch{
+          const saved=await finish('FAILED','Authority or connection changed before the app was called.');
+          return saved?res.json({app:app.name,runId,status:'FAILED',ok:false,text:'Authority or connection changed. The app was not called.'}):uncertain();
+        }
+        let result;
+        try{result=await client.callTool(fresh,tool.name,input);}catch{await finish('UNKNOWN','The app did not confirm the outcome.');return uncertain();}
+        if(!result.ok){await finish('UNKNOWN','The app reported a problem; the external outcome is not known.');return uncertain();}
+        if(!await finish('SUCCEEDED',null))return uncertain();
+        return res.json({app:app.name,runId,status:'SUCCEEDED',ok:true,text:result.text});
+      }
       let result;
       try { result = await client.callTool(target(app), tool.name, input); }
       catch (callError) {
-        await db.from('connected_app_tool_runs').insert({ organization_id: t.organizationId, app_id: app.id, tool_name: tool.name, actor_id: t.actorId, run_by: 'PERSON', status: 'FAILED', error: 'unreachable' });
+        await db.from('connected_app_tool_runs').insert({ organization_id: t.organizationId, app_id: app.id, tool_name: tool.name, actor_id: t.actorId, run_by: 'PERSON', status: 'FAILED', error: 'The app did not confirm a result.' });
         throw callError;
       }
-      await db.from('connected_app_tool_runs').insert({ organization_id: t.organizationId, app_id: app.id, tool_name: tool.name, actor_id: t.actorId,
-        run_by: 'PERSON', status: result.ok ? 'SUCCEEDED' : 'FAILED', error: result.ok ? null : result.text.slice(0, 300) });
-      return res.json({ ok: result.ok, text: result.text, app: app.name });
+      const saved=await db.from('connected_app_tool_runs').insert({ organization_id: t.organizationId, app_id: app.id, tool_name: tool.name, actor_id: t.actorId,
+        run_by: 'PERSON', status: result.ok ? 'SUCCEEDED' : 'FAILED', error: result.ok ? null : 'The app reported a failure.' }).select('id').single();
+      if(saved.error||!saved.data?.id)throw new Error('CONNECTED_APP_RUN_RECORD_NOT_CONFIRMED');
+      return res.json({ ok: result.ok, text: result.text, app: app.name, runId:saved.data.id });
     } catch (error) { return fail(res, error, 'Could not run the tool'); }
   });
 
@@ -255,10 +294,10 @@ export async function loadEllieConnectedAppTools(db: SupabaseClient, organizatio
           await db.from('connected_app_tool_runs').insert({organization_id:organizationId,app_id:app.id,tool_name:tool.name,actor_id:actorId,run_by:'ELLIE',status:'FAILED',error:'The connected app did not confirm a result.'});
           throw error;
         }
-        const logged=await db.from('connected_app_tool_runs').insert({organization_id:organizationId,app_id:app.id,tool_name:tool.name,actor_id:actorId,run_by:'ELLIE',status:result.ok?'SUCCEEDED':'FAILED',error:result.ok?null:'The connected app reported a failure.'});
-        if(logged.error)throw new Error('CONNECTED_APP_RUN_RECORD_NOT_CONFIRMED');
+        const logged=await db.from('connected_app_tool_runs').insert({organization_id:organizationId,app_id:app.id,tool_name:tool.name,actor_id:actorId,run_by:'ELLIE',status:result.ok?'SUCCEEDED':'FAILED',error:result.ok?null:'The connected app reported a failure.'}).select('id').single();
+        if(logged.error||!logged.data?.id)throw new Error('CONNECTED_APP_RUN_RECORD_NOT_CONFIRMED');
         if(!result.ok)throw new Error('CONNECTED_APP_TOOL_FAILED');
-        return {source:fresh.name,untrusted:true,ok:true,text:result.text};
+        return {source:fresh.name,untrusted:true,ok:true,text:result.text,runId:logged.data.id};
       },
     }];
   });
