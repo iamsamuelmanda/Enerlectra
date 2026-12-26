@@ -234,11 +234,11 @@ jobs:
           docker run --rm -v "$PWD:/src:ro" --entrypoint gitleaks zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /src --config /src/.gitleaks.toml --redact --no-banner --verbose
   authenticated-peekaboo:
     # Disabled until a protected environment with isolated test-only credentials exists.
-    # No secrets are released for feature branches or fork pull requests.
+    # Only the canonical deployment branch and the explicitly protected, reviewer-gated isolated verification branch may run.
     if: >-
       github.repository == 'iamsamuelmanda/Enerlectra' &&
       github.ref_protected == true &&
-      (github.ref == 'refs/heads/prepare/current-platform-clean-history-24dec' || github.ref == 'refs/heads/main') &&
+      (github.ref == 'refs/heads/prepare/current-platform-clean-history-24dec' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/migration/gitlab-release-verification') &&
       vars.PEEKABOO_GATES_ENABLED == 'true'
     needs: [root-tests, core-checks, client-checks, security-audit, secret-candidate-scan, secret-history-scan, sast-semgrep, snapshot-secret-scan]
     runs-on: ubuntu-24.04

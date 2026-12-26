@@ -23,6 +23,8 @@ const gitlab = {
 test('protected payment suite runs for the GitHub clean candidate and canonical main', () => {
   assert.equal(canRunProtectedPaymentCandidate(github), true);
   assert.equal(canRunProtectedPaymentCandidate({...github, GITHUB_REF: 'refs/heads/main'}), true);
+  assert.equal(canRunProtectedPaymentCandidate({...github, GITHUB_REF: 'refs/heads/migration/gitlab-release-verification'}), true);
+  assert.equal(canRunProtectedPaymentCandidate({...github, GITHUB_REF: 'refs/heads/migration/gitlab-release-verification', GITHUB_REF_PROTECTED: 'false'}), false);
 });
 test('protected payment suite rejects GitHub forks, other jobs, refs, and database endpoints', () => {
   for (const denied of [
