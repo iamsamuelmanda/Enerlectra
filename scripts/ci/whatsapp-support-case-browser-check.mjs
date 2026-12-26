@@ -39,6 +39,7 @@ try {
     const lines=[{line_number:1,product_id:productId,description:'Fixture inverter',quantity:4,unit_price:200,tax_rate:0,line_subtotal:800,line_tax:0}];
     const holds=[];
     const supplierId='aaaaaaaa-0000-4000-8000-000000000095', purchaseOrders=[];
+    const offerId='aaaaaaaa-0000-4000-8000-000000000096';let marketOrder=null;
     const obligationId='aaaaaaaa-0000-4000-8000-000000000088';
     const balance=()=>100-(applications-reversals)*25.5;
     const caseRecord = () => ({ id: caseId, title: 'The inverter keeps beeping and the lights are off', status: 'OPEN', category: 'Fault', created_at: recent, updated_at: recent, customer_id: customerId, site_id: siteId,
@@ -67,7 +68,14 @@ try {
       if(p==='/api/stock/summary')return route.fulfill({json:{products,locations:[{id:locationId,name:'Fixture warehouse',status:'ACTIVE'}],faulty:[],canWrite:true}});
       if(p==='/api/stock/movements')return route.fulfill({json:{movements:[]}});
       if(p==='/api/stock/counts')return route.fulfill({json:{counts:[]}});
-      if(p==='/api/resources/parties')return route.fulfill({json:{organizationId:org,parties:[{id:supplierId,display_name:'Fixture supplier',party_kind:'ORGANIZATION'}]}});
+      if(p==='/api/resources/parties')return route.fulfill({json:{organizationId:org,parties:[{id:supplierId,display_name:'Fixture supplier',email:'supplier@example.test',party_kind:'ORGANIZATION'}]}});
+      if(p==='/api/stock/market-offers/'+offerId&&req.method()==='GET')return route.fulfill({json:{organizationId:org,offer:{version:'a'.repeat(32),offerId,requestId:quoteId,supplierName:'Fixture supplier',supplierEmail:'supplier@example.test',requestedModel:'Fixture inverter',alternatives:[],quantity:2,deliveredTotal:500,unitCost:250,currency:'ZMW',deliveryDate:'2027-01-10',validUntil:'2027-01-04',destination:'Kabwe, Zambia',quotedAt:recent,existingOrderId:marketOrder?.id??null,quantityEvidence:'Two in stock',priceEvidence:'Delivered total K500',deliveryEvidence:'Delivery by 10 Jan 2027'}}});
+      if(p==='/api/stock/market-offers/'+offerId+'/purchase-order'){
+        const body=req.postDataJSON();assert.equal(marketOrder,null);assert.equal(body.supplierId,supplierId);assert.equal(body.productId,productId);assert.equal(body.confirmed,true);assert.equal(body.expectedVersion,'a'.repeat(32));
+        assert.deepEqual(Object.keys(body).sort(),['confirmed','expectedVersion','id','productId','supplierId']);
+        marketOrder={id:body.id,po_number:'PO-MARKET',supplier_party_id:supplierId,supplierName:'Fixture supplier',status:'DRAFT',currency:'ZMW',expected_on:'2027-01-10',notes:'Prepared from Market supplier offer '+offerId,total:500,lines:[{line_number:1,product_id:productId,quantity_ordered:2,quantity_received:0,unit_cost:250}]};
+        purchaseOrders.push(marketOrder);return route.fulfill({json:{result:marketOrder}});
+      }
       if(p==='/api/stock/purchase-orders'){
         if(req.method()==='GET')return route.fulfill({json:{orders:purchaseOrders}});
         const body=req.postDataJSON();
@@ -355,6 +363,24 @@ try {
     await page.getByText('PO-FIXTURE · Fixture supplier',{exact:true}).waitFor();
     assert.equal(purchaseOrders.length,1);assert.equal(purchaseOrders[0].status,'DRAFT');
     assert.equal(holds.length,1,'Preparing a purchase does not reserve or remove stock.');
+
+    // A verified Market offer opens the same purchasing area, not a separate store.
+    await page.goto(origin+'/workspace/capabilities/STOCK?marketOffer='+offerId,{waitUntil:'domcontentloaded'});
+    const market=page.getByRole('region',{name:'Market supplier offer'});
+    await market.getByText('ZMW 500',{exact:true}).waitFor();
+    await market.getByText(/delivered to Kabwe, Zambia by 2027-01-10/).waitFor();
+    const saveMarket=market.getByRole('button',{name:'Save purchase draft'});
+    assert.ok(await saveMarket.isDisabled());assert.equal(purchaseOrders.length,1);
+    await market.getByLabel('Matching supplier *').selectOption(supplierId);
+    await market.getByLabel('Matching stock product *').selectOption(productId);
+    assert.ok(await saveMarket.isDisabled());assert.equal(marketOrder,null);
+    await market.getByRole('checkbox').check();await saveMarket.click();
+    await page.getByText('PO-MARKET · Fixture supplier',{exact:true}).waitFor();
+    assert.equal(purchaseOrders.length,2);assert.equal(marketOrder.status,'DRAFT');assert.equal(holds.length,1);
+    await page.goto(origin+'/workspace/capabilities/STOCK?marketOffer='+offerId,{waitUntil:'domcontentloaded'});
+    await page.getByText('This offer already has a purchase order. Review it in the orders list above.').waitFor();
+    assert.equal(await page.getByRole('button',{name:'Save purchase draft'}).count(),0);
+    assert.equal(purchaseOrders.length,2);
 
     // 3. Back in the chat, the same message now leads to the case.
     await page.goto(origin + '/workspace/messages', { waitUntil: 'domcontentloaded' });

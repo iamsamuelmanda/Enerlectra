@@ -1,0 +1,89 @@
+// Disposable PGlite. Actual Market/stock/purchase migrations, no live provider or database.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+if(!process.env.PGLITE_MODULE)throw new Error('Set PGLITE_MODULE to local PGlite entry');
+const {PGlite}=await import(pathToFileURL(process.env.PGLITE_MODULE));
+const db=new PGlite();
+const migration=f=>readFile(new URL('../../../supabase/v2/migrations/'+f,import.meta.url),'utf8');
+const id=n=>'d4f31b61-4967-4f91-8b53-'+String(n).padStart(12,'0');
+const [org,other,actor,foreignActor,viewer,user,foreignUser,viewerUser,ownerRole,viewerRole,member,otherMember,viewerMember,product,foreignProduct,location,supplier,wrongSupplier,request,approval,enquiry,inbound,offer,order,receipt]=Array.from({length:25},(_,i)=>id(i+1));
+const rows=async(sql,args=[]) => (await db.query(sql,args)).rows;
+try {
+ await db.exec(`
+ create schema private; create schema auth; create role anon; create role authenticated; create role service_role bypassrls;
+ create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+ create table public.organizations(id uuid primary key,status text default 'ACTIVE');
+ create table public.actors(id uuid primary key,auth_user_id uuid,status text default 'ACTIVE');
+ create table public.memberships(id uuid primary key,organization_id uuid,actor_id uuid,status text default 'ACTIVE');
+ create table public.membership_roles(membership_id uuid,role_id uuid,primary key(membership_id,role_id));
+ create table public.permissions(id uuid primary key default gen_random_uuid(),key text unique,description text);
+ create table public.roles(id uuid primary key,key text unique);
+ create table public.role_permissions(role_id uuid,permission_id uuid,primary key(role_id,permission_id));
+ create table public.organization_capabilities(organization_id uuid,capability_key text,status text);
+ create table public.parties(id uuid primary key,organization_id uuid,email text,display_name text,unique(organization_id,id));
+ create table public.customers(id uuid primary key,organization_id uuid,unique(organization_id,id));
+ create table public.sites(id uuid primary key,organization_id uuid,customer_id uuid,status text default 'ACTIVE',unique(organization_id,id));
+ create table public.assets(id uuid primary key default gen_random_uuid(),organization_id uuid,site_id uuid,customer_id uuid,asset_type text,model text,serial_number text,status text,installed_at timestamptz,updated_at timestamptz,metadata jsonb default '{}',unique(organization_id,id));
+ create table public.work_items(id uuid,organization_id uuid);
+ create table public.field_service_orders(id uuid,organization_id uuid);
+ create table public.installation_orders(id uuid,organization_id uuid);
+ create table public.customer_support_cases(id uuid,organization_id uuid);
+ create table public.warranty_claims(id uuid,organization_id uuid);
+ create table public.sales_document_counters(organization_id uuid,document_kind text check(document_kind in ('QUOTE','INVOICE')),last_number integer,primary key(organization_id,document_kind));
+ insert into auth.users values('${user}','buyer@fixture.example',now()),('${foreignUser}','other@fixture.example',now()),('${viewerUser}','viewer@fixture.example',now());
+ insert into public.organizations(id) values('${org}'),('${other}');
+ insert into public.actors(id,auth_user_id) values('${actor}','${user}'),('${foreignActor}','${foreignUser}'),('${viewer}','${viewerUser}');
+ insert into public.roles values('${ownerRole}','OWNER'),('${viewerRole}','VIEWER');
+ insert into public.memberships(id,organization_id,actor_id) values('${member}','${org}','${actor}'),('${otherMember}','${other}','${foreignActor}'),('${viewerMember}','${org}','${viewer}');
+ insert into public.membership_roles values('${member}','${ownerRole}'),('${otherMember}','${ownerRole}'),('${viewerMember}','${viewerRole}');
+ insert into public.organization_capabilities values('${org}','STOCK','ENABLED'),('${other}','STOCK','ENABLED');
+ insert into public.parties(id,organization_id,email,display_name) values('${supplier}','${org}','supplier@fixture.example','Fixture supplier'),('${wrongSupplier}','${org}','wrong@fixture.example','Wrong supplier');
+ `);
+ await db.exec(await migration('238_stock_foundation.sql'));
+ const stock=await migration('242_procurement_counts_and_after_sales.sql').catch(async()=>{throw Error('Check actual migration 242 filename');});
+ await db.exec(stock.slice(0,stock.indexOf('-- STOCK-TAKING ')));
+ for(const f of ['264_market_sourcing_replies.sql','265_market_sourcing_search_and_send.sql','266_market_sourcing_request_flow.sql','281_market_offer_purchase_handoff.sql'])await db.exec(await migration(f));
+ await db.exec(`
+ insert into public.stock_products(id,organization_id,sku,name,tracks_serials) values('${product}','${org}','P-1','Fixture panel',false),('${foreignProduct}','${other}','P-1','Foreign panel',false);
+ insert into public.stock_locations(id,organization_id,name) values('${location}','${org}','Warehouse');
+ insert into public.market_sourcing_requests(id,buyer_email,summary,status,item_model,quantity,destination_city,destination_country,need_by,email_verified_at)
+ values('${request}','buyer@fixture.example','Fixture panel request','OPEN','Fixture panel',2,'Kabwe','Zambia',current_date+10,now());
+ insert into public.market_sourcing_approvals(id,request_id,approved_by_email,follow_up_max,follow_up_after_days,valid_until)
+ values('${approval}','${request}','buyer@fixture.example',1,2,now()+interval '10 days');
+ insert into public.market_sourcing_enquiries(id,request_id,supplier_name,supplier_email,reply_token,status,approval_id)
+ values('${enquiry}','${request}','Fixture supplier','supplier@fixture.example','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','SENT','${approval}');
+ insert into public.market_sourcing_inbound_emails(id,resend_email_id,webhook_message_id,match_status,enquiry_id,request_id,received_at)
+ values('${inbound}','${id(30)}','fixture-event','MATCHED','${enquiry}','${request}',now()-interval '1 hour');
+ insert into public.market_sourcing_quotes(id,request_id,enquiry_id,inbound_email_id,status,facts)
+ values('${offer}','${request}','${enquiry}','${inbound}','SUPPLIER_STATED',jsonb_build_object('quantityAvailable',jsonb_build_object('value',2,'words','2 in stock','source','email'),
+ 'deliveredTotal',jsonb_build_object('value',jsonb_build_object('amount',2000,'currency','ZMW'),'words','Delivered total K2000','source','email'),
+ 'deliveryDate',jsonb_build_object('value',(current_date+5)::text,'words','Delivery by next week','source','email'),
+ 'validUntil',jsonb_build_object('value',(current_date+3)::text,'source','email','words','Valid for 3 days'),'declined',false,'optOut',false));
+ `);
+ const read=(o=org,a=actor)=>rows('select public.read_market_offer_for_purchase($1,$2,$3) offer',[o,a,offer]);
+ const version=(await read())[0].offer.version;
+ const prepare=(oid=order,s=supplier,p=product,confirmed=true,v=version)=>rows('select * from public.prepare_market_offer_purchase($1,$2,$3,$4,$5,$6,$7,$8)',[org,actor,offer,oid,s,p,confirmed,v]);
+ await assert.rejects(()=>prepare(order,supplier,product,true,'wrong'),/MARKET_OFFER_STALE/);
+ assert.equal((await read())[0].offer.deliveredTotal,2000);
+ await assert.rejects(()=>read(other,foreignActor),/MARKET_OFFER_NOT_FOUND/);
+ await assert.rejects(()=>read(org,viewer),/PURCHASING_AUTHORITY_REQUIRED/);
+ await assert.rejects(()=>prepare(order,supplier,product,false),/MARKET_OFFER_CONFIRM_REQUIRED/);
+ await assert.rejects(()=>prepare(order,wrongSupplier),/MARKET_OFFER_SUPPLIER_MISMATCH/);
+ await assert.rejects(()=>prepare(order,supplier,foreignProduct),/PURCHASE_LINE_INVALID/);
+ assert.equal((await rows('select count(*) n from public.purchase_orders'))[0].n,0);
+ const draft=(await prepare())[0];assert.equal(draft.status,'DRAFT');assert.equal(Number(draft.total),2000);
+ assert.equal((await prepare())[0].id,order);await assert.rejects(()=>prepare(id(32)),/MARKET_OFFER_USED/);
+ assert.equal((await rows('select count(*) n from public.stock_movements'))[0].n,0);
+ const origin=(await rows('select * from public.market_offer_purchase_origins'))[0];assert.equal(origin.source_quote_id,offer);
+ await assert.rejects(()=>rows('select * from public.receive_purchase_order($1,$2,$3,$4::jsonb)',[org,actor,receipt,JSON.stringify({purchaseOrderId:order,locationId:location,lines:[{lineNumber:1,quantity:2}]})]),/PURCHASE_ORDER_NOT_ORDERED/);
+ await rows("select * from public.set_purchase_order_status($1,$2,$3,'ORDERED')",[org,actor,order]);
+ const receive=()=>rows('select * from public.receive_purchase_order($1,$2,$3,$4::jsonb)',[org,actor,receipt,JSON.stringify({purchaseOrderId:order,locationId:location,supplierReference:'Fixture supplier delivery',lines:[{lineNumber:1,quantity:2}]})]);
+ assert.equal((await receive())[0].status,'RECEIVED');assert.equal((await receive())[0].status,'RECEIVED');
+ assert.equal(Number((await rows('select quantity from public.stock_levels'))[0].quantity),2);
+ assert.equal((await rows('select count(*) n from public.stock_movements'))[0].n,1);
+ await db.query("insert into public.market_sourcing_inbound_emails(id,resend_email_id,webhook_message_id,match_status,enquiry_id,request_id,received_at) values($1,$2,'newer','MATCHED',$3,$4,now())",[id(31),id(33),enquiry,request]);
+ await assert.rejects(()=>read(),/MARKET_OFFER_STALE/);
+ assert.equal((await rows("select has_function_privilege('authenticated','public.prepare_market_offer_purchase(uuid,uuid,uuid,uuid,uuid,uuid,boolean,text)','execute') allowed"))[0].allowed,false);
+ console.log('PASS actual local PostgreSQL: buyer identity, role, quote freshness, explicit consent, scoped supplier & product, one draft, no premature stock, exact delivered price, one receipt and source evidence.');
+} finally {await db.close();}

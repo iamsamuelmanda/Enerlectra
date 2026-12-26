@@ -29,6 +29,8 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
   }));
   const [owner, reviewer] = people;
   let org, browser;
+  const marketIds={request:randomUUID(),approval:randomUUID(),enquiry:randomUUID(),inbound:randomUUID(),offer:randomUUID()};
+  let marketFixtureStarted=false;
   const ok = async q => { const r = await q; assert.ifError(r.error); return r.data; };
   async function req(path, method = 'GET', data, statuses = [200], who = owner) {
     const response = await fetch(local + '/api' + path, { method, headers: {
@@ -204,12 +206,53 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.equal(preserved.contact_id,contact.id);
     const replayQuote=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
     assert.equal(replayQuote.invoice.id,finalized.invoice.id);assert.equal((await matchingCustomers()).length,1);
+    // Synthetic, matched supplier evidence only, never a provider send. Market
+    // stays optional; the owner authorizes carrying one offer into this business.
+    marketFixtureStarted=true;
+    const marketSupplierEmail='market-supplier-'+run+'@example.invalid';
+    const marketSupplier=(await req('/resources/parties','POST',{partyKind:'ORGANIZATION',displayName:'CI Market supplier',email:marketSupplierEmail},[201])).party;
+    const future=days=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+    await ok(admin.from('market_sourcing_requests').insert({id:marketIds.request,buyer_email:owner.email,summary:'CI synthetic offer '+run,status:'OPEN',
+      item_model:'CI 6 mm cable',quantity:10,destination_city:'Kabwe',destination_country:'Zambia',need_by:future(10),email_verified_at:new Date().toISOString()}));
+    await ok(admin.from('market_sourcing_approvals').insert({id:marketIds.approval,request_id:marketIds.request,approved_by_email:owner.email,
+      follow_up_max:0,follow_up_after_days:2,valid_until:new Date(Date.now()+10*86400000).toISOString()}));
+    await ok(admin.from('market_sourcing_enquiries').insert({id:marketIds.enquiry,request_id:marketIds.request,supplier_name:'CI Market supplier',
+      supplier_email:marketSupplierEmail,reply_token:run.replaceAll('-','').replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16))),
+      status:'SENT',approval_id:marketIds.approval,sent_at:new Date().toISOString()}));
+    await ok(admin.from('market_sourcing_inbound_emails').insert({id:marketIds.inbound,resend_email_id:randomUUID(),webhook_message_id:'ci-market-'+run,
+      match_status:'MATCHED',request_id:marketIds.request,enquiry_id:marketIds.enquiry,from_address:marketSupplierEmail}));
+    await ok(admin.from('market_sourcing_quotes').insert({id:marketIds.offer,request_id:marketIds.request,enquiry_id:marketIds.enquiry,inbound_email_id:marketIds.inbound,
+      status:'SUPPLIER_STATED',facts:{quantityAvailable:{value:10,source:'email',words:'10 in stock'},deliveredTotal:{value:{amount:200,currency:'ZMW'},source:'email',words:'Delivered total K200'},
+        deliveryDate:{value:future(5),source:'email',words:'Delivery by '+future(5)},validUntil:{value:future(2),source:'email',words:'Valid until '+future(2)},declined:false,optOut:false}}));
+    const sourced=await req('/stock/market-offers/'+marketIds.offer);
+    assert.equal(sourced.offer.deliveredTotal,200);assert.equal(sourced.offer.quantity,10);
+    await req('/stock/market-offers/'+marketIds.offer,'GET',undefined,[404],reviewer);
+    const purchaseId=randomUUID(),receiptId=randomUUID(),beforeMarketStock=await stockOf(cable.id);
+    const purchasePayload={id:purchaseId,supplierId:marketSupplier.id,productId:cable.id,confirmed:true,expectedVersion:sourced.offer.version};
+    const purchase=(await req('/stock/market-offers/'+marketIds.offer+'/purchase-order','POST',purchasePayload,[201])).result;
+    assert.equal(purchase.status,'DRAFT');assert.equal(Number(purchase.total),200);assert.equal(await stockOf(cable.id),beforeMarketStock);
+    assert.equal((await req('/stock/market-offers/'+marketIds.offer+'/purchase-order','POST',purchasePayload,[201])).result.id,purchaseId);
+    const origin=await ok(admin.from('market_offer_purchase_origins').select('source_quote_id').eq('organization_id',org).eq('purchase_order_id',purchaseId).single());
+    assert.equal(origin.source_quote_id,marketIds.offer);
+    const receiptPayload={id:receiptId,locationId:store.id,lines:[{lineNumber:1,quantity:10}],supplierReference:'CI synthetic delivery'};
+    await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[409]);
+    await req('/stock/purchase-orders/'+purchaseId+'/status','POST',{status:'ORDERED'},[201]);
+    assert.equal((await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[201])).result.status,'RECEIVED');
+    await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[201]);
+    assert.equal(await stockOf(cable.id),beforeMarketStock+10);
+    t.diagnostic('Market offer: verified buyer only, exact delivered total, one native draft and receipt, no stock changes until receiving.');
     t.diagnostic('Prospect quoted without conversion; decline preserved the prospect; acceptance created exactly one customer, one invoice and retained the original chat.');
     t.diagnostic('Customer approved on a phone, invoice raised from the approval, one serial installed by ticking it, stock out once, replay safe, commissioned with a 5-year warranty.');
   } finally {
     try { await browser?.close(); }
     finally {
       try {
+        if(marketFixtureStarted){
+          // Remove only the synthetic Market fixture; the scoped purchase evidence
+          // remains in the archived test organization, with no live market activity.
+          for(const [table,key] of [['market_sourcing_quotes','offer'],['market_sourcing_inbound_emails','inbound'],['market_sourcing_enquiries','enquiry'],['market_sourcing_approvals','approval'],['market_sourcing_requests','request']])
+            await ok(admin.from(table).delete().eq('id',marketIds[key]));
+        }
         if (org) {
           const archived = await ok(admin.from('organizations').update({ status: 'ARCHIVED' }).eq('id', org).eq('name', label).select('id,status').single());
           assert.deepEqual(archived, { id: org, status: 'ARCHIVED' });

@@ -309,3 +309,21 @@ test('migration 265 keeps everything private and quotes on their own request', a
   assert.match(sql, /check \(status <> 'SUPPLIER_STATED' or cardinality\(unconfirmed_because\) = 0\)/);
   assert.equal(messageHash(composeEnquiry(REQUEST, { supplier_name: 'A', supplier_email: 'a@a.example', reply_token: 'a'.repeat(32) }, DOMAIN)).length, 64);
 });
+
+test('expired, dispatch-only, unsupported or ambiguous delivered prices cannot become purchase offers',async()=>{
+ const received=new Date('2027-01-08T09:00:00Z');
+ for(const text of ['We have 10 available. Total K30000 excluding delivery. Dispatch by 14 Jan 2027.', 'We have 10 in stock. Delivered total K30000. Dispatch by 14 Jan 2027.', 'We have 10 in stock. Delivered total K30000 excluding taxes. Delivery by 14 Jan 2027.']){
+   const q=await quoteFromReply({enquiryId:'a',supplierName:'Supplier',received,text,attachments:[]});
+   assert.equal(q.status,'UNCONFIRMED');
+ }
+ const actual=await quoteFromReply({enquiryId:'a',supplierName:'Lusaka Solar Supplies',received,text:'10 in stock. Delivered total K30000. Delivery by 14 Jan 2027. Valid for 3 days.',attachments:[]});
+ const quoteId='aaaaaaaa-0000-4000-8000-000000000012';
+ const answer=answerForRequest(REQUEST,ENQ,[{...actual,quoteId}],received);
+ assert.equal(answer.options[0].offerId,quoteId);
+ const expired=answerForRequest(REQUEST,ENQ.map(e=>({...e,stillWaiting:false})),[{...actual,quoteId}],new Date('2027-01-12T00:00:00Z'));
+ assert.equal(expired.state,'NO_CONFIRMED_OPTION');
+ const revoked=answerForRequest(REQUEST,ENQ.map(e=>({...e,status:'REVOKED',stillWaiting:false})),[{...actual,quoteId}],received);
+ assert.equal(revoked.state,'NO_CONFIRMED_OPTION');
+ const ambiguous={...actual,quoteId,facts:{...actual.facts,quantityAvailable:{...actual.facts.quantityAvailable,value:12}}};
+ assert.equal(answerForRequest(REQUEST,ENQ,[ambiguous],received).options[0].offerId,undefined);
+});

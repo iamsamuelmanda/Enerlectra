@@ -13,7 +13,7 @@ function database(permissions,caps=['STOCK','SALES']){
   rpc:async(name,args)=>{db.calls.push({name,args});return db.error?{data:null,error:db.error}:{data:{id:'result'},error:null};}};
  return db;
 }
-function call(router,db,method,url,body){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;router(db).handle({method,url,headers,body,query:{},header:key=>headers[key.toLowerCase()],get:()=>undefined},{locals:{},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
+function call(router,db,method,url,body){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;router(db).handle({method,url,headers,body,query:{},header:key=>headers[key.toLowerCase()],get:()=>undefined},{locals:{},set(){return this;},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
 const stock=(db,method,url,body)=>call(createStockRouter,db,method,url,body);
 const sales=(db,method,url,body)=>call(createSalesRouter,db,method,url,body);
 
@@ -54,4 +54,19 @@ test('small-team sign-off can cover stock counts as well as commissioning',()=>{
  assert.equal(isValidSmallTeamSignoffPolicy({commissioning:true}),true);
  assert.equal(isValidSmallTeamSignoffPolicy({commissioning:false,stock_count:true}),true);
  for(const bad of [{stock_count:true},{commissioning:true,payments:true},{commissioning:'yes'},[]])assert.equal(isValidSmallTeamSignoffPolicy(bad),false,JSON.stringify(bad));
+});
+
+test('Market offer preview and purchase use active tenant and actor, never browser-supplied price',async()=>{
+ const buyer=database(['purchasing.write','stock.read']),viewer=database(['stock.read']);
+ const url='/market-offers/'+po;
+ assert.equal((await stock(buyer,'GET',url)).status,200);
+ assert.deepEqual(buyer.calls[0],{name:'read_market_offer_for_purchase',args:{p_organization_id:org,p_actor_id:actor,p_offer_id:po}});
+ assert.equal((await stock(viewer,'GET',url)).status,403);
+ const body={id,supplierId:sc,productId:inv,confirmed:true,expectedVersion:'a'.repeat(32)};
+ assert.equal((await stock(buyer,'POST',url+'/purchase-order',{...body,price:1})).status,422);
+ assert.equal((await stock(buyer,'POST',url+'/purchase-order',{...body,confirmed:false})).status,422);
+ assert.equal((await stock(viewer,'POST',url+'/purchase-order',body)).status,403);
+ assert.equal((await stock(buyer,'POST',url+'/purchase-order',body)).status,201);
+ assert.deepEqual(buyer.calls[1],{name:'prepare_market_offer_purchase',args:{p_organization_id:org,p_actor_id:actor,p_offer_id:po,p_order_id:id,p_supplier_id:sc,p_product_id:inv,p_confirmed:true,p_expected_version:'a'.repeat(32)}});
+ assert.equal(viewer.calls.length,0);
 });

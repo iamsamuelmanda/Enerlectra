@@ -42,6 +42,12 @@ const MOVEMENT_ERRORS_LIST: [string, number, string][] = [
   ['STOCK_CAPABILITY_REQUIRED', 409, 'Turn on Stock to record stock'],
   ['STOCK_MOVEMENT_INVALID', 422, 'Check the movement details'],
   ['PURCHASING_AUTHORITY_REQUIRED', 403, 'Ordering needs purchasing access'],
+  ['MARKET_OFFER_NOT_FOUND',404,'Sign in with the email used for the verified Market request.'],
+  ['MARKET_OFFER_STALE',409,'The supplier offer is no longer current. Check Market for a newer response.'],
+  ['MARKET_OFFER_TERMS_INVALID',422,'The exact quantity, delivered total or delivery date must be confirmed before preparing a purchase.'],
+  ['MARKET_OFFER_USED',409,'This offer already has a purchase order. Review the existing order instead.'],
+  ['MARKET_OFFER_SUPPLIER_MISMATCH',422,'Choose the supplier contact with the email used for this offer.'],
+  ['MARKET_OFFER_CONFIRM_REQUIRED',422,'Review and confirm the equipment and supplier offer first.'],
   ['PURCHASE_SUPPLIER_INVALID', 422, 'Choose a supplier from your contacts'],
   ['PURCHASE_LINES_REQUIRED', 422, 'Add at least one product line'],
   ['PURCHASE_LINE_INVALID', 422, 'Each line needs an active product, a quantity above zero and a cost'],
@@ -379,6 +385,22 @@ export function createStockRouter(db: SupabaseClient): Router {
     const more = extra ? extra(obj(req) ?? {}) : {};
     return more ? { [idKey]: req.params[param], ...more } : null;
   };
+  router.get('/market-offers/:offerId',async(req,res)=>{
+    try{
+      const t=await resolve(req);
+      if(!t.operatingContext.capabilities.includes('STOCK'))return res.status(409).json({error:'Turn on Stock to use it'});
+      if(!t.permissions.includes('purchasing.write'))return res.status(403).json({error:'Ordering needs purchasing access'});
+      if(!UUID.test(req.params.offerId))return res.status(404).json({error:'Market offer not found'});
+      const {data,error}=await db.rpc('read_market_offer_for_purchase',{p_organization_id:t.organizationId,p_actor_id:t.actorId,p_offer_id:req.params.offerId});
+      if(error)throw error;
+      res.set('Cache-Control','no-store');return res.json({offer:data,organizationId:t.organizationId});
+    }catch(error){return fail(res,error,'Could not load this Market offer');}
+  });
+  forward('/market-offers/:offerId/purchase-order','prepare_market_offer_purchase','purchasing',req=>{
+    const b=obj(req);if(!b||!UUID.test(req.params.offerId)||Object.keys(b).some(k=>!['id','supplierId','productId','confirmed','expectedVersion'].includes(k))
+      ||!UUID.test(String(b.id??''))||!UUID.test(String(b.supplierId??''))||!UUID.test(String(b.productId??''))||b.confirmed!==true||typeof b.expectedVersion!=='string'||! /^[a-f0-9]{32}$/.test(b.expectedVersion))return null;
+    return {p_offer_id:req.params.offerId,p_order_id:b.id,p_supplier_id:b.supplierId,p_product_id:b.productId,p_confirmed:true,p_expected_version:b.expectedVersion};
+  },'MARKET_OFFER_PURCHASE_PREPARED','Could not prepare this Market purchase');
   forward('/purchase-orders', 'save_purchase_order', 'purchasing', withId('p_order_id'), 'PURCHASE_ORDER_SAVED', 'Could not save this order');
   forward('/purchase-orders/:orderId/status', 'set_purchase_order_status', 'purchasing', pathId('p_order_id', 'orderId', b => ['ORDERED','DRAFT','CANCELLED','CLOSED'].includes(b.status) && (b.reason === undefined || typeof b.reason === 'string') ? { p_status: b.status, p_reason: b.reason ?? null } : null), 'PURCHASE_ORDER_STATUS_CHANGED', 'Could not update this order');
   forward('/purchase-orders/:orderId/receipts', 'receive_purchase_order', 'stock', req => { const b = obj(req); if (!b || typeof b.id !== 'string' || !UUID.test(b.id) || !UUID.test(String(req.params.orderId))) return null; const { id, ...payload } = b; return { p_receipt_id: id, p_payload: { ...payload, purchaseOrderId: req.params.orderId } }; }, 'PURCHASE_ORDER_RECEIVED', 'Could not receive against this order');

@@ -112,7 +112,7 @@ export async function requestAnswer(store: SourcingWorkStore, requestId: string,
   const [enquiries, approval, quotes] = await Promise.all([store.enquiries(requestId), store.latestApproval(requestId), store.quotes(requestId)]);
   // A sent enquiry is still worth waiting on while the buyer's approval is in force.
   const active = Boolean(approval && !approval.revoked_at && Date.parse(approval.valid_until) > now.getTime());
-  return answerForRequest(request, enquiries.map(e => ({ id: e.id, supplierName: e.supplier_name, status: e.status, stillWaiting: active && !e.supplier_opted_out })), quotes, now);
+  return answerForRequest(request, enquiries.map(e => ({ id: e.id, supplierName: e.supplier_name, status: active&&!e.supplier_opted_out?e.status:'REVOKED', stillWaiting: active && !e.supplier_opted_out })), quotes, now);
 }
 
 // ---------- Supabase ----------
@@ -199,14 +199,16 @@ export function supabaseSourcingWorkStore(db: SupabaseClient): SourcingWorkStore
         facts: quote.facts, unconfirmed_because: quote.unconfirmedBecause }, { onConflict: 'inbound_email_id', ignoreDuplicates: true }), 'WRITE');
     },
     async quotes(requestId) {
-      const rows = must(await db.from('market_sourcing_quotes').select('enquiry_id,status,facts,unconfirmed_because,checked_by_person,market_sourcing_enquiries(supplier_name)')
+      const rows = must(await db.from('market_sourcing_quotes').select('id,enquiry_id,status,facts,unconfirmed_because,checked_by_person,market_sourcing_enquiries(supplier_name),market_sourcing_inbound_emails(id,received_at)')
         .eq('request_id', requestId).order('created_at', { ascending: false }), 'READ') as Array<Record<string, unknown>>;
       const latest = new Map<string, Quote>();
+      const inbound=(row:Record<string,unknown>)=>row.market_sourcing_inbound_emails as {id?:string;received_at?:string}|null;
+      rows.sort((a,b)=>String(inbound(b)?.received_at??'').localeCompare(String(inbound(a)?.received_at??''))||String(inbound(b)?.id??'').localeCompare(String(inbound(a)?.id??'')));
       for (const r of rows) {
         const enquiryId = String(r.enquiry_id);
         if (latest.has(enquiryId)) continue; // the newest reply from a supplier stands
         const e = r.market_sourcing_enquiries as { supplier_name?: string } | null;
-        latest.set(enquiryId, { enquiryId, supplierName: e?.supplier_name ?? '', status: r.status as Quote['status'], facts: r.facts as Quote['facts'],
+        latest.set(enquiryId, { enquiryId, quoteId:String(r.id), supplierName: e?.supplier_name ?? '', status: r.status as Quote['status'], facts: r.facts as Quote['facts'],
           unconfirmedBecause: (r.unconfirmed_because as string[]) ?? [], checkedByPerson: Boolean(r.checked_by_person) });
       }
       return [...latest.values()];

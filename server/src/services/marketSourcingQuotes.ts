@@ -27,7 +27,7 @@ export type QuoteFacts = {
 
 export type QuoteStatus = 'SUPPLIER_STATED' | 'UNCONFIRMED' | 'DECLINED';
 export type Quote = {
-  enquiryId: string; supplierName: string; status: QuoteStatus; facts: QuoteFacts; unconfirmedBecause: string[]; checkedByPerson: boolean;
+  enquiryId: string; quoteId?: string; supplierName: string; status: QuoteStatus; facts: QuoteFacts; unconfirmedBecause: string[]; checkedByPerson: boolean;
 };
 
 const CURRENCY: Record<string, string> = { k: 'ZMW', zk: 'ZMW', zmw: 'ZMW', kwacha: 'ZMW', usd: 'USD', $: 'USD', us$: 'USD', zar: 'ZAR', r: 'ZAR' };
@@ -101,12 +101,12 @@ export function readFacts(text: string, source: FactSource, received: Date): Quo
       if (!code || !amount) continue;
       const tail = lower.slice((m.index ?? 0), (m.index ?? 0) + m[0].length + 40);
       const perUnit = /\b(each|per unit|per piece|\/unit|a piece|ea\.?)\b/.test(tail);
-      const delivered = /\b(delivered|including delivery|incl\.? delivery|landed|to your site|total)\b/.test(lower);
+      const delivered = /\b(delivered|including delivery|incl\.? delivery|landed|to your site)\b/.test(lower)&&!/\b(exclud(?:es|ing|ed)|not includ(?:e|ed|ing)|extra|plus delivery)\b/.test(lower);
       if (perUnit && !facts.unitPrice) facts.unitPrice = { value: { amount, currency: code }, source, words };
       else if (!perUnit && delivered && !facts.deliveredTotal) facts.deliveredTotal = { value: { amount, currency: code }, source, words };
       else if (!perUnit && !facts.unitPrice && !facts.deliveredTotal) facts.unitPrice = { value: { amount, currency: code }, source, words };
     }
-    if (!facts.deliveryDate && /\b(deliver|delivery|arrive|dispatch|ship|eta|lead time)/.test(lower)) {
+    if (!facts.deliveryDate && /\b(deliver|delivery|arrive)/.test(lower) && !/\b(dispatch|ship(?:ment|ping)?)\b/.test(lower)) {
       const d = readDate(sentence, received); if (d) facts.deliveryDate = { value: d, source, words };
     }
     if (!facts.validUntil && /\b(valid|validity|expires?|holds? (?:for|until))\b/.test(lower)) {
@@ -170,7 +170,7 @@ export function markChecked(quote: Quote): Quote {
 // ---------- The buyer's answer ----------
 
 export type OptionLine = {
-  kind: 'FULL' | 'SPLIT'; suppliers: string[]; deliveredTotal: { amount: number; currency: string };
+  kind: 'FULL' | 'SPLIT'; offerId?: string; suppliers: string[]; deliveredTotal: { amount: number; currency: string };
   latestDelivery: string; quantity: number; meets: string[]; caveats: string[];
 };
 export type RequestAnswer =
@@ -188,13 +188,17 @@ export function answerForRequest(
   request: SourcingRequest, enquiries: Array<{ id: string; supplierName: string; status: string; stillWaiting: boolean }>, quotes: Quote[], now: Date,
 ): RequestAnswer {
   const byEnquiry = new Map(quotes.map(q => [q.enquiryId, q]));
-  const stated = quotes.filter(q => q.status === 'SUPPLIER_STATED');
-  const meetsDate = (q: Quote) => Boolean(q.facts.deliveryDate && q.facts.deliveryDate.value <= request.need_by);
+  const today=now.toISOString().slice(0,10);
+  const usable=(q:Quote)=>q.status==='SUPPLIER_STATED'&&!q.facts.declined&&!q.facts.optOut
+    && (!q.facts.validUntil||q.facts.validUntil.value>=today)
+    && enquiries.some(e=>e.id===q.enquiryId&&e.status==='SENT');
+  const stated = quotes.filter(usable);
+  const meetsDate = (q: Quote) => Boolean(q.facts.deliveryDate && q.facts.deliveryDate.value>=today && q.facts.deliveryDate.value <= request.need_by);
   const full = stated.filter(q => (q.facts.quantityAvailable?.value ?? 0) >= request.quantity && meetsDate(q) && q.facts.deliveredTotal);
   const options: OptionLine[] = full.map(q => ({
-    kind: 'FULL', suppliers: [q.supplierName], deliveredTotal: q.facts.deliveredTotal!.value, latestDelivery: q.facts.deliveryDate!.value,
+    kind: 'FULL', ...(q.quoteId&&q.facts.quantityAvailable!.value===request.quantity&&/\b(delivered|including delivery|incl\.? delivery|landed|to your site)\b/i.test(q.facts.deliveredTotal!.words)&&!/\b(exclud(?:es|ing|ed)|not includ(?:e|ed|ing)|extra|plus delivery)\b/i.test(q.facts.deliveredTotal!.words)&&/\b(deliver|delivery|arrive)/i.test(q.facts.deliveryDate!.words)&&!/\b(dispatch|shipment|shipping)\b/i.test(q.facts.deliveryDate!.words)&&Math.abs(Math.round(q.facts.deliveredTotal!.value.amount*100)%request.quantity)===0?{offerId:q.quoteId}:{}), suppliers: [q.supplierName], deliveredTotal: q.facts.deliveredTotal!.value, latestDelivery: q.facts.deliveryDate!.value,
     quantity: q.facts.quantityAvailable!.value, meets: ['quantity', 'delivery date', 'delivered total'],
-    caveats: [q.checkedByPerson ? 'terms checked from the attachment' : 'stated in the supplier\'s email; not reserved', ...(q.facts.warranty ? [] : ['warranty not stated'])],
+    caveats: [q.checkedByPerson ? 'terms checked from the attachment' : 'stated in the supplier\'s email; not reserved', ...(q.facts.warranty ? [] : ['warranty not stated']), ...(q.facts.quantityAvailable!.value!==request.quantity?['confirm the delivered total for the exact requested quantity before ordering']:[])],
   }));
 
   if (!options.length) {
@@ -217,6 +221,7 @@ export function answerForRequest(
   for (const q of quotes) {
     if (q.status === 'DECLINED') reasons.push(`${q.supplierName} can't supply it`);
     else if (q.status === 'UNCONFIRMED') reasons.push(`${q.supplierName}: ${q.unconfirmedBecause.join('; ')}`);
+    else if (!usable(q)) reasons.push(`${q.supplierName}: quote expired, withdrawn, or no longer active`);
     else if (!full.includes(q)) {
       if ((q.facts.quantityAvailable?.value ?? 0) < request.quantity) reasons.push(`${q.supplierName} can supply ${q.facts.quantityAvailable?.value ?? 0} of ${request.quantity}`);
       if (!meetsDate(q)) reasons.push(`${q.supplierName} delivers on ${q.facts.deliveryDate?.value ?? 'an unstated date'}, after ${request.need_by}`);

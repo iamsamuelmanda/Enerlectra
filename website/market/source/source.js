@@ -60,7 +60,12 @@ export function renderRequest(doc, view, onApprove, onCancel) {
     const a = view.answer;
     if (a.state === 'OPTIONS_READY') {
       box.append(el(doc, 'h3', 'Options you can act on'));
-      for (const o of a.options) box.append(el(doc, 'p', `${o.kind === 'SPLIT' ? 'Split order: ' : ''}${o.suppliers.join(' + ')}: ${o.deliveredTotal.currency} ${o.deliveredTotal.amount.toLocaleString('en')} delivered, ${o.quantity} units, by ${o.latestDelivery}. ${o.caveats.join('; ')}.`));
+      for (const o of a.options) { box.append(el(doc, 'p', `${o.kind === 'SPLIT' ? 'Split order: ' : ''}${o.suppliers.join(' + ')}: ${o.deliveredTotal.currency} ${o.deliveredTotal.amount.toLocaleString('en')} delivered, ${o.quantity} units, by ${o.latestDelivery}. ${o.caveats.join('; ')}.`));
+        if(o.kind==='FULL'&&/^[0-9a-f-]{36}$/i.test(o.offerId??'')){
+          const link=el(doc,'a','Prepare purchase in Platform','btn');link.href='https://app.enerlectra.com/workspace/capabilities/STOCK?marketOffer='+encodeURIComponent(o.offerId);box.append(link);
+          box.append(el(doc,'small','Sign in with the email used for this request. Nothing is ordered until you decide.'));
+        }
+      }
       if (a.notes.length) { box.append(el(doc, 'h3', 'Not counted')); for (const n of a.notes) box.append(el(doc, 'p', n)); }
       box.append(el(doc, 'p', 'These are quotes, not reservations. You decide whether to order, directly with the supplier.'));
     } else if (a.state === 'AWAITING_REPLIES') {

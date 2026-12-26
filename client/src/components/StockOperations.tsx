@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { getActiveOrganizationId } from '@/lib/api';
+import { getActiveOrganizationId,type ApiWriteScope } from '@/lib/api';
+import { supabase } from '@/lib/supabase';
 import { getQuoteStockAvailability } from './QuoteStockHolds';
 import toast from 'react-hot-toast';
 import {
-  changeStockCount, getQuote, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordFaultyOutcome, recordStockCountLine,
+  changeStockCount, getQuote, getMarketPurchaseOffer, prepareMarketPurchaseOffer, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordFaultyOutcome, recordStockCountLine,
   savePurchaseOrder, setPurchaseOrderStatus, startStockCount, swapStockUnit,
-  type Party, type PurchaseOrder, type StockCount, type StockLocation, type StockProduct,
+  type Party, type PurchaseOrder, type MarketPurchaseOffer, type StockCount, type StockLocation, type StockProduct,
 } from '@/lib/operational-api';
 
 // Buying, stock-taking and faulty stock are separate jobs (migration 242):
@@ -58,6 +59,31 @@ export default function StockOperations({ permissions, products, locations, faul
   const canReadQuote = permissions.includes('sales.read');
   const [sourceQuote, setSourceQuote] = useState<{id: string; number: string; organizationId: ReturnType<typeof getActiveOrganizationId>} | null>(null);
   const [quoteReviewStatus, setQuoteReviewStatus] = useState('');
+  const marketOfferId=params.get('marketOffer');
+  const [marketOffer,setMarketOffer]=useState<MarketPurchaseOffer|null>(null);
+  const [marketError,setMarketError]=useState('');
+  const [marketProduct,setMarketProduct]=useState('');
+  const [marketSupplier,setMarketSupplier]=useState('');
+  const [marketConfirmed,setMarketConfirmed]=useState(false);
+  const [marketRequest,setMarketRequest]=useState(()=>crypto.randomUUID());
+  const [marketScope,setMarketScope]=useState<ApiWriteScope|null>(null);
+  useEffect(()=>{
+    setMarketOffer(null);setMarketError('');setMarketProduct('');setMarketSupplier('');setMarketConfirmed(false);setMarketRequest(crypto.randomUUID());setMarketScope(null);
+    if(!marketOfferId||!canOrder)return;
+    let active=true;setMarketError('Checking the supplier offer…');
+    void (async()=>{
+      const {data}=await supabase.auth.getSession();
+      if(!data.session?.user.id||!organizationId)throw new Error('Sign in to the business that will purchase the equipment.');
+      const scope={userId:data.session.user.id,organizationId};
+      const result=await getMarketPurchaseOffer(marketOfferId,scope);
+      if(!active||result.organizationId!==organizationId||getActiveOrganizationId()!==organizationId)return;
+      setMarketOffer(result.offer);setMarketScope(scope);setMarketError('');
+    })().catch(err=>{if(active)setMarketError(err instanceof Error?err.message:'Could not load the Market offer');});
+    return()=>{active=false;};
+  },[marketOfferId,canOrder,organizationId]);
+  const validMarketSuppliers=marketOffer?suppliers.filter(p=>p.email?.trim().toLowerCase()===marketOffer.supplierEmail.trim().toLowerCase()):[];
+  const clearMarket=()=>setParams(current=>{const next=new URLSearchParams(current);next.delete('marketOffer');return next;},{replace:true});
+
   const [preparing, setPreparing] = useState(false);
   useEffect(() => {
     if (!fromQuote || !canOrder || !canReadQuote) return;
@@ -160,6 +186,26 @@ export default function StockOperations({ permissions, products, locations, faul
       </form>}
 
 
+      {marketOfferId&&<section className="panel form-stack" aria-label="Market supplier offer">
+        <div className="button-row"><h3>Supplier offer from Market</h3><button type="button" className="button button-light" onClick={clearMarket}>Close offer</button></div>
+        {!canOrder&&<p>Purchasing access is required to use this offer.</p>}
+        {marketError&&<p role="status">{marketError}</p>}
+        {marketOffer&&<><p><strong>{marketOffer.supplierName}</strong> · {marketOffer.quantity} × {marketOffer.requestedModel}</p>
+          <p><strong>{marketOffer.currency} {Number(marketOffer.deliveredTotal).toLocaleString()}</strong> delivered to {marketOffer.destination} by {marketOffer.deliveryDate}.</p>
+          <small className="muted">Supplier-stated, not reserved. {marketOffer.validUntil?'Valid until '+marketOffer.validUntil:'No expiry stated; confirm before ordering.'}</small>
+          <details><summary>Supplier evidence</summary><p>{marketOffer.quantityEvidence}</p><p>{marketOffer.priceEvidence}</p><p>{marketOffer.deliveryEvidence}</p></details>
+          {marketOffer.existingOrderId?<p>This offer already has a purchase order. Review it in the orders list above.</p>:<form className="form-stack" onSubmit={event=>{
+            event.preventDefault();if(!marketScope||marketScope.organizationId!==getActiveOrganizationId()||!marketConfirmed||!marketSupplier||!marketProduct)return;
+            void run(()=>prepareMarketPurchaseOffer(marketOffer.offerId,{id:marketRequest,supplierId:marketSupplier,productId:marketProduct,confirmed:true,expectedVersion:marketOffer.version},marketScope),'Draft purchase order saved. Nothing was ordered or received.',clearMarket);
+          }}>
+            <label className="field-wrap"><span className="field-label">Matching supplier *</span><select className="field" required value={marketSupplier} onChange={e=>{setMarketSupplier(e.target.value);setMarketConfirmed(false);}}><option value="">Choose the supplier</option>{validMarketSuppliers.map(p=><option key={p.id} value={p.id}>{p.display_name}</option>)}</select></label>
+            {validMarketSuppliers.length===0&&<small className="muted">Add or update the supplier contact using {marketOffer.supplierEmail} first.</small>}
+            <label className="field-wrap"><span className="field-label">Matching stock product *</span><select className="field" required value={marketProduct} onChange={e=>{setMarketProduct(e.target.value);setMarketConfirmed(false);}}><option value="">Choose the exact equipment</option>{products.filter(p=>p.status==='ACTIVE').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            <label><input type="checkbox" checked={marketConfirmed} onChange={e=>setMarketConfirmed(e.target.checked)}/> I checked the model, supplier, exact quantity and delivered price against the offer and want to save them in this business.</label>
+            <button className="button button-dark" disabled={busy||!marketSupplier||!marketProduct||!marketConfirmed}>Save purchase draft</button>
+          </form>}
+        </>}
+      </section>}
       {quoteReviewStatus && <p className="muted" role="status">{quoteReviewStatus}</p>}
       {canOrder && <details ref={orderDetails}><summary>New purchase order</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); if (sourceQuote && sourceQuote.organizationId !== getActiveOrganizationId()) { toast.error('The workspace changed. Review the quote again.'); return; } const notes = [sourceQuote ? 'Prepared from quote ' + sourceQuote.number + ' (' + sourceQuote.id + ')' : '', orderNotes.trim()].filter(Boolean).join('\n');
         void run(() => savePurchaseOrder({ id: orderRequest, supplierId, ...(expectedOn ? { expectedOn } : {}), ...(notes ? {notes} : {}),

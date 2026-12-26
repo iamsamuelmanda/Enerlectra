@@ -292,6 +292,13 @@ test('the page writes server text as text, never as HTML, and keeps the key out 
   assert.ok(nodes.some(n => n.textContent === '1 x <img src=x onerror=alert(1)>'));
   assert.equal(parseLink('#r=00000000-0000-4000-8000-000000000001&k=' + 'a'.repeat(43)).id, '00000000-0000-4000-8000-000000000001');
   assert.equal(parseLink('#r=bad&k=short'), null);
+  const offerId='00000000-0000-4000-8000-000000000011';
+  renderRequest(doc,{stage:'IN_PROGRESS',item:view.item,answer:{state:'OPTIONS_READY',notes:[],options:[
+    {kind:'FULL',offerId,suppliers:['Fixture'],deliveredTotal:{currency:'ZMW',amount:100},quantity:1,latestDelivery:'2027-01-20',caveats:[]},
+    {kind:'SPLIT',offerId,suppliers:['Fixture','Other'],deliveredTotal:{currency:'ZMW',amount:100},quantity:1,latestDelivery:'2027-01-20',caveats:[]},
+    {kind:'FULL',offerId:'javascript:alert(1)',suppliers:['Fixture'],deliveredTotal:{currency:'ZMW',amount:100},quantity:1,latestDelivery:'2027-01-20',caveats:[]}
+  ]}},()=>{},()=>{});
+  assert.deepEqual(nodes.filter(n=>n.tag==='a').map(n=>n.href),['https://app.enerlectra.com/workspace/capabilities/STOCK?marketOffer='+offerId]);
   const js = await readFile(new URL('../website/market/source/source.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /innerHTML/);
   const html = await readFile(new URL('../website/market/source/index.html', import.meta.url), 'utf8');
