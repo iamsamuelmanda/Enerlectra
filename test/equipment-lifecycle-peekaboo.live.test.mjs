@@ -94,20 +94,37 @@ test('signed-in Peekaboo: two equipment brands, one offline, through one fault-t
       assert.equal(response.status, 202, 'webhook accepted');
       return response.json();
     }
+    // The shared acceptance server disables background polling for deterministic tenant-isolation tests.
+    // Run the same fenced claim/project operations against only this synthetic fixture.
+    const pending = await ok(admin.from('integration_event_inbox').select('id').in('status', ['RECEIVED', 'RETRY', 'PROCESSING']).limit(1));
+    assert.equal(pending.length, 0, 'Peekaboo must have no unrelated pending inbox work');
+    const expectedInboxIds = [];
     const faultAt = new Date(Date.now() - 10 * 60_000).toISOString();
-    await webhook('vic-fault-1', { manufacturer: 'Victron', serialNumber: serial('HQ'), alertCode: 'GRID_LOST', title: 'Grid input lost', severity: 'HIGH', observedAt: faultAt });
+    expectedInboxIds.push((await webhook('vic-fault-1', { manufacturer: 'Victron', serialNumber: serial('HQ'), alertCode: 'GRID_LOST', title: 'Grid input lost', severity: 'HIGH', observedAt: faultAt })).event_id);
     const duplicate = await webhook('vic-fault-1', { manufacturer: 'Victron', serialNumber: serial('HQ'), alertCode: 'GRID_LOST', title: 'Grid input lost', severity: 'HIGH', observedAt: faultAt });
     assert.equal(duplicate.duplicate, true, 'the same event twice is one event');
+    assert.equal(duplicate.event_id, expectedInboxIds[0]);
     // Same serial, wrong maker: kept, but never attached to the Victron unit.
-    await webhook('vic-mismatch-1', { manufacturer: 'Growatt', serialNumber: serial('HQ'), alertCode: 'GRID_LOST', title: 'Grid input lost', severity: 'HIGH', observedAt: faultAt });
+    expectedInboxIds.push((await webhook('vic-mismatch-1', { manufacturer: 'Growatt', serialNumber: serial('HQ'), alertCode: 'GRID_LOST', title: 'Grid input lost', severity: 'HIGH', observedAt: faultAt })).event_id);
     // An older reading arriving after the newer one is marked as overtaken.
-    await webhook('vic-old-1', { manufacturer: 'Victron', serialNumber: serial('HQ'), alertCode: 'GRID_LOST', title: 'Grid input lost (late copy)', severity: 'HIGH', observedAt: new Date(Date.now() - 60 * 60_000).toISOString() });
+    expectedInboxIds.push((await webhook('vic-old-1', { manufacturer: 'Victron', serialNumber: serial('HQ'), alertCode: 'GRID_LOST', title: 'Grid input lost (late copy)', severity: 'HIGH', observedAt: new Date(Date.now() - 60 * 60_000).toISOString() })).event_id);
 
-    let rows = [];
-    for (let i = 0; i < 60 && rows.length < 3; i++) {
-      rows = await ok(admin.from('monitoring_alerts').select('*').eq('organization_id', org).eq('source_channel', 'WEBHOOK'));
-      if (rows.length < 3) await new Promise(r => setTimeout(r, 1000));
+    const queued = await ok(admin.from('integration_event_inbox').select('id,organization_id,connector_key,status').in('status', ['RECEIVED', 'RETRY', 'PROCESSING']).limit(4));
+    assert.deepEqual(queued.map(row => row.id).sort(), [...expectedInboxIds].sort(), 'only this fixture is eligible for claim');
+    assert.ok(queued.every(row => row.organization_id === org && row.connector_key === 'ci-victron-' + id.slice(0, 8) && row.status === 'RECEIVED'));
+    const claims = await ok(admin.rpc('claim_integration_events', { p_limit: 3, p_lease_seconds: 60, p_max_attempts: 8 }));
+    assert.deepEqual(claims.map(row => row.id).sort(), [...expectedInboxIds].sort(), 'claim only the three synthetic events');
+    for (const inboxId of expectedInboxIds) {
+      const claim = claims.find(row => row.id === inboxId);
+      assert.ok(claim?.lease_token);
+      const projected = await ok(admin.rpc('project_integration_event', { p_event_id: inboxId, p_lease_token: claim.lease_token }));
+      assert.equal(projected.length, 1, 'projection committed under the real lease');
+      assert.ok(projected[0].observation_id && projected[0].event_id);
     }
+    const completed = await ok(admin.from('integration_event_inbox').select('id,status,lease_token').in('id', expectedInboxIds));
+    assert.equal(completed.length, 3);
+    assert.ok(completed.every(row => row.status === 'PROCESSED' && row.lease_token === null));
+    const rows = await ok(admin.from('monitoring_alerts').select('*').eq('organization_id', org).eq('source_channel', 'WEBHOOK'));
     assert.equal(rows.length, 3, 'three distinct webhook reports were projected (the duplicate was not)');
     const bySource = Object.fromEntries(rows.map(r => [r.source_event_id, r]));
     assert.equal(bySource['vic-fault-1'].asset_id, victron.id);
@@ -212,12 +229,21 @@ test('signed-in Peekaboo: two equipment brands, one offline, through one fault-t
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no sideways scrolling at 390px');
   } finally {
     try { await browser?.close(); } finally {
+      // Terminally mark only this abandoned synthetic fixture, preserving the test's evidence.
+      let cleanupError;
+      if (org && connectionId) {
+        const abandoned = await admin.from('integration_event_inbox').update({ status: 'DEAD_LETTER', lease_token: null, lease_expires_at: null, next_attempt_at: null, last_error_code: 'CI_SYNTHETIC_FIXTURE_ABORTED', updated_at: new Date().toISOString() })
+          .eq('organization_id', org).eq('connector_key', 'ci-victron-' + id.slice(0, 8)).eq('event_type', 'EQUIPMENT_EVENT')
+          .in('source_event_id', ['vic-fault-1', 'vic-mismatch-1', 'vic-old-1']).in('status', ['RECEIVED', 'RETRY', 'PROCESSING']);
+        cleanupError = abandoned.error;
+      }
       for (const o of [org, otherOrg].filter(Boolean)) {
         if (connectionId && o === org) await admin.from('integration_connections').update({ status: 'REVOKED' }).eq('id', connectionId);
         await admin.from('organizations').update({ status: 'ARCHIVED' }).eq('id', o);
       }
       await session.auth.signOut({ scope: 'local' });
       for (const user of users) await admin.auth.admin.deleteUser(user);
+      assert.ifError(cleanupError);
     }
   }
 });
