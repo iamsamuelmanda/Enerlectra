@@ -93,6 +93,12 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
         {id:monitoringAlertId,title:'High inverter temperature at East Clinic',status:'OPEN',
          created_at:'2026-12-10T09:00:00.000Z',owner_id:null,next_step:monitoringNextStep},
       ]}});
+    // Mirror the live /ellie/brief response: summary is an object, not a headline.
+    if(path==='/intelligence/ellie/brief')return route.fulfill({json:{
+      organizationId,
+      summary:{openSituations:9,highSeverity:3,overdueWork:2,unassignedWork:4,activeActions:5,activeWork:7,routineWorkInMotion:4,unassignedRoutineWork:1,overdueRoutineWork:2},
+      attentionItems:[],routineWork:[],generatedAt:new Date().toISOString(),
+    }});
     if(path==='/agent-approvals')return route.fulfill({json:{organizationId,approvals:mode==='populated'&&url.searchParams.get('view')==='signal'?[{status:'PENDING',canApprove:true,expiresAt:null},{status:'PENDING',canApprove:false,expiresAt:null}]:[]}});
     return route.fulfill({json:{organizationId,items:[],records:[],customers:[]}});
   });
@@ -106,6 +112,12 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     const needs=home.getByRole('region',{name:technician?'Assigned visits & alerts':viewer?'Open alerts':'Needs dispatch or review'});
     const start=home.getByRole('region',{name:technician?'Field tools & records':viewer?'View-only work areas':'Active work areas'});
     await home.getByRole('heading',{name:technician?'Today’s field work':viewer?'Business overview':'Daily operations',exact:true}).waitFor();
+    // A real-shaped brief must render without crashing or substituting unassigned
+    // organization totals for a technician's own work queue.
+    await home.getByRole('heading',{
+      name: technician ? 'Your assigned visits and alerts are below.' : viewer ? 'Review the work that needs your attention below.' : '9 open issues and 7 active tasks.',
+      exact:true,
+    }).waitFor();
     const switcher=page.getByRole('button',{name:'Switch organisation'});
     await switcher.waitFor();
     assert.equal(await home.getByRole('heading',{name:org.name,exact:true}).count(),0,'The shell names the workspace; Home names the page.');
