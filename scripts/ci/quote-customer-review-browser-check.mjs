@@ -9,7 +9,7 @@ const id=n=>'aaaaaaaa-0000-4000-8000-'+String(n).padStart(12,'0');
 const [org,customer,site,quoteId,linkId,invoiceId,installId,productId]=[1,2,3,4,5,6,7,8].map(id);
 const user={id:id(9),aud:'authenticated',role:'authenticated',email:'owner@example.test',app_metadata:{},user_metadata:{}};
 const session={access_token:'fixture-token',refresh_token:'fixture-refresh',expires_at:Math.floor(Date.now()/1000)+3600,token_type:'bearer',user};
-const permissions=['organization.read','organization.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read'];
+const permissions=['organization.read','organization.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read','communication.read','communication.send'];
 const keys=['SALES','INSTALLATION','COLLECTIONS','CUSTOMER_MANAGEMENT','SITE_MANAGEMENT','STOCK'];
 const browser=await chromium.launch({...(process.env.BROWSER_PATH?{executablePath:process.env.BROWSER_PATH}:{}),args:['--no-sandbox']});
 try{
@@ -22,7 +22,8 @@ try{
   const lines=[{line_number:1,description:'Fixture inverter',quantity:1,unit_price:250,line_subtotal:250,line_tax:0,product_id:productId}];
   const invoice={id:invoiceId,status:'ISSUED',invoice_number:'INV-FIXTURE',quote_id:quoteId,customer_id:customer,site_id:site,currency:'ZMW',
     total:250,subtotal:250,tax_total:0,paid:0,outstanding:250,paymentStatus:'UNPAID',issue_date:version,due_date:expiresAt};
-  let review=null,issued=0,invoices=0,handoffs=0,decisionCalls=0;
+  let review=null,issued=0,invoices=0,handoffs=0,decisionCalls=0,quoteMessages=0,replyWindowOpen=false;
+  const quoteContact=id(10),otherContact=id(11),quoteMessageId=id(12);
   await staff.addInitScript(({storageKey,session,org})=>{
    localStorage.setItem(storageKey,JSON.stringify(session));
    sessionStorage.setItem('enerlectra.activeOrganizationId',org);
@@ -66,6 +67,24 @@ try{
     id:installId,customer_id:customer,site_id:site,title:'Installation for quote Q-FIXTURE',status:'OPEN',updated_at:version,created_at:version,
     details:{nativeQuoteHandoff:{quoteNumber:'Q-FIXTURE',equipment:[{lineNumber:1,description:'Fixture inverter',quantity:1}]}}
    }],total:1});
+
+   if(p==='/api/communications/conversations')return json({conversations:[
+     {kind:'CUSTOMER',customerId:customer,name:'Fixture customer',phone:'+260971234567',channels:['WHATSAPP'],replyContacts:{WHATSAPP:quoteContact}},
+     {kind:'CUSTOMER',customerId:id(99),name:'Other customer',phone:'+260971234568',channels:['WHATSAPP'],replyContacts:{WHATSAPP:otherContact}},
+   ]});
+   if(p==='/api/communications/messages'){
+     assert.equal(u.searchParams.get('contactId'),quoteContact);
+     assert.equal(u.searchParams.get('channel'),'WHATSAPP');
+     return json({messages:[{id:id(13),direction:'INBOUND',channel:'WHATSAPP',occurred_at:new Date(Date.now()-(replyWindowOpen?3600000:48*3600000)).toISOString()}]});
+   }
+   if(p==='/api/communications/whatsapp/send'){
+     assert.equal(quoteMessages++,0);
+     const body=req.postDataJSON();
+     assert.equal(body.contactId,quoteContact);
+     assert.equal(body.idempotencyKey,'quote-review:'+linkId);
+     assert.equal(body.textBody,'Please review quote Q-FIXTURE: '+base+'/quote-review#'+token);
+     return json({message:{id:quoteMessageId,delivery_status:'SENT'}});
+   }
    if(p.includes('whatsapp/send')||p.includes('settlement')||p.includes('charge'))assert.fail('Unexpected external action '+p);
    return json({organizationId:org,items:[],records:[],customers:[],sites:[],assets:[],parties:[],members:[],imports:[],visits:[],total:0});
   });
@@ -79,6 +98,17 @@ try{
   await staffReview.getByRole('button',{name:'Share on WhatsApp or copy link'}).click();
   assert.equal(await sharePage.evaluate(()=>window.fixtureShare),url);
   assert.equal(issued,1);
+  await staffReview.getByRole('button',{name:'Find linked business WhatsApp chat'}).click();
+  await staffReview.getByRole('alert').filter({hasText:'reply window is closed'}).waitFor();
+  assert.equal(quoteMessages,0);
+  replyWindowOpen=true;
+  await staffReview.getByRole('button',{name:'Find linked business WhatsApp chat'}).click();
+  await staffReview.getByText(/Fixture customer · \+260971234567/).waitFor();
+  assert.equal(quoteMessages,0,'Checking the recipient must not send the quote.');
+  await staffReview.getByRole('button',{name:'Send review link from business WhatsApp'}).click();
+  await staffReview.getByText('Business WhatsApp: Sent',{exact:false}).waitFor();
+  assert.equal(quoteMessages,1);
+  assert.equal(await staffReview.getByRole('button',{name:'Send review link from business WhatsApp'}).count(),0);
   await receiver.route('**/*',async route=>{
    const req=route.request(),u=new URL(req.url());
    if(u.origin!==base)return route.abort();

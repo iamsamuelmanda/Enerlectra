@@ -300,7 +300,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         {canWrite && openQuote.quote.status === 'SENT' && <button className="button button-light" type="button" disabled={saving} onClick={() => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'DRAFT' }), 'Back to draft.', () => openQuoteDetail(openQuote.quote.id))}>Back to draft</button>}
       </div>
       {['SENT','ACCEPTED'].includes(openQuote.quote.status)&&<SalesQuoteCustomerReview key={openQuote.quote.id} quote={openQuote.quote}
-        canWrite={canWrite} onApproval={setCustomerApproved} onInvoice={invoice=>{void openInvoiceDetail(invoice.id);setView('invoices');void load();}}/>}
+        canWrite={canWrite} permissions={permissions} onApproval={setCustomerApproved} onInvoice={invoice=>{void openInvoiceDetail(invoice.id);setView('invoices');void load();}}/>}
       {openQuote.quote.status==='ACCEPTED'&&<SalesQuoteInstallation key={openQuote.quote.id+':installation'} quote={openQuote.quote}
         lines={openQuote.lines} sites={sites} canWrite={canWrite}/>}
       {canWrite && !customerApproved && ['DRAFT', 'SENT'].includes(openQuote.quote.status) && <div className="two-fields">
