@@ -286,6 +286,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
           topics: Array.isArray(contact.topics) ? contact.topics : [],
           phone: phoneOf(contact.external_contact_id),
           customerId: canReadCustomer && customer ? customer.id : null,
+          prospectPartyId: isNew && prospect && context.permissions.includes('relationship.read') ? prospect.id : null,
           contactId: contact.id,
           channels: [message.channel],
           replyContacts: { [message.channel]: contact.id },

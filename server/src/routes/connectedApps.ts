@@ -13,6 +13,11 @@ import { checkToolInput, connectedAppHeader, connectedAppUrl, createConnectedApp
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+// JSONB object key order is not a tool contract change. Everything else is.
+function toolContract(value: unknown): string {
+  const normalize=(node:unknown):unknown=>Array.isArray(node)?node.map(normalize):node&&typeof node==='object'?Object.fromEntries(Object.entries(node).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,normalize(item)])):node;
+  return JSON.stringify(normalize(value??{}));
+}
 const MESSAGES: Record<string, [number, string]> = {
   CONNECTED_APP_UNREACHABLE: [502, 'Enerlectra could not reach the app at that address. Check the address and try again.'],
   CONNECTED_APP_KEY_REJECTED: [502, 'The app did not accept the key. Check the key and how it is sent.'],
@@ -64,9 +69,9 @@ export function createConnectedAppsRouter(db: SupabaseClient, options: { client?
     return data;
   }
   async function saveTools(org: string, appId: string, tools: AppTool[]) {
-    const { data: current, error } = await db.from('connected_app_tools').select('name,enabled').eq('organization_id', org).eq('app_id', appId);
+    const { data: current, error } = await db.from('connected_app_tools').select('name,enabled,reads_only,input_schema').eq('organization_id', org).eq('app_id', appId);
     if (error) throw error;
-    const enabled = new Map((current ?? []).map((row: any) => [row.name, row.enabled]));
+    const previous = new Map<string, any>((current ?? []).map((row: any) => [row.name, row]));
     const names = new Set(tools.map((tool) => tool.name));
     const gone = (current ?? []).map((row: any) => row.name).filter((name: string) => !names.has(name));
     if (gone.length) {
@@ -76,7 +81,9 @@ export function createConnectedAppsRouter(db: SupabaseClient, options: { client?
     if (tools.length) {
       const { error: upsertError } = await db.from('connected_app_tools').upsert(tools.map((tool) => ({
         organization_id: org, app_id: appId, name: tool.name, title: tool.title, description: tool.description,
-        input_schema: tool.inputSchema, reads_only: tool.readsOnly, enabled: enabled.get(tool.name) ?? false, updated_at: new Date().toISOString(),
+        input_schema: tool.inputSchema, reads_only: tool.readsOnly,
+        enabled: previous.get(tool.name)?.enabled === true && previous.get(tool.name)?.reads_only === tool.readsOnly && toolContract(previous.get(tool.name)?.input_schema) === toolContract(tool.inputSchema),
+        updated_at: new Date().toISOString(),
       })), { onConflict: 'organization_id,app_id,name' });
       if (upsertError) throw upsertError;
     }
@@ -188,6 +195,7 @@ export function createConnectedAppsRouter(db: SupabaseClient, options: { client?
       if (!TOOL_NAME.test(req.params.toolName)) return res.status(404).json({ error: 'Tool not found' });
       const app = await loadApp(t.organizationId, req.params.appId);
       if (!app) return res.status(404).json({ error: 'App not found' });
+      if(app.status!=='ACTIVE')return res.status(409).json({error:'Check the app connection before running its tools.',code:'CONNECTED_APP_NOT_ACTIVE'});
       const { data: tool, error } = await db.from('connected_app_tools').select('name,input_schema,reads_only,enabled')
         .eq('organization_id', t.organizationId).eq('app_id', app.id).eq('name', req.params.toolName).maybeSingle();
       if (error) throw error;
@@ -229,17 +237,28 @@ export async function loadEllieConnectedAppTools(db: SupabaseClient, organizatio
       description: ((tool.title ? tool.title + '. ' : '') + (tool.description ?? '')).slice(0, 600) || 'A tool from ' + app.name,
       inputSchema: tool.input_schema && tool.input_schema.type === 'object' ? tool.input_schema : { type: 'object' },
       run: async (input: Record<string, unknown>) => {
-        const checked = checkToolInput(tool.input_schema ?? {}, input);
+        // A model's tool list is a snapshot, not standing authority. Immediately
+        // before contacting the app, re-read its status, address and exact tool.
+        const [appNow,toolNow]=await Promise.all([
+          db.from('connected_apps').select('id,name,url,auth_header,credential_ciphertext,status').eq('organization_id',organizationId).eq('id',app.id).maybeSingle(),
+          db.from('connected_app_tools').select('name,input_schema,reads_only,enabled').eq('organization_id',organizationId).eq('app_id',app.id).eq('name',tool.name).maybeSingle(),
+        ]);
+        const fresh=appNow.data, contract=toolNow.data;
+        if(appNow.error||toolNow.error||!fresh||fresh.status!=='ACTIVE'||fresh.url!==app.url||fresh.name!==app.name||fresh.auth_header!==app.auth_header||fresh.credential_ciphertext!==app.credential_ciphertext||!contract||!contract.enabled||!contract.reads_only||toolContract(contract.input_schema)!==toolContract(tool.input_schema))throw new Error('CONNECTED_APP_AUTHORITY_CHANGED');
+        const checked = checkToolInput(contract.input_schema ?? {}, input);
         let secret: unknown = null;
-        if (app.credential_ciphertext) secret = decryptConnectorCredentials(app.credential_ciphertext).key;
+        if (fresh.credential_ciphertext) secret = decryptConnectorCredentials(fresh.credential_ciphertext).key;
+        let result;
         try {
-          const result = await client.callTool({ url: app.url, authHeader: app.auth_header, key: typeof secret === 'string' ? secret : null }, tool.name, checked);
-          await db.from('connected_app_tool_runs').insert({ organization_id: organizationId, app_id: app.id, tool_name: tool.name, actor_id: actorId, run_by: 'ELLIE', status: result.ok ? 'SUCCEEDED' : 'FAILED', error: result.ok ? null : result.text.slice(0, 300) });
-          return { source: app.name, untrusted: true, ok: result.ok, text: result.text };
+          result=await client.callTool({url:fresh.url,authHeader:fresh.auth_header,key:typeof secret==='string'?secret:null},tool.name,checked);
         } catch (error) {
-          await db.from('connected_app_tool_runs').insert({ organization_id: organizationId, app_id: app.id, tool_name: tool.name, actor_id: actorId, run_by: 'ELLIE', status: 'FAILED', error: 'unreachable' });
+          await db.from('connected_app_tool_runs').insert({organization_id:organizationId,app_id:app.id,tool_name:tool.name,actor_id:actorId,run_by:'ELLIE',status:'FAILED',error:'The connected app did not confirm a result.'});
           throw error;
         }
+        const logged=await db.from('connected_app_tool_runs').insert({organization_id:organizationId,app_id:app.id,tool_name:tool.name,actor_id:actorId,run_by:'ELLIE',status:result.ok?'SUCCEEDED':'FAILED',error:result.ok?null:'The connected app reported a failure.'});
+        if(logged.error)throw new Error('CONNECTED_APP_RUN_RECORD_NOT_CONFIRMED');
+        if(!result.ok)throw new Error('CONNECTED_APP_TOOL_FAILED');
+        return {source:fresh.name,untrusted:true,ok:true,text:result.text};
       },
     }];
   });

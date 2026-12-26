@@ -197,3 +197,32 @@ test('Ellie gets only switched-on tools that read, labelled as untrusted data fr
     assert.equal(db.tables.connected_app_tool_runs.at(-1).run_by, 'ELLIE');
   });
 });
+
+test('Ellie rechecks the tenant, active connection and current read contract immediately before using a listed tool',async()=>{
+  await solarApp(async(base,restarts)=>{
+    globalThis.__solarBase=base;const db=makeDb(ADMIN);let appId;
+    await serve(db,async call=>{
+      appId=(await call('POST','',{name:'Solar Monitor',url:'https://solar.example.com',authHeader:'X-API-Key',key:KEY})).body.app.id;
+      await call('PATCH','/'+appId+'/tools/get_site_power',{enabled:true});
+    });
+    const listed=await loadEllieConnectedAppTools(db,ORG,ACTOR,localClient());
+    const tenant={organizationId:ORG,actorId:ACTOR,permissions:['recommendation.generate'],operatingContext:{capabilities:[]}};let current=tenant;
+    const registry=createEllieConversationOperationRegistry(tenant,async()=>current,async()=>({actionId:'never'}),listed);
+    const context={organizationId:ORG,actorId:ACTOR,permissions:new Set(['recommendation.generate'])};
+    const run=()=>registry.invoke('app_solar_monitor_get_site_power',{site:'Kabwe'},context);
+    assert.equal((await run()).status,'SUCCEEDED');const count=db.tables.connected_app_tool_runs.length;
+    current={...tenant,permissions:[]};assert.equal((await run()).status,'FAILED');current=tenant;
+    const read=db.tables.connected_app_tools.find(r=>r.name==='get_site_power');read.enabled=false;
+    assert.equal((await run()).status,'FAILED');read.enabled=true;
+    db.tables.connected_app_tools=db.tables.connected_app_tools.map(r=>r.name==='get_site_power'?{...r,reads_only:false}:r);
+    assert.equal((await run()).status,'FAILED');
+    db.tables.connected_apps[0].status='ERROR';
+    await serve(db,async call=>{
+      assert.equal((await call('POST','/'+appId+'/tools/get_site_power/run',{input:{site:'Kabwe'}})).status,409);
+      // Refreshing a formerly read-only tool whose contract changed requires a new enable decision.
+      assert.equal((await call('POST','/'+appId+'/refresh')).status,200);
+      const refreshed=db.tables.connected_app_tools.find(r=>r.name==='get_site_power');assert.equal(refreshed.reads_only,true);assert.equal(refreshed.enabled,false);
+    });
+    assert.equal(db.tables.connected_app_tool_runs.length,count);assert.deepEqual(restarts,[]);
+  });
+});

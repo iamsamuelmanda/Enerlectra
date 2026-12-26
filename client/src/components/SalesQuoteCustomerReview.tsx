@@ -17,7 +17,7 @@ export default function SalesQuoteCustomerReview({quote,canWrite,permissions,onA
  const [issued,setIssued]=useState<{id:string;scope:ApiWriteScope}|null>(null);
  const [recipient,setRecipient]=useState<{contactId:string;name:string;phone:string}|null>(null);
  const [delivery,setDelivery]=useState<{status:string;id:string}|null>(null);
- const canMessage=['customer.read','communication.read','communication.send'].every(permission=>permissions.includes(permission));
+ const canMessage=['communication.read','communication.send',quote.customer_id?'customer.read':'relationship.read'].every(permission=>permissions.includes(permission));
  const [error,setError]=useState('');
  const [notice,setNotice]=useState('');
  const [dueDate,setDueDate]=useState('');
@@ -57,8 +57,8 @@ export default function SalesQuoteCustomerReview({quote,canWrite,permissions,onA
   }
  };
  const linkedWhatsApp=async(scope:ApiWriteScope)=>{
-  const result=await apiGet<{conversations?:Array<{kind:string; customerId:string|null;name:string;phone:string|null;channels:string[];replyContacts?:{WHATSAPP?:string}}>}>('/communications/conversations',scope);
-  const matches=(result.conversations??[]).filter(c=>c.kind==='CUSTOMER'&&c.customerId===quote.customer_id&&c.channels?.includes('WHATSAPP')&&c.replyContacts?.WHATSAPP&&c.phone);
+  const result=await apiGet<{conversations?:Array<{kind:string; customerId:string|null;prospectPartyId?:string|null;name:string;phone:string|null;channels:string[];replyContacts?:{WHATSAPP?:string}}>}>('/communications/conversations',scope);
+  const matches=(result.conversations??[]).filter(c=>(quote.customer_id?c.kind==='CUSTOMER'&&c.customerId===quote.customer_id:c.kind==='PROSPECT'&&!!quote.prospect_party_id&&c.prospectPartyId===quote.prospect_party_id)&&c.channels?.includes('WHATSAPP')&&c.replyContacts?.WHATSAPP&&c.phone);
   const unique=new Map(matches.map(c=>[c.replyContacts!.WHATSAPP!,c]));
   if(unique.size!==1)throw new Error('There is not exactly one linked WhatsApp conversation for this customer. Use the share option below to choose the intended recipient.');
   const [contactId,contact]=[...unique.entries()][0];
@@ -114,11 +114,12 @@ export default function SalesQuoteCustomerReview({quote,canWrite,permissions,onA
     <p>{messageText}</p>
     <button type="button" className="button button-dark" disabled={busy} onClick={sendBusinessMessage}>Send review link from business WhatsApp</button>
    </div>}
-   {delivery&&<p role="status">Business WhatsApp: {delivery.status==='DELIVERED'?'Delivered':delivery.status==='READ'?'Read':delivery.status==='SENT'?'Sent':delivery.status==='FAILED'?'Not delivered':'Not confirmed'} · <Link to={'/workspace/messages?customer='+encodeURIComponent(quote.customer_id)}>View customer conversation</Link></p>}
+   {delivery&&<p role="status">Business WhatsApp: {delivery.status==='DELIVERED'?'Delivered':delivery.status==='READ'?'Read':delivery.status==='SENT'?'Sent':delivery.status==='FAILED'?'Not delivered':'Not confirmed'} · <Link to={quote.customer_id?'/workspace/messages?customer='+encodeURIComponent(quote.customer_id):'/workspace/messages'}>View customer conversation</Link></p>}
    <button type="button" className="button button-light" onClick={()=>void share()}>Share on WhatsApp or copy link</button>
   </div>}
   {canWrite&&approval&&<form className="form-stack" onSubmit={finalize}>
    <p>The customer already approved. Raise an invoice when you’re ready to send it. This does not mark it paid.</p>
+   {!quote.customer_id&&<p>This also makes the saved prospect a customer without creating a second contact.</p>}
    <label>Invoice due date<input className="field" type="date" value={dueDate} onChange={event=>setDueDate(event.target.value)}/></label>
    <button className="button button-dark" disabled={busy}>Raise invoice from customer approval</button>
   </form>}

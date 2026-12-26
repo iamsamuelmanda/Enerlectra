@@ -9,7 +9,7 @@ const id=n=>'aaaaaaaa-0000-4000-8000-'+String(n).padStart(12,'0');
 const [org,customer,site,quoteId,linkId,invoiceId,installId,productId]=[1,2,3,4,5,6,7,8].map(id);
 const user={id:id(9),aud:'authenticated',role:'authenticated',email:'owner@example.test',app_metadata:{},user_metadata:{}};
 const session={access_token:'fixture-token',refresh_token:'fixture-refresh',expires_at:Math.floor(Date.now()/1000)+3600,token_type:'bearer',user};
-const permissions=['organization.read','organization.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read','communication.read','communication.send'];
+const permissions=['organization.read','organization.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read','communication.read','communication.send','relationship.read','relationship.write'];
 const keys=['SALES','INSTALLATION','COLLECTIONS','CUSTOMER_MANAGEMENT','SITE_MANAGEMENT','STOCK'];
 const browser=await chromium.launch({...(process.env.BROWSER_PATH?{executablePath:process.env.BROWSER_PATH}:{}),args:['--no-sandbox']});
 try{
@@ -23,7 +23,8 @@ try{
   const invoice={id:invoiceId,status:'ISSUED',invoice_number:'INV-FIXTURE',quote_id:quoteId,customer_id:customer,site_id:site,currency:'ZMW',
     total:250,subtotal:250,tax_total:0,paid:0,outstanding:250,paymentStatus:'UNPAID',issue_date:version,due_date:expiresAt};
   let review=null,issued=0,invoices=0,handoffs=0,decisionCalls=0,quoteMessages=0,replyWindowOpen=false;
-  const quoteContact=id(10),otherContact=id(11),quoteMessageId=id(12);
+  const quoteContact=id(10),otherContact=id(11),quoteMessageId=id(12),prospectParty=id(14),prospectContact=id(15);
+  let prospectQuote=null,prospectLines=[];
   await staff.addInitScript(({storageKey,session,org})=>{
    localStorage.setItem(storageKey,JSON.stringify(session));
    sessionStorage.setItem('enerlectra.activeOrganizationId',org);
@@ -39,11 +40,21 @@ try{
    if(p==='/api/organization/context')return json({organizationId:org,canManage:true,permissions,capabilityActivation:keys.map(key=>({key,state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[],explanation:'Synthetic fixture'})),
       operatingContext:{profileName:'Installer',capabilities:keys,capabilityConfiguration:{},capabilityStatuses:Object.fromEntries(keys.map(key=>[key,'ENABLED'])),policies:{}}});
    if(p==='/api/workspace/capabilities')return json({organizationId:org,capabilities:[],registry:{entries:keys.map(key=>({key,label:key,kind:'NATIVE',enabled:true,authorized:true,readiness:'AVAILABLE'})),connections:[],connectionsVisible:true}});
+   if(p==='/api/resources/parties/'+prospectParty)return json({party:{id:prospectParty,display_name:'Fixture prospect',party_kind:'PERSON'},organizationId:org,relationships:[],associations:[]});
    if(p==='/api/resources/customers')return json({customers:[{id:customer,name:'Fixture customer',status:'ACTIVE'}],organizationId:org,total:1});
    if(p==='/api/resources/sites')return json({sites:[{id:site,name:'Fixture site',customer_id:customer,status:'ACTIVE'}],total:1,pages:1});
    if(p==='/api/stock/summary')return json({products:[],locations:[]});
-   if(p==='/api/sales/summary')return json({quotes:[quote],invoices:invoices?[invoice]:[],outstanding:invoices?250:0,canWrite:true});
+   if(p==='/api/sales/summary')return json({quotes:[quote,...(prospectQuote?[prospectQuote]:[])],invoices:invoices?[invoice]:[],outstanding:invoices?250:0,canWrite:true});
    if(p==='/api/sales/quotes/'+quoteId)return json({quote,lines});
+   if(prospectQuote&&p==='/api/sales/quotes/'+prospectQuote.id)return json({quote:prospectQuote,lines:prospectLines});
+   if(p==='/api/sales/quotes'&&req.method()==='POST'){
+     const b=req.postDataJSON();assert.equal(b.prospectPartyId,prospectParty);assert.ok(!('customerId' in b));assert.equal(prospectQuote,null);
+     assert.equal(b.lines[0].description,'Replacement controller');assert.equal(b.lines[0].quantity,1);assert.equal(b.lines[0].unitPrice,100);
+     prospectQuote={id:b.id,quote_number:'Q-PROSPECT',customer_id:null,prospect_party_id:prospectParty,prospectName:'Fixture prospect',site_id:null,status:'DRAFT',currency:'ZMW',total:100,subtotal:100,tax_total:0,updated_at:version};
+     prospectLines=[{line_number:1,description:'Replacement controller',quantity:1,unit_price:100,tax_rate:0,line_subtotal:100,line_tax:0}];
+     return json({quote:prospectQuote});
+   }
+   if(p.includes('/make-customer'))assert.fail('Do not convert a prospect just to prepare a quote');
    if(p==='/api/sales/invoices/'+invoiceId)return json({invoice,lines});
    if(p==='/api/sales/quotes/'+quoteId+'/customer-review'){
     if(req.method()==='GET')return json({reviews:review?[review]:[]});
@@ -69,12 +80,14 @@ try{
    }],total:1});
 
    if(p==='/api/communications/conversations')return json({conversations:[
-     {kind:'CUSTOMER',customerId:customer,name:'Fixture customer',phone:'+260971234567',channels:['WHATSAPP'],replyContacts:{WHATSAPP:quoteContact}},
-     {kind:'CUSTOMER',customerId:id(99),name:'Other customer',phone:'+260971234568',channels:['WHATSAPP'],replyContacts:{WHATSAPP:otherContact}},
+     {kind:'CUSTOMER',key:'customer:'+customer+':WHATSAPP',customerId:customer,contactId:quoteContact,name:'Fixture customer',phone:'+260971234567',channels:['WHATSAPP'],replyContacts:{WHATSAPP:quoteContact},last:{text:'Please send the quote',direction:'INBOUND',channel:'WHATSAPP',status:'RECEIVED',at:version},needsReply:true},
+     {kind:'CUSTOMER',key:'customer:'+id(99)+':WHATSAPP',customerId:id(99),contactId:otherContact,name:'Other customer',phone:'+260971234568',channels:['WHATSAPP'],replyContacts:{WHATSAPP:otherContact},last:{text:'Hello',direction:'INBOUND',channel:'WHATSAPP',status:'RECEIVED',at:version},needsReply:true},
+     {kind:'PROSPECT',key:'prospect:'+prospectParty+':WHATSAPP',customerId:null,prospectPartyId:prospectParty,contactId:prospectContact,name:'Fixture prospect',phone:'+260971234569',channels:['WHATSAPP'],replyContacts:{WHATSAPP:prospectContact},last:{text:'How much is a controller?',direction:'INBOUND',channel:'WHATSAPP',status:'RECEIVED',at:version},needsReply:true,topics:['ENQUIRY']},
    ]});
    if(p==='/api/communications/messages'){
-     assert.equal(u.searchParams.get('contactId'),quoteContact);
      assert.equal(u.searchParams.get('channel'),'WHATSAPP');
+     if(u.searchParams.get('contactId')===prospectContact)return json({messages:[{id:id(16),direction:'INBOUND',channel:'WHATSAPP',text_body:'How much is a controller?',occurred_at:version,delivery_status:'RECEIVED'}]});
+     assert.equal(u.searchParams.get('contactId'),quoteContact);
      return json({messages:[{id:id(13),direction:'INBOUND',channel:'WHATSAPP',occurred_at:new Date(Date.now()-(replyWindowOpen?3600000:48*3600000)).toISOString()}]});
    }
    if(p==='/api/communications/whatsapp/send'){
@@ -159,6 +172,19 @@ try{
   await sharePage.getByText(/Accepted quote/).first().click();
   await nativeEquipment.getByText('1 × Fixture inverter').waitFor();
   assert.equal(handoffs,1);assert.equal(invoices,1);
+  // An actual enquiry in the existing inbox can become a quotation without
+  // first inventing a customer, and the original prospect identity stays on it.
+  await sharePage.goto(base+'/workspace/messages',{waitUntil:'domcontentloaded'});
+  await sharePage.getByRole('region',{name:'Conversations'}).getByRole('button').filter({hasText:'Fixture prospect'}).click();
+  const prospective=sharePage.getByRole('region',{name:'Conversation with Fixture prospect'});
+  await prospective.getByRole('button',{name:'Prepare quote'}).click();
+  await sharePage.getByText('Their existing contact stays a prospect until the quote is accepted.').waitFor();
+  await sharePage.getByLabel('Description',{exact:false}).first().fill('Replacement controller');
+  await sharePage.getByLabel('Unit price',{exact:false}).first().fill('100');
+  await sharePage.getByLabel('VAT %',{exact:true}).fill('0');
+  await sharePage.getByRole('button',{name:'Save quote',exact:true}).click();
+  await sharePage.getByText('Prospect — not a customer yet',{exact:true}).waitFor();
+  assert.equal(prospectQuote.prospect_party_id,prospectParty);assert.equal(prospectQuote.customer_id,null);assert.equal(invoices,1);
   await Promise.all([staff.close(),receiver.close()]);
  }
  console.log('Native quote review browser check passed: staff sharing, customer approval, explicit invoice and linked Installation on phone and desktop.');

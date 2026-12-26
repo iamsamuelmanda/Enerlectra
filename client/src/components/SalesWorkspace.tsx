@@ -3,13 +3,14 @@ import SalesQuoteInstallation from './SalesQuoteInstallation';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { getActiveOrganizationId } from '@/lib/api';
 import { Copy, FileText, Printer, Receipt, Trash2, X } from 'lucide-react';
 import CasePaymentEvidence from './CasePaymentEvidence';
 import EllieInlineHelper from './EllieInlineHelper';
 import QuoteStockHolds,{getQuoteStockAvailability,type QuoteStockLevel} from './QuoteStockHolds';
 import InvoiceAfterSales from './InvoiceAfterSales';
 import {
-  acceptQuote, createInvoice, getInvoice, getQuote, getSalesSummary, getStockSummary, saveQuote, setQuoteStatus, voidInvoice,
+  acceptQuote, createInvoice, getInvoice, getParty, getQuote, getSalesSummary, getStockSummary, saveQuote, setQuoteStatus, voidInvoice,
   type CreditNote, type Invoice, type Quote, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
 } from '@/lib/operational-api';
 
@@ -67,6 +68,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [view, setView] = useState<'quotes' | 'invoices'>('quotes');
   // Editor: a quote, or a counter-sale invoice
   const [editing, setEditing] = useState<{ kind: 'quote' | 'invoice'; id: string } | null>(null);
+  const [prospectRecipient,setProspectRecipient]=useState<{id:string;name:string}|null>(null);
+  const [preparingProspect,setPreparingProspect]=useState(false);
   const [customerId, setCustomerId] = useState(''); const [siteId, setSiteId] = useState(''); const [dateValue, setDateValue] = useState(''); const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   // Open document
@@ -100,10 +103,12 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const appliedPrefill = useRef(false);
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void reloadStock(); },[reloadStock]);
-  const customerName = (id: string) => customers.find(customer => customer.id === id)?.name || 'Customer';
-  const startEditor = useCallback((kind: 'quote' | 'invoice', from?: { quote: Quote; lines: SalesLine[] }, prefill?: { customerId?: string; siteId?: string }) => {
+  const customerName = (id: string|null) => customers.find(customer => customer.id === id)?.name || 'Customer';
+  const quoteRecipientName = (quote:Quote) => quote.customer_id ? (quote.customerName || customerName(quote.customer_id)) : (quote.prospectName || 'Saved prospect');
+  const startEditor = useCallback((kind: 'quote' | 'invoice', from?: { quote: Quote; lines: SalesLine[] }, prefill?: { customerId?: string; siteId?: string; prospect?:{id:string;name:string} }) => {
     setEditing({ kind, id: from?.quote.id ?? crypto.randomUUID() }); setOpenQuote(null); setOpenInvoice(null);
     setCustomerId(from?.quote.customer_id ?? prefill?.customerId ?? '');
+    setProspectRecipient(kind==='quote' ? (from?.quote.prospect_party_id&&!from.quote.customer_id ? {id:from.quote.prospect_party_id,name:from.quote.prospectName||'Saved prospect'} : prefill?.prospect??null) : null);
     setSiteId(from?.quote.site_id ?? prefill?.siteId ?? '');
     setDateValue(from?.quote.valid_until ?? '');
     setNotes(from?.quote.notes ?? '');
@@ -116,12 +121,20 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     const presetCustomer = routeParams.get('customerId') || '';
     const presetSite = routeParams.get('siteId') || '';
     const presetKind = routeParams.get('kind') === 'invoice' ? 'invoice' : 'quote';
+    const prospectId = routeParams.get('prospectId');
     appliedPrefill.current = true;
+    const clear=()=>{const next=new URLSearchParams(routeParams);next.delete('start');next.delete('customerId');next.delete('siteId');next.delete('kind');next.delete('prospectId');setRouteParams(next,{replace:true});};
+    if(prospectId){
+      if(presetKind!=='quote'){toast.error('Prepare a quote first; an invoice needs a customer.');clear();return;}
+      let active=true;const organizationId=getActiveOrganizationId();setPreparingProspect(true);
+      void getParty(prospectId).then(result=>{
+        if(!active||result.organizationId!==organizationId||getActiveOrganizationId()!==organizationId)return;
+        startEditor('quote',undefined,{prospect:{id:result.party.id,name:result.party.display_name}});setView('quotes');
+      }).catch(error=>{if(active)toast.error(error instanceof Error?error.message:'Could not open the saved prospect');}).finally(()=>{if(active){setPreparingProspect(false);clear();}});
+      return ()=>{active=false;};
+    }
     startEditor(presetKind, undefined, { customerId: presetCustomer, siteId: presetSite });
-    setView(presetKind === 'invoice' ? 'invoices' : 'quotes');
-    const next = new URLSearchParams(routeParams);
-    next.delete('start'); next.delete('customerId'); next.delete('siteId'); next.delete('kind');
-    setRouteParams(next, { replace: true });
+    setView(presetKind === 'invoice' ? 'invoices' : 'quotes');clear();
   }, [busy, canWrite, routeParams, setRouteParams, startEditor]);
   const setLine = (index: number, change: Partial<DraftLine>) => setLines(current => current.map((line, i) => {
     if (i !== index) return line;
@@ -134,7 +147,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     event.preventDefault(); if (!editing) return; setSaving(true);
     try {
       if (editing.kind === 'quote') {
-        const result = await saveQuote({ id: editing.id, customerId, ...(siteId ? { siteId } : {}), ...(dateValue ? { validUntil: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
+        const result = await saveQuote({ id: editing.id, ...(prospectRecipient?{prospectPartyId:prospectRecipient.id}:{customerId}), ...(siteId ? { siteId } : {}), ...(dateValue ? { validUntil: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
         toast.success('Quote ' + result.quote.quote_number + ' saved.'); setEditing(null); await load(); await openQuoteDetail(result.quote.id);
       } else {
         const result = await createInvoice({ id: editing.id, customerId, ...(siteId ? { siteId } : {}), ...(dateValue ? { dueDate: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
@@ -180,7 +193,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     <div className="button-row flex flex-wrap gap-2">
       <button className={'button ' + (view === 'quotes' ? 'button-dark' : 'button-light')} type="button" onClick={() => setView('quotes')}>Quotes ({quotes.length})</button>
       <button className={'button ' + (view === 'invoices' ? 'button-dark' : 'button-light')} type="button" onClick={() => setView('invoices')}>Invoices ({invoices.length})</button>
-      {canWrite && <><button className="button button-light" type="button" onClick={() => startEditor('quote')}><FileText size={15}/> New quote</button><button className="button button-light" type="button" onClick={() => startEditor('invoice')}><Receipt size={15}/> New invoice</button></>}
+      {canWrite && <><button className="button button-light" type="button" disabled={preparingProspect} onClick={() => startEditor('quote')}><FileText size={15}/> New quote</button><button className="button button-light" type="button" onClick={() => startEditor('invoice')}><Receipt size={15}/> New invoice</button></>}
     </div>
 
     {previewDoc && <section className="panel form-stack sales-document-preview" aria-label="Document preview">
@@ -234,8 +247,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     {editing && <section className="native-capability-section"><header><div><div className="eyebrow">{editing.kind === 'quote' ? 'QUOTE' : 'DIRECT INVOICE'}</div><h2>{editing.kind === 'quote' ? 'Write a quote' : 'Create an invoice'}</h2></div><button className="button button-light" type="button" onClick={() => setEditing(null)}>Cancel</button></header>
       <form className="panel form-stack" onSubmit={submitEditor}>
         <div className="two-fields">
-          <label className="field-wrap"><span className="field-label">Customer *</span><select className="field" required value={customerId} onChange={event => { setCustomerId(event.target.value); setSiteId(''); }}><option value="">Choose a customer</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
-          <label className="field-wrap"><span className="field-label">Site</span><select className="field" value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">No site</option>{sites.filter(site => !customerId || !site.customer_id || site.customer_id === customerId).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
+          {prospectRecipient?<div className="field-wrap"><span className="field-label">Prospect</span><strong>{prospectRecipient.name}</strong><small className="muted">Their existing contact stays a prospect until the quote is accepted.</small></div>:<label className="field-wrap"><span className="field-label">Customer *</span><select className="field" required value={customerId} onChange={event => { setCustomerId(event.target.value); setSiteId(''); }}><option value="">Choose a customer</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>}
+          <label className="field-wrap"><span className="field-label">Site</span><select className="field" disabled={Boolean(prospectRecipient)} value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">No site</option>{sites.filter(site => !customerId || !site.customer_id || site.customer_id === customerId).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
         </div>
         <label className="field-wrap"><span className="field-label">{editing.kind === 'quote' ? 'Valid until' : 'Due date (default: 14 days)'}</span><input className="field" type="date" value={dateValue} onChange={event => setDateValue(event.target.value)}/></label>
         {editing.kind==='quote' && <div className="button-row">
@@ -279,7 +292,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         <button className="button button-dark" disabled={saving}>{editing.kind === 'quote' ? 'Save quote' : 'Raise invoice'}</button>
       </form></section>}
 
-    {openQuote && <section className="native-capability-section" aria-live="polite"><header><div><div className="eyebrow">QUOTE {openQuote.quote.quote_number} · {quoteStatus[openQuote.quote.status]}</div><h2>{customerName(openQuote.quote.customer_id)}</h2></div><button className="button button-light" type="button" onClick={() => setOpenQuote(null)}>Close</button></header>
+    {openQuote && <section className="native-capability-section" aria-live="polite"><header><div><div className="eyebrow">QUOTE {openQuote.quote.quote_number} · {quoteStatus[openQuote.quote.status]}</div><h2>{quoteRecipientName(openQuote.quote)}</h2>{!openQuote.quote.customer_id&&<small className="muted">Prospect — not a customer yet</small>}</div><button className="button button-light" type="button" onClick={() => setOpenQuote(null)}>Close</button></header>
       <div className="native-record-list">{openQuote.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openQuote.quote.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openQuote.quote.currency)}</small></div></article>)}</div>
       <p><strong>Total {money(openQuote.quote.total, openQuote.quote.currency)}</strong> <span className="muted">({money(openQuote.quote.subtotal, openQuote.quote.currency)} + VAT {money(openQuote.quote.tax_total, openQuote.quote.currency)}){openQuote.quote.valid_until ? ' · valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</span></p>
       {openQuote.quote.accepted_by_name && <p className="muted">Accepted by {openQuote.quote.accepted_by_name}{openQuote.quote.acceptance_reference ? ' · ' + openQuote.quote.acceptance_reference : ''}</p>}
@@ -288,14 +301,14 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         summary={openQuote.quote.status === 'DRAFT'
           ? `Ready to share: ${money(openQuote.quote.total, openQuote.quote.currency)} including VAT. Copy this summary to send in seconds.`
           : openQuote.quote.status === 'SENT'
-            ? `Worth ${money(openQuote.quote.total, openQuote.quote.currency)} waiting on ${customerName(openQuote.quote.customer_id)}. A quick follow-up message helps close it faster.`
+            ? `Worth ${money(openQuote.quote.total, openQuote.quote.currency)} waiting on ${quoteRecipientName(openQuote.quote)}. A quick follow-up message helps close it faster.`
             : `Quote total is ${money(openQuote.quote.total, openQuote.quote.currency)}.`}
         draftLabel="Customer message draft"
-        draftText={`Hi ${customerName(openQuote.quote.customer_id)}, here is your solar quote ${openQuote.quote.quote_number} from ${organizationName}.\n\n${openQuote.lines.map(l => `• ${l.description} (${Number(l.quantity)}): ${money(Number(l.line_subtotal) + Number(l.line_tax), openQuote.quote.currency)}`).join('\n')}\n\nTotal (incl. VAT): ${money(openQuote.quote.total, openQuote.quote.currency)}${openQuote.quote.valid_until ? '\nValid until: ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}\n\nReply to accept and we will book your installation date.`}
+        draftText={`Hi ${quoteRecipientName(openQuote.quote)}, here is your solar quote ${openQuote.quote.quote_number} from ${organizationName}.\n\n${openQuote.lines.map(l => `• ${l.description} (${Number(l.quantity)}): ${money(Number(l.line_subtotal) + Number(l.line_tax), openQuote.quote.currency)}`).join('\n')}\n\nTotal (incl. VAT): ${money(openQuote.quote.total, openQuote.quote.currency)}${openQuote.quote.valid_until ? '\nValid until: ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}\n\nPlease reply to discuss or accept the quote.`}
         actions={canWrite && openQuote.quote.status === 'DRAFT' ? [{ label: 'Mark quote as sent', onApply: () => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'SENT' }), 'Marked as sent.', () => openQuoteDetail(openQuote.quote.id)) }] : []}
       />
       <div className="button-row">
-        <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Quote', number: openQuote.quote.quote_number, organizationName, customer: customerName(openQuote.quote.customer_id), rows: openQuote.lines, totals: { subtotal: openQuote.quote.subtotal, tax: openQuote.quote.tax_total, total: openQuote.quote.total }, currency: openQuote.quote.currency, details: openQuote.quote.valid_until ? ['Valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] : [] })}><Printer size={15}/> Preview or share</button>
+        <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Quote', number: openQuote.quote.quote_number, organizationName, customer: quoteRecipientName(openQuote.quote), rows: openQuote.lines, totals: { subtotal: openQuote.quote.subtotal, tax: openQuote.quote.tax_total, total: openQuote.quote.total }, currency: openQuote.quote.currency, details: openQuote.quote.valid_until ? ['Valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] : [] })}><Printer size={15}/> Preview or share</button>
         {canWrite && openQuote.quote.status === 'DRAFT' && <><button className="button button-light" type="button" onClick={() => startEditor('quote', openQuote)}>Edit</button><button className="button button-dark" type="button" disabled={saving} onClick={() => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'SENT' }), 'Marked as sent.', () => openQuoteDetail(openQuote.quote.id))}>Mark as sent</button></>}
         {canWrite && openQuote.quote.status === 'SENT' && <button className="button button-light" type="button" disabled={saving} onClick={() => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'DRAFT' }), 'Back to draft.', () => openQuoteDetail(openQuote.quote.id))}>Back to draft</button>}
       </div>
@@ -305,7 +318,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         lines={openQuote.lines} sites={sites} canWrite={canWrite}/>}
       {canWrite && !customerApproved && ['DRAFT', 'SENT'].includes(openQuote.quote.status) && <div className="two-fields">
         <form className="panel form-stack" onSubmit={event => { event.preventDefault(); const nextInvoiceId = acceptRequest; void act(() => acceptQuote(openQuote.quote.id, { invoiceId: nextInvoiceId, acceptedByName: acceptedBy, ...(acceptanceReference.trim() ? { acceptanceReference: acceptanceReference.trim() } : {}), ...(dueDate ? { dueDate } : {}) }), 'Quote accepted. Opening the new invoice.', async () => { setView('invoices'); await openInvoiceDetail(nextInvoiceId); }); }}>
-          <h3>Customer accepted</h3>
+          <h3>Customer accepted</h3>{!openQuote.quote.customer_id&&<p className="muted">Confirming acceptance links this quote to the existing prospect, creates their customer record if needed, and raises one invoice.</p>}
           <label className="field-wrap"><span className="field-label">Who accepted *</span><input className="field" required value={acceptedBy} onChange={event => setAcceptedBy(event.target.value)} placeholder="e.g. Mr Banda, farm manager"/></label>
           <label className="field-wrap"><span className="field-label">How (optional)</span><input className="field" value={acceptanceReference} onChange={event => setAcceptanceReference(event.target.value)} placeholder="e.g. Signed copy, WhatsApp message"/></label>
           <label className="field-wrap"><span className="field-label">Invoice due (default: 14 days)</span><input className="field" type="date" value={dueDate} onChange={event => setDueDate(event.target.value)}/></label>
@@ -352,7 +365,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
 
     {view === 'quotes' ? <section className="native-capability-section"><header><div><div className="eyebrow">QUOTES</div><h2>Quotes</h2></div></header>
       {busy && quotes.length === 0 ? <p className="muted" role="status">Loading quotes…</p> : quotes.length === 0 ? <p className="muted">No quotes yet.</p>
-        : <div className="native-record-list">{quotes.map(quote => <article key={quote.id}><FileText size={18}/><div className="native-record-copy"><b>{quote.quote_number} · {quote.customerName || customerName(quote.customer_id)}</b><small>{quoteStatus[quote.status]} · {money(quote.total, quote.currency)} · updated {new Date(quote.updated_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small></div><button className="button button-light" type="button" onClick={() => void openQuoteDetail(quote.id)}>Open</button></article>)}</div>}
+        : <div className="native-record-list">{quotes.map(quote => <article key={quote.id}><FileText size={18}/><div className="native-record-copy"><b>{quote.quote_number} · {quoteRecipientName(quote)}</b><small>{quoteStatus[quote.status]} · {money(quote.total, quote.currency)} · updated {new Date(quote.updated_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</small></div><button className="button button-light" type="button" onClick={() => void openQuoteDetail(quote.id)}>Open</button></article>)}</div>}
     </section>
     : <section className="native-capability-section"><header><div><div className="eyebrow">INVOICES</div><h2>Invoices</h2></div></header>
       {busy && invoices.length === 0 ? <p className="muted" role="status">Loading invoices…</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Accept a quote or create a new invoice.</p>

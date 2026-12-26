@@ -128,3 +128,22 @@ test('installation handoff displays applied Collections balance, never infers an
  const mismatched=await call(db,'GET',url);
  assert.equal(mismatched.data.payment,null);
 });
+
+test('a saved prospect quotes without a customer; recipient names stay scoped and acceptance uses the existing transaction',async()=>{
+ const prospect='00000000-0000-4000-8000-000000000011';
+ const db=database(['sales.read','sales.write','customer.read','relationship.read']);
+ db.rows.parties=[{id:prospect,organization_id:org,display_name:'Interested business'}, {id:'foreign',organization_id:'foreign',display_name:'Forbidden'}];
+ db.rows.quotes[0].customer_id=null;db.rows.quotes[0].prospect_party_id=prospect;
+ const list=await call(db,'GET','/summary');assert.equal(list.status,200);assert.equal(list.data.quotes[0].prospectName,'Interested business');assert.equal(list.data.quotes[0].customerName,null);
+ const detail=await call(db,'GET','/quotes/'+quote);assert.equal(detail.data.quote.prospectName,'Interested business');
+ assert.ok(db.queries.filter(q=>q.table==='parties').every(q=>q.filters.some(([kind,key,value])=>kind==='eq'&&key==='organization_id'&&value===org)));
+ const saved=await call(db,'POST','/quotes',{id:req,prospectPartyId:prospect,lines:[{description:'Labour',quantity:1,unitPrice:4000}]});
+ assert.equal(saved.status,201);assert.equal(db.calls.at(-1).name,'save_quote');assert.equal(db.calls.at(-1).args.p_payload.prospectPartyId,prospect);assert.ok(!('customerId' in db.calls.at(-1).args.p_payload));
+ const count=db.calls.length;
+ assert.equal((await call(db,'POST','/quotes',{id:req,prospectPartyId:prospect,customerId:cust,lines:[]})).status,422);
+ assert.equal(db.calls.length,count);
+ const restricted=database(['sales.read','sales.write']);restricted.rows.quotes[0].prospect_party_id=prospect;restricted.rows.quotes[0].customer_id=null;
+ assert.equal((await call(restricted,'GET','/quotes/'+quote)).data.quote.prospectName,null);
+ assert.equal((await call(restricted,'POST','/quotes',{id:req,prospectPartyId:prospect,lines:[]})).status,403);
+ assert.equal(restricted.calls.length,0);
+});

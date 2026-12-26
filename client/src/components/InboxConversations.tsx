@@ -21,7 +21,7 @@ const TOPICS: Array<[Topic, string]> = [['ENQUIRY', 'Enquiry'], ['QUOTE', 'Quote
 const TOPIC_LABEL = Object.fromEntries(TOPICS) as Record<Topic, string>;
 type Conversation = {
   key: string; kind: 'CUSTOMER' | 'PROSPECT' | 'NEW_CONTACT'; name: string; phone: string | null; topics?: Topic[];
-  customerId: string | null; contactId: string; channels: Channel[]; replyContacts: Partial<Record<Channel, string>>;
+  customerId: string | null; prospectPartyId?: string | null; contactId: string; channels: Channel[]; replyContacts: Partial<Record<Channel, string>>;
   last: { text: string | null; direction: 'INBOUND' | 'OUTBOUND'; channel: Channel; status: string; at: string };
   needsReply: boolean;
 };
@@ -437,7 +437,10 @@ function ProspectBar({ conversation, scope, permissions, onDone }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (!permissions.includes('customer.write') || !permissions.includes('relationship.write')) return null;
+  const navigate=useNavigate();
+  const canConvert=permissions.includes('customer.write')&&permissions.includes('relationship.write');
+  const canQuote=!!conversation.prospectPartyId&&permissions.includes('sales.write')&&permissions.includes('relationship.read');
+  if (!canConvert&&!canQuote) return null;
   const make = async () => {
     setBusy(true); setError('');
     try { await apiPost('/communications/contacts/' + encodeURIComponent(conversation.contactId) + '/make-customer', {}, scope); await onDone(); }
@@ -446,7 +449,7 @@ function ProspectBar({ conversation, scope, permissions, onDone }: {
   };
   return <div className="chat-new-bar is-prospect" aria-label="Prospect">
     <p><b>Prospect.</b> Interested, not a customer yet.</p>
-    <div className="button-row"><button type="button" className="button button-dark" disabled={busy} onClick={() => void make()}>{busy ? 'Saving…' : 'Make customer'}</button></div>
+    <div className="button-row">{canQuote&&<button type="button" className="button button-dark" onClick={()=>navigate('/workspace/capabilities/SALES?start=1&prospectId='+encodeURIComponent(conversation.prospectPartyId!))}>Prepare quote</button>}{canConvert&&<button type="button" className="button button-light" disabled={busy} onClick={() => void make()}>{busy ? 'Saving…' : 'Make customer'}</button>}</div>
     {error && <p role="alert">{error}</p>}
   </div>;
 }

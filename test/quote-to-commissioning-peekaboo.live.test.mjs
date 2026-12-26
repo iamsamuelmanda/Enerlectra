@@ -162,6 +162,42 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.ok(equipment.record);
     const coverage = await ok(admin.from('asset_warranty_coverages').select('coverage_type,starts_on,ends_on,status').eq('organization_id', org).eq('asset_id', asset.id));
     assert.equal(coverage.length, 1); assert.equal(coverage[0].status, 'ACTIVE'); assert.equal(coverage[0].coverage_type, 'Manufacturer warranty');
+    // The next enquiry is not a customer. Use the existing inbox prospect step,
+    // quote it, decline once, then accept a new quote: no premature conversion.
+    const contact=await ok(admin.from('communication_contacts').insert({organization_id:org,channel:'WHATSAPP',external_contact_id:'ci-prospect-'+run,verification_status:'UNMATCHED'}).select('id').single());
+    const initialMessage=await ok(admin.from('communication_messages').insert({organization_id:org,contact_id:contact.id,channel:'WHATSAPP',direction:'INBOUND',message_type:'TEXT',text_body:'Synthetic enquiry for a controller',occurred_at:new Date().toISOString()}).select('id').single());
+    const {partyId}=await req('/communications/contacts/'+contact.id+'/prospect','POST',{name:'CI prospective customer'},[201]);
+    const inbox=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
+    assert.equal(inbox.kind,'PROSPECT');assert.equal(inbox.prospectPartyId,partyId);assert.equal(inbox.customerId,null);
+    const quoteLines=[{description:'CI controller',quantity:1,unitPrice:100}];
+    const matchingCustomers=()=>ok(admin.from('customers').select('id,party_id').eq('organization_id',org).eq('party_id',partyId));
+    async function presentProspectQuote(decision){
+      const id=randomUUID();const saved=await req('/sales/quotes','POST',{id,prospectPartyId:partyId,lines:quoteLines},[201]);
+      assert.equal(saved.quote.customer_id,null);assert.equal(saved.quote.prospect_party_id,partyId);assert.equal((await matchingCustomers()).length,0);
+      await req('/sales/quotes/'+id+'/status','POST',{status:'SENT'});
+      const current=(await req('/sales/quotes/'+id)).quote;
+      const issued=await req('/sales/quotes/'+id+'/customer-review','POST',{expectedVersion:current.updated_at},[201]);
+      const decisionResponse=await fetch(local+'/api/public/quote-review/decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:issued.token,decision,name:'CI prospective customer'})});
+      assert.equal(decisionResponse.status,200);assert.equal((await decisionResponse.json()).decision,decision);
+      assert.equal((await matchingCustomers()).length,0,'A customer is not created just because a review link has been sent or answered');
+      return {id,linkId:issued.review.id};
+    }
+    const declined=await presentProspectQuote('DECLINED');
+    await req('/sales/quotes/'+declined.id+'/customer-review/'+declined.linkId+'/finalize','POST',{},[409]);
+    assert.equal((await matchingCustomers()).length,0,'Decline does not convert the prospect');
+    const acceptedProspect=await presentProspectQuote('APPROVED');
+    const finalized=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
+    const canonicalCustomers=await matchingCustomers();assert.equal(canonicalCustomers.length,1);
+    assert.equal(finalized.invoice.customer_id,canonicalCustomers[0].id);
+    const acceptedQuote=(await req('/sales/quotes/'+acceptedProspect.id)).quote;
+    assert.equal(acceptedQuote.status,'ACCEPTED');assert.equal(acceptedQuote.customer_id,canonicalCustomers[0].id);assert.equal(acceptedQuote.prospect_party_id,partyId);
+    const rebound=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
+    assert.equal(rebound.customerId,canonicalCustomers[0].id);assert.equal(rebound.kind,'CUSTOMER');
+    const preserved=await ok(admin.from('communication_messages').select('id,contact_id').eq('organization_id',org).eq('id',initialMessage.id).single());
+    assert.equal(preserved.contact_id,contact.id);
+    const replayQuote=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
+    assert.equal(replayQuote.invoice.id,finalized.invoice.id);assert.equal((await matchingCustomers()).length,1);
+    t.diagnostic('Prospect quoted without conversion; decline preserved the prospect; acceptance created exactly one customer, one invoice and retained the original chat.');
     t.diagnostic('Customer approved on a phone, invoice raised from the approval, one serial installed by ticking it, stock out once, replay safe, commissioned with a 5-year warranty.');
   } finally {
     try { await browser?.close(); }

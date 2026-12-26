@@ -176,6 +176,7 @@ export async function createPartyEngagement(partyId:string,input:{engagementType
   return apiPost('/resources/parties/'+encodeURIComponent(partyId)+'/engagements',input);
 }
 
+export async function getParty(partyId:string) { return apiGet<{party:Party;organizationId:string}>('/resources/parties/'+encodeURIComponent(partyId)); }
 export async function listParties(search = '') {
   const query = search.trim() ? '?search=' + encodeURIComponent(search.trim()) : '';
   return apiGet<{ parties: Party[]; truncated?: boolean; organizationId: string }>('/resources/parties' + query);
@@ -727,14 +728,14 @@ export async function recordPaygoToken(accountId: string, body: { id:string; tok
 export async function closePaygoAccount(accountId: string, body: { status:'REPOSSESSED'|'CANCELLED'; reason:string }) { return apiPost<{ account: PaygoAccount }>('/paygo/accounts/' + encodeURIComponent(accountId) + '/close', body); }
 
 // Quotes and invoices (migration 240).
-export type Quote = { id:string; quote_number:string; customer_id:string; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
+export type Quote = { id:string; quote_number:string; customer_id:string|null; prospect_party_id?:string|null; prospectName?:string|null; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
 export type Invoice = { id:string; invoice_number:string; customer_id:string; site_id:string|null; quote_id:string|null; status:'ISSUED'|'VOID'; issue_date:string; due_date:string; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; collection_obligation_id:string; void_reason:string|null; created_at:string; updated_at:string; paid:number; outstanding:number; paymentStatus:'UNPAID'|'PART_PAID'|'PAID'|'OVERDUE'|'VOID'; collectionStatus:string|null; customerName?:string|null };
 export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
 export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number };
 export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean }>('/sales/summary'); }
 export async function getQuote(quoteId: string) { return apiGet<{ quote: Quote; lines: SalesLine[] }>('/sales/quotes/' + encodeURIComponent(quoteId)); }
 export async function getInvoice(invoiceId: string) { return apiGet<{ invoice: Invoice; lines: SalesLine[]; creditNotes?: CreditNote[] }>('/sales/invoices/' + encodeURIComponent(invoiceId)); }
-export async function saveQuote(body: { id:string; customerId:string; siteId?:string; validUntil?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ quote: Quote }>('/sales/quotes', body); }
+export async function saveQuote(body: { id:string; customerId?:string; prospectPartyId?:string; siteId?:string; validUntil?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ quote: Quote }>('/sales/quotes', body); }
 export async function setQuoteStatus(quoteId: string, body: { status:'SENT'|'DECLINED'|'EXPIRED'|'CANCELLED'|'DRAFT'; reason?:string }) { return apiPost<{ quote: Quote }>('/sales/quotes/' + encodeURIComponent(quoteId) + '/status', body); }
 export async function acceptQuote(quoteId: string, body: { invoiceId:string; acceptedByName:string; acceptanceReference?:string; dueDate?:string }) { return apiPost<{ invoice: Invoice }>('/sales/quotes/' + encodeURIComponent(quoteId) + '/accept', body); }
 export async function createInvoice(body: { id:string; customerId:string; siteId?:string; dueDate?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ invoice: Invoice }>('/sales/invoices', body); }

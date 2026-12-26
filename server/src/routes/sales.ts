@@ -7,7 +7,7 @@ import { recordAudit } from '../services/audit.js';
 // Quotes and invoices (migration 240). Every invoice is collected through Collections.
 type Tenant = Awaited<ReturnType<ReturnType<typeof createTenantContextResolver>['resolve']>>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const QUOTE_COLUMNS = 'id,quote_number,customer_id,site_id,status,valid_until,currency,notes,subtotal,tax_total,total,sent_at,accepted_at,accepted_by_name,acceptance_reference,closed_reason,created_at,updated_at';
+const QUOTE_COLUMNS = 'id,quote_number,customer_id,prospect_party_id,site_id,status,valid_until,currency,notes,subtotal,tax_total,total,sent_at,accepted_at,accepted_by_name,acceptance_reference,closed_reason,created_at,updated_at';
 const CREDIT_COLUMNS = 'id,credit_number,invoice_id,customer_id,reason,subtotal,tax_total,total,reduced_balance,refund_due,refund_status,refund_reference,refunded_at,created_at';
 const INVOICE_COLUMNS = 'id,invoice_number,customer_id,site_id,quote_id,status,issue_date,due_date,currency,notes,subtotal,tax_total,total,collection_obligation_id,void_reason,created_at,updated_at';
 const ERRORS_LIST: [string, number, string][] = [
@@ -24,6 +24,10 @@ const ERRORS_LIST: [string, number, string][] = [
   ['SALES_AUTHORITY_REQUIRED', 403, 'Your role cannot change quotes or invoices'],
   ['SALES_REQUEST_CONFLICT', 409, 'This was already recorded with different details'],
   ['SALES_CUSTOMER_INVALID', 422, 'Choose an active customer'],
+  ['SALES_QUOTE_RECIPIENT_REQUIRED',422,'Choose either a saved prospect or a customer'],
+  ['SALES_PROSPECT_INVALID',422,'Choose an active prospect in this business'],
+  ['SALES_PROSPECT_AUTHORITY_REQUIRED',403,'Your role cannot access prospect records'],
+  ['CONTACT_CUSTOMER_AUTHORITY_REQUIRED',403,'A teammate with customer and contact access must confirm this prospect became a customer'],
   ['SALES_SITE_INVALID', 422, 'Choose an active site for this customer'],
   ['SALES_PRODUCT_INVALID', 422, 'Choose a product from your stock list'],
   ['SALES_LINES_REQUIRED', 422, 'Add at least one line with a price'],
@@ -95,6 +99,12 @@ export function createSalesRouter(db: SupabaseClient): Router {
     if (error) throw error;
     return new Map((data ?? []).map((c: any) => [c.id, c.name]));
   };
+  const prospectNames = async (t: Tenant, ids: string[]) => {
+    if (!ids.length || !t.permissions.includes('relationship.read')) return new Map<string,string>();
+    const {data,error} = await db.from('parties').select('id,display_name').eq('organization_id',t.organizationId).in('id',ids);
+    if(error) throw error;
+    return new Map((data??[]).map((party:any)=>[party.id,party.display_name]));
+  };
   // Paid and outstanding come from the invoice's collection obligation, the single record of payment.
   const withPayment = async (t: Tenant, invoices: any[]) => {
     const ids = invoices.map(i => i.collection_obligation_id);
@@ -126,10 +136,11 @@ export function createSalesRouter(db: SupabaseClient): Router {
       ]);
       if (quotes.error) throw quotes.error;
       if (invoices.error) throw invoices.error;
-      const names = await customerNames(t, [...new Set([...(quotes.data ?? []), ...(invoices.data ?? [])].map((d: any) => d.customer_id))]);
+      const names = await customerNames(t, [...new Set([...(quotes.data ?? []), ...(invoices.data ?? [])].map((d: any) => d.customer_id).filter((id:any)=>typeof id==='string'&&UUID.test(id)))]);
+      const prospects=await prospectNames(t,[...new Set((quotes.data??[]).map((q:any)=>q.prospect_party_id).filter((id:any)=>typeof id==='string'&&UUID.test(id)))]);
       const invoiceRows = await withPayment(t, invoices.data ?? []);
       return res.json({
-        quotes: (quotes.data ?? []).map((q: any) => ({ ...q, customerName: names.get(q.customer_id) ?? null })),
+        quotes: (quotes.data ?? []).map((q: any) => ({ ...q, customerName: names.get(q.customer_id) ?? null, prospectName: prospects.get(q.prospect_party_id) ?? null })),
         invoices: invoiceRows.map((i: any) => ({ ...i, customerName: names.get(i.customer_id) ?? null })),
         outstanding: invoiceRows.reduce((sum: number, i: any) => sum + i.outstanding, 0),
         refundsDue: await (async () => { const r = await db.from('credit_notes').select('id,credit_number,invoice_id,customer_id,refund_due').eq('organization_id', t.organizationId).eq('refund_status', 'DUE'); if (r.error) throw r.error; return r.data ?? []; })(),
@@ -248,7 +259,8 @@ export function createSalesRouter(db: SupabaseClient): Router {
       const { data, error } = await db.from('quotes').select(QUOTE_COLUMNS).eq('organization_id', t.organizationId).eq('id', req.params.quoteId).maybeSingle();
       if (error) throw error;
       if (!data) return res.status(404).json({ error: 'Quote not found', code: 'SALES_QUOTE_NOT_FOUND' });
-      return res.json({ quote: data, lines: await lines(t, 'QUOTE', data.id) });
+      const names=await prospectNames(t,data.prospect_party_id?[data.prospect_party_id]:[]);
+      return res.json({ quote: {...data,prospectName:names.get(data.prospect_party_id)??null}, lines: await lines(t, 'QUOTE', data.id) });
     } catch (error) { return fail(res, error, 'Could not load this quote'); }
   });
 
@@ -282,6 +294,10 @@ export function createSalesRouter(db: SupabaseClient): Router {
   write('/quotes', async (t, req) => {
     const b = body(req);
     if (!b || typeof b.id !== 'string' || !UUID.test(b.id)) return invalid('SALES_QUOTE_INVALID');
+    if(b.prospectPartyId!==undefined){
+      if(typeof b.prospectPartyId!=='string'||!UUID.test(b.prospectPartyId)||b.customerId)return invalid('SALES_QUOTE_RECIPIENT_REQUIRED');
+      if(!t.permissions.includes('relationship.read'))throw new Error('SALES_PROSPECT_AUTHORITY_REQUIRED');
+    }
     const { id, ...payload } = b;
     const quote = await rpc('save_quote', { p_organization_id: t.organizationId, p_actor_id: t.actorId, p_quote_id: id, p_payload: payload });
     return { status: 201, json: { quote }, audit: ['SALES_QUOTE_SAVED', 'quote', quote.id, { total: quote.total }] };
