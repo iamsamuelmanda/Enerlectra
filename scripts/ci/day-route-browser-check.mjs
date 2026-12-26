@@ -57,7 +57,7 @@ try {
     const url = new URL(href);
     assert.equal(url.searchParams.get('destination'), 'Plot 5, Mandevu');
     assert.equal(url.searchParams.get('waypoints'), '-15.33,28.68|-15.41,28.33');
-    await page.getByLabel('Only visits assigned to me').uncheck();
+    await page.getByLabel('Only jobs assigned to me').uncheck();
     assert.equal(await stops.count(), 4, 'everyone’s visits when the dispatcher asks');
     if (process.env.SHOT_DIR) await page.locator('.day-route').screenshot({ path: process.env.SHOT_DIR + '/day-route-' + viewport.width + '.png' });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

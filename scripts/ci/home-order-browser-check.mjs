@@ -16,8 +16,8 @@ const areas = ['CUSTOMER_MANAGEMENT', 'CUSTOMER_SUPPORT', 'SALES', 'PAYMENT_RECO
 
 const cases = [
   { name: 'pay-as-you-go', models: ['PAYGO_PROVIDER'], groups: ['Payments', 'Customers', 'Service and repairs'], firstJob: 'Pay-as-you-go accounts', firstAction: 'Check a payment' },
-  { name: 'installer', models: ['SOLAR_INSTALLER'], groups: ['Installations', 'Service and repairs', 'Payments'], firstJob: 'Quotes and invoices', firstAction: 'Import customers' },
-  { name: 'shop', models: ['DISTRIBUTOR'], groups: ['Payments', 'Sites', 'Customers'], firstJob: 'Quotes and invoices', firstAction: 'Import customers' },
+  { name: 'installer', models: ['SOLAR_INSTALLER'], groups: ['Installations', 'Service and repairs', 'Payments'], firstJob: 'Quotes and invoices', firstAction: 'Book a service or repair job' },
+  { name: 'shop', models: ['DISTRIBUTOR'], groups: ['Payments', 'Sites', 'Customers'], firstJob: 'Quotes and invoices', firstAction: 'Bring customers in' },
   { name: 'not said', models: [], groups: ['Customers', 'Payments', 'Sites'], firstJob: 'Quotes and invoices', firstAction: 'Check a payment' },
 ];
 

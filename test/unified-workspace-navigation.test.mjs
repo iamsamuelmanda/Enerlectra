@@ -26,7 +26,7 @@ test('Settings exposes progressive organisation configuration sections', async (
   assert.match(source, /\['connections', 'Tools'/);
   assert.match(source, /onOpenWhatsApp=\{id=>navigate\('\/workspace\/messages\/whatsapp\.inbox\?connection='\+encodeURIComponent\(id\)\)\}/);
   assert.match(source, /onOpenGoogleReader=\{id=>navigate\('\/workspace\/messages\/google\.gmail\?connection='\+encodeURIComponent\(id\)\)\}/);
-  assert.match(source, /<PeopleTeamsSettings\s+[^>]*key=\{permissionScope\}[^>]*organizationId=\{organizationId\}[^>]*userId=\{session\.user\.id\}\s*\/>/);
+  assert.match(source, /<PeopleTeamsSettings\s+[^>]*key=\{permissionScope\}[^>]*organizationId=\{organizationId\}[^>]*userId=\{session\.user\.id\}[^>]*\/>/);
 });
 
 test('Ellie has a separate conversation route and Home has no global creation entry', async () => {
@@ -114,6 +114,6 @@ test('startup and Home provide targeted recovery rather than sending users to gl
   assert.match(consolePage, /if \(requestId !== organizationDiscoveryRequest\.current\) return;/);
   assert.match(consolePage, /onRetryCapabilities=\{\(\) => void loadWorkspaceCapabilities\(\)\}/);
   assert.match(home, /Work and tools could not be loaded/);
-  assert.match(home, /onClick=\{\(\) => void reloadAccess\(\)\}>Try again/);
+  assert.match(home, /onClick=\{\(\) => void reloadAccess\(\)\}>\s*Try again/);
   assert.doesNotMatch(home, /Refresh the (?:workspace|page)/);
 });

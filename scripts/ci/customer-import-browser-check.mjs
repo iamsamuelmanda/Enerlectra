@@ -35,12 +35,12 @@ try{for(const width of [390,1280]){
  });
  const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin+'/workspace/capabilities/CUSTOMER_MANAGEMENT?view=import');
- await page.getByRole('heading',{name:'Add many customers at once'}).waitFor();
- const paste=async text=>{const box=page.getByLabel('Pasted customer list');if(!await box.isVisible())await page.getByText('Or paste a list',{exact:true}).click();await box.fill(text);await page.getByRole('button',{name:'Use this list'}).click();};
+ await page.getByRole('heading',{name:'Bring your customers in'}).waitFor();
+ const paste=async text=>{const box=page.getByLabel('Pasted customer list');if(!await box.isVisible())await page.getByRole('tab',{name:/^WhatsApp \/ SMS/}).click();await box.fill(text);await page.getByRole('button',{name:'Read this list'}).click();};
  const list='name,email\nKabwe-Farms Co-op,ops@example.invalid\n,blank@example.invalid\nBad Mail,not-an-email\nSame Name,\n';
  await paste(list);
  // The heading row is not a person, punctuation stays, and good rows are not blocked by bad ones.
- await page.getByText('4 rows',{exact:true}).waitFor();
+ await page.getByText(/^4 customers ready to check/).waitFor();
  await page.getByText('Kabwe-Farms Co-op',{exact:true}).waitFor();
  await page.getByText('2 rows have a problem and will be left out unless you fix them.').waitFor();
  await page.getByRole('button',{name:'Fix row 2',exact:true}).click();
@@ -49,7 +49,7 @@ try{for(const width of [390,1280]){
  await form.getByLabel('Name').fill('Fixed Name');
  await form.getByRole('button',{name:'Done'}).click();
  await page.getByText('Fixed Name',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Preview import'}).click();
+ await page.getByRole('button',{name:'Check for duplicates before saving'}).click();
  // The same name with nothing else to compare is left out until someone decides.
  await page.getByText('A customer already has this name: Same Name (0977 000111)').waitFor();
  assert.deepEqual(previews[0].map(row=>row.name),['Kabwe-Farms Co-op','Fixed Name','Same Name']);
@@ -57,17 +57,17 @@ try{for(const width of [390,1280]){
  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/import-'+width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scrolling');
  // A stopped import continues with the same rows and the same batch.
- failNext=true;await page.getByRole('button',{name:'Import customers',exact:true}).click();
+ failNext=true;await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
  await page.getByRole('alert').filter({hasText:'Import paused.'}).waitFor();
- await page.getByRole('button',{name:'Continue import'}).click();
- const receipt=page.getByRole('status').filter({hasText:'Import completed'});await receipt.waitFor();
+ await page.getByRole('button',{name:'Continue saving'}).click();
+ const receipt=page.getByRole('status').filter({hasText:'Customers saved'});await receipt.waitFor();
  await receipt.getByText('2 saved · 2 left out',{exact:true}).waitFor();
  assert.deepEqual(imports[0],imports[1]);assert.deepEqual(imports[1].rows.map(row=>row.name),['Kabwe-Farms Co-op','Fixed Name']);
- assert.equal(await page.getByRole('button',{name:/Continue import|Import customers/}).count(),0,'a finished import has nothing to continue');
+ assert.equal(await page.getByRole('button',{name:/Continue saving|^Save \d+ customers?$/}).count(),0,'a finished import has nothing to continue');
  // The same list again reports that nothing new was saved.
- repeat=true;await page.getByRole('button',{name:'Import another list'}).click();
- await paste('Ada 0977 123456');await page.getByRole('button',{name:'Preview import'}).click();
- await page.getByRole('button',{name:'Import customers',exact:true}).click();
+ repeat=true;await page.getByRole('button',{name:'Add more customers'}).click();
+ await paste('Ada 0977 123456');await page.getByRole('button',{name:'Check for duplicates before saving'}).click();
+ await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
  await page.getByText('This list was already imported on 18 Dec 2026',{exact:true}).waitFor();
  await page.getByText('Nothing new was saved this time.',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);await context.close();
