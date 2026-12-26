@@ -211,17 +211,17 @@ for(const width of [390,1360]){
     }
     for(const phrase of ['equipment','gear','systems']){
       await input.fill(phrase);
-      const shortcut=dialog.getByRole('button',{name:/Sites and assets/});
+      const shortcut=dialog.getByRole('button',{name:/Sites and equipment/});
       await shortcut.waitFor();
       assert.equal(await shortcut.count(),1);
       checks++;
     }
     for(const phrase of ['book a visit','site visit']){
       await input.fill(phrase);
-      await dialog.getByRole('button',{name:/Field service/}).waitFor();
+      await dialog.getByRole('button',{name:/Service & repair jobs/}).waitFor();
       checks++;
     }
-    await dialog.getByRole('button',{name:/Field service/}).click();
+    await dialog.getByRole('button',{name:/Service & repair jobs/}).click();
     await page.waitForURL(url=>url.pathname==='/workspace/capabilities/FIELD_SERVICE');
     checks++;
     await page.goto(origin+'/workspace/ellie');
@@ -263,7 +263,7 @@ for(const width of [390,1360]){
     for(const phrase of ['payments','equipment','site visit']){
       await input.fill(phrase);
       await dialog.getByText(/No matches. Try/).waitFor();
-      assert.equal(await dialog.getByRole('button',{name:/Payment reconciliation|Payment follow-ups|Sites and assets|Field service/}).count(),0);
+      assert.equal(await dialog.getByRole('button',{name:/Payment reconciliation|Payment follow-ups|Sites and equipment|Service & repair jobs/}).count(),0);
       checks++;
     }
     assert.deepEqual(errors,[]);checks++;

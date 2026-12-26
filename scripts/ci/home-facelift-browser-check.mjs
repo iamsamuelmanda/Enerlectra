@@ -185,9 +185,9 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     } else {
       const firstAction=start.getByRole('button').first();
       await firstAction.waitFor();
-      assert.equal((await firstAction.innerText()).trim(),technician?'Service & repair jobs':operator?'Payment follow-ups':'Monitoring');
+      assert.equal((await firstAction.innerText()).trim(),technician?'Service & repair jobs':operator?'Payment follow-ups':'Customer support');
       const first=await firstAction.boundingBox();
-      const quickAction=home.locator('section[aria-labelledby="home-ordinary-work"] a').first(); const quick=await quickAction.count()?await quickAction.boundingBox():null; assert.ok(first && (first.y+first.height<=height || (quick && quick.y+quick.height<=height)), `First useful action must be visible without scrolling (directory=${first?.y}, quick=${quick?.y})`);
+      const quickAction=home.locator('section[aria-labelledby="home-ordinary-work"] a').first(); const quick=await quickAction.count()?await quickAction.boundingBox():null; const attentionLink=needs.getByRole('link').first();const attention=await attentionLink.count()?await attentionLink.boundingBox():null; assert.ok(first && (first.y+first.height<=height || (quick && quick.y+quick.height<=height) || (attention && attention.y+attention.height<=height)), `First useful action must be visible without scrolling (directory=${first?.y}, quick=${quick?.y})`);
       if(width<500)assert.ok(first.height>=44,'Touch target should be at least 44 CSS px');
     }
     const a=await needs.boundingBox(), b=await start.boundingBox();

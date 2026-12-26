@@ -165,13 +165,13 @@ try{
  for(const stage of ['EN_ROUTE','IN_PROGRESS']){
    visit={...visit,status:stage,completion_report_id:null,updated_at:new Date().toISOString()};report=null;
    await openAssignedVisit();
-   await page.getByRole('button',{name:'Could not complete the visit',exact:true}).click();
+   await page.getByRole('button',{name:'Could not complete this job',exact:true}).click();
    const note=page.getByRole('textbox',{name:/What prevented the visit/});
    await note.fill('Could not enter the locked test site.');
    const failAction=page.getByRole('button',{name:'Record unsuccessful visit',exact:true});
    await failAction.click();
    await page.getByRole('button',{name:'Check saved status'}).click();
-   await page.getByText(/The visit still shows the earlier status/).waitFor();
+   await page.getByText(/The job still shows the earlier status/).waitFor();
    assert.equal(await note.inputValue(),'Could not enter the locked test site.');
    await failAction.click();
    await page.getByText('Status: Failed',{exact:true}).waitFor();

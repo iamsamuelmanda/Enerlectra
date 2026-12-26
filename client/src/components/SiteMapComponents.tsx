@@ -22,7 +22,7 @@ import {
   useAutocompleteSuggestions,
   type SelectedPlace,
 } from '@/lib/google-maps';
-import { sitePlaceSearchUrl } from '@/lib/site-pin';
+import { siteDirectionsUrl, siteSatelliteUrl, sitePlaceSearchUrl } from '@/lib/site-pin';
 import type { Site } from '@/lib/operational-api';
 
 function readCoords(value: google.maps.LatLng | google.maps.LatLngLiteral): { lat: number; lng: number } {
@@ -75,10 +75,12 @@ class MapsErrorBoundary extends Component<{ fallback: ReactNode; children: React
 }
 
 export function SiteMapsProvider({ children, fallback }: { children: ReactNode; fallback?: ReactNode }) {
+  const [loadFailed, setLoadFailed] = useState(false);
   if (!GOOGLE_MAPS_API_KEY) return <>{fallback ?? children}</>;
+  if (loadFailed) return <>{fallback ?? <p className="muted">The interactive map couldn’t load. You can still use saved coordinates.</p>}</>;
   return (
     <MapsErrorBoundary fallback={fallback ?? null}>
-      <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['places', 'marker', 'routes']} language="en" region="ZM">
+      <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['places', 'marker', 'routes']} language="en" region="ZM" onError={() => setLoadFailed(true)}>
         {children}
       </APIProvider>
     </MapsErrorBoundary>
@@ -1107,6 +1109,7 @@ export function SiteLocationExplorer({
     );
   };
 
+  const fallbackSiteActions = picked && <div className="button-row"><a className="button button-light" href={siteDirectionsUrl(picked.latitude,picked.longitude)} target="_blank" rel="noopener noreferrer">Open directions in Google Maps</a><a className="button button-light" href={siteSatelliteUrl(picked.latitude,picked.longitude)} target="_blank" rel="noopener noreferrer">View satellite in Google Maps</a></div>;
   if (!GOOGLE_MAPS_API_KEY) {
     const externalSearch = sitePlaceSearchUrl(query);
     return (
@@ -1115,12 +1118,12 @@ export function SiteLocationExplorer({
           <div>
             <h3 className="m-0 text-base font-semibold">Find any location</h3>
             <p className="muted m-0 text-sm">
-              In-app map search isn’t turned on in this preview. You can paste a WhatsApp pin or use device GPS when adding a site.
+              In-app map search is unavailable. You can still find places with Google Maps, use device GPS or paste a WhatsApp pin.
             </p>
           </div>
           {externalSearch && (
             <a className="button button-light min-h-[36px]" href={externalSearch} target="_blank" rel="noopener noreferrer">
-              Open search fallback
+              Find a place in Google Maps
             </a>
           )}
         </div>
@@ -1133,6 +1136,7 @@ export function SiteLocationExplorer({
             placeholder="e.g. Levy Junction Lusaka, or a clinic in Kitwe"
           />
         </label>
+        {fallbackSiteActions}
       </section>
     );
   }
@@ -1147,6 +1151,7 @@ export function SiteLocationExplorer({
           <p className="muted m-0 text-sm">
             The interactive map couldn’t load right now. You can still add sites, paste WhatsApp pins, or use GPS.
           </p>
+          {fallbackSiteActions}
         </section>
       }
     >

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { apiGet } from '@/lib/api';
-import { coordinate, sentLocations, type Located, type MessageRow } from '@/lib/sent-locations';
+import { coordinate, pinPreviewUrl, sentLocations, type Located, type MessageRow } from '@/lib/sent-locations';
 import { GOOGLE_MAPS_API_KEY } from '@/lib/google-maps';
 import { InteractiveSiteMap, SiteMapsProvider } from './SiteMapComponents';
 
@@ -35,16 +35,16 @@ export default function CustomerSentLocations({ customerId, canRead, hasPin, onU
         <p><b>{[item.name, item.address].filter(Boolean).join(', ') || 'Pin without a name'}</b> · sent {when(item.at)}<br/>
           <span className="muted">{coordinate(item.latitude)}, {coordinate(item.longitude)}</span></p>
         <div className="button-row">
-          {GOOGLE_MAPS_API_KEY && (
+          {GOOGLE_MAPS_API_KEY ? (
             <button type="button" className="button button-light" onClick={() => setPreviewId(showing ? '' : item.id)}>
               {showing ? <><EyeOff size={14}/> Hide map</> : <><Eye size={14}/> Preview on map</>}
             </button>
-          )}
+          ) : <a className="button button-light" href={pinPreviewUrl(item.latitude,item.longitude)} target="_blank" rel="noopener noreferrer">Preview the pin</a>}
           <button type="button" className="button button-light" onClick={() => { onUse(coordinate(item.latitude), coordinate(item.longitude)); setUsed(item.id); }}>
             {used === item.id ? 'Using this location' : 'Use this location'}</button>
         </div>
         {showing && GOOGLE_MAPS_API_KEY && (
-          <SiteMapsProvider>
+          <SiteMapsProvider fallback={<a className="button button-light" href={pinPreviewUrl(item.latitude,item.longitude)} target="_blank" rel="noopener noreferrer">Preview the pin</a>}>
             <InteractiveSiteMap
               selectedPin={{ lat: item.latitude, lng: item.longitude }}
               heightClass="h-[190px]"

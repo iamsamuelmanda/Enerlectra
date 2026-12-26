@@ -159,10 +159,12 @@ export default function HomeExperience({
   const roleMode = resolveHomeRoleMode(roles, teamStructure);
   const layout = homeLayoutForRole(roleMode, businessModels);
   const groupRank = (key: string) => {
+    if (roleMode === 'OWNER_OPERATOR') return 0;
     const idx = layout.priorityGroupOrder.indexOf(key);
     return idx === -1 ? 99 : idx;
   };
   const actionRank = (workArea: string) => {
+    if (roleMode === 'OWNER_OPERATOR') return businessModels.length === 0 && workArea === 'PAYMENT_RECONCILIATION' ? -1 : 0;
     const idx = layout.priorityActionOrder.indexOf(workArea);
     return idx === -1 ? 99 : idx;
   };

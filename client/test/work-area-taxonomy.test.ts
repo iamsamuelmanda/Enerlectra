@@ -71,7 +71,7 @@ test('formats equipment status, equipment summary, and site summary consistently
       model: 'SUN-8K-SG01LP1-EU',
       serial_number: 'DY-88412',
     }),
-    'Deye SUN-8K-SG01LP1-EU · Hybrid Inverter · SN DY-88412',
+    'Deye SUN-8K-SG01LP1-EU · Hybrid Inverter · Serial DY-88412',
   );
 
   assert.equal(
@@ -153,7 +153,7 @@ test('resolveRecordContext resolves direct and equipment-linked customer, locati
   assert.deepEqual(viaAsset.summaryParts, [
     'Chanda Farmstead',
     'Ibex Hill Main House — Plot 14 Ibex Hill, Lusaka',
-    'Deye SUN-8K-SG01LP1-EU · Hybrid Inverter · SN DY-1001',
+    'Deye SUN-8K-SG01LP1-EU · Hybrid Inverter · Serial DY-1001',
   ]);
 
   const withoutPin = resolveRecordContext(

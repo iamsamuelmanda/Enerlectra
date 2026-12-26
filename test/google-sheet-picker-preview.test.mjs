@@ -51,6 +51,9 @@ test('the app CSP lets Google Picker load and show spreadsheets, nothing broader
   assert.match(rule('script-src'),/ https:\/\/apis\.google\.com( |$)/);
   assert.match(rule('script-src-elem'),/ https:\/\/apis\.google\.com( |$)/);
   assert.match(rule('frame-src'),/ https:\/\/docs\.google\.com( |$)/);
-  assert.doesNotMatch(rule('connect-src'),/googleapis\.com/,'The browser never calls Sheets or Drive directly');
+  const allowedMapHosts = new Set(['maps.googleapis.com','mapsresources-pa.googleapis.com','places.googleapis.com','routes.googleapis.com','places-pa.googleapis.com','khm.googleapis.com','khm0.googleapis.com','khm1.googleapis.com','khms0.googleapis.com','khms1.googleapis.com','khms2.googleapis.com','khms3.googleapis.com']);
+  for(const source of rule('connect-src').split(' ').filter(s=>s.includes('googleapis.com'))) assert.ok(allowedMapHosts.has(new URL(source).hostname), 'Only Maps API hosts may be called directly; never Sheets or Drive: '+source);
+  assert.match(rule('script-src-elem'),/ https:\/\/maps\.googleapis\.com( |$)/);
+  assert.doesNotMatch(rule('script-src-elem'),/\*\.googleapis\.com|unsafe-eval|unsafe-inline/);
  }
 });

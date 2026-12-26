@@ -334,12 +334,13 @@ export function formatEquipmentStatus(status?: string | null): string {
 }
 
 export function formatEquipmentSummary(
-  asset: Pick<Asset, 'asset_type' | 'manufacturer' | 'model' | 'serial_number'>,
+  asset: Pick<Asset, 'asset_type' | 'manufacturer' | 'model' | 'serial_number'> & Partial<Pick<Asset, 'installed_at'>>,
 ): string {
   const brandModel = [asset.manufacturer, asset.model].filter(Boolean).join(' ').trim();
   const type = asset.asset_type ? asset.asset_type.replaceAll('_', ' ') : '';
-  const serial = asset.serial_number ? `SN ${asset.serial_number}` : '';
-  return [brandModel || type, brandModel && type ? type : '', serial].filter(Boolean).join(' · ');
+  const serial = asset.serial_number ? `Serial ${asset.serial_number}` : '';
+  const installed = asset.installed_at && Number.isFinite(Date.parse(asset.installed_at)) ? 'installed ' + new Date(asset.installed_at).toLocaleDateString(undefined, {day:'numeric',month:'short',year:'numeric'}) : '';
+  return [brandModel || type, brandModel && type ? type : '', serial, installed].filter(Boolean).join(' · ');
 }
 
 export function formatSiteSummary(

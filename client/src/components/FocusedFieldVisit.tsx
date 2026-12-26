@@ -9,6 +9,7 @@ import {
 import FieldServiceReport from './FieldServiceReport';
 import { InAppRouteMap } from './SiteMapComponents';
 import { GOOGLE_MAPS_API_KEY } from '@/lib/google-maps';
+import { siteDirectionsUrl } from '@/lib/site-pin';
 import './field-visit-activity.css';
 
 type Props={record:NativeCapabilityRecord;actorId:string;canWrite:boolean;canManage:boolean;sites:Site[];activity:ReactNode;onChanged:()=>void};
@@ -158,6 +159,7 @@ export default function FocusedFieldVisit({record,actorId,canWrite,canManage,sit
       <h2 id="focused-visit-title">{visit.title}</h2>
       <p>Status: {(s=>s.charAt(0).toUpperCase()+s.slice(1))(visit.status.replaceAll('_',' ').toLowerCase())}</p>
       <p><strong>Location:</strong> {displayedSite?<Link className="tap-link" to={'/workspace/capabilities/SITE_MANAGEMENT?siteId='+encodeURIComponent(displayedSite.id)}>{displayedSite.name}</Link>:(siteId?'Saved location details unavailable':'No location recorded')}{displayedSite?.address?' · '+displayedSite.address:''}</p>
+      {hasPinnedSite&&displayedSite&&<a className="button button-light" href={siteDirectionsUrl(displayedSite.latitude,displayedSite.longitude)} target="_blank" rel="noopener noreferrer">Open directions in Google Maps</a>}
       {hasPinnedSite&&GOOGLE_MAPS_API_KEY&&<div className="button-row">
         <button type="button" className="button button-light" onClick={()=>{
           const next=!showRouteMap;
