@@ -110,9 +110,13 @@ try{
   await staffReview.getByRole('button',{name:'Raise invoice from customer approval'}).click();
   await sharePage.getByText(/INVOICE INV-FIXTURE/).waitFor();
   assert.equal(invoices,1);assert.equal(handoffs,0);
-  await sharePage.goto(base+'/workspace/capabilities/SALES',{waitUntil:'domcontentloaded'});
-  await sharePage.getByRole('button',{name:'Open',exact:true}).click();
+  // Continue immediately from the newly raised invoice, instead of navigating back
+  // to Sales. The shortcut must use the accepted quote's existing linked handoff.
+  await sharePage.getByRole('button',{name:'Plan installation',exact:true}).click();
   const handoff=sharePage.getByRole('region',{name:'Handoff to Installation'});
+  await handoff.waitFor();
+  assert.ok(sharePage.url().includes('/workspace/capabilities/SALES'));
+  assert.equal(handoffs,0,'Planning must not create an unlinked installation');
   await handoff.getByText(/ZMW 0.00 applied · ZMW 250.00 outstanding/).waitFor();
   await handoff.getByText(/This quote has no deposit rule/).waitFor();
   await handoff.getByRole('checkbox',{name:/Fixture inverter/}).check();
