@@ -96,9 +96,19 @@ export default function AcceptedQuoteHandoff(p:Props){
     finally{setBusy(false);}
   };
   const saved=historyOf(p.details);
-  if(!p.canWrite&&!saved.length)return null;
+  const native=(p.details as {nativeQuoteHandoff?:{quoteNumber?:unknown;equipment?:unknown}}|null)?.nativeQuoteHandoff;
+  const nativeEquipment=p.capability==='INSTALLATION'&&typeof native?.quoteNumber==='string'&&Array.isArray(native.equipment)
+    ? native.equipment.filter(item=>item&&Number.isInteger(item.lineNumber)&&typeof item.description==='string'&&Number(item.quantity)>0)
+    : [];
+  if(!p.canWrite&&!saved.length&&!nativeEquipment.length)return null;
   return <details className="native-capability-section">
     <summary>Accepted quote {saved.length?('('+saved.length+')'):''}</summary>
+    {nativeEquipment.length>0&&<section aria-label="Equipment handed off from Sales">
+      <p><strong>Enerlectra quote {String(native?.quoteNumber)}</strong></p>
+      <ul aria-label="Quoted equipment from Sales">{nativeEquipment.map(item=><li key={item.lineNumber}>{item.quantity} × {item.description}</li>)}</ul>
+      <p className="muted">This is the agreed equipment list, not proof of stock issue, installation or warranty coverage.</p>
+      <p className="muted">Confirm the agreed payment terms before scheduling. After the work is installed, open Commissioning at this site and select this installation. Record the equipment and warranty evidence after the commissioning check is accepted.</p>
+    </section>}
     {saved.length>0&&<ol aria-label="Linked quote revisions">{saved.map(entry=><li key={entry.digest}><QuoteSummary quote={entry.quote}/><p className="muted">{entry.agreementId?'Carried from an agreement. ':''}Reviewed and linked {new Date(entry.linkedAt).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}.</p></li>)}</ol>}
     {p.canWrite&&!canAttach&&<p className="muted">This record needs an existing customer and site before a quote can be linked.</p>}
     {canAttach&&<div className="form-stack">

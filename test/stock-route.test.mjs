@@ -17,7 +17,7 @@ function database(permissions=['stock.read','stock.write'],enabled=true){
   rpc:async(name,args)=>{db.calls.push({name,args});return db.error?{data:null,error:db.error}:{data:{id:args.p_movement_id,movement_type:args.p_payload.movementType,product_id:args.p_payload.productId,quantity:args.p_payload.quantity},error:null};}};
  return db;
 }
-function call(db,method,url,body,query={}){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createStockRouter(db).handle({method,url,headers,body,query,header:key=>headers[key.toLowerCase()],get:()=>undefined},{locals:{},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
+function call(db,method,url,body,query={}){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createStockRouter(db).handle({method,url,headers,body,query,header:key=>headers[key.toLowerCase()],get:()=>undefined},{locals:{},set(){return this;},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
 test('the stock summary totals each product by location for this organisation and flags low stock',async()=>{
  const db=database(),r=await call(db,'GET','/summary');assert.equal(r.status,200);
  const p=r.data.products.find(item=>item.id===panel);assert.equal(p.onHand,8);assert.equal(p.low,true);assert.equal(p.levels.length,2);
@@ -76,4 +76,46 @@ test('quote holds only run with stock write and Sales read and use actor and org
   {name:'reserve_quote_stock',params:{p_org:org,p_actor:actor,p_id:move,p_quote:shs,p_product:panel,p_location:store,p_quantity:2}},
   {name:'release_quote_stock',params:{p_org:org,p_actor:actor,p_hold:move,p_reason:'Quote changed'}},
  ]);
+});
+
+test('installing a quote’s equipment takes product and quantity from the quote and needs stock write, job access and Installation',async()=>{
+ const installation='00000000-0000-4000-8000-0000000000a9',quote='00000000-0000-4000-8000-0000000000a8';
+ const setup=(perms)=>{
+  const db=database(perms);
+  db.rows.organization_capabilities.push({organization_id:org,capability_key:'INSTALLATION',status:'ENABLED'});
+  db.rows.native_quote_installation_handoffs=[{organization_id:org,installation_id:installation,quote_id:quote,
+   confirmed_equipment:[{lineNumber:1,productId:shs,description:'Home system',quantity:1},{lineNumber:2,productId:panel,description:'450 W panel',quantity:2}]}];
+  db.rows.quote_installation_deliveries=[];
+  db.rows.quote_stock_holds=[{organization_id:org,quote_id:quote,product_id:panel,location_id:store,quantity:2,released_at:null,invalidated_at:null}];
+  db.rows.stock_units=[{organization_id:org,product_id:shs,location_id:store,serial_number:'SHS-1',status:'IN_STOCK'}];
+  const args=[];db.rpc=async(name,params)=>{args.push({name,params});return {data:{installationId:installation,deliveryId:move,assetIds:['asset-1'],duplicate:false},error:null};};
+  return {db,args};
+ };
+ const path='/installations/'+installation+'/quote-equipment';
+ let {db,args}=setup(['stock.read','stock.write','work.execute']);
+ const view=await call(db,'GET',path);
+ assert.equal(view.status,200);assert.equal(view.data.enabled,true);assert.equal(view.data.canWrite,true);assert.equal(view.data.installed,null);
+ assert.deepEqual(view.data.lines.map(line=>[line.lineNumber,line.tracksSerials,line.quantity]),[[1,true,1],[2,false,2]]);
+ assert.deepEqual(view.data.lines[0].serialsInStock,[{locationId:store,serialNumber:'SHS-1'}],'Serials are picked from stock, not typed');
+ assert.deepEqual(view.data.heldAt,[store],'The quote’s own hold points to where to install from');
+ for(const bad of [{locationId:'no'},{locationId:store,serials:{1:'SHS-1'}},{locationId:store,serials:{0:['SHS-1']}},{locationId:store,quantity:5},{locationId:store,productId:panel}])
+  assert.equal((await call(db,'POST',path,bad)).status,422,JSON.stringify(bad));
+ assert.equal(args.length,0,'Nothing reaches the database from a bad request');
+ const saved=await call(db,'POST',path,{locationId:store,serials:{1:[' SHS-1 ']}});
+ assert.equal(saved.status,201);
+ assert.deepEqual(args,[{name:'install_quote_equipment',params:{p_org:org,p_actor:actor,p_installation:installation,p_payload:{locationId:store,serials:{1:['SHS-1']}}}}]);
+ for(const perms of [['stock.read','stock.write'],['stock.read','work.execute']]){
+  ({db,args}=setup(perms));
+  assert.equal((await call(db,'POST',path,{locationId:store})).status,403,perms.join());
+  assert.equal(args.length,0);
+ }
+ ({db,args}=setup(['stock.read','stock.write','work.execute']));
+ db.rows.organization_capabilities=db.rows.organization_capabilities.filter(row=>row.capability_key!=='INSTALLATION');
+ assert.equal((await call(db,'GET',path)).data.enabled,false);
+ assert.equal((await call(db,'POST',path,{locationId:store})).status,403);
+ ({db}=setup(['stock.read','stock.write','work.execute']));
+ for(const [message,status] of [['QUOTE_INSTALL_NOT_FROM_QUOTE',409],['QUOTE_INSTALL_ALREADY_RECORDED',409],['STOCK_SERIAL_NOT_AT_LOCATION',409],['QUOTE_HOLD_STOCK_RESERVED',409]]){
+  db.rpc=async()=>({data:null,error:{message}});
+  const r=await call(db,'POST',path,{locationId:store});assert.equal(r.status,status,message);assert.equal(r.data.code,message);
+ }
 });

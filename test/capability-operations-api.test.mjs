@@ -53,8 +53,11 @@ test('monitoring event ingestion is tenant-gated, validated and idempotent by pr
  const sql = await readFile(new URL('../supabase/v2/migrations/178_monitoring_event_idempotency.sql', import.meta.url), 'utf8');
  assert.ok(api.includes("router.post('/monitoring/events'"));
  assert.ok(api.includes("sourceEventId"));
- assert.ok(api.includes("onConflict:'organization_id,source_key,source_event_id'"));
- assert.ok(api.includes('ignoreDuplicates:true'));
+ // Duplicate detection moved into record_equipment_event (migration 276), shared with webhooks.
+ const shared = await readFile(new URL('../supabase/v2/migrations/276_equipment_operational_events.sql', import.meta.url), 'utf8');
+ assert.ok(api.includes("serviceDb.rpc('record_equipment_event'"));
+ assert.ok(shared.includes("return jsonb_build_object('duplicate', true"));
+ assert.ok(shared.includes('exception when unique_violation'));
  assert.ok(api.includes('MONITORING_EVENT_PERSISTENCE_UNCONFIRMED'));
  assert.ok(sql.includes('add column if not exists source_event_id text'));
  assert.ok(sql.includes('on public.monitoring_alerts (organization_id, source_key, source_event_id)'));
