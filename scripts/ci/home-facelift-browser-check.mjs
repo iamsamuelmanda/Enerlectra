@@ -93,6 +93,12 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
         {id:monitoringAlertId,title:'High inverter temperature at East Clinic',status:'OPEN',
          created_at:'2026-12-10T09:00:00.000Z',owner_id:null,next_step:monitoringNextStep},
       ]}});
+    // Mirror the live /ellie/brief response: summary is an object, not a headline.
+    if(path==='/intelligence/ellie/brief')return route.fulfill({json:{
+      organizationId,
+      summary:{openSituations:9,highSeverity:3,overdueWork:2,unassignedWork:4,activeActions:5,activeWork:7,routineWorkInMotion:4,unassignedRoutineWork:1,overdueRoutineWork:2},
+      attentionItems:[],routineWork:[],generatedAt:new Date().toISOString(),
+    }});
     if(path==='/agent-approvals')return route.fulfill({json:{organizationId,approvals:mode==='populated'&&url.searchParams.get('view')==='signal'?[{status:'PENDING',canApprove:true,expiresAt:null},{status:'PENDING',canApprove:false,expiresAt:null}]:[]}});
     return route.fulfill({json:{organizationId,items:[],records:[],customers:[]}});
   });
@@ -114,6 +120,12 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       assert.equal(await home.getByText('All caught up right now.').count(),0);
       blockPermission=false;
     }
+    // A real-shaped brief must render without crashing or substituting unassigned
+    // organization totals for a technician's own work queue.
+    await home.getByRole('heading',{
+      name: technician ? 'Your assigned visits and alerts are below.' : viewer ? 'Review the work that needs your attention below.' : '9 open issues and 7 active tasks.',
+      exact:true,
+    }).waitFor();
     if(mode==='fail') {
       await needs.getByRole('alert').filter({hasText:'monitoring alerts'}).waitFor();
       assert.equal(await needs.getByText('All caught up right now.').count(),0);

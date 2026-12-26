@@ -15,7 +15,10 @@ import {
 
 type BriefApiResponse = {
   organizationId: string;
-  summary?: string;
+  summary?: string | {
+    openSituations?: number;
+    activeWork?: number;
+  };
   generatedAt?: string;
   counts?: {
     outOfCreditCount?: number;
@@ -131,6 +134,29 @@ export default function HomeMorningBrief({
     2,
   );
 
+  // The authenticated Ellie endpoint returns a structured summary, not a display string.
+  // Do not report organization-wide workload as a technician's assigned jobs.
+  const summary = data?.summary;
+  const hasBusinessOverview = roleMode === 'OWNER_OPERATOR' || roleMode === 'OPS_LEAD';
+  const summaryParts: string[] = [];
+  if (hasBusinessOverview && summary && typeof summary === 'object') {
+    if (typeof summary.openSituations === 'number' && Number.isFinite(summary.openSituations) && summary.openSituations >= 0) {
+      summaryParts.push(`${summary.openSituations} open issue${summary.openSituations === 1 ? '' : 's'}`);
+    }
+    if (typeof summary.activeWork === 'number' && Number.isFinite(summary.activeWork) && summary.activeWork >= 0) {
+      summaryParts.push(`${summary.activeWork} active task${summary.activeWork === 1 ? '' : 's'}`);
+    }
+  }
+  const fallbackHeadline = roleMode === 'FIELD_TECH'
+    ? 'Your assigned visits and alerts are below.'
+    : roleMode === 'FINANCE_COLLECTIONS'
+      ? 'Review the payments and follow-ups that need your attention.'
+      : summaryParts.length > 0
+        ? summaryParts.join(' and ') + '.'
+        : typeof summary === 'string' && summary.trim()
+          ? summary
+          : 'Review the work that needs your attention below.';
+
   const greeting = greetingForHour(currentHour, userName);
   const updatedLabel = formatRelativeUpdate(data?.generatedAt, nowMs);
 
@@ -152,7 +178,7 @@ export default function HomeMorningBrief({
               ? 'Checking what’s happening right now…'
               : error
                 ? 'Could not load your live workspace update.'
-                : brief?.headline || data?.summary || 'Ready for what’s next.'}
+                : brief?.headline || fallbackHeadline}
           </h2>
         </div>
         {error && (
