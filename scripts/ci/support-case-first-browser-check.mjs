@@ -225,7 +225,7 @@ try {
     await page.getByRole('form',{name:'New support case'}).getByRole('button',{name:'Cancel'}).click();
 
     await page.getByRole('searchbox',{name:'Search by title'}).fill('No matching title');
-    await page.getByRole('button',{name:'Search records'}).click();
+    // Search by title filters automatically in this work area.
     await page.getByText('No cases match your search.').waitFor();
     await page.getByRole('button',{name:'Clear filters'}).click();
     await existing.waitFor();

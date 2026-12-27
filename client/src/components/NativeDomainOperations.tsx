@@ -129,6 +129,8 @@ useEffect(()=>{
  return()=>{active=false;};
 },[linkedRecordId,capabilityKey,canRead,organizationAtView,linkedHistoryScope]);
 const retryFieldHistory=()=>setLinkedHistoryRevision(revision=>revision+1);
+// Resource-filter work areas have no submit button; search as the operator types.
+useEffect(()=>{if(!supportsResourceFilters||queryDraft.trim()===search)return;const timer=window.setTimeout(()=>{setPage(1);setSearch(queryDraft.trim());},350);return()=>window.clearTimeout(timer);},[queryDraft,search,supportsResourceFilters]);
 const serverQuery=search;
 const recordView=JSON.stringify([organizationAtView,capabilityKey,linkedRecordId,serverQuery,statusFilter,page,canRead]);
 const currentView=useRef(recordView);
