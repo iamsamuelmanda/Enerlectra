@@ -108,6 +108,7 @@ export default function ResourcePicker({
 
   // Inline create state: Location (Google Places + Map pin)
   const [newSiteName, setNewSiteName] = useState('');
+  const autoSiteName = useRef('');
   const [newSiteAddress, setNewSiteAddress] = useState('');
   const [newSiteLat, setNewSiteLat] = useState('');
   const [newSiteLng, setNewSiteLng] = useState('');
@@ -668,6 +669,13 @@ export default function ResourcePicker({
                     setNewSiteLng(lng);
                   }}
                   onPlaceDetails={applyPlace}
+                  onPlaceText={text => {
+                    // Use the place they typed as the name until they write a name of their own.
+                    if (!newSiteName.trim() || newSiteName === autoSiteName.current) {
+                      autoSiteName.current = text.trim();
+                      setNewSiteName(text.trim());
+                    }
+                  }}
                 />
                 <label className="field-wrap">
                   <span className="field-label">Location name *</span>

@@ -96,7 +96,7 @@ test('a blank workspace imports a customer and an invited technician finishes th
   await page.getByRole('heading',{name:'How do you run daily work?'}).waitFor();
   await page.getByRole('button',{name:'Continue',exact:true}).click();
   await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor();
-  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+  await page.getByRole('button',{name:'Continue',exact:true}).click();
   await page.getByRole('heading',{name:'Start your first real job'}).waitFor();
   await page.getByRole('button',{name:'Open my workspace Home',exact:true}).click();
   await page.getByRole('heading',{name:'Home',exact:true}).waitFor();

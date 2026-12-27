@@ -85,6 +85,8 @@ const attentionOutsideHome: Readonly<Record<string, string>> = {
 const isMessage = (item: WorkspaceCapabilityRegistryEntry) =>
   item.resourceKeys?.some(resource => ['whatsapp_messages', 'gmail_messages'].includes(resource));
 
+const AFTER_SALES_AREAS = ['INSTALLATION', 'COMMISSIONING', 'FIELD_SERVICE', 'MAINTENANCE', 'WARRANTY', 'REMOTE_SERVICE', 'MONITORING'];
+
 export default function HomeExperience({
   organizationId,
   organizationName,
@@ -223,19 +225,29 @@ export default function HomeExperience({
     ...(canStart('CUSTOMER_SUPPORT', ['work.execute'])
       ? [{ workArea: 'CUSTOMER_SUPPORT', title: 'Open a support case', description: 'Track a fault or customer question from start to fix.', href: '/workspace/capabilities/CUSTOMER_SUPPORT?start=1', Icon: Headset }]
       : []),
-    ...(canStart('CUSTOMER_MANAGEMENT', ['customer.read', 'customer.write', 'relationship.write'])
-      ? [{ workArea: 'CUSTOMER_MANAGEMENT', title: 'Add a customer', description: 'Save a new buyer or phone contact in seconds.', href: '/workspace/capabilities/CUSTOMER_MANAGEMENT?add=1', Icon: UserPlus }]
-      : []),
+    // Bringing customers in also takes one typed customer, so it is the customer action Home keeps.
     ...(canStart('CUSTOMER_MANAGEMENT', ['customer.read', 'customer.write'])
       ? [{ workArea: 'CUSTOMER_MANAGEMENT', title: 'Bring customers in', description: 'Snap a notebook page, record a voice note, use phone contacts or upload a sheet.', href: '/workspace/capabilities/CUSTOMER_MANAGEMENT?view=import', Icon: Camera }]
       : []),
+    ...(canStart('CUSTOMER_MANAGEMENT', ['customer.read', 'customer.write', 'relationship.write'])
+      ? [{ workArea: 'CUSTOMER_MANAGEMENT', title: 'Add a customer', description: 'Save a new buyer or phone contact in seconds.', href: '/workspace/capabilities/CUSTOMER_MANAGEMENT?add=1', Icon: UserPlus }]
+      : []),
   ];
 
-  const firstActions = byOpenedMost(candidateActions, businessModels, action => [action.workArea])
+  const rankedActions = byOpenedMost(candidateActions, businessModels, action => [action.workArea])
     .map((item, index) => ({ item, index }))
     .sort((a, b) => actionRank(a.item.workArea) - actionRank(b.item.workArea) || a.index - b.index)
     .map(entry => entry.item)
-    .slice(0, roleMode === 'VIEWER' ? 3 : 5);
+    // One action per active work area, so one area can't fill Home on its own.
+    .filter((action, index, list) => list.findIndex(other => other.workArea === action.workArea) === index);
+  const actionLimit = roleMode === 'VIEWER' ? 3 : 5;
+  // A business that does after-sales work gets complaints, so its support case comes right after its main job.
+  const handlesAfterSales = native.some(item => AFTER_SALES_AREAS.includes(item.key));
+  const supportIndex = rankedActions.findIndex(action => action.workArea === 'CUSTOMER_SUPPORT');
+  const orderedActions = handlesAfterSales && supportIndex > 1
+    ? [rankedActions[0], rankedActions[supportIndex], ...rankedActions.slice(1).filter((_, index) => index + 1 !== supportIndex)]
+    : rankedActions;
+  const firstActions = orderedActions.slice(0, actionLimit);
 
   const assignmentCapabilities = native
     .filter(item => Boolean(responsibilityWritePermissions[item.key]) && permissions.includes(responsibilityWritePermissions[item.key]))
