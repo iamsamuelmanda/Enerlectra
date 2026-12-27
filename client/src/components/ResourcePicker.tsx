@@ -265,6 +265,7 @@ export default function ResourcePicker({
   const resetCreateForms = () => {
     setCreateError('');
     setNewSiteName('');
+    autoSiteName.current = '';
     setNewSiteAddress('');
     setNewSiteLat('');
     setNewSiteLng('');
@@ -315,7 +316,10 @@ export default function ResourcePicker({
   const applyPlace = (place: SelectedPlace) => {
     setNewSiteLat(formatCoord(place.latitude));
     setNewSiteLng(formatCoord(place.longitude));
-    if (place.name && !newSiteName.trim()) setNewSiteName(place.name);
+    if (place.name && (!newSiteName.trim() || newSiteName === autoSiteName.current)) {
+      autoSiteName.current = place.name;
+      setNewSiteName(place.name);
+    }
     if (place.address && !newSiteAddress.trim()) setNewSiteAddress(place.address);
   };
 
