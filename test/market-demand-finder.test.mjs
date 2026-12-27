@@ -5,6 +5,7 @@ import { Webhook } from 'svix';
 import { candidateLinks, firstDeadline, verifyLead, verifyDemandPdf, requirementsIn, placeOf, workKindOf } from '../server/src/services/marketDemandLeads.ts';
 import { rankInstallers, installerAnswer, respondBy } from '../server/src/services/marketDemandMatch.ts';
 import { classifyBuyerReply, demandConfig, demandTokensOf, introBlockedBecause, introHash, nextOutcome } from '../server/src/services/marketDemandIntro.ts';
+import { pdfEquipmentRequirements,htmlEquipmentRequirements,linkedEquipmentPdf } from '../server/src/services/marketEquipmentRequirements.ts';
 import { demandPdfPages, publicDemandPdf } from '../server/src/services/marketDemandPdf.ts';
 import { approveFirstSend, demandTick, matchPreview, processDemandEmail } from '../server/src/services/marketDemandWork.ts';
 import { createMarketDemandIngressRouter } from '../server/src/routes/marketDemandIngress.ts';
@@ -636,4 +637,53 @@ test('worker reads new PDFs and revisits an earlier unread notice but never offe
   assert.equal(store.db.offers.length, 0);
   await demandTick(deps, NOW);
   assert.equal(read.length, 2);
+});
+
+
+test('published equipment tables preserve exact quantity, model and PDF page without turning kWp into a panel count',async()=>{
+ const source='https://www.kafuetrust.example/procurement/specification.pdf';
+ const bytes=textPdf(['Bill of quantities summary (guideline)','Item Description | Qty','550W PV panels | 27','Hybrid inverter 15kW | 1','48V lithium battery 5.3kWh | 5','Solar cable 6mm | 300','Battery DC breaker | 5','Total project 122kWp','Evaluation criteria  40']);
+ const pages=await demandPdfPages(bytes);
+ const read=pdfEquipmentRequirements(pages,source);
+ assert.equal(read.state,'PARTIAL');
+ assert.deepEqual(read.rows.map(r=>[r.quantity,r.model,r.page,r.guideline]),[[27,null,1,true],[1,null,1,true],[5,null,1,true]]);
+ assert.equal(pdfEquipmentRequirements(['122 kWp solar installation. Technical quantities are in Volume II.'],source).state,'MISSING');
+ assert.equal(pdfEquipmentRequirements([['Description  Quantity  Unit','PV panels  40-60  each','Inverter  2  lot','Lithium battery  0  each'].join('\n')],source).rows.length,0);
+ const exact=pdfEquipmentRequirements([['Schedule of requirements','Description | Model | Unit | Quantity | Unit rate | Amount','Hybrid inverter | PMP482505012 | each | 2'].join('\n')],source);
+ assert.deepEqual(exact.rows.map(r=>[r.model,r.quantity,r.unit]),[['PMP482505012',2,'EACH']]);
+ const duplicate=pdfEquipmentRequirements([['Description | Quantity | Qty','PV panels | 20 | 30'].join('\n')],source);
+ assert.equal(duplicate.rows.length,0);
+});
+
+test('HTML quantities require a table with a single exact quantity column; buyer link must be unique and on-site',()=>{
+ const url='https://www.kafuetrust.example/notice';
+ const html='<table><caption>Equipment supply schedule</caption><tr><th>Description</th><th>Model</th><th>Unit</th><th>Qty</th></tr><tr><td>Hybrid inverter, 48V</td><td>PMP482505012</td><td>Each</td><td>3</td></tr><tr><td>Solar panel 550W</td><td>or equivalent</td><td>Each</td><td>24</td></tr><tr hidden><td>Solar panel</td><td>HIDDEN</td><td>Each</td><td>99</td></tr><tr><td>Battery cabinet</td><td>FIX1</td><td>Each</td><td>8</td></tr></table>';
+ const rows=htmlEquipmentRequirements(html,url).rows;
+ assert.deepEqual(rows.map(r=>[r.model,r.quantity]),[['PMP482505012',3],[null,24]]);
+ assert.equal(htmlEquipmentRequirements('<p>We want a 122 kWp solar system.</p>',url).rows.length,0);
+ assert.equal(linkedEquipmentPdf('<a href="/private/docs.pdf">Bill of quantities</a>',url), 'https://www.kafuetrust.example/private/docs.pdf'); // reader separately checks robots
+ assert.equal(linkedEquipmentPdf('<a href="https://elsewhere.example/x.pdf">Bill of quantities</a>',url),null);
+ assert.equal(linkedEquipmentPdf('<a href="/a.pdf">BOQ</a><a href="/b.pdf">Technical specifications</a>',url),null);
+});
+
+test('background demand tick reads a single explicit same-buyer equipment PDF and stores evidence in verification without changing procurement gates',async()=>{
+ const store=memoryStore(); const source=store.db.sources[0];const notice=new URL('/procurement/rfq-solar-backup-kafue',source.list_url).href;
+ const doc=new URL('/procurement/spec.pdf',source.list_url).href;
+ const sender=fakeSender();const called=[];
+ const config={...demandConfig(ENV),send:false};
+ const deps={store,config,sender,fetchText:fetchTextFor({[new URL('/robots.txt',source.list_url).href]:ROBOTS,[source.list_url]:LIST_HTML,[notice]:NOTICE_HTML.replace('</article>','<a href="'+doc+'">Bill of quantities</a></article>')}),readPdf:async(url,from)=>{called.push([url,from]);return [['Bill of quantities','Description | Model | Unit | Quantity','Hybrid inverter | PMP482505012 | Each | 2'].join('\n')];}};
+ const report=await demandTick(deps,NOW);
+ const l=store.db.leads.find(x=>x.buyer_notice_url===notice);
+ assert.equal(l.status,'VERIFIED');assert.deepEqual(called,[[doc,source.list_url]]);
+ const evidence=l.checks.find(c=>c.code==='published_by_buyer').equipment;
+ assert.deepEqual(evidence.rows.map(r=>[r.model,r.quantity,r.page,r.sourceUrl]),[['PMP482505012',2,1,doc]]);
+ assert.equal(sender.sent.length,0);assert.equal(report.verified.VERIFIED,1);
+ // Existing verified notices may be revisited with the same documented path. A changed BOQ gets a distinct source line.
+ const before=evidence.rows[0].id;
+ store.dueNoticeReviews=async()=>[l];
+ await demandTick({...deps,readPdf:async()=>['Description | Model | Unit | Quantity\nHybrid inverter | PMP482505012 | Each | 4']},NOW);
+ const reread=store.db.leads.find(x=>x.buyer_notice_url===notice).checks.find(c=>c.code==='published_by_buyer').equipment;
+ assert.equal(reread.rows[0].quantity,4);assert.notEqual(reread.rows[0].id,before);assert.equal(sender.sent.length,0);
+ const pdf=verifyDemandPdf({...leadBase,buyer_notice_url:doc},[['Bill of quantities','Description | Model | Unit | Quantity','Hybrid inverter | PMP482505012 | Each | 2','Closing date: 15 January 2027 at 10:00'].join('\n')],NOW);
+ assert.equal(pdf.status,'REVIEW');assert.equal(pdf.checks.find(c=>c.code==='published_by_buyer').equipment.rows.length,1);
 });

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { lusakaLabel, type Requirement, type WorkKind } from './marketDemandLeads.js';
+import { publicEquipmentRows, type EquipmentRequirement } from './marketEquipmentRequirements.js';
 import { requirementLabel } from './marketDemandMatch.js';
 
 // Enerlectra Market: open opportunities, kept apart from Market news.
@@ -13,7 +14,7 @@ import { requirementLabel } from './marketDemandMatch.js';
 // who it's for, what the notice asks for, when it closes and the next step, and links the notice.
 // Nothing here contacts anyone; the response email in a notice is never published.
 
-export type CheckResult = { code?: unknown; result?: unknown; evidence?: unknown };
+export type CheckResult = { code?: unknown; result?: unknown; evidence?: unknown; equipment?:{rows?:unknown} };
 export type OpportunityLead = {
   id: string; title: string | null; buyer_name: string | null; buyer_notice_url: string | null; province: string | null;
   districts: string[] | null; work_kind: string | null; approx_kva: number | string | null; requirements: string[] | null;
@@ -22,7 +23,7 @@ export type OpportunityLead = {
 export type Route = 'EMAIL_PACK' | 'TENDER' | 'EOI' | 'RFQ' | 'DIRECT' | 'NOTICE';
 export type Opportunity = {
   id: string; title: string; buyer: string | null; noticeUrl: string; where: string | null;
-  forWho: string; requirements: string[]; respondBy: string; respondByLabel: string; nextStep: string; route: Route; checkedAt: string | null;
+  forWho: string; requirements: string[]; respondBy: string; respondByLabel: string; nextStep: string; route: Route; checkedAt: string | null; equipment?: EquipmentRequirement[];
 };
 
 /** Lead states reached only after full verification. REVIEW (discovery, PDF-only, unread notices), FOUND, REJECTED and CLOSED never are. */
@@ -106,12 +107,16 @@ export function placeOf(lead: Pick<OpportunityLead, 'districts' | 'province'>): 
 }
 
 /** The public shape of one open opportunity. Never the buyer's email address or Ellie's internal notes. */
-export function toOpportunity(lead: OpportunityLead): Opportunity {
+export function toOpportunity(lead: OpportunityLead,now=new Date()): Opportunity {
   const route = routeOf(lead);
   const respondBy = new Date(String(lead.first_deadline)).toISOString();
   const label = lusakaLabel(respondBy);
+  const source=(lead.checks??[]).find(c=>c.code==='published_by_buyer'&&c.result==='PASS');
+  const observed=Date.parse(lead.verified_at??'');
+  const fresh=Number.isFinite(observed)&&observed<=now.getTime()&&now.getTime()-observed<=24*3600000;
+  const equipment=fresh?publicEquipmentRows(source?.equipment?.rows,lead.buyer_notice_url??''):[];
   return {
-    id: lead.id,
+    ...(equipment.length?{equipment}:{}),id: lead.id,
     title: (lead.title ?? '').trim() || `Solar work for ${lead.buyer_name ?? 'a Zambian buyer'}`,
     buyer: lead.buyer_name,
     noticeUrl: httpsUrl(lead.buyer_notice_url) as string,
@@ -131,7 +136,7 @@ export async function openOpportunities(db: SupabaseClient, now = new Date(), li
     .in('status', [...LISTED_STATUSES]).gt('first_deadline', now.toISOString()).not('buyer_notice_url', 'is', null)
     .order('first_deadline', { ascending: true }).limit(100);
   if (error) throw new Error('MARKET_UNAVAILABLE');
-  return ((data ?? []) as unknown as OpportunityLead[]).filter(l => isOpenOpportunity(l, now)).slice(0, limit).map(toOpportunity);
+  return ((data ?? []) as unknown as OpportunityLead[]).filter(l => isOpenOpportunity(l, now)).slice(0, limit).map(l=>toOpportunity(l,now));
 }
 
 
@@ -140,5 +145,5 @@ export async function openOpportunity(db: SupabaseClient,id:string,now = new Dat
   const {data,error} = await db.from('market_demand_leads').select(COLUMNS).eq('id',id).maybeSingle();
   if(error)throw new Error('MARKET_UNAVAILABLE');
   const lead=data as unknown as OpportunityLead|null;
-  return lead&&isOpenOpportunity(lead,now)?toOpportunity(lead):null;
+  return lead&&isOpenOpportunity(lead,now)?toOpportunity(lead,now):null;
 }

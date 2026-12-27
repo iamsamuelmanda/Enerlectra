@@ -77,6 +77,7 @@ export function opportunityCard(o, sourcingReady = false) {
     ['Who it’s for', o.forWho],
     ['What the notice asks for', o.requirements?.length ? o.requirements.join(', ')
       : 'Ellie picked out no licences or papers. The notice has the full terms.'],
+    ...(o.equipment?.length?[['Equipment requirements',o.equipment.length+' explicit equipment lines found; check the source and full scope before asking for prices.']]:[]),
     ['Respond by', o.respondByLabel],
     ['Next step', o.nextStep],
   ].filter(Boolean);

@@ -167,7 +167,8 @@ try {
   for (const width of [390,1280]) {
     const ready = await browser.newContext({ viewport: { width, height: 800 } });
     const submitted=[];
-    const current={...opportunity,respondBy:new Date(Date.now()+7*86400000).toISOString()};
+    const line={id:'a'.repeat(24),description:'Hybrid inverter 48V',quantity:1,unit:'EACH',model:'PMP482505012',sourceUrl:'https://mwanzahealth.example.org/boq.pdf',page:3,row:12,guideline:false};
+    const current={...opportunity,respondBy:new Date(Date.now()+7*86400000).toISOString(),equipment:[line]};
     const delivery=new Date(Date.now()+28*86400000).toISOString().slice(0,10),expiry=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
     const requestId=uid(90);
     const complete={kind:'FULL',suppliers:['Fixture local supplier'],deliveredTotal:{currency:'ZMW',amount:15000},quantity:1,latestDelivery:delivery,caveats:[],commercial:{ready:true,missing:[],exactModel:'PMP482505012',landedCostEvidence:'Supplier states all costs included',validUntil:expiry,warranty:'5 years'}};
@@ -177,7 +178,7 @@ try {
       if (path === '/api/market/sourcing/status') return route.fulfill({ json: { open: true, ready: true, consent: 'x' } });
       if (path === '/api/market/opportunities') return route.fulfill({ json: { opportunities: [current], generatedAt: new Date().toISOString() } });
       if (path === '/api/market/sourcing/requests') {submitted.push(route.request().postDataJSON());return route.fulfill({status:202,json:{accepted:true}});}
-      if (path.endsWith('/verify')) return route.fulfill({json:{stage:'IN_PROGRESS',item:{quantity:1,model:'PMP482505012',destination:'Lusaka, Zambia',needBy:delivery},opportunity:{...current,stillOpen:true},answer:{state:'OPTIONS_READY',options:[complete,incomplete],notes:[]}}});
+      if (path.endsWith('/verify')) return route.fulfill({json:{stage:'IN_PROGRESS',item:{quantity:1,model:'PMP482505012',destination:'Lusaka, Zambia',needBy:delivery},opportunity:{...current,stillOpen:true},opportunityLine:{...line,stillCurrent:true},answer:{state:'OPTIONS_READY',options:[complete,incomplete],notes:[]}}});
       return route.fulfill({ json: { deals: [], next: null, generatedAt: new Date().toISOString() } });
     });
     const page = await ready.newPage(); const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -185,16 +186,23 @@ try {
     assert.equal(await page.getByRole('link', { name: /Find equipment/ }).getAttribute('href'), '/market/source/');
     await page.getByRole('link',{name:'Cost equipment for this job'}).click();
     await page.getByRole('heading',{name:current.title}).waitFor();
-    await page.getByLabel('Exact item or model').fill('PMP482505012');
-    await page.getByLabel('Quantity',{exact:true}).fill('1');
+    await page.getByLabel('Equipment quantities Ellie found in the notice').selectOption(line.id);
+    assert.equal(await page.getByLabel('Exact item or model').inputValue(),'PMP482505012');
+    assert.equal(await page.getByLabel('Quantity',{exact:true}).inputValue(),'1');
+    await page.getByText('PDF page 3.',{exact:false}).waitFor();
     await page.getByLabel('Deliver to (town or city)').fill('Lusaka');
     await page.getByLabel('Needed by').fill(delivery);
     await page.getByLabel('Your email').fill('fixture@example.test');
     await page.getByRole('button',{name:'Ask Ellie'}).click();
+    await page.getByText('Check the published equipment line before asking Ellie to source it.').waitFor();
+    assert.equal(submitted.length,0);
+    await page.getByLabel('I checked this line against the latest full requirements, including quantity, unit and model.').check();
+    await page.getByRole('button',{name:'Ask Ellie'}).click();
     await page.getByText('Check your email for a private link.').waitFor();
-    assert.equal(submitted.length,1);assert.equal(submitted[0].opportunity_id,current.id);
+    assert.equal(submitted.length,1);assert.equal(submitted[0].opportunity_id,current.id);assert.equal(submitted[0].opportunity_line_id,line.id);assert.equal(submitted[0].opportunity_line_confirmed,'true');
     await page.goto(origin+'/market/source/#r='+requestId+'&k='+'a'.repeat(43));
     await page.getByText('Can this project make money?').waitFor();
+    await page.getByText('Selected equipment: 1 × Hybrid inverter 48V (PDF page 3).').waitFor();
     await page.getByText('Still to verify: All-in freight/delivery, insurance, taxes, duties and clearing without excluded charges').waitFor();
     assert.equal(await page.locator('select').first().locator('option').count(),1,'unconfirmed import must not be selectable');
     await page.getByLabel('Expected project revenue (K)').fill('50000');

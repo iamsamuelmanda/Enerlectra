@@ -11,6 +11,8 @@ export const sourcingMessages = {
   EMAIL_INVALID: 'Check the email address.', TOO_MANY_REQUESTS: 'Too many requests from here. Try again later.',
   NOT_FOUND: 'This link is not valid. Check you opened the whole link from the email.', LINK_EXPIRED: 'This link has expired. Please send the request again.',
   ENQUIRIES_INVALID: 'Pick at least one supplier to ask.', ALREADY_APPROVED: 'You already approved this request.',
+  OPPORTUNITY_LINE_REVIEW: 'Check the published equipment line before asking Ellie to source it.',
+  OPPORTUNITY_LINE_CHANGED: 'This equipment line has changed, or its model or quantity no longer matches. Reopen the latest opportunity and review it.',
   OPPORTUNITY_NOT_OPEN: 'This opportunity is no longer verified as open. You can start a standalone equipment request instead.',
   MARKET_SOURCING_CLOSED: 'Sourcing requests are not open yet.',
 };
@@ -96,10 +98,16 @@ export function renderRequest(doc, view, onApprove, onCancel) {
       el(doc,'p',view.opportunity.stillOpen?'Official opportunity was verified as open when checked.':'This opportunity is no longer verified as open. Do not use this sourcing request as authority to bid.'),
       el(doc,'p','Bid deadline: '+view.opportunity.respondByLabel+'. This request covers one equipment line only; submit the complete quantities and requirements from the buyer’s latest notice.'));
     try{const url=new URL(view.opportunity.noticeUrl);if(url.protocol==='https:'){const a=el(doc,'a','Buyer’s published notice');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';notice.append(a);}}catch{}
+    if(view.opportunityLine){
+      const line=view.opportunityLine;
+      notice.append(el(doc,'p',`Selected equipment: ${line.quantity} × ${line.description}${line.page?' (PDF page '+line.page+')':''}.`),
+        el(doc,'small',line.stillCurrent?'Source line is still present; buyer checked the exact item and quantity.':'Source line has changed or cannot be verified. Do not approve new enquiries until you check it.'));
+      if(line.guideline)notice.append(el(doc,'p','This is a published guideline quantity, not a verified final design.'));
+    }
     box.append(notice);
   }
   box.append(el(doc, 'p', STAGE_TEXT[view.stage] ?? '', 'market-sourcing-stage'));
-  if (view.stage === 'READY_TO_APPROVE') {
+  if (view.stage === 'READY_TO_APPROVE' && (!view.opportunity||view.opportunity.stillOpen) && (!view.opportunityLine||view.opportunityLine.stillCurrent)) {
     const form = el(doc, 'form'); form.noValidate = true;
     for (const p of view.picks) {
       const item = el(doc, 'fieldset', null, 'market-sourcing-pick');
@@ -181,7 +189,30 @@ export async function startSourcing(root = document, fetcher = globalThis.fetch,
     if(!opportunity){say(sourcingMessages.OPPORTUNITY_NOT_OPEN);const a=el(doc,'a','Start a standalone equipment request','btn');a.href='/market/source/';holder.replaceChildren(a);holder.hidden=false;return;}
     const context=el(doc,'section',null,'market-sourcing-pick');context.append(el(doc,'h2',opportunity.title),el(doc,'p','Bid deadline: '+opportunity.respondByLabel+'. Check the latest official bill of quantities, then enter one exact item and the number needed. The bid deadline is not the equipment delivery deadline.'));
     try{const url=new URL(opportunity.noticeUrl);if(url.protocol==='https:'){const a=el(doc,'a','Open the buyer’s notice');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';context.append(a);}}catch{}
-    const field=doc.createElement('input');field.type='hidden';field.name='opportunity_id';field.value=opportunityId;form.prepend(context,field);
+    const field=doc.createElement('input');field.type='hidden';field.name='opportunity_id';field.value=opportunityId;
+    if(opportunity.equipment?.length){
+      const listLabel=el(doc,'label','Equipment quantities Ellie found in the notice');const list=doc.createElement('select');list.name='opportunity_line_id';
+      const other=el(doc,'option','Use my own equipment requirement');other.value='';list.append(other);
+      for(const line of opportunity.equipment){
+        const choice=el(doc,'option',line.quantity+' × '+line.description+(line.guideline?' (guideline)':''));choice.value=line.id;list.append(choice);
+      }
+      listLabel.append(list);context.append(listLabel);
+      const detail=el(doc,'p');const sourceLink=el(doc,'a','View the referenced document');sourceLink.hidden=true;sourceLink.target='_blank';sourceLink.rel='noopener noreferrer';
+      const confirm=doc.createElement('input');confirm.type='checkbox';confirm.name='opportunity_line_confirmed';confirm.value='true';
+      const confirmLabel=el(doc,'label',null,'market-project-check-confirm');confirmLabel.hidden=true;confirmLabel.append(confirm,el(doc,'span','I checked this line against the latest full requirements, including quantity, unit and model.'));
+      context.append(detail,sourceLink,confirmLabel);
+      const quantity=form.querySelector('[name=quantity]');const model=form.querySelector('[name=item_model]');const alternatives=form.querySelector('[name=alternatives]');
+      model.addEventListener('input',()=>{confirm.checked=false;});alternatives.addEventListener('input',()=>{confirm.checked=false;});
+      list.addEventListener('change',()=>{
+        confirm.checked=false;const line=opportunity.equipment.find(l=>l.id===list.value);
+        confirmLabel.hidden=!line;sourceLink.hidden=true;quantity.readOnly=Boolean(line);model.readOnly=Boolean(line?.model);alternatives.disabled=Boolean(line?.model);if(line?.model)alternatives.value='';
+        if(!line){detail.textContent='Enter the exact equipment requirement you confirmed independently.';quantity.value='';model.value='';return;}
+        quantity.value=String(line.quantity);model.value=line.model??'';
+        detail.textContent=(line.page?'PDF page '+line.page+'. ':'')+(line.unit==='UNSTATED'?'Unit was not explicitly labelled; check it. ':'')+(line.guideline?'Guideline only; final quantities need human confirmation. ':'')+(line.model?'Exact model appeared in the document.':'The document gives a specification, not a manufacturer model. Enter the compatible exact model you have checked.');
+        try{const url=new URL(line.sourceUrl);if(url.protocol==='https:'){if(line.page)url.hash='page='+line.page;sourceLink.href=url.href;sourceLink.hidden=false;}}catch{}
+      });
+    }else context.append(el(doc,'p','No equipment quantities could be safely extracted. Use the actual latest bill of quantities; do not estimate quantities from the headline.'));
+    form.prepend(context,field);
   }
   root.querySelector('[data-sourcing-consent]').textContent = String(open.consent ?? '');
   form.hidden = false; say('');
@@ -190,6 +221,7 @@ export async function startSourcing(root = document, fetcher = globalThis.fetch,
     const data = Object.fromEntries(new FormData(form));
     data.alternatives = data.alternatives ? String(data.alternatives).split(/[,/]/).map(s => s.trim()).filter(Boolean) : [];
     data.quantity = Number(data.quantity);
+    if(data.opportunity_line_id&&data.opportunity_line_confirmed!=='true'){say(sourcingMessages.OPPORTUNITY_LINE_REVIEW);return;}
     try { await post(fetcher, '/requests', data); form.hidden = true; say('Check your email for a private link. Ellie starts once you open it.'); }
     catch (e) { say(sourcingMessages[e.code] ?? 'Something went wrong. Try again.'); }
   });

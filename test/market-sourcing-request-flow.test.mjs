@@ -398,3 +398,30 @@ test('existing approved enquiry text does not change; new request asks for exact
  assert.doesNotMatch(old.text,/Incoterm/);assert.match(newer.text,/customs clearing/);
  assert.notEqual(messageHash(old),messageHash(newer));assert.equal(messageHash(old),messageHash(composeEnquiry({...request,search_notes:{}},e,'replies.example.test')));
 });
+
+
+test('source line is server-checked, persisted through email confirmation and refuses approval after an amendment',async()=>{
+ const W=await startWorld();
+ const id='00000000-1111-4000-8000-000000000001',lineId='a'.repeat(24);
+ const row={id:lineId,description:'Lithium battery',model:'Pylontech US3000C',quantity:10,unit:'EACH',sourceUrl:'https://fixture.example/boq.pdf',page:3,row:7,guideline:false};
+ let current={id,title:'Fixture opportunity with actual BOQ',buyer:'Fixture',noticeUrl:'https://fixture.example/notice',where:'Lusaka',forWho:'Installer',requirements:[],respondBy:'2027-01-10T10:00:00Z',respondByLabel:'10 Jan',nextStep:'Official',route:'TENDER',checkedAt:T0.toISOString(),equipment:[row]};
+ W.store.sourceOpportunity=async(k,now)=>k===id&&now<new Date(current.respondBy)?current:null;
+ try{
+  const normal={opportunity_id:id,opportunity_line_id:lineId,opportunity_line_confirmed:'true'};
+  for(const [extra,expected] of [[{opportunity_line_confirmed:false},'OPPORTUNITY_LINE_REVIEW'],[{quantity:11},'OPPORTUNITY_LINE_CHANGED'],[{item_model:'OTHER'},'OPPORTUNITY_LINE_CHANGED'],[{alternatives:['OTHER']},'OPPORTUNITY_LINE_CHANGED'],[{opportunity_line_id:'b'.repeat(24)},'OPPORTUNITY_LINE_CHANGED']]){
+    assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({...normal,...extra}),Math.random().toString())).body.code,expected);
+  }
+  assert.equal(W.outbox.length,0);
+  assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask(normal))).status,202);
+  const link=linkFrom(W.outbox[0]);
+  const v=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/verify`,{key:link.key})).body;
+  assert.equal(v.opportunityLine.id,lineId);assert.equal(v.opportunityLine.stillCurrent,true);assert.equal(v.item.quantity,10);
+  assert.equal(W.store.s.requests[0].search_notes.opportunityLine.id,lineId);
+  assert.doesNotMatch(v.picks[0].message.text,/Fixture opportunity|fixture.example\/boq/);
+  current={...current,equipment:[{...row,id:'c'.repeat(24),quantity:15}]};
+  const stale=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/view`,{key:link.key})).body;
+  assert.equal(stale.opportunityLine.stillCurrent,false);
+  assert.equal((await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/approve`,{key:link.key,enquiry_ids:[v.picks[0].enquiryId]})).body.code,'OPPORTUNITY_LINE_CHANGED');
+  assert.equal(W.outbox.filter(m=>m.kind==='enquiry').length,0);
+ }finally{await W.close();}
+});

@@ -5,3 +5,5 @@
 .market-sourcing-stage{font-weight:600}
 .market-project-check{margin:1.25rem 0}.market-project-check .market-sourcing-form{margin:.75rem 0}.market-project-check .market-project-check-confirm{display:flex;gap:.6rem;align-items:flex-start}.market-project-check-confirm input{width:auto;flex:none;margin-top:.25rem}.market-project-result{overflow-wrap:anywhere}
 .market-project-check [hidden]{display:none}
+
+.market-sourcing-pick [hidden]{display:none}.market-sourcing-pick .market-project-check-confirm{display:flex;gap:.6rem;align-items:flex-start}.market-sourcing-pick .market-project-check-confirm input{width:auto;flex:none;margin-top:.25rem}
