@@ -6,18 +6,18 @@
  * Meta-approved template. Staff choose the record, purpose and channel; they do
  * not type free text into a business-initiated message.
  */
-export const CUSTOMER_NOTICE_PURPOSES = ['COLLECTION_PAYMENT_REMINDER', 'WARRANTY_CLAIM_UPDATE', 'WARRANTY_COVERAGE_EXPIRY', 'PAYGO_PAYMENT_RECEIVED'] as const;
+export const CUSTOMER_NOTICE_PURPOSES = ['COLLECTION_PAYMENT_REMINDER', 'WARRANTY_CLAIM_UPDATE', 'WARRANTY_COVERAGE_EXPIRY', 'PAYGO_PAYMENT_RECEIVED', 'INSTALLATION_STATUS_UPDATE', 'COMMISSIONING_STATUS_UPDATE', 'SERVICE_VISIT_STATUS_UPDATE'] as const;
 export type CustomerNoticePurpose = typeof CUSTOMER_NOTICE_PURPOSES[number];
 export const CUSTOMER_NOTICE_CHANNELS = ['SMS', 'WHATSAPP'] as const;
 export type CustomerNoticeChannel = typeof CUSTOMER_NOTICE_CHANNELS[number];
 
 export type WhatsAppTemplateRef = { name: string; language: string };
 /** Template names Enerlectra proposes to Meta. An organisation can map its own approved names. */
-export const DEFAULT_WHATSAPP_TEMPLATES: Record<CustomerNoticePurpose, WhatsAppTemplateRef> = {
+export const DEFAULT_WHATSAPP_TEMPLATES: Partial<Record<CustomerNoticePurpose, WhatsAppTemplateRef>> = {
   COLLECTION_PAYMENT_REMINDER: { name: 'enerlectra_payment_reminder', language: 'en' },
   WARRANTY_CLAIM_UPDATE: { name: 'enerlectra_warranty_claim_update', language: 'en' },
   WARRANTY_COVERAGE_EXPIRY: { name: 'enerlectra_warranty_end_date', language: 'en' },
-  PAYGO_PAYMENT_RECEIVED: { name: 'enerlectra_payment_received', language: 'en' },
+  PAYGO_PAYMENT_RECEIVED: { name: 'enerlectra_payment_recorded_v2', language: 'en' },
 };
 
 export type ComposedNotice = {
@@ -117,10 +117,14 @@ export function composeWarrantyCoverageExpiry(input: {
 export function whatsappTemplateFor(purpose: CustomerNoticePurpose, configuration: unknown): WhatsAppTemplateRef | null {
   const root = configuration && typeof configuration === 'object' && !Array.isArray(configuration) ? configuration as Record<string, unknown> : {};
   const templates = root.message_templates && typeof root.message_templates === 'object' ? root.message_templates as Record<string, unknown> : null;
+  // Never reuse the old payment template promising a token delivery. New
+  // lifecycle messages use an existing customer-opened chat only.
+  if (['INSTALLATION_STATUS_UPDATE','COMMISSIONING_STATUS_UPDATE','SERVICE_VISIT_STATUS_UPDATE'].includes(purpose)) return null;
   const mapped = templates?.[purpose];
   if (!mapped || typeof mapped !== 'object') return null;
   const { name, language } = mapped as Record<string, unknown>;
   if (typeof name !== 'string' || !/^[a-z0-9_]{1,512}$/.test(name)) return null;
+  if(purpose==='PAYGO_PAYMENT_RECEIVED'&&name!=='enerlectra_payment_recorded_v2')return null;
   return { name, language: typeof language === 'string' && /^[a-z]{2,3}(_[A-Z]{2})?$/.test(language) ? language : 'en' };
 }
 
@@ -134,7 +138,25 @@ export function composePaygoPaymentReceived(input: {
   const amount = formatNoticeAmount(input.amount, input.currency);
   return {
     purpose: 'PAYGO_PAYMENT_RECEIVED',
-    text: `Hello ${name}, this is ${organization}. We have received your payment of ${amount}. Your token is on its way and we will send it to you shortly. Thank you.`,
+    text: `Hello ${name}, this is ${organization}. We have recorded your payment of ${amount}. Token delivery has not been confirmed. Please reply if you need help.`,
     templateParameters: [name, organization, amount],
   };
+}
+
+
+type StatusPurpose='INSTALLATION_STATUS_UPDATE'|'COMMISSIONING_STATUS_UPDATE'|'SERVICE_VISIT_STATUS_UPDATE';
+const lifecycleWords:Record<StatusPurpose,Record<string,string>>={
+ INSTALLATION_STATUS_UPDATE:{OPEN:'Your installation request is recorded.',PLANNED:'Your installation is being planned.',SCHEDULED:'Your installation is scheduled.',IN_PROGRESS:'Your installation work is in progress.',ON_HOLD:'Your installation is on hold. Please contact us for the next step.',INSTALLED:'Your installation work has been recorded as complete. Testing and handover are separate steps.',CANCELLED:'Your installation booking has been cancelled.'},
+ COMMISSIONING_STATUS_UPDATE:{OPEN:'Testing of your equipment is planned.',IN_PROGRESS:'Testing of your equipment is in progress.',PASSED:'The recorded commissioning tests passed. Acceptance is still pending.',FAILED:'Some commissioning checks did not pass. Further checks are needed.',REQUIRES_RETEST:'Your equipment needs further commissioning tests.',ACCEPTED:'The commissioning results have been reviewed and accepted.'},
+ SERVICE_VISIT_STATUS_UPDATE:{OPEN:'Your service visit is recorded.',DISPATCHED:'A technician has been assigned to your visit.',ACCEPTED:'The technician has accepted your service visit.',EN_ROUTE:'Your technician is on the way.',ON_SITE:'Your technician has recorded arrival at your site.',IN_PROGRESS:'Your service visit is in progress.',COMPLETED:'Your service visit has been recorded as complete. Please let us know if the problem remains.',FAILED:'Your service visit could not be completed. Please contact us for the next step.',CANCELLED:'Your service visit has been cancelled.'},
+};
+export function composeLifecycleUpdate(input:{purpose:StatusPurpose;customerName:string;organizationName:string;status:string;scheduledStart?:string|null;equipmentRecorded?:boolean}):ComposedNotice{
+ let words=lifecycleWords[input.purpose][input.status];
+ if(!words)throw new CustomerNoticeError('CUSTOMER_NOTICE_STATUS_UNKNOWN');
+ if(input.purpose==='INSTALLATION_STATUS_UPDATE'&&input.equipmentRecorded&&!['INSTALLED','CANCELLED'].includes(input.status))
+   words='The quoted equipment has been recorded as installed at your site. The installation handover is not yet recorded.';
+ const name=firstName(input.customerName),organization=clean(input.organizationName,60);
+ const schedule=input.purpose==='SERVICE_VISIT_STATUS_UPDATE'&&['OPEN','DISPATCHED','ACCEPTED'].includes(input.status)?formatNoticeDate(input.scheduledStart):null;
+ const date=schedule?' The recorded visit date is '+schedule+'.':'';
+ return {purpose:input.purpose,text:'Hello '+name+', this is '+organization+'. '+words+date,templateParameters:[]};
 }

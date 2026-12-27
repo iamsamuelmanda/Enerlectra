@@ -114,7 +114,7 @@ export async function updateOrganizationContext(body: {
   profileConfiguration: Record<string, unknown>;
   capabilities: Array<{ key: string; status: string; configuration: Record<string, unknown> }>;
   policies?: Array<{ key: string; value: Record<string, unknown> }>;
-}) {
+}, scope?: ApiWriteScope) {
   return apiPut<{
     success: boolean;
     organizationId: string;
@@ -122,7 +122,7 @@ export async function updateOrganizationContext(body: {
     canReadNotifications?: boolean;
     operatingContext: OrganizationOperatingContext;
     permissions: string[];
-  }>('/organization/context', body);
+  }>('/organization/context', body, scope);
 }
 
 export async function listCustomers(options: { search?: string; group?: string; page?: number; pageSize?: number;recordId?:string } = {}) {
@@ -176,6 +176,7 @@ export async function createPartyEngagement(partyId:string,input:{engagementType
   return apiPost('/resources/parties/'+encodeURIComponent(partyId)+'/engagements',input);
 }
 
+export async function getParty(partyId:string) { return apiGet<{party:Party;organizationId:string}>('/resources/parties/'+encodeURIComponent(partyId)); }
 export async function listParties(search = '') {
   const query = search.trim() ? '?search=' + encodeURIComponent(search.trim()) : '';
   return apiGet<{ parties: Party[]; truncated?: boolean; organizationId: string }>('/resources/parties' + query);
@@ -656,11 +657,11 @@ export function searchWorkspace(query:string) {
 
 // Customer notices: payment reminders and warranty messages by SMS or WhatsApp.
 // The server writes the text from the record; the app only chooses the channel.
-export type CustomerNoticePurpose = 'COLLECTION_PAYMENT_REMINDER'|'WARRANTY_CLAIM_UPDATE'|'WARRANTY_COVERAGE_EXPIRY'|'PAYGO_PAYMENT_RECEIVED';
+export type CustomerNoticePurpose = 'COLLECTION_PAYMENT_REMINDER'|'WARRANTY_CLAIM_UPDATE'|'WARRANTY_COVERAGE_EXPIRY'|'PAYGO_PAYMENT_RECEIVED'|'INSTALLATION_STATUS_UPDATE'|'COMMISSIONING_STATUS_UPDATE'|'SERVICE_VISIT_STATUS_UPDATE';
 export type CustomerNoticeChannel = 'SMS'|'WHATSAPP';
-export type CustomerNoticeChannelState = { channel: CustomerNoticeChannel; available: boolean; reason: string|null; mode?: 'SMS'|'WHATSAPP_TEXT'|'WHATSAPP_TEMPLATE'; environment?: 'sandbox'|'live'; template?: { name: string; language: string }|null };
+export type CustomerNoticeChannelState = { channel: CustomerNoticeChannel; available: boolean; reason: string|null; mode?: 'SMS'|'WHATSAPP_TEXT'|'WHATSAPP_TEMPLATE'; environment?: 'sandbox'|'live'; template?: { name: string; language: string }|null; recipientPhone?:string };
 export type CustomerNoticeOptions = {
-  purpose: CustomerNoticePurpose; sourceId: string;
+  purpose: CustomerNoticePurpose; sourceId: string; version:string;organizationId:string;canShareStatus?:boolean;hasStatusLink?:boolean;
   customer: { id: string; name: string; phone: string|null; operator: 'MTN'|'AIRTEL'|'ZAMTEL'|null };
   text: string; channels: CustomerNoticeChannelState[];
   optOuts: Array<{ id: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason: string|null; recorded_at: string }>;
@@ -669,17 +670,18 @@ export type CustomerNoticeOptions = {
   fromPhone?: { available: boolean; reason: string|null; whatsappUrl: string|null; smsUrl: string|null };
 };
 export type CustomerNoticeSendResult = { message?: { id: string; channel: string; delivery_status: string; provider_message_id: string|null; occurred_at: string }; providerAccepted?: boolean; alreadySubmitted?: boolean; outcomeUnknown?: boolean; environment?: 'sandbox'|'live'|null; code?: string; error?: string };
-export async function getCustomerNoticeOptions(purpose: CustomerNoticePurpose, sourceId: string) {
-  return apiGet<CustomerNoticeOptions>('/customer-messages/options?purpose=' + encodeURIComponent(purpose) + '&sourceId=' + encodeURIComponent(sourceId));
+export async function getCustomerNoticeOptions(purpose: CustomerNoticePurpose, sourceId: string,scope?:import('./api').ApiWriteScope) {
+  return apiGet<CustomerNoticeOptions>('/customer-messages/options?purpose=' + encodeURIComponent(purpose) + '&sourceId=' + encodeURIComponent(sourceId),scope);
 }
-export async function sendCustomerNotice(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string }) {
-  return apiPost<CustomerNoticeSendResult>('/customer-messages/send', body);
+export async function sendCustomerNotice(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string;expectedVersion:string;includeStatusLink?:boolean },scope?:import('./api').ApiWriteScope) {
+  return apiPost<CustomerNoticeSendResult>('/customer-messages/send', body,scope);
 }
-export async function recordCustomerNoticeSentFromPhone(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string }) {
-  return apiPost<{ message?: { id: string }; alreadySubmitted?: boolean; sentFromPhone?: boolean }>('/customer-messages/sent-from-phone', body);
+export async function recordCustomerNoticeSentFromPhone(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string;expectedVersion:string },scope?:import('./api').ApiWriteScope) {
+  return apiPost<{ message?: { id: string }; alreadySubmitted?: boolean; sentFromPhone?: boolean }>('/customer-messages/sent-from-phone', body,scope);
 }
-export async function recordCustomerMessageOptOut(body: { customerId: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason?: string }) {
-  return apiPost<{ optOut?: { id: string }; alreadyRecorded?: boolean }>('/customer-messages/opt-outs', body);
+export async function revokeCustomerStatusLinks(body:{purpose:CustomerNoticePurpose;sourceId:string},scope?:import('./api').ApiWriteScope){return apiPost<{revoked:number}>('/customer-messages/status-links/revoke',body,scope);}
+export async function recordCustomerMessageOptOut(body: { customerId: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason?: string },scope?:import('./api').ApiWriteScope) {
+  return apiPost<{ optOut?: { id: string }; alreadyRecorded?: boolean }>('/customer-messages/opt-outs', body,scope);
 }
 // Stock (migration 238): products, locations, levels, serial-numbered units and movements.
 export type StockMovementType = 'RECEIVE'|'TRANSFER'|'ISSUE'|'RETURN'|'ADJUST_IN'|'ADJUST_OUT'|'WRITE_OFF';
@@ -727,14 +729,16 @@ export async function recordPaygoToken(accountId: string, body: { id:string; tok
 export async function closePaygoAccount(accountId: string, body: { status:'REPOSSESSED'|'CANCELLED'; reason:string }) { return apiPost<{ account: PaygoAccount }>('/paygo/accounts/' + encodeURIComponent(accountId) + '/close', body); }
 
 // Quotes and invoices (migration 240).
-export type Quote = { id:string; quote_number:string; customer_id:string; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
+export type Quote = { id:string; quote_number:string; customer_id:string|null; prospect_party_id?:string|null; prospectName?:string|null; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
 export type Invoice = { id:string; invoice_number:string; customer_id:string; site_id:string|null; quote_id:string|null; status:'ISSUED'|'VOID'; issue_date:string; due_date:string; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; collection_obligation_id:string; void_reason:string|null; created_at:string; updated_at:string; paid:number; outstanding:number; paymentStatus:'UNPAID'|'PART_PAID'|'PAID'|'OVERDUE'|'VOID'; collectionStatus:string|null; customerName?:string|null };
 export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
 export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number };
 export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean }>('/sales/summary'); }
-export async function getQuote(quoteId: string) { return apiGet<{ quote: Quote; lines: SalesLine[] }>('/sales/quotes/' + encodeURIComponent(quoteId)); }
+export type QuoteEnquiry = {id:string;channel:string;text:string|null;at:string};
+export async function getQuoteEnquiry(messageId:string,recipient:{customerId?:string;prospectId?:string}) { return apiGet<{enquiry:QuoteEnquiry;organizationId:string}>('/sales/quote-enquiry/'+encodeURIComponent(messageId)+'?'+new URLSearchParams(recipient as Record<string,string>).toString()); }
+export async function getQuote(quoteId: string) { return apiGet<{ quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null }>('/sales/quotes/' + encodeURIComponent(quoteId)); }
 export async function getInvoice(invoiceId: string) { return apiGet<{ invoice: Invoice; lines: SalesLine[]; creditNotes?: CreditNote[] }>('/sales/invoices/' + encodeURIComponent(invoiceId)); }
-export async function saveQuote(body: { id:string; customerId:string; siteId?:string; validUntil?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ quote: Quote }>('/sales/quotes', body); }
+export async function saveQuote(body: { id:string; customerId?:string; prospectPartyId?:string; sourceEnquiryMessageId?:string; siteId?:string; validUntil?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ quote: Quote }>('/sales/quotes', body); }
 export async function setQuoteStatus(quoteId: string, body: { status:'SENT'|'DECLINED'|'EXPIRED'|'CANCELLED'|'DRAFT'; reason?:string }) { return apiPost<{ quote: Quote }>('/sales/quotes/' + encodeURIComponent(quoteId) + '/status', body); }
 export async function acceptQuote(quoteId: string, body: { invoiceId:string; acceptedByName:string; acceptanceReference?:string; dueDate?:string }) { return apiPost<{ invoice: Invoice }>('/sales/quotes/' + encodeURIComponent(quoteId) + '/accept', body); }
 export async function createInvoice(body: { id:string; customerId:string; siteId?:string; dueDate?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ invoice: Invoice }>('/sales/invoices', body); }
@@ -748,11 +752,18 @@ export async function listPaygoAccountsForCustomer(customerId: string) { return 
 
 // Buying, counting and after-sales (migration 242).
 export type PurchaseOrderLine = { line_number:number; product_id:string; quantity_ordered:number|string; quantity_received:number|string; unit_cost:number|string };
-export type PurchaseOrder = { id:string; po_number:string; supplier_party_id:string; supplierName:string|null; status:'DRAFT'|'ORDERED'|'PARTLY_RECEIVED'|'RECEIVED'|'CLOSED'|'CANCELLED'; expected_on:string|null; currency:string; notes:string|null; total:number|string; ordered_at:string|null; closed_reason:string|null; updated_at:string; lines:PurchaseOrderLine[] };
+export type MarketPurchaseOutcome = { expectedDeliveryOn:string|null;recordedReceiptOn:string|null;arrivalStatus:'SCOPE_CHANGED'|'NOT_COMPLETE'|'RECEIPT_DATE_UNVERIFIED'|'RECEIPT_RECORDED_ON_TIME'|'RECEIPT_RECORDED_LATE';quotedDeliveredTotal:number|null;currency:string|null;canReadCost:boolean;canRecordCost:boolean;actualCost:{id:string;total:number;currency:string;recordedAt:string;reference:string;evidenceDocumentId:string;variance:number|null;basis:'STAFF_RECORDED_DOCUMENT_EVIDENCE'}|null };
+export type PurchaseOrder = { id:string; po_number:string; supplier_party_id:string; supplierName:string|null; status:'DRAFT'|'ORDERED'|'PARTLY_RECEIVED'|'RECEIVED'|'CLOSED'|'CANCELLED'; expected_on:string|null; currency:string; notes:string|null; total:number|string; ordered_at:string|null; closed_reason:string|null; updated_at:string; lines:PurchaseOrderLine[]; marketOutcome?:MarketPurchaseOutcome };
 export type StockCountLine = { product_id:string; counted_quantity:number|string|null; counted_serials:string[]|null; system_quantity?:number|string|null; variance?:number|string|null };
 export type StockCount = { id:string; count_number:string; location_id:string; status:'OPEN'|'SUBMITTED'|'APPROVED'|'CANCELLED'; note:string|null; mine:boolean; submitted_at:string|null; approved_at:string|null; created_at:string; lines:StockCountLine[] };
 export type CreditNote = { id:string; credit_number:string; invoice_id:string; customer_id:string; reason:string; subtotal:number|string; tax_total:number|string; total:number|string; reduced_balance:number|string; refund_due:number|string; refund_status:'NONE'|'DUE'|'PAID'; refund_reference:string|null; refunded_at:string|null; created_at:string };
+export async function recordMarketPurchaseCost(orderId:string,body:{id:string;documentId:string;actualTotal:number;currency:string;reference:string;confirmed:true;supersedesId?:string;correctionReason?:string},scope:import('./api').ApiWriteScope){
+ return apiPost<{result:unknown}>('/stock/purchase-orders/'+encodeURIComponent(orderId)+'/market-cost',body,scope);
+}
 export async function listPurchaseOrders() { return apiGet<{ orders: PurchaseOrder[]; canOrder: boolean; canReceive: boolean }>('/stock/purchase-orders'); }
+export type MarketPurchaseOffer = { version:string;offerId:string; requestId:string; supplierName:string; supplierEmail:string; requestedModel:string; alternatives:string[]; quantity:number; deliveredTotal:number; unitCost:number; currency:string; deliveryDate:string; validUntil:string|null; destination:string; quotedAt:string; existingOrderId:string|null; quantityEvidence:string; priceEvidence:string; deliveryEvidence:string };
+export async function getMarketPurchaseOffer(offerId:string,scope?:import('./api').ApiWriteScope) {return apiGet<{offer:MarketPurchaseOffer;organizationId:string}>('/stock/market-offers/'+encodeURIComponent(offerId),scope);}
+export async function prepareMarketPurchaseOffer(offerId:string,body:{id:string;supplierId:string;productId:string;confirmed:true;expectedVersion:string},scope?:import('./api').ApiWriteScope) {return apiPost<{result:PurchaseOrder}>('/stock/market-offers/'+encodeURIComponent(offerId)+'/purchase-order',body,scope);}
 export async function savePurchaseOrder(body: { id:string; supplierId:string; expectedOn?:string; notes?:string; lines:{productId:string;quantity:number;unitCost:number}[] }) { return apiPost<{ result: PurchaseOrder }>('/stock/purchase-orders', body); }
 export async function setPurchaseOrderStatus(orderId: string, body: { status:'ORDERED'|'DRAFT'|'CANCELLED'|'CLOSED'; reason?:string }) { return apiPost<{ result: PurchaseOrder }>('/stock/purchase-orders/' + encodeURIComponent(orderId) + '/status', body); }
 export async function receivePurchaseOrder(orderId: string, body: { id:string; locationId:string; supplierReference?:string; lines:{lineNumber:number;quantity:number;serialNumbers?:string[]}[] }) { return apiPost<{ result: PurchaseOrder }>('/stock/purchase-orders/' + encodeURIComponent(orderId) + '/receipts', body); }
@@ -775,6 +786,6 @@ export async function addConnectedApp(body: { name: string; url: string; authHea
 export async function refreshConnectedApp(id: string) { return apiPost<{ refreshed: boolean }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/refresh', {}); }
 export async function setConnectedAppTool(id: string, tool: string, enabled: boolean) { return apiPatch<{ tool: { name: string; enabled: boolean } }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/tools/' + encodeURIComponent(tool), { enabled }); }
 export async function removeConnectedApp(id: string) { return apiDelete<{ removed: boolean }>('/integrations/connected-apps/' + encodeURIComponent(id)); }
-export async function runConnectedAppTool(id: string, tool: string, input: Record<string, unknown>, confirmed = false) {
-  return apiPost<{ ok: boolean; text: string; app: string }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/tools/' + encodeURIComponent(tool) + '/run', { input, confirmed });
+export async function runConnectedAppTool(id: string, tool: string, input: Record<string, unknown>, confirmed = false, attempt?:{id:string;scope:import('./api').ApiWriteScope}) {
+  return apiPost<{ ok: boolean; text: string; app: string; status?:'SUCCEEDED'|'FAILED'|'UNKNOWN';runId?:string;alreadySubmitted?:boolean }>('/integrations/connected-apps/' + encodeURIComponent(id) + '/tools/' + encodeURIComponent(tool) + '/run', { input, confirmed, ...(attempt?{requestId:attempt.id}:{}) },attempt?.scope);
 }

@@ -93,8 +93,8 @@ export const STANDARD_TEMPLATES = [
   { purpose: 'WARRANTY_COVERAGE_EXPIRY', name: 'enerlectra_warranty_end_date', category: 'UTILITY' as const,
     body: 'Hello {{1}}, this is {{2}}. The {{3}} warranty on your {{4}} ends on {{5}}. If you think this date is wrong or have a question about your warranty, reply to this message.',
     examples: ['Mwila', 'Sunrise Solar', 'standard', 'solar inverter', '31 Jan 2027'] },
-  { purpose: 'PAYGO_PAYMENT_RECEIVED', name: 'enerlectra_payment_received', category: 'UTILITY' as const,
-    body: 'Hello {{1}}, this is {{2}}. We have received your payment of {{3}}. Your token is on its way and we will send it to you shortly. Thank you.',
+  { purpose: 'PAYGO_PAYMENT_RECEIVED', name: 'enerlectra_payment_recorded_v2', category: 'UTILITY' as const,
+    body: 'Hello {{1}}, this is {{2}}. We have recorded your payment of {{3}}. Token delivery has not been confirmed. Please reply if you need help.',
     examples: ['Mwila', 'Sunrise Solar', 'ZMW 350.00'] },
 ] as const;
 

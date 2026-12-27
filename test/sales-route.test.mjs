@@ -128,3 +128,48 @@ test('installation handoff displays applied Collections balance, never infers an
  const mismatched=await call(db,'GET',url);
  assert.equal(mismatched.data.payment,null);
 });
+
+test('a saved prospect quotes without a customer; recipient names stay scoped and acceptance uses the existing transaction',async()=>{
+ const prospect='00000000-0000-4000-8000-000000000011';
+ const db=database(['sales.read','sales.write','customer.read','relationship.read']);
+ db.rows.parties=[{id:prospect,organization_id:org,display_name:'Interested business'}, {id:'foreign',organization_id:'foreign',display_name:'Forbidden'}];
+ db.rows.quotes[0].customer_id=null;db.rows.quotes[0].prospect_party_id=prospect;
+ const list=await call(db,'GET','/summary');assert.equal(list.status,200);assert.equal(list.data.quotes[0].prospectName,'Interested business');assert.equal(list.data.quotes[0].customerName,null);
+ const detail=await call(db,'GET','/quotes/'+quote);assert.equal(detail.data.quote.prospectName,'Interested business');
+ assert.ok(db.queries.filter(q=>q.table==='parties').every(q=>q.filters.some(([kind,key,value])=>kind==='eq'&&key==='organization_id'&&value===org)));
+ const saved=await call(db,'POST','/quotes',{id:req,prospectPartyId:prospect,lines:[{description:'Labour',quantity:1,unitPrice:4000}]});
+ assert.equal(saved.status,201);assert.equal(db.calls.at(-1).name,'save_quote');assert.equal(db.calls.at(-1).args.p_payload.prospectPartyId,prospect);assert.ok(!('customerId' in db.calls.at(-1).args.p_payload));
+ const count=db.calls.length;
+ assert.equal((await call(db,'POST','/quotes',{id:req,prospectPartyId:prospect,customerId:cust,lines:[]})).status,422);
+ assert.equal(db.calls.length,count);
+ const restricted=database(['sales.read','sales.write']);restricted.rows.quotes[0].prospect_party_id=prospect;restricted.rows.quotes[0].customer_id=null;
+ assert.equal((await call(restricted,'GET','/quotes/'+quote)).data.quote.prospectName,null);
+ assert.equal((await call(restricted,'POST','/quotes',{id:req,prospectPartyId:prospect,lines:[]})).status,403);
+ assert.equal(restricted.calls.length,0);
+});
+
+test('only communication-authorized sales staff see the exact source enquiry; its text is never added to quote notes',async()=>{
+ const message='00000000-0000-4000-8000-000000000010';
+ const allowed=database(['sales.read','sales.write','communication.read','customer.read']);
+ allowed.rows.quotes[0].source_enquiry_message_id=message;
+ const original=allowed.rpc;
+ allowed.rpc=async(name,args)=>{
+   if(name==='read_quote_enquiry'){
+     allowed.calls.push({name,args});
+     return {data:{id:message,text:'Private budget discussion',channel:'WHATSAPP',at:today},error:null};
+   }
+   return original(name,args);
+ };
+ const detail=await call(allowed,'GET','/quotes/'+quote);
+ assert.equal(detail.status,200);assert.equal(detail.data.enquiry.text,'Private budget discussion');
+ assert.ok(!JSON.stringify(detail.data.quote).includes('Private budget discussion'));
+ assert.ok(!('source_enquiry_message_id' in detail.data.quote));
+ assert.deepEqual(allowed.calls[0],{name:'read_quote_enquiry',args:{p_org:org,p_actor:actor,p_message:message,p_customer:cust,p_prospect:null}});
+ const limited=database(['sales.read','sales.write','customer.read']);limited.rows.quotes[0].source_enquiry_message_id=message;
+ const restricted=await call(limited,'GET','/quotes/'+quote);assert.equal(restricted.status,200);assert.equal(restricted.data.enquiry,null);
+ assert.equal(limited.calls.length,0);
+ const denied=await call(limited,'POST','/quotes',{id:req,customerId:cust,sourceEnquiryMessageId:message,lines:[]});
+ assert.equal(denied.status,403);assert.equal(limited.calls.length,0);
+ const save=await call(allowed,'POST','/quotes',{id:req,customerId:cust,sourceEnquiryMessageId:message,lines:[]});
+ assert.equal(save.status,201);assert.equal(allowed.calls.at(-1).args.p_payload.sourceEnquiryMessageId,message);
+});

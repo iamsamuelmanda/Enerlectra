@@ -163,19 +163,79 @@ try {
   assert.equal(await tenderPage.getByText(/Reported call\. Ellie hasn’t checked the buyer’s own notice/).count(), 2);
   await tenderPage.screenshot({ path: process.env.MARKET_SHOT_DIR ? process.env.MARKET_SHOT_DIR + '/market-reported-tenders-1280.png' : '/dev/null', fullPage: true }).catch(() => {});
   await tenders.close();
-  // Sourcing genuinely ready: "Find equipment" appears and opens the request page.
-  const ready = await browser.newContext({ viewport: { width: 390, height: 800 } });
-  await ready.route('**/api/market/**', route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/api/market/sourcing/status') return route.fulfill({ json: { open: true, ready: true, consent: 'x' } });
-    if (path === '/api/market/opportunities') return route.fulfill({ json: { opportunities: [], generatedAt: new Date().toISOString() } });
-    return route.fulfill({ json: { deals: [], next: null, generatedAt: new Date().toISOString() } });
-  });
-  const readyPage = await ready.newPage();
-  await readyPage.goto(origin + '/market/');
-  assert.equal(await readyPage.getByRole('link', { name: /Find equipment/ }).getAttribute('href'), '/market/source/');
-  await readyPage.screenshot({ path: process.env.MARKET_SHOT_DIR ? process.env.MARKET_SHOT_DIR + '/market-sourcing-ready-390.png' : '/dev/null', fullPage: true }).catch(() => {});
-  await ready.close();
+  // The verified opportunity can start an equipment request, but a closed or unready path cannot.
+  for (const width of [390,1280]) {
+    const ready = await browser.newContext({ viewport: { width, height: 800 } });
+    const submitted=[];
+    const line={id:'a'.repeat(24),description:'Hybrid inverter 48V',quantity:1,unit:'EACH',model:'PMP482505012',sourceUrl:'https://mwanzahealth.example.org/boq.pdf',page:3,row:12,guideline:false};
+    const current={...opportunity,respondBy:new Date(Date.now()+7*86400000).toISOString(),equipment:[line]};
+    const delivery=new Date(Date.now()+28*86400000).toISOString().slice(0,10),expiry=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+    const requestId=uid(90);
+    const complete={kind:'FULL',suppliers:['Fixture local supplier'],deliveredTotal:{currency:'ZMW',amount:15000},quantity:1,latestDelivery:delivery,caveats:[],commercial:{ready:true,missing:[],exactModel:'PMP482505012',landedCostEvidence:'Supplier states all costs included',validUntil:expiry,warranty:'5 years'}};
+    const importCandidate={supplierName:'Fixture direct exporter',model:'PMP482505012',quantity:1,goodsSubtotal:{amount:500,currency:'USD'},handover:{term:'FCA',place:'Johannesburg warehouse'},origin:'Netherlands',packing:'one package',validUntil:expiry,warranty:'5 years',needBy:delivery,destination:'Lusaka, Zambia'};
+    const incomplete={...complete,suppliers:['Fixture other supplier'],deliveredTotal:{currency:'USD',amount:450},commercial:{ready:false,missing:['All-in freight/delivery, insurance, taxes, duties and clearing without excluded charges']}};
+    await ready.route('**/api/market/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/market/sourcing/status') return route.fulfill({ json: { open: true, ready: true, consent: 'x' } });
+      if (path === '/api/market/opportunities') return route.fulfill({ json: { opportunities: [current], generatedAt: new Date().toISOString() } });
+      if (path === '/api/market/sourcing/requests') {submitted.push(route.request().postDataJSON());return route.fulfill({status:202,json:{accepted:true}});}
+      if (path.endsWith('/verify')) return route.fulfill({json:{stage:'IN_PROGRESS',item:{quantity:1,model:'PMP482505012',destination:'Lusaka, Zambia',needBy:delivery},opportunity:{...current,stillOpen:true},opportunityLine:{...line,stillCurrent:true},answer:{state:'OPTIONS_READY',options:[complete,incomplete],notes:[],importCandidates:[importCandidate]}}});
+      return route.fulfill({ json: { deals: [], next: null, generatedAt: new Date().toISOString() } });
+    });
+    const page = await ready.newPage(); const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(origin + '/market/');
+    assert.equal(await page.getByRole('link', { name: /Find equipment/ }).getAttribute('href'), '/market/source/');
+    await page.getByRole('link',{name:'Cost equipment for this job'}).click();
+    await page.getByRole('heading',{name:current.title}).waitFor();
+    await page.getByLabel('Equipment quantities Ellie found in the notice').selectOption(line.id);
+    assert.equal(await page.getByLabel('Exact item or model').inputValue(),'PMP482505012');
+    assert.equal(await page.getByLabel('Quantity',{exact:true}).inputValue(),'1');
+    await page.getByText('PDF page 3.',{exact:false}).waitFor();
+    await page.getByLabel('Deliver to (town or city)').fill('Lusaka');
+    await page.getByLabel('Needed by').fill(delivery);
+    await page.getByLabel('Your email').fill('fixture@example.test');
+    await page.getByRole('button',{name:'Ask Ellie'}).click();
+    await page.getByText('Check the published equipment line before asking Ellie to source it.').waitFor();
+    assert.equal(submitted.length,0);
+    await page.getByLabel('I checked this line against the latest full requirements, including quantity, unit and model.').check();
+    await page.getByRole('button',{name:'Ask Ellie'}).click();
+    await page.getByText('Check your email for a private link.').waitFor();
+    assert.equal(submitted.length,1);assert.equal(submitted[0].opportunity_id,current.id);assert.equal(submitted[0].opportunity_line_id,line.id);assert.equal(submitted[0].opportunity_line_confirmed,'true');
+    await page.goto(origin+'/market/source/#r='+requestId+'&k='+'a'.repeat(43));
+    await page.getByText('Can this project make money?').waitFor();
+    await page.getByText('Selected equipment: 1 × Hybrid inverter 48V (PDF page 3).').waitFor();
+    await page.getByText('Still to verify: All-in freight/delivery, insurance, taxes, duties and clearing without excluded charges').waitFor();
+    assert.equal(await page.locator('select').first().locator('option').count(),1,'unconfirmed import must not be selectable');
+    await page.getByLabel('Expected project revenue (K)').fill('50000');
+    await page.getByLabel('All remaining project costs (K)').fill('25000');
+    await page.getByLabel('Target profit margin % (optional)').fill('20');
+    await page.getByLabel('I checked the full scope and all cash costs and revenue on a consistent basis.').check();
+    await page.getByRole('button',{name:'Check project costs'}).click();
+    await page.getByText('Meets your stated cash margin target').waitFor();
+    await page.getByText(/Modelled cash surplus before any unlisted costs: K10,000.00/).waitFor();
+    await page.getByLabel('All remaining project costs (K)').fill('35000');
+    await page.getByRole('button',{name:'Check project costs'}).click();
+    await page.getByText('Below your stated cash margin target').waitFor();
+    await page.getByRole('heading',{name:'Check a direct import route'}).waitFor();
+    await page.getByRole('button',{name:'Calculate independent landed estimate'}).click();
+    await page.getByText('No landed estimate yet — missing evidence:').waitFor();
+    await page.getByLabel('Kwacha per supplier quote currency').fill('22.744');
+    await page.getByLabel('Exchange rate date',{exact:true}).fill(new Date().toISOString().slice(0,10));
+    await page.getByLabel('Exchange rate source',{exact:true}).fill('Test bank rate');
+    for(const label of ['Remaining origin/export charges after named handover','International freight to Zambia','Cargo insurance','Customs duty and any additional import levy','Import VAT or other applicable tax','Clearing and brokerage','Delivery from entry point to the requested site','Other charges (handling, storage, fees, contingency)']){
+      await page.getByLabel(label+' (K)',{exact:true}).fill(label==='International freight to Zambia'?'1500':'0');
+      await page.getByLabel(label+' — evidence reference',{exact:true}).fill('Fixture carrier or clearing quote');
+    }
+    await page.getByLabel('Freight provider’s estimated arrival at destination').fill(delivery);
+    await page.getByLabel('Arrival quote reference').fill('Test freight ETA');
+    await page.getByLabel('I checked the independent evidence covers the same goods, quantity, handover, destination and import date; no charges are counted twice.').check();
+    await page.getByRole('button',{name:'Calculate independent landed estimate'}).click();
+    await page.getByText('Estimated arrival meets need-by date').waitFor();
+    await page.getByText(/Estimated landed cash cost: K12,872.00/).waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'no horizontal overflow');
+    assert.deepEqual(errors,[]);
+    await ready.close();
+  }
   // A job that closes while the page is open drops off, and the page says there is none, with no reload.
   const closing = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await closing.addInitScript(() => { const real = window.setInterval; window.setInterval = (fn, ms, ...rest) => real(fn, ms >= 60_000 ? 400 : ms, ...rest); });

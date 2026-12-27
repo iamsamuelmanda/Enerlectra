@@ -119,3 +119,13 @@ test('installing a quote’s equipment takes product and quantity from the quote
   const r=await call(db,'POST',path,{locationId:store});assert.equal(r.status,status,message);assert.equal(r.data.code,message);
  }
 });
+
+test('Market offer read returns a safe 404 for a different verified buyer and never leaks private errors',async()=>{
+ const url='/market-offers/'+panel;
+ for(const [message,status,code] of [['MARKET_OFFER_NOT_FOUND',404,'MARKET_OFFER_NOT_FOUND'],['MARKET_OFFER_STALE',409,'MARKET_OFFER_STALE'],['MARKET_OFFER_TERMS_INVALID',422,'MARKET_OFFER_TERMS_INVALID'],['internal private database details',500,'STOCK_OPERATION_FAILED']]){
+  const db=database(['stock.read','purchasing.write']);db.error={code:'P0001',message};
+  const result=await call(db,'GET',url);assert.equal(result.status,status,JSON.stringify(result.data));assert.equal(result.data.code,code);assert.ok(!JSON.stringify(result.data).includes('internal private database details'));
+  assert.deepEqual(db.calls[0],{name:'read_market_offer_for_purchase',args:{p_organization_id:org,p_actor_id:actor,p_offer_id:panel}});
+ }
+ const noPermission=database(['stock.read']);assert.equal((await call(noPermission,'GET',url)).status,403);assert.equal(noPermission.calls.length,0);
+});

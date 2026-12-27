@@ -96,7 +96,11 @@ export function createEllieConversationOperationRegistry(
  // Tools from connected apps only read; they run straight away, and only for people who can ask Ellie.
  const taken=new Set(byTool.keys());
  const connected=connectedTools.map(tool=>({tool,id:ellieToolId(tool.appName,tool.toolName,taken)}));
- const handlers=Object.fromEntries(connected.map(({tool,id})=>[id,async(input:Record<string,unknown>)=>tool.run(input)]));
+ const handlers=Object.fromEntries(connected.map(({tool,id})=>[id,async(input:Record<string,unknown>,context:{organizationId:string;actorId:string})=>{
+  const current=await loadCurrentTenant();
+  if(current.organizationId!==tenant.organizationId||current.actorId!==tenant.actorId||context.organizationId!==current.organizationId||context.actorId!==current.actorId||!current.permissions.includes('recommendation.generate'))throw new Error('ELLIE_CURRENT_AUTHORITY_CHANGED');
+  return tool.run(input);
+ }]));
  return new EllieCapabilityRegistry([...definitions.map(d=>({
   id:d.adapterKey.toLowerCase(),version:d.version,description:d.description!,permission:d.requiredPermission,
   inputSchema:d.inputSchema!,execution:'MUTATING' as const,approvalPolicy:'ALWAYS' as const,

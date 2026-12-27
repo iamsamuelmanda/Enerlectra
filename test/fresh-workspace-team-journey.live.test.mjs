@@ -94,8 +94,18 @@ test('a blank workspace imports a customer and an invited technician finishes th
   await page.getByRole('heading',{name:'How does CI Fresh Workspace '+run+' operate?'}).waitFor();
   await page.getByRole('button',{name:'Skip',exact:true}).click();
   await page.getByRole('heading',{name:'How do you run daily work?'}).waitFor();
+  const setupSave = page.waitForResponse(response => response.url().endsWith('/api/organization/context') && response.request().method()==='PUT',{timeout:30_000});
   await page.getByRole('button',{name:'Continue',exact:true}).click();
-  await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor();
+  const setupResponse = await setupSave;
+  assert.equal(setupResponse.status(),200,'team setup must be saved before advancing');
+  const setupResult = await setupResponse.json();
+  assert.equal(setupResult.organizationId,organizationId);
+  assert.equal(setupResult.operatingContext.profileConfiguration.team_structure,'SOLO');
+  await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor({timeout:10_000}).catch(async error=>{
+    const headings=await page.getByRole('heading').allTextContents();
+    const alerts=await page.getByRole('alert').allTextContents();
+    throw new Error('Saved setup did not advance: headings '+headings.join(' | ').slice(0,200)+'; alerts '+alerts.join(' | ').slice(0,200),{cause:error});
+  });
   await page.getByRole('button',{name:'Skip for now',exact:true}).click();
   await page.getByRole('heading',{name:'Start your first real job'}).waitFor();
   await page.getByRole('button',{name:'Open my workspace Home',exact:true}).click();

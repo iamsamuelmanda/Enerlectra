@@ -1,3 +1,4 @@
+import { pdfEquipmentRequirements, publicEquipmentRows, type EquipmentRead } from './marketEquipmentRequirements.js';
 import { robotsAllows, type FetchText } from './marketSourcingSearch.js';
 
 // Enerlectra Market demand finder, part 1: finding and verifying leads (migration 267).
@@ -29,9 +30,9 @@ export type LeadRow = {
   outcome: string | null;
 };
 
-export type NoticeText = { url: string; title: string; text: string };
+export type NoticeText = { url: string; title: string; text: string; equipment?: EquipmentRead; linkedEquipmentPdf?: string|null };
 
-export type CheckResult = { code: string; result: 'PASS' | 'FAIL' | 'REVIEW'; evidence: string };
+export type CheckResult = { code: string; result: 'PASS' | 'FAIL' | 'REVIEW'; evidence: string; equipment?: EquipmentRead };
 
 export type Verification = {
   status: 'VERIFIED' | 'REVIEW' | 'REJECTED';
@@ -130,7 +131,10 @@ export function verifyLead(lead: Pick<LeadRow, 'buyer_domain' | 'buyer_domain_ba
   } else if (!notice) {
     checks.push({ code: 'published_by_buyer', result: 'REVIEW', evidence: 'the buyer\'s notice could not be read (it may be a PDF); a person must read it' });
   } else {
-    checks.push({ code: 'published_by_buyer', result: 'PASS', evidence: `notice read at ${noticeUrl.hostname} (${lead.buyer_domain_basis === 'SOURCE' ? 'buyer page Ellie watches' : 'buyer domain confirmed by a person'})` });
+    const read=notice.equipment;
+    const rows=read?publicEquipmentRows(read.rows,noticeUrl.href):[];
+    checks.push({ code: 'published_by_buyer', result: 'PASS', evidence: `notice read at ${noticeUrl.hostname} (${lead.buyer_domain_basis === 'SOURCE' ? 'buyer page Ellie watches' : 'buyer domain confirmed by a person'})`,
+      ...(read?{equipment:{rows,state:rows.length?'PARTIAL':'MISSING',note:read.note}}:{}) });
   }
   if (!notice || checks[0].result === 'FAIL') return finish(checks, empty);
 
@@ -256,7 +260,7 @@ export function verifyDemandPdf(lead: LeadRow, pages: string[] | null, now: Date
       evidence: 'PDF text was unavailable. It may be scanned, restricted, unreadable or too large.',
     }], fields);
   }
-  checks.push({ code: 'published_by_buyer', result: 'PASS', evidence: 'Read the PDF hosted on the configured buyer site.' });
+  checks.push({ code: 'published_by_buyer', result: 'PASS', evidence: 'Read the PDF hosted on the configured buyer site.', equipment:pdfEquipmentRequirements(pages,lead.buyer_notice_url??'') });
   checks.push({ code: 'pdf_reviewed', result: 'REVIEW', evidence: 'PDF discovery only; confirm amendments and submission route on the buyer site.' });
   const fullText = pages.join('\n');
   const title = pages[0]?.split('\n').find(line => line.length >= 20 && SOLAR.test(line));

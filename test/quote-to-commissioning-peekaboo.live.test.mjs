@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,randomBytes,createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizationCapabilityRegistry.ts';
 import { openNativeSupportBrowser } from './helpers/native-support-browser.mjs';
@@ -29,6 +29,8 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
   }));
   const [owner, reviewer] = people;
   let org, browser;
+  const marketIds={request:randomUUID(),approval:randomUUID(),enquiry:randomUUID(),inbound:randomUUID(),offer:randomUUID()};
+  let marketFixtureStarted=false;
   const ok = async q => { const r = await q; assert.ifError(r.error); return r.data; };
   async function req(path, method = 'GET', data, statuses = [200], who = owner) {
     const response = await fetch(local + '/api' + path, { method, headers: {
@@ -149,6 +151,31 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     const passed = await req('/capability-operations/commissioning/' + commissioning.id + '/tests', 'POST',
       { testCode: 'INSULATION', testName: 'Insulation resistance', isRequired: true, result: 'PASS', evidence, finalize: true }, [201]);
     assert.equal(passed.runStatus, 'PASSED');
+    // Staff can preview customer-safe status from the persisted native records.
+    // No provider is called and no actual customer receives a message.
+    const installUpdate=await req('/customer-messages/options?purpose=INSTALLATION_STATUS_UPDATE&sourceId='+installationId);
+    assert.equal(installUpdate.customer.id,customer.id);assert.match(installUpdate.text,/quoted equipment has been recorded as installed/);assert.match(installUpdate.text,/handover is not yet recorded/);
+    const beforeAcceptance=await req('/customer-messages/options?purpose=COMMISSIONING_STATUS_UPDATE&sourceId='+commissioning.id);
+    assert.equal(beforeAcceptance.customer.id,customer.id);assert.match(beforeAcceptance.text,/Acceptance is still pending/);
+    // A synthetic queued notice proves the real scoped, expiring public status
+    // projection without using any business number, provider credential or send.
+    const statusActor=await ok(admin.from('actors').select('id').eq('auth_user_id',owner.userId).single());
+    const statusConnection=await ok(admin.from('integration_connections').insert({organization_id:org,provider_key:'WHATSAPP_BUSINESS',
+      connector_key:'ci-status-'+run,display_name:'Synthetic status check',auth_method:'API_KEY',credential_digest:createHash('sha256').update(randomUUID()).digest('hex'),
+      credential_ciphertext:'CI-NOT-A-PROVIDER-CREDENTIAL',configuration:{synthetic:true,granted_provider_scopes:['whatsapp_business_messaging']},status:'ACTIVE',
+      access_scopes:{read:true,proposed_write:false,execute:false}}).select('id').single());
+    const statusContact=await ok(admin.from('communication_contacts').insert({organization_id:org,connection_id:statusConnection.id,channel:'WHATSAPP',
+      external_contact_id:'wa:260000000000',customer_id:customer.id,verification_status:'VERIFIED',verified_by_actor_id:statusActor.id,verified_at:new Date().toISOString()}).select('id').single());
+    const statusMessage=await ok(admin.from('communication_messages').insert({organization_id:org,connection_id:statusConnection.id,contact_id:statusContact.id,channel:'WHATSAPP',
+      direction:'OUTBOUND',message_type:'text',text_body:'Synthetic status check only; never sent',delivery_status:'QUEUED',occurred_at:new Date().toISOString(),
+      provenance:{source:'ENERLECTRA_CUSTOMER_NOTICE',actor_id:statusActor.id,notice_purpose:'COMMISSIONING_STATUS_UPDATE',notice_source_id:commissioning.id,customer_id:customer.id,include_status_link:true}}).select('id').single());
+    const statusToken=randomBytes(32).toString('base64url');
+    await ok(admin.rpc('issue_customer_status_check',{p_org:org,p_actor:statusActor.id,p_message:statusMessage.id,p_hash:createHash('sha256').update(statusToken).digest('hex')}));
+    const checkStatus=()=>fetch(local+'/api/public/customer-status/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:statusToken})});
+    const currentStatus=await checkStatus();assert.equal(currentStatus.status,200);const publicStatus=await currentStatus.json();
+    assert.match(publicStatus.status,/acceptance is still pending/);assert.deepEqual(Object.keys(publicStatus).sort(),['checkedAt','detail','expiresAt','status','title']);
+
+
     // Signing into Supabase does not create an application actor. Seed the independent
     // synthetic second owner explicitly; the authenticated acceptance below still uses the real API.
     const actor = await ok(admin.from('actors').insert({ auth_user_id: reviewer.userId, actor_type: 'HUMAN', email: reviewer.email, status: 'ACTIVE' }).select('id').single());
@@ -157,16 +184,111 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     await ok(admin.from('membership_roles').upsert({ membership_id: member.id, role_id: ownerRole.role_id }, { onConflict: 'membership_id,role_id' }));
     await req('/capability-operations/commissioning/' + commissioning.id + '/acceptance', 'POST',
       { acceptanceStatement: 'Independently reviewed the checks', evidence }, [200, 201], reviewer);
+    const afterAcceptance=await req('/customer-messages/options?purpose=COMMISSIONING_STATUS_UPDATE&sourceId='+commissioning.id);
+    assert.match(afterAcceptance.text,/reviewed and accepted/);assert.notEqual(afterAcceptance.version,beforeAcceptance.version);
+    const acceptedStatus=await checkStatus();assert.equal(acceptedStatus.status,200);assert.match((await acceptedStatus.json()).status,/reviewed and accepted/);
+    await req('/customer-messages/status-links/revoke','POST',{purpose:'COMMISSIONING_STATUS_UPDATE',sourceId:commissioning.id});
+    assert.equal((await checkStatus()).status,404);
+    await ok(admin.from('communication_messages').update({delivery_status:'FAILED'}).eq('organization_id',org).eq('id',statusMessage.id));
+
+
     const equipment = await req('/capability-operations/commissioning/' + commissioning.id + '/equipment', 'POST',
       { assetId: asset.id, warranty: { policyReference: 'CI-MFR-5Y', coverageType: 'Manufacturer warranty', months: 60, evidenceReference: 'CI warranty card' } }, [201]);
     assert.ok(equipment.record);
     const coverage = await ok(admin.from('asset_warranty_coverages').select('coverage_type,starts_on,ends_on,status').eq('organization_id', org).eq('asset_id', asset.id));
     assert.equal(coverage.length, 1); assert.equal(coverage[0].status, 'ACTIVE'); assert.equal(coverage[0].coverage_type, 'Manufacturer warranty');
+    // The next enquiry is not a customer. Use the existing inbox prospect step,
+    // quote it, decline once, then accept a new quote: no premature conversion.
+    // Connected activity requires a same-organization connection for every provider message.
+    // Reuse the synthetic, non-executable WhatsApp connection, not a real provider credential.
+    const contact=await ok(admin.from('communication_contacts').insert({organization_id:org,connection_id:statusConnection.id,channel:'WHATSAPP',external_contact_id:'wa:260000000001',verification_status:'UNMATCHED'}).select('id').single());
+    const initialMessage=await ok(admin.from('communication_messages').insert({organization_id:org,connection_id:statusConnection.id,contact_id:contact.id,channel:'WHATSAPP',direction:'INBOUND',message_type:'text',text_body:'Synthetic enquiry for a controller',occurred_at:new Date().toISOString()}).select('id').single());
+    const {partyId}=await req('/communications/contacts/'+contact.id+'/prospect','POST',{name:'CI prospective customer'},[201]);
+    const inbox=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
+    assert.equal(inbox.kind,'PROSPECT');assert.equal(inbox.prospectPartyId,partyId);assert.equal(inbox.customerId,null);
+    const source=await req('/sales/quote-enquiry/'+initialMessage.id+'?prospectId='+partyId);
+    assert.equal(source.enquiry.id,initialMessage.id);assert.equal(source.enquiry.text,'Synthetic enquiry for a controller');
+    const quoteLines=[{description:'CI controller',quantity:1,unitPrice:100}];
+    const matchingCustomers=()=>ok(admin.from('customers').select('id,party_id').eq('organization_id',org).eq('party_id',partyId));
+    async function presentProspectQuote(decision){
+      const id=randomUUID();const saved=await req('/sales/quotes','POST',{id,prospectPartyId:partyId,sourceEnquiryMessageId:initialMessage.id,lines:quoteLines},[201]);
+      assert.equal(saved.quote.customer_id,null);assert.equal(saved.quote.prospect_party_id,partyId);assert.equal((await matchingCustomers()).length,0);
+      await req('/sales/quotes/'+id+'/status','POST',{status:'SENT'});
+      const detail=await req('/sales/quotes/'+id);
+      assert.equal(detail.enquiry.id,initialMessage.id);assert.equal(detail.enquiry.text,'Synthetic enquiry for a controller');
+      assert.ok(!JSON.stringify(detail.quote).includes('Synthetic enquiry for a controller'));
+      const current=detail.quote;
+      const issued=await req('/sales/quotes/'+id+'/customer-review','POST',{expectedVersion:current.updated_at},[201]);
+      const decisionResponse=await fetch(local+'/api/public/quote-review/decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:issued.token,decision,name:'CI prospective customer'})});
+      assert.equal(decisionResponse.status,200);assert.equal((await decisionResponse.json()).decision,decision);
+      assert.equal((await matchingCustomers()).length,0,'A customer is not created just because a review link has been sent or answered');
+      return {id,linkId:issued.review.id};
+    }
+    const declined=await presentProspectQuote('DECLINED');
+    await req('/sales/quotes/'+declined.id+'/customer-review/'+declined.linkId+'/finalize','POST',{},[409]);
+    assert.equal((await matchingCustomers()).length,0,'Decline does not convert the prospect');
+    const acceptedProspect=await presentProspectQuote('APPROVED');
+    const finalized=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
+    const canonicalCustomers=await matchingCustomers();assert.equal(canonicalCustomers.length,1);
+    assert.equal(finalized.invoice.customer_id,canonicalCustomers[0].id);
+    const acceptedDetail=await req('/sales/quotes/'+acceptedProspect.id);
+    assert.equal(acceptedDetail.enquiry.id,initialMessage.id);
+    const acceptedQuote=acceptedDetail.quote;
+    assert.equal(acceptedQuote.status,'ACCEPTED');assert.equal(acceptedQuote.customer_id,canonicalCustomers[0].id);assert.equal(acceptedQuote.prospect_party_id,partyId);
+    const rebound=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
+    assert.equal(rebound.customerId,canonicalCustomers[0].id);assert.equal(rebound.kind,'CUSTOMER');
+    const preserved=await ok(admin.from('communication_messages').select('id,contact_id').eq('organization_id',org).eq('id',initialMessage.id).single());
+    assert.equal(preserved.contact_id,contact.id);
+    const replayQuote=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
+    assert.equal(replayQuote.invoice.id,finalized.invoice.id);assert.equal((await matchingCustomers()).length,1);
+    await ok(admin.from('integration_connections').update({status:'REVOKED'}).eq('organization_id',org).eq('id',statusConnection.id));
+    // Synthetic, matched supplier evidence only, never a provider send. Market
+    // stays optional; the owner authorizes carrying one offer into this business.
+    marketFixtureStarted=true;
+    const marketSupplierEmail='market-supplier-'+run+'@example.invalid';
+    const marketSupplier=(await req('/resources/parties','POST',{partyKind:'ORGANIZATION',displayName:'CI Market supplier',email:marketSupplierEmail},[201])).party;
+    const future=days=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+    await ok(admin.from('market_sourcing_requests').insert({id:marketIds.request,buyer_email:owner.email,summary:'CI synthetic offer '+run,status:'OPEN',
+      item_model:'CI 6 mm cable',quantity:10,destination_city:'Kabwe',destination_country:'Zambia',need_by:future(10),email_verified_at:new Date().toISOString()}));
+    await ok(admin.from('market_sourcing_approvals').insert({id:marketIds.approval,request_id:marketIds.request,approved_by_email:owner.email,
+      follow_up_max:0,follow_up_after_days:2,valid_until:new Date(Date.now()+10*86400000).toISOString()}));
+    await ok(admin.from('market_sourcing_enquiries').insert({id:marketIds.enquiry,request_id:marketIds.request,supplier_name:'CI Market supplier',
+      supplier_email:marketSupplierEmail,reply_token:run.replaceAll('-','').replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16))),
+      status:'SENT',approval_id:marketIds.approval,sent_at:new Date().toISOString()}));
+    await ok(admin.from('market_sourcing_inbound_emails').insert({id:marketIds.inbound,resend_email_id:randomUUID(),webhook_message_id:'ci-market-'+run,
+      match_status:'MATCHED',request_id:marketIds.request,enquiry_id:marketIds.enquiry,from_address:marketSupplierEmail}));
+    await ok(admin.from('market_sourcing_quotes').insert({id:marketIds.offer,request_id:marketIds.request,enquiry_id:marketIds.enquiry,inbound_email_id:marketIds.inbound,
+      status:'SUPPLIER_STATED',facts:{quantityAvailable:{value:10,source:'email',words:'10 in stock'},deliveredTotal:{value:{amount:200,currency:'ZMW'},source:'email',words:'Delivered total K200'},
+        deliveryDate:{value:future(5),source:'email',words:'Delivery by '+future(5)},validUntil:{value:future(2),source:'email',words:'Valid until '+future(2)},declined:false,optOut:false}}));
+    const sourced=await req('/stock/market-offers/'+marketIds.offer);
+    assert.equal(sourced.offer.deliveredTotal,200);assert.equal(sourced.offer.quantity,10);
+    await req('/stock/market-offers/'+marketIds.offer,'GET',undefined,[404],reviewer);
+    const purchaseId=randomUUID(),receiptId=randomUUID(),beforeMarketStock=await stockOf(cable.id);
+    const purchasePayload={id:purchaseId,supplierId:marketSupplier.id,productId:cable.id,confirmed:true,expectedVersion:sourced.offer.version};
+    const purchase=(await req('/stock/market-offers/'+marketIds.offer+'/purchase-order','POST',purchasePayload,[201])).result;
+    assert.equal(purchase.status,'DRAFT');assert.equal(Number(purchase.total),200);assert.equal(await stockOf(cable.id),beforeMarketStock);
+    assert.equal((await req('/stock/market-offers/'+marketIds.offer+'/purchase-order','POST',purchasePayload,[201])).result.id,purchaseId);
+    const origin=await ok(admin.from('market_offer_purchase_origins').select('source_quote_id').eq('organization_id',org).eq('purchase_order_id',purchaseId).single());
+    assert.equal(origin.source_quote_id,marketIds.offer);
+    const receiptPayload={id:receiptId,locationId:store.id,lines:[{lineNumber:1,quantity:10}],supplierReference:'CI synthetic delivery'};
+    await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[409]);
+    await req('/stock/purchase-orders/'+purchaseId+'/status','POST',{status:'ORDERED'},[201]);
+    assert.equal((await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[201])).result.status,'RECEIVED');
+    await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[201]);
+    assert.equal(await stockOf(cable.id),beforeMarketStock+10);
+    t.diagnostic('Market offer: verified buyer only, exact delivered total, one native draft and receipt, no stock changes until receiving.');
+    t.diagnostic('Prospect quoted without conversion; decline preserved the prospect; acceptance created exactly one customer, one invoice and retained the original chat.');
     t.diagnostic('Customer approved on a phone, invoice raised from the approval, one serial installed by ticking it, stock out once, replay safe, commissioned with a 5-year warranty.');
   } finally {
     try { await browser?.close(); }
     finally {
       try {
+        if(marketFixtureStarted){
+          // Remove only the synthetic Market fixture; the scoped purchase evidence
+          // remains in the archived test organization, with no live market activity.
+          for(const [table,key] of [['market_sourcing_quotes','offer'],['market_sourcing_inbound_emails','inbound'],['market_sourcing_enquiries','enquiry'],['market_sourcing_approvals','approval'],['market_sourcing_requests','request']])
+            await ok(admin.from(table).delete().eq('id',marketIds[key]));
+        }
         if (org) {
           const archived = await ok(admin.from('organizations').update({ status: 'ARCHIVED' }).eq('id', org).eq('name', label).select('id,status').single());
           assert.deepEqual(archived, { id: org, status: 'ARCHIVED' });
