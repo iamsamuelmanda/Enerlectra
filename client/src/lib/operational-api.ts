@@ -661,7 +661,7 @@ export type CustomerNoticePurpose = 'COLLECTION_PAYMENT_REMINDER'|'WARRANTY_CLAI
 export type CustomerNoticeChannel = 'SMS'|'WHATSAPP';
 export type CustomerNoticeChannelState = { channel: CustomerNoticeChannel; available: boolean; reason: string|null; mode?: 'SMS'|'WHATSAPP_TEXT'|'WHATSAPP_TEMPLATE'; environment?: 'sandbox'|'live'; template?: { name: string; language: string }|null; recipientPhone?:string };
 export type CustomerNoticeOptions = {
-  purpose: CustomerNoticePurpose; sourceId: string; version:string;organizationId:string;
+  purpose: CustomerNoticePurpose; sourceId: string; version:string;organizationId:string;canShareStatus?:boolean;hasStatusLink?:boolean;
   customer: { id: string; name: string; phone: string|null; operator: 'MTN'|'AIRTEL'|'ZAMTEL'|null };
   text: string; channels: CustomerNoticeChannelState[];
   optOuts: Array<{ id: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason: string|null; recorded_at: string }>;
@@ -673,12 +673,13 @@ export type CustomerNoticeSendResult = { message?: { id: string; channel: string
 export async function getCustomerNoticeOptions(purpose: CustomerNoticePurpose, sourceId: string,scope?:import('./api').ApiWriteScope) {
   return apiGet<CustomerNoticeOptions>('/customer-messages/options?purpose=' + encodeURIComponent(purpose) + '&sourceId=' + encodeURIComponent(sourceId),scope);
 }
-export async function sendCustomerNotice(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string;expectedVersion:string },scope?:import('./api').ApiWriteScope) {
+export async function sendCustomerNotice(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string;expectedVersion:string;includeStatusLink?:boolean },scope?:import('./api').ApiWriteScope) {
   return apiPost<CustomerNoticeSendResult>('/customer-messages/send', body,scope);
 }
 export async function recordCustomerNoticeSentFromPhone(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string;expectedVersion:string },scope?:import('./api').ApiWriteScope) {
   return apiPost<{ message?: { id: string }; alreadySubmitted?: boolean; sentFromPhone?: boolean }>('/customer-messages/sent-from-phone', body,scope);
 }
+export async function revokeCustomerStatusLinks(body:{purpose:CustomerNoticePurpose;sourceId:string},scope?:import('./api').ApiWriteScope){return apiPost<{revoked:number}>('/customer-messages/status-links/revoke',body,scope);}
 export async function recordCustomerMessageOptOut(body: { customerId: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason?: string },scope?:import('./api').ApiWriteScope) {
   return apiPost<{ optOut?: { id: string }; alreadyRecorded?: boolean }>('/customer-messages/opt-outs', body,scope);
 }

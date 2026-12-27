@@ -37,7 +37,7 @@ const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executa
 try {
   for (const [width, height] of [[390, 844], [1280, 900]]) {
     const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
-    const recorded = [];const businessSends=[];
+    const recorded = [];const businessSends=[];let statusChecks=0;let customerState='Installation is in progress.';const statusToken='s'.repeat(43);
     let optedOutOfWhatsApp = false;
     await context.addInitScript(({ key, session, org }) => {
       localStorage.setItem(key, JSON.stringify(session));
@@ -60,7 +60,7 @@ try {
       if(url.pathname==='/api/capability-operations/INSTALLATION/records')return route.fulfill({json:{actorId:user.id,records:[installRecord],page:1,pageSize:50,total:1}});
       if(url.pathname==='/api/customer-messages/options'&&url.searchParams.get('purpose')==='INSTALLATION_STATUS_UPDATE'){
         assert.equal(url.searchParams.get('sourceId'),installId);
-        return route.fulfill({json:{purpose:'INSTALLATION_STATUS_UPDATE',sourceId:installId,version:'c'.repeat(64),organizationId:org,
+        return route.fulfill({json:{purpose:'INSTALLATION_STATUS_UPDATE',sourceId:installId,version:'c'.repeat(64),organizationId:org,canShareStatus:true,hasStatusLink:false,
           customer:{id:customerId,name:'Mwila Banda',phone:'+26097••• 4567',operator:'AIRTEL'},text:installText,
           channels:[{channel:'SMS',available:false,reason:'SMS_PROVIDER_NOT_CONNECTED'},{channel:'WHATSAPP',available:true,reason:null,mode:'WHATSAPP_TEXT',recipientPhone:'+26097••• 4567'}],
           optOuts:[],withinHours:true,fromPhone:{available:false,reason:null,whatsappUrl:null,smsUrl:null}}});
@@ -89,7 +89,7 @@ try {
       }
       if(url.pathname==='/api/customer-messages/send'){
         const body=req.postDataJSON();assert.equal(body.purpose,'INSTALLATION_STATUS_UPDATE');assert.equal(body.sourceId,installId);
-        assert.equal(body.channel,'WHATSAPP');assert.equal(body.expectedVersion,'c'.repeat(64));assert.equal(body.idempotencyKey,'notice:'+'c'.repeat(64)+':WHATSAPP');
+        assert.equal(body.channel,'WHATSAPP');assert.equal(body.expectedVersion,'c'.repeat(64));assert.equal(body.includeStatusLink,true);assert.equal(body.idempotencyKey,'notice:'+'c'.repeat(64)+':WHATSAPP:status');
         businessSends.push(body);return route.fulfill({status:201,json:{message:{id:'business-fixture',delivery_status:'SENT'},providerAccepted:true}});
       }
       if (req.method() !== 'GET') return route.abort();
@@ -158,11 +158,37 @@ try {
     const updateBox=page.getByRole('region',{name:'Tell the customer about installation'});
     await updateBox.getByText(installText).waitFor();
     assert.equal(businessSends.length,0);
+    await updateBox.getByRole('checkbox',{name:'Include a private link to check the latest status for 7 days.'}).check();
+    assert.equal(businessSends.length,0);
     await updateBox.getByRole('button',{name:'Send message'}).click();
     await updateBox.getByText('Accepted by the WhatsApp provider.').waitFor();
     assert.equal(businessSends.length,1);
+    // Customer opens only the private status page, no staff account, raw identifier
+    // or quote-review token. Re-check returns the newly recorded state.
+    const customerContext=await browser.newContext({viewport:{width,height},serviceWorkers:'block'});
+    await customerContext.route('**/*',async route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(url.origin!==origin)return route.abort();
+      if(url.pathname==='/api/public/customer-status/resolve'){
+        assert.equal(req.method(),'POST');assert.deepEqual(req.postDataJSON(),{token:statusToken});assert.equal(req.headers().authorization,undefined);
+        statusChecks++;return route.fulfill({json:{title:'Installation status',status:customerState,detail:null,checkedAt:'2026-12-27T00:00:00Z',expiresAt:'2027-01-03T00:00:00Z'}});
+      }
+      if(url.pathname.startsWith('/api/'))return route.abort();
+      return route.continue();
+    });
+    const customerPage=await customerContext.newPage();
+    await customerPage.goto(origin+'/customer-update#'+statusToken,{waitUntil:'domcontentloaded'});
+    await customerPage.getByRole('heading',{name:'Installation status'}).waitFor();
+    await customerPage.getByText('Installation is in progress.').waitFor();
+    assert.equal(new URL(customerPage.url()).hash,'');assert.equal(new URL(customerPage.url()).search,'');
+    customerState='Installation handover is recorded as complete.';
+    await customerPage.getByRole('button',{name:'Check latest status'}).click();
+    await customerPage.getByText('Installation handover is recorded as complete.').waitFor();
+    assert.ok(statusChecks>=2);
+    await customerContext.close();
+
     assert.deepEqual(errors, []);
     await context.close();
   }
 } finally { await browser.close(); }
-console.log('Send from my phone: payment reminder and paid-but-no-token reassurance open WhatsApp or SMS with the message filled in, is saved on confirmation only, respects opt-outs, on phone and desktop.');
+console.log('Send from my phone: payment reminder and paid-but-no-token reassurance open WhatsApp or SMS with the message filled in, is saved on confirmation only, respects opt-outs, and an unauthenticated customer can reopen a private status check on phone and desktop.');

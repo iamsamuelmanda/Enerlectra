@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,randomBytes,createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizationCapabilityRegistry.ts';
 import { openNativeSupportBrowser } from './helpers/native-support-browser.mjs';
@@ -157,6 +157,24 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.equal(installUpdate.customer.id,customer.id);assert.match(installUpdate.text,/quoted equipment has been recorded as installed/);assert.match(installUpdate.text,/handover is not yet recorded/);
     const beforeAcceptance=await req('/customer-messages/options?purpose=COMMISSIONING_STATUS_UPDATE&sourceId='+commissioning.id);
     assert.equal(beforeAcceptance.customer.id,customer.id);assert.match(beforeAcceptance.text,/Acceptance is still pending/);
+    // A synthetic queued notice proves the real scoped, expiring public status
+    // projection without using any business number, provider credential or send.
+    const statusActor=await ok(admin.from('actors').select('id').eq('auth_user_id',owner.userId).single());
+    const statusConnection=await ok(admin.from('integration_connections').insert({organization_id:org,provider_key:'WHATSAPP_BUSINESS',
+      connector_key:'ci-status-'+run,display_name:'Synthetic status check',auth_method:'API_KEY',credential_digest:createHash('sha256').update(randomUUID()).digest('hex'),
+      credential_ciphertext:'CI-NOT-A-PROVIDER-CREDENTIAL',configuration:{synthetic:true,granted_provider_scopes:['whatsapp_business_messaging']},status:'ACTIVE',
+      access_scopes:{read:true,proposed_write:false,execute:false}}).select('id').single());
+    const statusContact=await ok(admin.from('communication_contacts').insert({organization_id:org,connection_id:statusConnection.id,channel:'WHATSAPP',
+      external_contact_id:'wa:260000000000',customer_id:customer.id,verification_status:'VERIFIED',verified_by_actor_id:statusActor.id,verified_at:new Date().toISOString()}).select('id').single());
+    const statusMessage=await ok(admin.from('communication_messages').insert({organization_id:org,connection_id:statusConnection.id,contact_id:statusContact.id,channel:'WHATSAPP',
+      direction:'OUTBOUND',message_type:'text',text_body:'Synthetic status check only; never sent',delivery_status:'QUEUED',occurred_at:new Date().toISOString(),
+      provenance:{source:'ENERLECTRA_CUSTOMER_NOTICE',actor_id:statusActor.id,notice_purpose:'COMMISSIONING_STATUS_UPDATE',notice_source_id:commissioning.id,customer_id:customer.id,include_status_link:true}}).select('id').single());
+    const statusToken=randomBytes(32).toString('base64url');
+    await ok(admin.rpc('issue_customer_status_check',{p_org:org,p_actor:statusActor.id,p_message:statusMessage.id,p_hash:createHash('sha256').update(statusToken).digest('hex')}));
+    const checkStatus=()=>fetch(local+'/api/public/customer-status/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:statusToken})});
+    const currentStatus=await checkStatus();assert.equal(currentStatus.status,200);const publicStatus=await currentStatus.json();
+    assert.match(publicStatus.status,/acceptance is still pending/);assert.deepEqual(Object.keys(publicStatus).sort(),['checkedAt','detail','expiresAt','status','title']);
+
 
     // Signing into Supabase does not create an application actor. Seed the independent
     // synthetic second owner explicitly; the authenticated acceptance below still uses the real API.
@@ -168,6 +186,12 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
       { acceptanceStatement: 'Independently reviewed the checks', evidence }, [200, 201], reviewer);
     const afterAcceptance=await req('/customer-messages/options?purpose=COMMISSIONING_STATUS_UPDATE&sourceId='+commissioning.id);
     assert.match(afterAcceptance.text,/reviewed and accepted/);assert.notEqual(afterAcceptance.version,beforeAcceptance.version);
+    const acceptedStatus=await checkStatus();assert.equal(acceptedStatus.status,200);assert.match((await acceptedStatus.json()).status,/reviewed and accepted/);
+    await req('/customer-messages/status-links/revoke','POST',{purpose:'COMMISSIONING_STATUS_UPDATE',sourceId:commissioning.id});
+    assert.equal((await checkStatus()).status,404);
+    await ok(admin.from('communication_messages').update({delivery_status:'FAILED'}).eq('organization_id',org).eq('id',statusMessage.id));
+    await ok(admin.from('integration_connections').update({status:'REVOKED'}).eq('organization_id',org).eq('id',statusConnection.id));
+
 
     const equipment = await req('/capability-operations/commissioning/' + commissioning.id + '/equipment', 'POST',
       { assetId: asset.id, warranty: { policyReference: 'CI-MFR-5Y', coverageType: 'Manufacturer warranty', months: 60, evidenceReference: 'CI warranty card' } }, [201]);

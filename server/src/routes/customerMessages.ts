@@ -1,6 +1,6 @@
 import express, { Router, type Request, type Response } from 'express';
 import { smsLiveAllowed } from '../services/liveSending.js';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { decryptConnectorCredentials } from '../services/integrationCredentialVault.js';
@@ -382,13 +382,15 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
   // Staff confirm they sent the prepared message from their own phone. Nothing goes
   // through a provider; the message is kept in the customer's history with who sent it.
   function verifyPreview(req:Request,prepared:Prepared,channel:CustomerNoticeChannel,hostedSend:boolean){
+    const includeStatusLink=req.body?.includeStatusLink===true;
+    if(includeStatusLink&&(!hostedSend||channel!=='WHATSAPP'))throw new RouteError(422,'CUSTOMER_STATUS_CHANNEL_REQUIRED','Share this status link from the verified WhatsApp conversation.');
     const expected=req.body?.expectedVersion;
     const lifecycle=['INSTALLATION_STATUS_UPDATE','COMMISSIONING_STATUS_UPDATE','SERVICE_VISIT_STATUS_UPDATE'].includes(prepared.purpose);
-    if((expected!==undefined||lifecycle||hostedSend&&channel==='WHATSAPP'&&!whatsappEnabled&&prepared.channels.some(c=>c.channel==='WHATSAPP'&&c.available))&&expected!==prepared.version)
+    if((expected!==undefined||lifecycle||includeStatusLink||hostedSend&&channel==='WHATSAPP'&&!whatsappEnabled&&prepared.channels.some(c=>c.channel==='WHATSAPP'&&c.available))&&expected!==prepared.version)
       throw new RouteError(409,'CUSTOMER_NOTICE_PREVIEW_CHANGED','This update changed. Review the current message before sending.');
     if(expected!==undefined){
       const key=String(req.header('idempotency-key')||req.body?.idempotencyKey||'');
-      if(key!==(hostedSend?'notice:':'phone:')+prepared.version+':'+channel)
+      if(key!==(hostedSend?'notice:':'phone:')+prepared.version+':'+channel+(includeStatusLink?':status':''))
         throw new RouteError(409,'CUSTOMER_NOTICE_IDEMPOTENCY_CONFLICT','Review the current update before sending.');
     }
   }
@@ -483,7 +485,12 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       const purpose = readPurpose(req.query.purpose);
       const sourceId = readSourceId(req.query.sourceId);
       const prepared = await prepare(context, purpose, sourceId);
+      const {data:links,error:linkError}=await serviceDb.from('customer_status_check_links').select('id').eq('organization_id',context.organizationId)
+        .eq('customer_id',prepared.customer.id).eq('purpose',purpose).eq('source_id',sourceId).is('revoked_at',null).limit(1);
+      if(linkError)throw linkError;
       return res.json({
+        canShareStatus:Boolean(prepared.whatsappContact&&prepared.channels.some(c=>c.channel==='WHATSAPP'&&c.available&&c.mode==='WHATSAPP_TEXT')),
+        hasStatusLink:Boolean(links?.length),
         purpose, sourceId, version:prepared.version, organizationId:context.organizationId,
         customer: {
           id: prepared.customer.id, name: prepared.customer.name,
@@ -499,6 +506,16 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
     } catch (error) {
       return fail(error, res, 'CUSTOMER_NOTICE_OPTIONS_FAILED', 'Could not prepare the customer message');
     }
+  });
+
+  router.post('/status-links/revoke',async(req,res)=>{
+    try{
+      const context=await tenant(req),purpose=readPurpose(req.body?.purpose),sourceId=readSourceId(req.body?.sourceId);
+      authorizePurpose(context,purpose);
+      const {data,error}=await serviceDb.rpc('revoke_customer_status_checks',{p_org:context.organizationId,p_actor:context.actorId,p_purpose:purpose,p_source:sourceId});
+      if(error)throw error;
+      return res.json({revoked:Number(data??0)});
+    }catch(error){return fail(error,res,'CUSTOMER_STATUS_REVOKE_FAILED','Could not stop access to the status links');}
   });
 
   async function findOrCreateContact(context: Tenant, prepared: Prepared, channel: CustomerNoticeChannel, connectionId: string, externalId: string) {
@@ -555,14 +572,19 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       }
 
       const prepared = await prepare(context, purpose, sourceId);
+      const includeStatusLink=req.body?.includeStatusLink===true;
       verifyPreview(req,prepared,channel,true);
+      const sameNotice=(row:any)=>row.channel===channel&&row.direction==='OUTBOUND'&&row.provenance?.notice_purpose===purpose
+        &&row.provenance?.notice_source_id===sourceId&&row.provenance?.customer_id===prepared.customer.id
+        &&(includeStatusLink?(row.provenance?.include_status_link===true&&row.provenance?.notice_version===prepared.version):
+          (row.provenance?.include_status_link!==true&&row.text_body===prepared.notice.text));
 
       const { data: existing, error: existingError } = await serviceDb.from('communication_messages').select(MESSAGE_FIELDS)
         .eq('organization_id', context.organizationId).eq('idempotency_key', idempotencyKey).maybeSingle();
       if (existingError) throw existingError;
       if (existing) {
         const p = existing.provenance ?? {};
-        if (existing.channel !== channel || existing.direction !== 'OUTBOUND' || p.notice_purpose !== purpose || p.notice_source_id !== sourceId || existing.text_body!==prepared.notice.text) {
+        if (!sameNotice(existing)) {
           throw new RouteError(409, 'CUSTOMER_NOTICE_IDEMPOTENCY_CONFLICT', 'Idempotency key was already used for a different message');
         }
         return res.json({ message: existing, alreadySubmitted: true,
@@ -573,6 +595,8 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       if (!state.available || !state.connectionId) {
         throw new RouteError(409, state.reason ?? 'CUSTOMER_NOTICE_CHANNEL_UNAVAILABLE', 'This channel cannot reach the customer right now');
       }
+      if(includeStatusLink&&(channel!=='WHATSAPP'||state.mode!=='WHATSAPP_TEXT'||!prepared.whatsappContact))
+        throw new RouteError(409,'CUSTOMER_STATUS_CHANNEL_REQUIRED','Share the link only from a verified customer conversation within its service window.');
       if (!prepared.withinHours) {
         throw new RouteError(409, 'CUSTOMER_NOTICE_OUTSIDE_HOURS', 'Customer messages can be sent between 07:00 and 20:00 Lusaka time');
       }
@@ -595,9 +619,9 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       const content = state.mode === 'WHATSAPP_TEMPLATE'
         ? { type: 'template', template: { name: state.template!.name, language: state.template!.language, parameters: prepared.notice.templateParameters } }
         : { type: 'text', text: { body: prepared.notice.text } };
-      const baseProvenance = {
+      const baseProvenance:Record<string,unknown> = {
         provider: connection.provider_key, source: 'ENERLECTRA_CUSTOMER_NOTICE', actor_id: context.actorId,
-        notice_purpose: purpose, notice_source_id: sourceId, notice_version:prepared.version, customer_id: prepared.customer.id,
+        notice_purpose: purpose, notice_source_id: sourceId, notice_version:prepared.version, customer_id: prepared.customer.id,include_status_link:includeStatusLink,
         send_mode: state.mode, environment: state.environment ?? null, idempotency_key: idempotencyKey,
       };
       const now = new Date().toISOString();
@@ -611,7 +635,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
         const { data: raced, error: racedError } = await serviceDb.from('communication_messages').select(MESSAGE_FIELDS)
           .eq('organization_id', context.organizationId).eq('idempotency_key', idempotencyKey).maybeSingle();
         if (racedError) throw racedError;
-        if (raced && raced.channel === channel && raced.provenance?.notice_source_id === sourceId && raced.provenance?.notice_purpose === purpose&&raced.text_body===prepared.notice.text) {
+        if (raced && sameNotice(raced)) {
           return res.json({ message: raced, alreadySubmitted: true,
             outcomeUnknown: ['QUEUED', 'UNKNOWN'].includes(raced.delivery_status), environment: raced.provenance?.environment ?? null });
         }
@@ -620,6 +644,27 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       }
       if (queueError || !queued?.id) throw queueError ?? new Error('CUSTOMER_NOTICE_QUEUE_FAILED');
       queuedId = queued.id;
+      let sendText=prepared.notice.text;
+      if(includeStatusLink){
+        // The message is already durably claimed. A racing retry cannot issue
+        // another link or make a second provider call.
+        try{
+          const token=randomBytes(32).toString('base64url');
+          const {data:link,error:linkError}=await serviceDb.rpc('issue_customer_status_check',{p_org:context.organizationId,p_actor:context.actorId,p_message:queuedId,
+            p_hash:createHash('sha256').update(token).digest('hex')});
+          if(linkError||!link?.id)throw new Error('CUSTOMER_STATUS_ISSUE_FAILED');
+          sendText+='\n\nCheck the latest status (private link, expires in 7 days): https://app.enerlectra.com/customer-update#'+token;
+          baseProvenance.status_link_id=link.id;
+          const {error:attachError}=await serviceDb.from('communication_messages').update({
+            text_body:sendText,content:{type:'text',text:{body:sendText}},provenance:{...baseProvenance,send_state:'QUEUED'},
+          }).eq('organization_id',context.organizationId).eq('id',queuedId);
+          if(attachError)throw attachError;
+        }catch{
+          await serviceDb.from('communication_messages').update({delivery_status:'FAILED',provenance:{...baseProvenance,send_state:'NOT_SENT',error_code:'CUSTOMER_STATUS_ISSUE_FAILED'}})
+            .eq('organization_id',context.organizationId).eq('id',queuedId);
+          queuedId=null;throw new RouteError(409,'CUSTOMER_STATUS_ISSUE_FAILED','The private status link could not be prepared; no message was sent.');
+        }
+      }
 
       let credentials: Record<string, unknown>;
       try { credentials = decryptConnectorCredentials(connection.credential_ciphertext); }
@@ -646,7 +691,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
             }, fetcher)
             : await sendWhatsAppTextMessage({
               phoneNumberId: configuration.phone_number_id, recipient: recipientE164.slice(1),
-              text: prepared.notice.text, accessToken, graphApiVersion,
+              text: sendText, accessToken, graphApiVersion,
             }, fetcher);
           providerMessageId = sent.messageId;
         }

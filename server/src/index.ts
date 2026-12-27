@@ -74,6 +74,7 @@ import { createCustomerMessagesRouter } from './routes/customerMessages.js';
 import { createStockRouter } from './routes/stock.js';
 import { createPaygoRouter } from './routes/paygo.js';
 import { createSalesRouter } from './routes/sales.js';
+import { createPublicCustomerStatusRouter } from './routes/publicCustomerStatus.js';
 import { createPublicQuoteReviewRouter } from './routes/publicQuoteReview.js';
 import { createCapabilityOperationsRouter } from './routes/capabilityOperations.js';
 import { processPendingIntegrationIdentityJobs } from './services/integrationIdentityResolutionWorker.js';
@@ -502,6 +503,7 @@ app.use('/api/customer-messages', createCustomerMessagesRouter(supabase, supabas
 app.use('/api/stock', createStockRouter(supabase));
 app.use('/api/paygo', createPaygoRouter(supabase));
 app.use('/api/public/quote-review', createPublicQuoteReviewRouter(supabase));
+app.use('/api/public/customer-status', createPublicCustomerStatusRouter(supabase));
 app.use('/api/sales', createSalesRouter(supabase));
 app.use('/api/capability-operations', createAgreementRelationshipsRouter(supabase, supabase));
 app.use('/api/capability-operations', createCapabilityOperationsRouter(supabase, supabase));

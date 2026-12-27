@@ -6,6 +6,7 @@ import { lazyScreen } from '@/lib/lazy-screen';
 import AppLoading from '@/components/AppLoading';
 
 // Pages most people rarely open download only when they are opened.
+const CustomerStatusCheck = lazyScreen(() => import('@/pages/CustomerStatusCheck'));
 const QuoteReview = lazyScreen(() => import('@/pages/QuoteReview'));
 const Onboarding = lazyScreen(() => import('@/pages/Onboarding'));
 const PasswordReset = lazyScreen(() => import('@/pages/PasswordReset'));
@@ -16,6 +17,7 @@ export default function Router() {
   return <Suspense fallback={<AppLoading/>}><Routes>
     <Route path="/" element={<Navigate to="/workspace" replace />} />
     <Route path="/quote-review" element={<QuoteReview />} />
+    <Route path="/customer-update" element={<CustomerStatusCheck />} />
     <Route path="/signin" element={<SignIn />} />
     <Route path="/legal/:kind" element={<Legal />} />
     <Route path="/reset-password" element={<PasswordReset />} />

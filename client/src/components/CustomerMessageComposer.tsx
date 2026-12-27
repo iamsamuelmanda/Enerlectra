@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 import {supabase} from '@/lib/supabase';
 import {getActiveOrganizationId,type ApiWriteScope} from '@/lib/api';
 import {
-  getCustomerNoticeOptions, recordCustomerMessageOptOut, recordCustomerNoticeSentFromPhone, sendCustomerNotice,
+  getCustomerNoticeOptions, recordCustomerMessageOptOut, revokeCustomerStatusLinks, recordCustomerNoticeSentFromPhone, sendCustomerNotice,
   type CustomerNoticeChannel, type CustomerNoticeOptions, type CustomerNoticePurpose,
 } from '@/lib/operational-api';
 
@@ -43,6 +43,8 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
   const [channel, setChannel] = useState<CustomerNoticeChannel | ''>('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
+  const [includeStatus,setIncludeStatus]=useState(false);
+  const [hasLink,setHasLink]=useState(false);
   const [opened, setOpened] = useState<CustomerNoticeChannel | null>(null);
   const scopeRef=useRef<ApiWriteScope|null>(null);
   const previewGeneration=useRef(0);
@@ -50,7 +52,7 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
 
   const load = useCallback(async () => {
     const generation=++previewGeneration.current;
-    setLoadError('');setOpened(null);setOptions(null);scopeRef.current=null;
+    setLoadError('');setOpened(null);setOptions(null);setIncludeStatus(false);scopeRef.current=null;
     try {
       const organizationId=getActiveOrganizationId();
       const {data}=await supabase.auth.getSession();
@@ -59,7 +61,7 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
       const next = await getCustomerNoticeOptions(purpose, sourceId,scope);
       if(generation!==previewGeneration.current||next.organizationId!==organizationId||getActiveOrganizationId()!==organizationId)return;
       scopeRef.current=scope;
-      setOptions(next);
+      setOptions(next);setHasLink(Boolean(next.hasStatusLink));
       setChannel((current) => current && next.channels.some((item) => item.channel === current && item.available)
         ? current : next.channels.find(item=>item.channel==='WHATSAPP'&&item.available)?.channel ?? next.channels.find((item) => item.available)?.channel ?? '');
     } catch (error) {
@@ -81,11 +83,13 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
     if (!options || !chosen?.available || sending.current) return;
     if(!scopeRef.current||scopeRef.current.organizationId!==getActiveOrganizationId())return;
     // One prepared state, channel, and recipient has one stable send key.
-    const sendKey='notice:'+options.version+':'+chosen.channel;
+    const withLink=includeStatus&&Boolean(options.canShareStatus)&&chosen.channel==='WHATSAPP'&&chosen.mode==='WHATSAPP_TEXT';
+    const sendKey='notice:'+options.version+':'+chosen.channel+(withLink?':status':'');
     sending.current = true;
     setBusy(true);
     try {
-      const response = await sendCustomerNotice({ purpose, sourceId, channel: chosen.channel, idempotencyKey: sendKey,expectedVersion:options.version },scopeRef.current);
+      const response = await sendCustomerNotice({ purpose, sourceId, channel: chosen.channel, idempotencyKey: sendKey,expectedVersion:options.version,...(withLink?{includeStatusLink:true}:{}) },scopeRef.current);
+      if(withLink)setHasLink(true);
       if (response.outcomeUnknown) {
         setResult('The provider did not confirm this message. Check the customer’s message history before trying again.');
         return;
@@ -156,13 +160,19 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
         : <fieldset className="form-stack"><legend className="field-label">{options.fromPhone?.available ? 'Send from the business number' : 'Send by'}</legend>
                 {options.channels.map((item) => <label key={item.channel}>
                   <input type="radio" name={'notice-channel-' + sourceId} value={item.channel} disabled={!item.available || busy}
-                    checked={channel === item.channel} onChange={() => setChannel(item.channel)} />
+                    checked={channel === item.channel} onChange={() => {setChannel(item.channel);setIncludeStatus(false);}} />
                   {' '}{item.channel === 'SMS' ? 'SMS' : 'WhatsApp'}
                   {item.available && item.environment === 'sandbox' ? ' (test sandbox)' : ''}
                   {item.available && item.mode === 'WHATSAPP_TEMPLATE' ? ' (approved template)' : ''}
                   {!item.available && item.reason && <small className="muted"> · {REASONS[item.reason] ?? 'Not available right now.'}</small>}
                 </label>)}
               </fieldset>}
+      {options.canShareStatus&&chosen?.channel==='WHATSAPP'&&chosen.mode==='WHATSAPP_TEXT'&&<label><input type="checkbox" checked={includeStatus} disabled={busy} onChange={event=>setIncludeStatus(event.target.checked)}/> Include a private link to check the latest status for 7 days.</label>}
+      {hasLink&&<button type="button" className="button button-light" disabled={busy} onClick={async()=>{
+        if(!scopeRef.current||scopeRef.current.organizationId!==getActiveOrganizationId())return;
+        setBusy(true);try{await revokeCustomerStatusLinks({purpose,sourceId},scopeRef.current);setHasLink(false);setResult('Access to the status links has been stopped.');}
+        catch(error){toast.error(error instanceof Error?error.message:'Could not stop access to the status links');}finally{setBusy(false);}
+      }}>Stop access to status links</button>}
       {!options.withinHours && <p className="notice">Customer messages go out between 07:00 and 20:00 Lusaka time.</p>}
       {result && <p role="status">{result}</p>}
       <div className="button-row">
