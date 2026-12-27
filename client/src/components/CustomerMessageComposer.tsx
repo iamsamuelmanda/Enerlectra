@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
+import {supabase} from '@/lib/supabase';
+import {getActiveOrganizationId,type ApiWriteScope} from '@/lib/api';
 import {
   getCustomerNoticeOptions, recordCustomerMessageOptOut, recordCustomerNoticeSentFromPhone, sendCustomerNotice,
   type CustomerNoticeChannel, type CustomerNoticeOptions, type CustomerNoticePurpose,
@@ -14,7 +16,7 @@ const REASONS: Record<string, string> = {
   SMS_LIVE_DISABLED: 'Live SMS is not enabled here.',
   SMS_LIVE_TEST_REQUIRED: 'Send the live test in Settings › Connections to switch on automatic SMS.',
   SMS_LIVE_STOPPED: 'Automatic SMS is paused for everyone right now.',
-  WHATSAPP_OUTBOUND_DISABLED: 'Automatic WhatsApp is not on yet.',
+  WHATSAPP_OUTBOUND_DISABLED: 'No single verified customer chat is available for a business-number reply.',
   WHATSAPP_TEMPLATE_REQUIRED: 'The customer has not written on WhatsApp in the last 24 hours. Add your Meta-approved template in Settings › Connections to message them first.',
 };
 const OPERATORS: Record<string, string> = { MTN: 'MTN', AIRTEL: 'Airtel', ZAMTEL: 'Zamtel' };
@@ -22,7 +24,10 @@ const TITLES: Record<CustomerNoticePurpose, string> = {
   COLLECTION_PAYMENT_REMINDER: 'Send a payment reminder',
   WARRANTY_CLAIM_UPDATE: 'Tell the customer about this claim',
   WARRANTY_COVERAGE_EXPIRY: 'Tell the customer about the warranty end date',
-  PAYGO_PAYMENT_RECEIVED: 'Tell the customer their payment arrived',
+  PAYGO_PAYMENT_RECEIVED: 'Tell the customer their payment is recorded',
+  INSTALLATION_STATUS_UPDATE:'Tell the customer about installation',
+  COMMISSIONING_STATUS_UPDATE:'Tell the customer about testing',
+  SERVICE_VISIT_STATUS_UPDATE:'Tell the customer about this visit',
 };
 
 type Props = { purpose: CustomerNoticePurpose; sourceId: string; canSend: boolean };
@@ -39,17 +44,26 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
   const [opened, setOpened] = useState<CustomerNoticeChannel | null>(null);
-  const sendKeys = useRef(new Map<string, string>());
+  const scopeRef=useRef<ApiWriteScope|null>(null);
+  const previewGeneration=useRef(0);
   const sending = useRef(false);
 
   const load = useCallback(async () => {
-    setLoadError('');
+    const generation=++previewGeneration.current;
+    setLoadError('');setOpened(null);setOptions(null);scopeRef.current=null;
     try {
-      const next = await getCustomerNoticeOptions(purpose, sourceId);
+      const organizationId=getActiveOrganizationId();
+      const {data}=await supabase.auth.getSession();
+      if(!organizationId||!data.session?.user.id)throw new Error('Sign in to the correct business first.');
+      const scope={organizationId,userId:data.session.user.id};
+      const next = await getCustomerNoticeOptions(purpose, sourceId,scope);
+      if(generation!==previewGeneration.current||next.organizationId!==organizationId||getActiveOrganizationId()!==organizationId)return;
+      scopeRef.current=scope;
       setOptions(next);
       setChannel((current) => current && next.channels.some((item) => item.channel === current && item.available)
-        ? current : next.channels.find((item) => item.available)?.channel ?? '');
+        ? current : next.channels.find(item=>item.channel==='WHATSAPP'&&item.available)?.channel ?? next.channels.find((item) => item.available)?.channel ?? '');
     } catch (error) {
+      if(generation!==previewGeneration.current)return;
       setOptions(null);
       setLoadError(error instanceof Error ? error.message : 'Could not prepare the message');
     }
@@ -65,18 +79,13 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
   const phoneOnly = Boolean(options?.fromPhone?.available && !options.channels.some((item) => item.available));
   const send = async () => {
     if (!options || !chosen?.available || sending.current) return;
-    const identity = ['enerlectra.notice', options.customer.id, purpose, sourceId, chosen.channel].join(':');
-    let sendKey = sendKeys.current.get(identity);
-    try { sendKey ??= sessionStorage.getItem(identity) ?? undefined; } catch { /* storage unavailable */ }
-    if (!sendKey) {
-      sendKey = 'notice:' + crypto.randomUUID();
-      try { sessionStorage.setItem(identity, sendKey); } catch { /* ref still protects this session */ }
-    }
-    sendKeys.current.set(identity, sendKey);
+    if(!scopeRef.current||scopeRef.current.organizationId!==getActiveOrganizationId())return;
+    // One prepared state, channel, and recipient has one stable send key.
+    const sendKey='notice:'+options.version+':'+chosen.channel;
     sending.current = true;
     setBusy(true);
     try {
-      const response = await sendCustomerNotice({ purpose, sourceId, channel: chosen.channel, idempotencyKey: sendKey });
+      const response = await sendCustomerNotice({ purpose, sourceId, channel: chosen.channel, idempotencyKey: sendKey,expectedVersion:options.version },scopeRef.current);
       if (response.outcomeUnknown) {
         setResult('The provider did not confirm this message. Check the customer’s message history before trying again.');
         return;
@@ -96,26 +105,23 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
   };
   const confirmPhoneSend = async (sentChannel: CustomerNoticeChannel) => {
     if (!options || sending.current) return;
-    const identity = ['enerlectra.notice.phone', options.customer.id, purpose, sourceId, sentChannel].join(':');
-    let key = sendKeys.current.get(identity);
-    try { key ??= sessionStorage.getItem(identity) ?? undefined; } catch { /* storage unavailable */ }
-    if (!key) { key = 'phone:' + crypto.randomUUID(); try { sessionStorage.setItem(identity, key); } catch { /* ref still protects */ } }
-    sendKeys.current.set(identity, key);
+    if(!scopeRef.current||scopeRef.current.organizationId!==getActiveOrganizationId())return;
+    const key='phone:'+options.version+':'+sentChannel;
     sending.current = true; setBusy(true);
     try {
-      const response = await recordCustomerNoticeSentFromPhone({ purpose, sourceId, channel: sentChannel, idempotencyKey: key });
+      const response = await recordCustomerNoticeSentFromPhone({ purpose, sourceId, channel: sentChannel, idempotencyKey: key,expectedVersion:options.version },scopeRef.current);
       setOpened(null);
-      setResult(response.alreadySubmitted ? 'Already saved in the customer’s message history.' : 'Saved in the customer’s message history as sent from your phone.');
+      setResult(response.alreadySubmitted ? 'Already saved in the customer’s message history.' : 'Recorded as sent from your phone. Delivery is not verified.');
       toast.success('Saved');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the message');
     } finally { sending.current = false; setBusy(false); }
   };
   const optOut = async (value: 'SMS' | 'WHATSAPP' | 'ALL') => {
-    if (!options) return;
+    if (!options||!scopeRef.current||scopeRef.current.organizationId!==getActiveOrganizationId()) return;
     setBusy(true);
     try {
-      await recordCustomerMessageOptOut({ customerId: options.customer.id, channel: value, reason: 'Recorded by staff' });
+      await recordCustomerMessageOptOut({ customerId: options.customer.id, channel: value, reason: 'Recorded by staff' },scopeRef.current);
       toast.success('Saved. Enerlectra will not message this customer there.');
       await load();
     } catch (error) {
@@ -128,7 +134,7 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
     {loadError && <div className="notice" role="alert"><p>{loadError}</p><button className="button button-light" type="button" onClick={() => void load()}>Try again</button></div>}
     {!options && !loadError && <p className="muted" role="status">Preparing the message…</p>}
     {options && <>
-      <p className="muted">To {options.customer.name || 'the customer'}{options.customer.phone ? ` · ${options.customer.phone}` : ''}{options.customer.operator ? ` · ${OPERATORS[options.customer.operator]}` : ''}</p>
+      <p className="muted">To {options.customer.name || 'the customer'}{(chosen?.recipientPhone||options.customer.phone) ? ` · ${chosen?.recipientPhone||options.customer.phone}` : ''}{options.customer.operator ? ` · ${OPERATORS[options.customer.operator]}` : ''}</p>
       <blockquote className="customer-notice-preview">{options.text}</blockquote>
       {options.fromPhone?.available && <div className="form-stack customer-notice-phone" aria-label="Send from your phone">
         <p className="field-label">{options.channels.some(item => item.available) ? 'Or send it from your phone' : 'Send it from your phone'}</p>
@@ -146,8 +152,8 @@ export default function CustomerMessageComposer({ purpose, sourceId, canSend }: 
         </div>}
       </div>}
       {phoneOnly
-        ? <p className="muted">Automatic sending isn’t set up yet. Once your WhatsApp or SMS account is connected, messages like this can go out by themselves.</p>
-        : <fieldset className="form-stack"><legend className="field-label">{options.fromPhone?.available ? 'Send automatically' : 'Send by'}</legend>
+        ? <p className="muted">Business-number sending isn’t available for this update. You can send from your phone, but delivery is not tracked.</p>
+        : <fieldset className="form-stack"><legend className="field-label">{options.fromPhone?.available ? 'Send from the business number' : 'Send by'}</legend>
                 {options.channels.map((item) => <label key={item.channel}>
                   <input type="radio" name={'notice-channel-' + sourceId} value={item.channel} disabled={!item.available || busy}
                     checked={channel === item.channel} onChange={() => setChannel(item.channel)} />

@@ -151,6 +151,13 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     const passed = await req('/capability-operations/commissioning/' + commissioning.id + '/tests', 'POST',
       { testCode: 'INSULATION', testName: 'Insulation resistance', isRequired: true, result: 'PASS', evidence, finalize: true }, [201]);
     assert.equal(passed.runStatus, 'PASSED');
+    // Staff can preview customer-safe status from the persisted native records.
+    // No provider is called and no actual customer receives a message.
+    const installUpdate=await req('/customer-messages/options?purpose=INSTALLATION_STATUS_UPDATE&sourceId='+installationId);
+    assert.equal(installUpdate.customer.id,customer.id);assert.match(installUpdate.text,/quoted equipment has been recorded as installed/);assert.match(installUpdate.text,/handover is not yet recorded/);
+    const beforeAcceptance=await req('/customer-messages/options?purpose=COMMISSIONING_STATUS_UPDATE&sourceId='+commissioning.id);
+    assert.equal(beforeAcceptance.customer.id,customer.id);assert.match(beforeAcceptance.text,/Acceptance is still pending/);
+
     // Signing into Supabase does not create an application actor. Seed the independent
     // synthetic second owner explicitly; the authenticated acceptance below still uses the real API.
     const actor = await ok(admin.from('actors').insert({ auth_user_id: reviewer.userId, actor_type: 'HUMAN', email: reviewer.email, status: 'ACTIVE' }).select('id').single());
@@ -159,6 +166,9 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     await ok(admin.from('membership_roles').upsert({ membership_id: member.id, role_id: ownerRole.role_id }, { onConflict: 'membership_id,role_id' }));
     await req('/capability-operations/commissioning/' + commissioning.id + '/acceptance', 'POST',
       { acceptanceStatement: 'Independently reviewed the checks', evidence }, [200, 201], reviewer);
+    const afterAcceptance=await req('/customer-messages/options?purpose=COMMISSIONING_STATUS_UPDATE&sourceId='+commissioning.id);
+    assert.match(afterAcceptance.text,/reviewed and accepted/);assert.notEqual(afterAcceptance.version,beforeAcceptance.version);
+
     const equipment = await req('/capability-operations/commissioning/' + commissioning.id + '/equipment', 'POST',
       { assetId: asset.id, warranty: { policyReference: 'CI-MFR-5Y', coverageType: 'Manufacturer warranty', months: 60, evidenceReference: 'CI warranty card' } }, [201]);
     assert.ok(equipment.record);

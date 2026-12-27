@@ -16,15 +16,18 @@ const user = { id: '6360a776-a1c4-4314-a479-96cd70dd6c58', email: 'owner@example
 const session = { access_token: 'fixture-only', refresh_token: 'fixture-only', expires_at: Math.floor(Date.now() / 1000) + 3600, user };
 const text = 'Hello Mwila, this is Sunrise Solar. Your payment of ZMW 350.00 for March instalment is due on 20 Dec 2026.';
 const permissions = ['organization.manage', 'customer.read', 'customer.write', 'communication.read', 'communication.send',
-  'collection.read', 'collection.write', 'payment.read', 'payment.write', 'work.read', 'work.execute', 'financial.read', 'financial.write'];
+  'collection.read', 'collection.write', 'payment.read', 'payment.write', 'work.read', 'work.execute','site.read','work.assign', 'financial.read', 'financial.write'];
+const installId='44b86676-c53d-492e-984f-64c76628fca6';
+const installRecord={id:installId,organization_id:org,customer_id:customerId,title:'Fixture installation',status:'INSTALLED',details:{},evidence:[],created_at:new Date().toISOString(),updated_at:new Date().toISOString()};
+const installText='Hello Mwila, this is Sunrise Solar. Your installation work has been recorded as complete. Testing and handover are separate steps.';
 const paymentId = '44b86676-c53d-492e-984f-64c76628fca4';
 const caseId = '44b86676-c53d-492e-984f-64c76628fca5';
-const paidText = 'Hello Chanda, this is Sunrise Solar. We have received your payment of ZMW 100.00. Your token is on its way and we will send it to you shortly. Thank you.';
+const paidText = 'Hello Chanda, this is Sunrise Solar. We have recorded your payment of ZMW 100.00. Token delivery has not been confirmed. Please reply if you need help.';
 const tokenCase = { id: caseId, organization_id: org, customer_id: customerId, category: 'Token not received', priority: 'HIGH', status: 'OPEN',
   title: 'Paid ZMW 100.00, no token yet: Chanda Mulenga (KBW-014)', owner_id: '6360a776-a1c4-4314-a479-96cd70dd6c58', due_at: new Date(Date.now() + 20 * 60000).toISOString(),
   details: { source: 'PAYGO_TOKEN_WATCH', paygo_payment_id: paymentId, description: 'The customer paid ZMW 100.00 and no token has been recorded as sent.' },
   evidence: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
-const natives = [['COLLECTIONS', 'Collections'], ['CUSTOMER_MANAGEMENT', 'Customers'], ['CUSTOMER_SUPPORT', 'Customer support']]
+const natives = [['COLLECTIONS', 'Collections'], ['CUSTOMER_MANAGEMENT', 'Customers'], ['CUSTOMER_SUPPORT', 'Customer support'],['INSTALLATION','Installation']]
   .map(([k, label]) => ({ kind: 'NATIVE', key: k, label, authorized: true, enabled: true, readiness: 'AVAILABLE' }));
 const obligation = { id: obligationId, organization_id: org, customer_id: customerId, description: 'March instalment', amount_due: 350,
   amount_allocated: 0, currency: 'ZMW', due_at: '2026-12-20T00:00:00Z', status: 'OPEN', customer: { id: customerId, name: 'Mwila Banda' },
@@ -34,7 +37,7 @@ const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executa
 try {
   for (const [width, height] of [[390, 844], [1280, 900]]) {
     const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
-    const recorded = [];
+    const recorded = [];const businessSends=[];
     let optedOutOfWhatsApp = false;
     await context.addInitScript(({ key, session, org }) => {
       localStorage.setItem(key, JSON.stringify(session));
@@ -54,10 +57,18 @@ try {
       if (url.pathname === '/api/collections/obligations') return route.fulfill({ json: { obligations: [obligation] } });
       if (url.pathname === '/api/collections/obligations/' + obligationId) return route.fulfill({ json: { obligation, attempts: [], allocations: [], events: [], reminders: [] } });
       if (url.pathname === '/api/capability-operations/CUSTOMER_SUPPORT/records') return route.fulfill({ json: { actorId: user.id, records: [tokenCase], page: 1, pageSize: 50, total: 1 } });
+      if(url.pathname==='/api/capability-operations/INSTALLATION/records')return route.fulfill({json:{actorId:user.id,records:[installRecord],page:1,pageSize:50,total:1}});
+      if(url.pathname==='/api/customer-messages/options'&&url.searchParams.get('purpose')==='INSTALLATION_STATUS_UPDATE'){
+        assert.equal(url.searchParams.get('sourceId'),installId);
+        return route.fulfill({json:{purpose:'INSTALLATION_STATUS_UPDATE',sourceId:installId,version:'c'.repeat(64),organizationId:org,
+          customer:{id:customerId,name:'Mwila Banda',phone:'+26097••• 4567',operator:'AIRTEL'},text:installText,
+          channels:[{channel:'SMS',available:false,reason:'SMS_PROVIDER_NOT_CONNECTED'},{channel:'WHATSAPP',available:true,reason:null,mode:'WHATSAPP_TEXT',recipientPhone:'+26097••• 4567'}],
+          optOuts:[],withinHours:true,fromPhone:{available:false,reason:null,whatsappUrl:null,smsUrl:null}}});
+      }
       if (url.pathname === '/api/customer-messages/options' && url.searchParams.get('purpose') === 'PAYGO_PAYMENT_RECEIVED') {
         assert.equal(url.searchParams.get('sourceId'), paymentId);
         const encoded = encodeURIComponent(paidText);
-        return route.fulfill({ json: { purpose: 'PAYGO_PAYMENT_RECEIVED', sourceId: paymentId,
+        return route.fulfill({ json: { purpose: 'PAYGO_PAYMENT_RECEIVED', sourceId: paymentId,version:'b'.repeat(64),organizationId:org,
           customer: { id: customerId, name: 'Chanda Mulenga', phone: '+26097••• 4567', operator: 'AIRTEL' }, text: paidText,
           channels: [{ channel: 'SMS', available: false, reason: 'SMS_PROVIDER_NOT_CONNECTED' }, { channel: 'WHATSAPP', available: false, reason: 'WHATSAPP_NOT_CONNECTED_FOR_SENDING' }],
           optOuts: [], withinHours: true, fromPhone: { available: true, reason: null, whatsappUrl: 'https://wa.me/260971234567?text=' + encoded, smsUrl: 'sms:+260971234567?body=' + encoded } } });
@@ -65,7 +76,7 @@ try {
       if (url.pathname === '/api/customer-messages/options') {
         assert.equal(url.searchParams.get('purpose'), 'COLLECTION_PAYMENT_REMINDER');
         const encoded = encodeURIComponent(text);
-        return route.fulfill({ json: { purpose: 'COLLECTION_PAYMENT_REMINDER', sourceId: obligationId,
+        return route.fulfill({ json: { purpose: 'COLLECTION_PAYMENT_REMINDER', sourceId: obligationId,version:'a'.repeat(64),organizationId:org,
           customer: { id: customerId, name: 'Mwila Banda', phone: '+26097••• 4567', operator: 'AIRTEL' }, text,
           channels: [{ channel: 'SMS', available: false, reason: 'SMS_PROVIDER_NOT_CONNECTED' }, { channel: 'WHATSAPP', available: false, reason: 'WHATSAPP_NOT_CONNECTED_FOR_SENDING' }],
           optOuts: [], withinHours: true,
@@ -73,10 +84,14 @@ try {
       }
       if (url.pathname === '/api/customer-messages/sent-from-phone') {
         const body = req.postDataJSON(); recorded.push(body);
-        assert.deepEqual(Object.keys(body).sort(), ['channel', 'idempotencyKey', 'purpose', 'sourceId']);
+        assert.deepEqual(Object.keys(body).sort(), ['channel', 'expectedVersion', 'idempotencyKey', 'purpose', 'sourceId']);
         return route.fulfill({ status: 201, json: { message: { id: 'm1' }, sentFromPhone: true } });
       }
-      if (url.pathname === '/api/customer-messages/send') throw new Error('Nothing is connected, so no automatic send may be attempted');
+      if(url.pathname==='/api/customer-messages/send'){
+        const body=req.postDataJSON();assert.equal(body.purpose,'INSTALLATION_STATUS_UPDATE');assert.equal(body.sourceId,installId);
+        assert.equal(body.channel,'WHATSAPP');assert.equal(body.expectedVersion,'c'.repeat(64));assert.equal(body.idempotencyKey,'notice:'+'c'.repeat(64)+':WHATSAPP');
+        businessSends.push(body);return route.fulfill({status:201,json:{message:{id:'business-fixture',delivery_status:'SENT'},providerAccepted:true}});
+      }
       if (req.method() !== 'GET') return route.abort();
       return route.fulfill({ json: base });
     });
@@ -97,7 +112,7 @@ try {
     await box.getByText(text).waitFor();
     await box.getByText('Send it from your phone', { exact: true }).waitFor();
     assert.equal(await box.getByText(/Settings › Connections/).count(), 0, 'No dead end pointing at Settings');
-    await box.getByText(/Automatic sending isn’t set up yet/).waitFor();
+    await box.getByText(/Business-number sending isn’t available for this update/).waitFor();
     assert.equal(await box.getByRole('button', { name: 'Send message' }).count(), 0, 'No dead automatic send button');
 
     await box.getByRole('link', { name: 'Open in WhatsApp' }).click();
@@ -109,7 +124,7 @@ try {
     await box.getByRole('link', { name: 'Open in SMS' }).click();
     assert.match((await page.evaluate(() => window.__opened))[1], /^sms:\+260971234567\?body=/);
     await box.getByRole('button', { name: 'Yes, I sent it' }).click();
-    await box.getByText('Saved in the customer’s message history as sent from your phone.').waitFor();
+    await box.getByText('Recorded as sent from your phone. Delivery is not verified.').waitFor();
     assert.equal(recorded.length, 1);
     assert.equal(recorded[0].channel, 'SMS');
     assert.equal(recorded[0].sourceId, obligationId);
@@ -126,17 +141,26 @@ try {
     // Paid but no token: the case the watch opened lets staff reassure the customer from their phone.
     await page.goto(origin + '/workspace/capabilities/CUSTOMER_SUPPORT');
     await page.getByText('Paid ZMW 100.00, no token yet: Chanda Mulenga (KBW-014)').first().waitFor();
-    const tell = page.getByRole('button', { name: 'Tell the customer their payment arrived' });
+    const tell = page.getByRole('button', { name: 'Tell the customer their payment is recorded' });
     if (!await tell.count()) await page.getByRole('button', { name: 'View details' }).first().click();
     await tell.click();
-    const paidBox = page.getByRole('region', { name: 'Tell the customer their payment arrived' });
+    const paidBox = page.getByRole('region', { name: 'Tell the customer their payment is recorded' });
     await paidBox.getByText(paidText).waitFor();
     await paidBox.getByRole('link', { name: 'Open in WhatsApp' }).click();
     await paidBox.getByRole('button', { name: 'Yes, I sent it' }).click();
-    await paidBox.getByText('Saved in the customer’s message history as sent from your phone.').waitFor();
+    await paidBox.getByText('Recorded as sent from your phone. Delivery is not verified.').waitFor();
     assert.equal(recorded.at(-1).purpose, 'PAYGO_PAYMENT_RECEIVED');
     assert.equal(recorded.at(-1).sourceId, paymentId);
     if (process.env.PHONE_SHOT_DIR) await page.screenshot({ path: process.env.PHONE_SHOT_DIR + '/token-case-' + width + '.png' });
+    await page.goto(origin+'/workspace/capabilities/INSTALLATION?recordId='+installId,{waitUntil:'domcontentloaded'});
+    const update=page.getByRole('button',{name:'Tell the customer about installation'});
+    await update.waitFor();await update.click();
+    const updateBox=page.getByRole('region',{name:'Tell the customer about installation'});
+    await updateBox.getByText(installText).waitFor();
+    assert.equal(businessSends.length,0);
+    await updateBox.getByRole('button',{name:'Send message'}).click();
+    await updateBox.getByText('Accepted by the WhatsApp provider.').waitFor();
+    assert.equal(businessSends.length,1);
     assert.deepEqual(errors, []);
     await context.close();
   }

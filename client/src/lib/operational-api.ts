@@ -657,11 +657,11 @@ export function searchWorkspace(query:string) {
 
 // Customer notices: payment reminders and warranty messages by SMS or WhatsApp.
 // The server writes the text from the record; the app only chooses the channel.
-export type CustomerNoticePurpose = 'COLLECTION_PAYMENT_REMINDER'|'WARRANTY_CLAIM_UPDATE'|'WARRANTY_COVERAGE_EXPIRY'|'PAYGO_PAYMENT_RECEIVED';
+export type CustomerNoticePurpose = 'COLLECTION_PAYMENT_REMINDER'|'WARRANTY_CLAIM_UPDATE'|'WARRANTY_COVERAGE_EXPIRY'|'PAYGO_PAYMENT_RECEIVED'|'INSTALLATION_STATUS_UPDATE'|'COMMISSIONING_STATUS_UPDATE'|'SERVICE_VISIT_STATUS_UPDATE';
 export type CustomerNoticeChannel = 'SMS'|'WHATSAPP';
-export type CustomerNoticeChannelState = { channel: CustomerNoticeChannel; available: boolean; reason: string|null; mode?: 'SMS'|'WHATSAPP_TEXT'|'WHATSAPP_TEMPLATE'; environment?: 'sandbox'|'live'; template?: { name: string; language: string }|null };
+export type CustomerNoticeChannelState = { channel: CustomerNoticeChannel; available: boolean; reason: string|null; mode?: 'SMS'|'WHATSAPP_TEXT'|'WHATSAPP_TEMPLATE'; environment?: 'sandbox'|'live'; template?: { name: string; language: string }|null; recipientPhone?:string };
 export type CustomerNoticeOptions = {
-  purpose: CustomerNoticePurpose; sourceId: string;
+  purpose: CustomerNoticePurpose; sourceId: string; version:string;organizationId:string;
   customer: { id: string; name: string; phone: string|null; operator: 'MTN'|'AIRTEL'|'ZAMTEL'|null };
   text: string; channels: CustomerNoticeChannelState[];
   optOuts: Array<{ id: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason: string|null; recorded_at: string }>;
@@ -670,17 +670,17 @@ export type CustomerNoticeOptions = {
   fromPhone?: { available: boolean; reason: string|null; whatsappUrl: string|null; smsUrl: string|null };
 };
 export type CustomerNoticeSendResult = { message?: { id: string; channel: string; delivery_status: string; provider_message_id: string|null; occurred_at: string }; providerAccepted?: boolean; alreadySubmitted?: boolean; outcomeUnknown?: boolean; environment?: 'sandbox'|'live'|null; code?: string; error?: string };
-export async function getCustomerNoticeOptions(purpose: CustomerNoticePurpose, sourceId: string) {
-  return apiGet<CustomerNoticeOptions>('/customer-messages/options?purpose=' + encodeURIComponent(purpose) + '&sourceId=' + encodeURIComponent(sourceId));
+export async function getCustomerNoticeOptions(purpose: CustomerNoticePurpose, sourceId: string,scope?:import('./api').ApiWriteScope) {
+  return apiGet<CustomerNoticeOptions>('/customer-messages/options?purpose=' + encodeURIComponent(purpose) + '&sourceId=' + encodeURIComponent(sourceId),scope);
 }
-export async function sendCustomerNotice(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string }) {
-  return apiPost<CustomerNoticeSendResult>('/customer-messages/send', body);
+export async function sendCustomerNotice(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string;expectedVersion:string },scope?:import('./api').ApiWriteScope) {
+  return apiPost<CustomerNoticeSendResult>('/customer-messages/send', body,scope);
 }
-export async function recordCustomerNoticeSentFromPhone(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string }) {
-  return apiPost<{ message?: { id: string }; alreadySubmitted?: boolean; sentFromPhone?: boolean }>('/customer-messages/sent-from-phone', body);
+export async function recordCustomerNoticeSentFromPhone(body: { purpose: CustomerNoticePurpose; sourceId: string; channel: CustomerNoticeChannel; idempotencyKey: string;expectedVersion:string },scope?:import('./api').ApiWriteScope) {
+  return apiPost<{ message?: { id: string }; alreadySubmitted?: boolean; sentFromPhone?: boolean }>('/customer-messages/sent-from-phone', body,scope);
 }
-export async function recordCustomerMessageOptOut(body: { customerId: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason?: string }) {
-  return apiPost<{ optOut?: { id: string }; alreadyRecorded?: boolean }>('/customer-messages/opt-outs', body);
+export async function recordCustomerMessageOptOut(body: { customerId: string; channel: 'SMS'|'WHATSAPP'|'ALL'; reason?: string },scope?:import('./api').ApiWriteScope) {
+  return apiPost<{ optOut?: { id: string }; alreadyRecorded?: boolean }>('/customer-messages/opt-outs', body,scope);
 }
 // Stock (migration 238): products, locations, levels, serial-numbered units and movements.
 export type StockMovementType = 'RECEIVE'|'TRANSFER'|'ISSUE'|'RETURN'|'ADJUST_IN'|'ADJUST_OUT'|'WRITE_OFF';

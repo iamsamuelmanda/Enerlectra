@@ -1,6 +1,6 @@
 import express, { Router, type Request, type Response } from 'express';
 import { smsLiveAllowed } from '../services/liveSending.js';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { decryptConnectorCredentials } from '../services/integrationCredentialVault.js';
@@ -14,7 +14,7 @@ import {
   smsDeliveryStatus, zambiaMobileOperator, SMS_MAX_LENGTH,
 } from '../services/smsOutboundMessaging.js';
 import {
-  composeCollectionReminder, composePaygoPaymentReceived, composeWarrantyClaimUpdate, composeWarrantyCoverageExpiry,
+  composeCollectionReminder, composePaygoPaymentReceived, composeLifecycleUpdate, composeWarrantyClaimUpdate, composeWarrantyCoverageExpiry,
   CUSTOMER_NOTICE_CHANNELS, CUSTOMER_NOTICE_PURPOSES, CustomerNoticeError, isWithinCustomerMessagingHours,
   whatsappTemplateFor, type ComposedNotice, type CustomerNoticeChannel, type CustomerNoticePurpose,
 } from '../services/customerNotices.js';
@@ -44,11 +44,13 @@ type ChannelState = {
   mode?: 'SMS' | 'WHATSAPP_TEXT' | 'WHATSAPP_TEMPLATE';
   connectionId?: string;
   environment?: 'sandbox' | 'live';
+  recipientPhone?: string;
   template?: { name: string; language: string } | null;
 };
 type Prepared = {
   purpose: CustomerNoticePurpose;
   sourceId: string;
+  version: string;
   customer: { id: string; name: string; phoneE164: string | null };
   notice: ComposedNotice;
   optOuts: Array<{ id: string; channel: string; recorded_at: string; reason: string | null }>;
@@ -80,7 +82,7 @@ export type CustomerMessagesRouterOptions = {
   now?: () => Date;
   /** Provider HTTP client; tests pass a stub so nothing leaves the machine. */
   fetcher?: typeof fetch;
-  /** Isolated integration fixtures only. The hosted route never enables WhatsApp sends here. */
+  /** Isolated integration fixtures may exercise templates; hosted notices are verified-chat replies only. */
   testWhatsAppEnabled?: boolean;
 };
 
@@ -119,6 +121,14 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
     const has = (permission: string) => context.permissions.includes(permission);
     if (!has('communication.send')) {
       throw new RouteError(403, 'MISSING_PERMISSION', 'Messaging customers requires communication.send');
+    }
+    const lifecycleCapability={INSTALLATION_STATUS_UPDATE:'INSTALLATION',COMMISSIONING_STATUS_UPDATE:'COMMISSIONING',SERVICE_VISIT_STATUS_UPDATE:'FIELD_SERVICE'} as const;
+    if(purpose in lifecycleCapability){
+      const capability=lifecycleCapability[purpose as keyof typeof lifecycleCapability];
+      if(!context.operatingContext.capabilities.includes(capability))throw new RouteError(409,'CAPABILITY_NOT_ENABLED','This work area is not enabled');
+      if(!has('customer.read')||!has('work.read')||!has('site.read')||(!has('work.assign')&&!has('organization.manage')))
+        throw new RouteError(403,'MISSING_PERMISSION','A coordinator with access to the customer and job must send this update');
+      return;
     }
     if (purpose === 'PAYGO_PAYMENT_RECEIVED') {
       if (!context.operatingContext.capabilities.includes('PAYGO')) {
@@ -164,6 +174,34 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
 
   async function composeFor(context: Tenant, purpose: CustomerNoticePurpose, sourceId: string, now: Date) {
     const organizationId = context.organizationId;
+    if(purpose==='INSTALLATION_STATUS_UPDATE'||purpose==='COMMISSIONING_STATUS_UPDATE'||purpose==='SERVICE_VISIT_STATUS_UPDATE'){
+      const table=purpose==='INSTALLATION_STATUS_UPDATE'?'installation_orders':purpose==='COMMISSIONING_STATUS_UPDATE'?'commissioning_runs':'field_service_orders';
+      const columns=purpose==='COMMISSIONING_STATUS_UPDATE'?'id,site_id,installation_order_id,status':purpose==='SERVICE_VISIT_STATUS_UPDATE'?'id,customer_id,site_id,status,scheduled_start':'id,customer_id,site_id,status';
+      const {data:raw,error}=await serviceDb.from(table).select(columns).eq('organization_id',organizationId).eq('id',sourceId).maybeSingle();
+      if(error)throw error;if(!raw)throw new RouteError(404,'CUSTOMER_NOTICE_SOURCE_NOT_FOUND','Work record not found');
+      const data=raw as unknown as {customer_id?:string;site_id?:string;installation_order_id?:string;status:string;scheduled_start?:string};
+      let customerId=data.customer_id;
+      if(data.site_id){
+        const {data:site,error:siteError}=await serviceDb.from('sites').select('id,customer_id').eq('organization_id',organizationId).eq('id',data.site_id).maybeSingle();
+        if(siteError)throw siteError;if(!site||(customerId&&site.customer_id&&customerId!==site.customer_id))throw new RouteError(409,'CUSTOMER_NOTICE_CUSTOMER_MISSING','Confirm which customer this work is for');
+        // Commissioning has no direct customer column. Only its own site can identify the recipient.
+        if(purpose==='COMMISSIONING_STATUS_UPDATE'){
+          customerId=site.customer_id;
+          if(data.installation_order_id){
+            const {data:installation,error:installError}=await serviceDb.from('installation_orders').select('customer_id,site_id').eq('organization_id',organizationId).eq('id',data.installation_order_id).maybeSingle();
+            if(installError)throw installError;
+            if(!installation||installation.site_id!==data.site_id||(installation.customer_id&&installation.customer_id!==customerId))throw new RouteError(409,'CUSTOMER_NOTICE_CUSTOMER_MISSING','Confirm the linked installation and customer');
+          }
+        }
+      }
+      const customer=await loadCustomer(organizationId,customerId);
+      let equipmentRecorded=false;
+      if(purpose==='INSTALLATION_STATUS_UPDATE'&&!['INSTALLED','CANCELLED'].includes(data.status)){
+        const {data:delivery,error:deliveryError}=await serviceDb.from('quote_installation_deliveries').select('delivery_id').eq('organization_id',organizationId).eq('installation_id',sourceId).maybeSingle();
+        if(deliveryError)throw deliveryError;equipmentRecorded=Boolean(delivery?.delivery_id);
+      }
+      return {customer,notice:composeLifecycleUpdate({purpose,customerName:customer.name??'',organizationName:await organizationName(organizationId),status:data.status,scheduledStart:data.scheduled_start,equipmentRecorded})};
+    }
     if (purpose === 'COLLECTION_PAYMENT_REMINDER') {
       const { data, error } = await serviceDb.from('collection_obligations')
         .select('id,customer_id,description,amount_due,amount_allocated,currency,due_at,status')
@@ -179,10 +217,16 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       return { customer, notice };
     }
     if (purpose === 'PAYGO_PAYMENT_RECEIVED') {
-      const { data, error } = await serviceDb.from('paygo_payments').select('id,account_id,amount,currency')
+      const { data, error } = await serviceDb.from('paygo_payments').select('id,account_id,amount,currency,payment_check_id')
         .eq('organization_id', organizationId).eq('id', sourceId).maybeSingle();
       if (error) throw error;
       if (!data) throw new RouteError(404, 'CUSTOMER_NOTICE_SOURCE_NOT_FOUND', 'PAYGo payment not found');
+      if(data.payment_check_id){
+        const {data:check,error:checkError}=await serviceDb.from('payment_reconciliation_cases').select('details').eq('organization_id',organizationId).eq('id',data.payment_check_id).maybeSingle();
+        if(checkError)throw checkError;
+        if(!check||check.details?.statementEvidence?.status==='REVERSED')throw new RouteError(409,'CUSTOMER_NOTICE_PAYMENT_NOT_CURRENT','Review this payment before sending an update');
+      }
+
       const { data: account, error: accountError } = await serviceDb.from('paygo_accounts').select('id,customer_id')
         .eq('organization_id', organizationId).eq('id', data.account_id).maybeSingle();
       if (accountError) throw accountError;
@@ -246,12 +290,13 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
     // One SMS route per company: the business phone or its own SMS account. Prefer one that is live.
     const smsCandidates = connections.filter((row: any) => isSmsProvider(row.provider_key));
     const smsConnection = smsCandidates.find((row: any) => smsEnvironment(row) === 'live' && smsLiveAllowed(row).allowed) ?? smsCandidates[0] ?? null;
-    const whatsappConnection = connections.find((row: any) => {
+    const whatsappConnections = connections.filter((row: any) => {
       if (row.provider_key !== WHATSAPP_PROVIDER_KEY || row.access_scopes?.read !== true) return false;
       const configuration = configurationOf(row);
       const scopes = Array.isArray(configuration.granted_provider_scopes) ? configuration.granted_provider_scopes : [];
       return typeof configuration.phone_number_id === 'string' && scopes.includes('whatsapp_business_messaging');
-    }) ?? null;
+    });
+    const whatsappConnection=whatsappConnections.length===1?whatsappConnections[0]:null;
 
     const channels: ChannelState[] = [];
     // SMS
@@ -271,7 +316,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
     // WhatsApp
     let whatsappContact: any = null;
     if (optedOut('WHATSAPP')) channels.push({ channel: 'WHATSAPP', available: false, reason: 'CUSTOMER_OPTED_OUT' });
-    else if (!whatsappEnabled) channels.push({ channel: 'WHATSAPP', available: false, reason: 'WHATSAPP_OUTBOUND_DISABLED' });
+    else if (!whatsappEnabled && !context.permissions.includes('communication.read')) channels.push({channel:'WHATSAPP',available:false,reason:'WHATSAPP_OUTBOUND_DISABLED'});
     else if (!whatsappConnection) channels.push({ channel: 'WHATSAPP', available: false, reason: 'WHATSAPP_NOT_CONNECTED_FOR_SENDING' });
     else {
       const { data: verifiedContacts, error: contactError } = await serviceDb.from('communication_contacts')
@@ -279,7 +324,11 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
         .eq('organization_id', organizationId).eq('connection_id', whatsappConnection.id)
         .eq('channel', 'WHATSAPP').eq('customer_id', customer.id).eq('verification_status', 'VERIFIED');
       if (contactError) throw contactError;
-      whatsappContact = (verifiedContacts ?? []).find((row: any) => /^wa:[1-9][0-9]{7,14}$/.test(String(row.external_contact_id))) ?? null;
+      const matching=(verifiedContacts??[]).filter((row:any)=>/^wa:[1-9][0-9]{7,14}$/.test(String(row.external_contact_id)));
+      whatsappContact=matching.length===1?matching[0]:null;
+      // A live status reply never invents a contact, chooses between multiple
+      // contacts or sends to a number that conflicts with the saved customer.
+      if(!whatsappEnabled&&whatsappContact&&phoneE164&&'+'+String(whatsappContact.external_contact_id).slice(3)!==phoneE164)whatsappContact=null;
       let windowOpen = false;
       if (whatsappContact) {
         const { data: lastInbound, error: windowError } = await serviceDb.from('communication_messages')
@@ -291,19 +340,22 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
         windowOpen = isWhatsAppCustomerServiceWindowOpen(lastInbound?.occurred_at, now.getTime());
       }
       const template = whatsappTemplateFor(purpose, configurationOf(whatsappConnection));
-      if (!whatsappContact && !phoneE164) {
+      if(!whatsappEnabled&&!whatsappContact){
+        channels.push({channel:'WHATSAPP',available:false,reason:'WHATSAPP_OUTBOUND_DISABLED'});
+      } else if (!whatsappContact && !phoneE164) {
         channels.push({ channel: 'WHATSAPP', available: false, reason: 'CUSTOMER_PHONE_MISSING' });
       } else if (windowOpen) {
-        channels.push({ channel: 'WHATSAPP', available: true, reason: null, mode: 'WHATSAPP_TEXT', connectionId: whatsappConnection.id, template });
-      } else if (template) {
+        channels.push({ channel: 'WHATSAPP', available: true, reason: null, mode: 'WHATSAPP_TEXT', connectionId: whatsappConnection.id, template:null,recipientPhone:maskPhoneNumber('+'+String(whatsappContact.external_contact_id).slice(3)) });
+      } else if (template&&whatsappEnabled) {
         channels.push({ channel: 'WHATSAPP', available: true, reason: null, mode: 'WHATSAPP_TEMPLATE', connectionId: whatsappConnection.id, template });
       } else {
         channels.push({ channel: 'WHATSAPP', available: false, reason: 'WHATSAPP_TEMPLATE_REQUIRED', connectionId: whatsappConnection.id, template: null });
       }
     }
 
+    const version=createHash('sha256').update(JSON.stringify([organizationId,customer.id,purpose,sourceId,notice.text,phoneE164,whatsappContact?.id??null,whatsappContact?.external_contact_id??null])).digest('hex');
     return {
-      purpose, sourceId,
+      purpose, sourceId, version,
       customer: { id: customer.id, name: customer.name ?? '', phoneE164 },
       notice, optOuts, channels, withinHours: isWithinCustomerMessagingHours(now),
       whatsappConnection, whatsappContact, smsConnection,
@@ -329,6 +381,17 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
 
   // Staff confirm they sent the prepared message from their own phone. Nothing goes
   // through a provider; the message is kept in the customer's history with who sent it.
+  function verifyPreview(req:Request,prepared:Prepared,channel:CustomerNoticeChannel,hostedSend:boolean){
+    const expected=req.body?.expectedVersion;
+    const lifecycle=['INSTALLATION_STATUS_UPDATE','COMMISSIONING_STATUS_UPDATE','SERVICE_VISIT_STATUS_UPDATE'].includes(prepared.purpose);
+    if((expected!==undefined||lifecycle||hostedSend&&channel==='WHATSAPP'&&!whatsappEnabled&&prepared.channels.some(c=>c.channel==='WHATSAPP'&&c.available))&&expected!==prepared.version)
+      throw new RouteError(409,'CUSTOMER_NOTICE_PREVIEW_CHANGED','This update changed. Review the current message before sending.');
+    if(expected!==undefined){
+      const key=String(req.header('idempotency-key')||req.body?.idempotencyKey||'');
+      if(key!==(hostedSend?'notice:':'phone:')+prepared.version+':'+channel)
+        throw new RouteError(409,'CUSTOMER_NOTICE_IDEMPOTENCY_CONFLICT','Review the current update before sending.');
+    }
+  }
   router.post('/sent-from-phone', async (req, res) => {
     try {
       const context = await tenant(req);
@@ -343,6 +406,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
         throw new RouteError(400, 'CUSTOMER_NOTICE_IDEMPOTENCY_KEY_REQUIRED', 'An idempotency key is required');
       }
       const prepared = await prepare(context, purpose, sourceId);
+      verifyPreview(req,prepared,channel,false);
       const handoff = phoneHandoff(prepared);
       if (!handoff.available || !(channel === 'SMS' ? handoff.smsUrl : handoff.whatsappUrl)) {
         throw new RouteError(409, handoff.reason === 'CUSTOMER_PHONE_MISSING' ? 'CUSTOMER_PHONE_MISSING' : 'CUSTOMER_OPTED_OUT',
@@ -353,7 +417,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       if (existingError) throw existingError;
       if (existing) {
         const p = existing.provenance ?? {};
-        if (existing.channel !== channel || p.notice_purpose !== purpose || p.notice_source_id !== sourceId || p.send_mode !== 'STAFF_PHONE') {
+        if (existing.channel !== channel || p.notice_purpose !== purpose || p.notice_source_id !== sourceId || p.send_mode !== 'STAFF_PHONE' || existing.text_body!==prepared.notice.text) {
           throw new RouteError(409, 'CUSTOMER_NOTICE_IDEMPOTENCY_CONFLICT', 'Idempotency key was already used for a different message');
         }
         return res.json({ message: existing, alreadySubmitted: true });
@@ -385,13 +449,13 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
         message_type: 'text', text_body: prepared.notice.text, content: { type: 'text', text: { body: prepared.notice.text } },
         delivery_status: 'SENT', occurred_at: new Date().toISOString(),
         provenance: { source: 'ENERLECTRA_CUSTOMER_NOTICE', send_mode: 'STAFF_PHONE', actor_id: context.actorId,
-          notice_purpose: purpose, notice_source_id: sourceId, customer_id: prepared.customer.id,
+          notice_purpose: purpose, notice_source_id: sourceId, notice_version:prepared.version, customer_id: prepared.customer.id,
           idempotency_key: idempotencyKey, confirmed_by_staff: true },
       }).select(MESSAGE_FIELDS).single();
       if (saveError?.code === '23505') {
         const { data: raced } = await serviceDb.from('communication_messages').select(MESSAGE_FIELDS)
           .eq('organization_id', context.organizationId).eq('idempotency_key', idempotencyKey).maybeSingle();
-        if (raced) return res.json({ message: raced, alreadySubmitted: true });
+        if (raced&&raced.channel===channel&&raced.provenance?.notice_purpose===purpose&&raced.provenance?.notice_source_id===sourceId&&raced.provenance?.send_mode==='STAFF_PHONE'&&raced.text_body===prepared.notice.text) return res.json({ message: raced, alreadySubmitted: true });
       }
       if (saveError || !saved) throw saveError ?? new Error('CUSTOMER_NOTICE_PHONE_RECORD_FAILED');
       return res.status(201).json({ message: saved, sentFromPhone: true });
@@ -403,7 +467,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
   function readPurpose(value: unknown): CustomerNoticePurpose {
     const purpose = String(value ?? '').toUpperCase();
     if (!(CUSTOMER_NOTICE_PURPOSES as readonly string[]).includes(purpose)) {
-      throw new RouteError(400, 'CUSTOMER_NOTICE_PURPOSE_INVALID', 'Choose a payment reminder, a warranty claim update or a warranty expiry notice');
+      throw new RouteError(400, 'CUSTOMER_NOTICE_PURPOSE_INVALID', 'Choose a payment, warranty or service status update');
     }
     return purpose as CustomerNoticePurpose;
   }
@@ -420,7 +484,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       const sourceId = readSourceId(req.query.sourceId);
       const prepared = await prepare(context, purpose, sourceId);
       return res.json({
-        purpose, sourceId,
+        purpose, sourceId, version:prepared.version, organizationId:context.organizationId,
         customer: {
           id: prepared.customer.id, name: prepared.customer.name,
           phone: prepared.customer.phoneE164 ? maskPhoneNumber(prepared.customer.phoneE164) : null,
@@ -491,13 +555,14 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
       }
 
       const prepared = await prepare(context, purpose, sourceId);
+      verifyPreview(req,prepared,channel,true);
 
       const { data: existing, error: existingError } = await serviceDb.from('communication_messages').select(MESSAGE_FIELDS)
         .eq('organization_id', context.organizationId).eq('idempotency_key', idempotencyKey).maybeSingle();
       if (existingError) throw existingError;
       if (existing) {
         const p = existing.provenance ?? {};
-        if (existing.channel !== channel || existing.direction !== 'OUTBOUND' || p.notice_purpose !== purpose || p.notice_source_id !== sourceId) {
+        if (existing.channel !== channel || existing.direction !== 'OUTBOUND' || p.notice_purpose !== purpose || p.notice_source_id !== sourceId || existing.text_body!==prepared.notice.text) {
           throw new RouteError(409, 'CUSTOMER_NOTICE_IDEMPOTENCY_CONFLICT', 'Idempotency key was already used for a different message');
         }
         return res.json({ message: existing, alreadySubmitted: true,
@@ -532,7 +597,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
         : { type: 'text', text: { body: prepared.notice.text } };
       const baseProvenance = {
         provider: connection.provider_key, source: 'ENERLECTRA_CUSTOMER_NOTICE', actor_id: context.actorId,
-        notice_purpose: purpose, notice_source_id: sourceId, customer_id: prepared.customer.id,
+        notice_purpose: purpose, notice_source_id: sourceId, notice_version:prepared.version, customer_id: prepared.customer.id,
         send_mode: state.mode, environment: state.environment ?? null, idempotency_key: idempotencyKey,
       };
       const now = new Date().toISOString();
@@ -546,7 +611,7 @@ export function createCustomerMessagesRouter(authDb: SupabaseClient, serviceDb: 
         const { data: raced, error: racedError } = await serviceDb.from('communication_messages').select(MESSAGE_FIELDS)
           .eq('organization_id', context.organizationId).eq('idempotency_key', idempotencyKey).maybeSingle();
         if (racedError) throw racedError;
-        if (raced && raced.channel === channel && raced.provenance?.notice_source_id === sourceId && raced.provenance?.notice_purpose === purpose) {
+        if (raced && raced.channel === channel && raced.provenance?.notice_source_id === sourceId && raced.provenance?.notice_purpose === purpose&&raced.text_body===prepared.notice.text) {
           return res.json({ message: raced, alreadySubmitted: true,
             outcomeUnknown: ['QUEUED', 'UNKNOWN'].includes(raced.delivery_status), environment: raced.provenance?.environment ?? null });
         }
