@@ -32,7 +32,7 @@ export function projectAssessment(option, data, today = new Date().toISOString()
   const limit = Math.floor(revenue * (1 - target/100)) - remaining;
   const baseline = data.baseline === '' || data.baseline == null ? null : money(data.baseline);
   if (data.baseline != null && data.baseline !== '' && (!baseline || !data.baselineComparable)) return {state:'NEEDS_EVIDENCE',missing:['A comparable, all-in local delivered price for the same equipment']};
-  return {state:'ASSESSED',landedZmw:fromCents(cost),totalProjectCostZmw:fromCents(total),
+  return {state:'ASSESSED',landedZmw:fromCents(cost),totalProjectCostZmw:fromCents(total),revenueZmw:fromCents(revenue),
     marginZmw:fromCents(margin),marginPct,meetsTarget:marginPct+1e-9>=target,
     maxEquipmentSpendZmw:fromCents(limit),minimumRevenueZmw:fromCents(Math.ceil(total/(1-target/100))),
     localDifferenceZmw:baseline===null?null:fromCents(baseline-cost)};
