@@ -190,7 +190,6 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     await req('/customer-messages/status-links/revoke','POST',{purpose:'COMMISSIONING_STATUS_UPDATE',sourceId:commissioning.id});
     assert.equal((await checkStatus()).status,404);
     await ok(admin.from('communication_messages').update({delivery_status:'FAILED'}).eq('organization_id',org).eq('id',statusMessage.id));
-    await ok(admin.from('integration_connections').update({status:'REVOKED'}).eq('organization_id',org).eq('id',statusConnection.id));
 
 
     const equipment = await req('/capability-operations/commissioning/' + commissioning.id + '/equipment', 'POST',
@@ -200,8 +199,10 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.equal(coverage.length, 1); assert.equal(coverage[0].status, 'ACTIVE'); assert.equal(coverage[0].coverage_type, 'Manufacturer warranty');
     // The next enquiry is not a customer. Use the existing inbox prospect step,
     // quote it, decline once, then accept a new quote: no premature conversion.
-    const contact=await ok(admin.from('communication_contacts').insert({organization_id:org,channel:'WHATSAPP',external_contact_id:'ci-prospect-'+run,verification_status:'UNMATCHED'}).select('id').single());
-    const initialMessage=await ok(admin.from('communication_messages').insert({organization_id:org,contact_id:contact.id,channel:'WHATSAPP',direction:'INBOUND',message_type:'TEXT',text_body:'Synthetic enquiry for a controller',occurred_at:new Date().toISOString()}).select('id').single());
+    // Connected activity requires a same-organization connection for every provider message.
+    // Reuse the synthetic, non-executable WhatsApp connection, not a real provider credential.
+    const contact=await ok(admin.from('communication_contacts').insert({organization_id:org,connection_id:statusConnection.id,channel:'WHATSAPP',external_contact_id:'wa:260000000001',verification_status:'UNMATCHED'}).select('id').single());
+    const initialMessage=await ok(admin.from('communication_messages').insert({organization_id:org,connection_id:statusConnection.id,contact_id:contact.id,channel:'WHATSAPP',direction:'INBOUND',message_type:'text',text_body:'Synthetic enquiry for a controller',occurred_at:new Date().toISOString()}).select('id').single());
     const {partyId}=await req('/communications/contacts/'+contact.id+'/prospect','POST',{name:'CI prospective customer'},[201]);
     const inbox=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
     assert.equal(inbox.kind,'PROSPECT');assert.equal(inbox.prospectPartyId,partyId);assert.equal(inbox.customerId,null);
@@ -240,6 +241,7 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.equal(preserved.contact_id,contact.id);
     const replayQuote=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
     assert.equal(replayQuote.invoice.id,finalized.invoice.id);assert.equal((await matchingCustomers()).length,1);
+    await ok(admin.from('integration_connections').update({status:'REVOKED'}).eq('organization_id',org).eq('id',statusConnection.id));
     // Synthetic, matched supplier evidence only, never a provider send. Market
     // stays optional; the owner authorizes carrying one offer into this business.
     marketFixtureStarted=true;
@@ -274,6 +276,33 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.equal((await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[201])).result.status,'RECEIVED');
     await req('/stock/purchase-orders/'+purchaseId+'/receipts','POST',receiptPayload,[201]);
     assert.equal(await stockOf(cable.id),beforeMarketStock+10);
+    // The funding pack reads the exact existing business records. Linking a whole order
+    // is an attributed review, not a loan approval or another stock/payment movement.
+    const fundingPath='/sales/quotes/'+quoteId+'/funding-evidence';
+    const fundingBefore=await req(fundingPath);
+    assert.equal(fundingBefore.organizationId,org);assert.equal(fundingBefore.quote.id,quoteId);
+    assert.equal(fundingBefore.basis,'PRIVATE_PROJECT_RECORDS_NOT_LOAN_APPROVAL');
+    assert.ok(fundingBefore.invoices.some(item=>item.id===invoice.id&&item.status==='ISSUED'));
+    assert.equal(fundingBefore.installation.id,installationId);
+    assert.ok(fundingBefore.commissioning.some(item=>item.id===commissioning.id&&item.acceptedAt));
+    assert.equal(fundingBefore.purchases.length,0);assert.ok(fundingBefore.candidates.purchaseOrders.some(item=>item.id===purchaseId));
+    await req('/sales/quotes/'+randomUUID()+'/funding-evidence','GET',undefined,[404]);
+    const stockAtReview=await stockOf(cable.id);
+    const linkId=randomUUID(),link={id:linkId,kind:'PURCHASE_ORDER',targetId:purchaseId,confirmed:true};
+    await req(fundingPath+'/links','POST',{...link,confirmed:false},[422]);
+    await req(fundingPath+'/links','POST',link);
+    await req(fundingPath+'/links','POST',link);
+    const fundingAfter=await req(fundingPath);
+    assert.equal(fundingAfter.purchases.length,1);assert.equal(fundingAfter.purchases[0].id,purchaseId);
+    assert.equal(fundingAfter.purchases[0].orderedTotal,200);assert.ok(fundingAfter.purchases[0].receiptRecords.some(item=>item.id===receiptId));
+    assert.equal(fundingAfter.purchases[0].relationship,'STAFF_CONFIRMED_WHOLE_ORDER');
+    assert.equal(fundingAfter.purchases[0].actualLandedCost,null,'Supplier quote is not actual cost evidence');
+    await req('/sales/quotes/'+acceptedProspect.id+'/funding-evidence/links','POST',{...link,id:randomUUID()},[409]);
+    await req(fundingPath+'/links','POST',{...link,removeReason:'CI reviewed correction'});
+    assert.equal((await req(fundingPath)).purchases.length,0);
+    const audit=await ok(admin.from('quote_project_finance_links').select('id,removed_at,removal_reason').eq('organization_id',org).eq('id',linkId).single());
+    assert.ok(audit.removed_at);assert.equal(audit.removal_reason,'CI reviewed correction');assert.equal(await stockOf(cable.id),stockAtReview);
+    t.diagnostic('Funding evidence: real accepted invoice, installation and independent commissioning, confirmed whole-order link/replay/conflict/correction, no extra money or stock movement.');
     t.diagnostic('Market offer: verified buyer only, exact delivered total, one native draft and receipt, no stock changes until receiving.');
     t.diagnostic('Prospect quoted without conversion; decline preserved the prospect; acceptance created exactly one customer, one invoice and retained the original chat.');
     t.diagnostic('Customer approved on a phone, invoice raised from the approval, one serial installed by ticking it, stock out once, replay safe, commissioned with a 5-year warranty.');
