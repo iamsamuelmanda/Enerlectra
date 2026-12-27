@@ -52,6 +52,16 @@ export function composeEnquiry(request: SourcingRequest, enquiry: Pick<EnquiryDr
     `3. The delivery date to ${request.destination_city}`,
     '4. Warranty terms',
     '5. How long the quote is valid',
+    // This version is fixed when the shortlist is first saved, preserving old approved message hashes.
+    ...(request.search_notes?.commercial_terms_v1 ? [
+      'For an exact landed-cost comparison, please state the exact make and part number on a line beginning "Model:".',
+      'State the total for the requested quantity and named destination, in one currency. Separately itemise equipment, freight/insurance, clearance, duties, taxes and final delivery where applicable; tell us which are included, and any excluded or uncertain charges.',
+      'For cross-border shipments, state the Incoterm and named place, origin, importer of record, estimated arrival (not dispatch), and how local warranty service works.',
+      'If all those charges are included, please explicitly confirm that the delivered total includes delivery, insurance, taxes, duties and customs clearing (or explain why a charge is not applicable).',
+    ] : []),
+    ...(request.search_notes?.commercial_terms_v2?[
+      'If quoting goods before delivery, use separate labelled lines: Equipment total: USD [amount and currency]; Incoterm: EXW/FCA/FOB [named place]; Country of origin: [country]; Packing details: [package count, gross weight, dimensions]. Do not include an assumed freight or statutory rate. State validity and warranty.',
+    ]:[]),
     '',
     'This is an enquiry, not an order. The installer decides whether to buy.',
     `If you'd rather not get Market enquiries, reply "stop" and we won't write again.`,
@@ -68,6 +78,7 @@ export function composeFollowUp(request: SourcingRequest, enquiry: Pick<EnquiryD
     '',
     `Following up on my enquiry for ${request.quantity} x ${request.item_model} delivered to ${request.destination_city} by ${request.need_by}.`,
     'If you can supply it, a reply with the quantity, delivered total, delivery date, warranty and how long the price holds would help the installer decide.',
+    ...(request.search_notes?.commercial_terms_v1 ? ['Please also confirm the exact model, named delivery destination and which freight, insurance, clearing, duty and tax charges are included or still payable.'] : []),
     `If you can't, a short "no" is just as useful. Reply "stop" if you'd rather not hear from Market again.`,
     '',
     'Ellie, Enerlectra Market',

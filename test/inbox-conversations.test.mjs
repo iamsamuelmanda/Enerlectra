@@ -211,3 +211,14 @@ test('native Gmail route reserves the send before provider call; repeated/change
    if(previousKey===undefined)delete process.env.BYOC_CREDENTIAL_ENCRYPTION_KEY;else process.env.BYOC_CREDENTIAL_ENCRYPTION_KEY=previousKey;
  }
 });
+
+test('a prospect reference can prepare a quote only with relationship reading access',async()=>{
+ await serve(['communication.read','relationship.read','sales.write'],async(call)=>{
+  const {body}=await call('GET','/conversations');const prospect=body.conversations.find(c=>c.kind==='PROSPECT');
+  assert.equal(prospect.prospectPartyId,'party-1');assert.equal(prospect.customerId,null);
+ });
+ await serve(['communication.read'],async(call)=>{
+  const {body}=await call('GET','/conversations');const prospect=body.conversations.find(c=>c.kind==='PROSPECT');
+  assert.equal(prospect.prospectPartyId,null);
+ });
+});

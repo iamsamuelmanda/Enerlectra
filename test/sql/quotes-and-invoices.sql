@@ -7,7 +7,7 @@ declare org uuid:=gen_random_uuid();owner uuid:=gen_random_uuid();tech uuid:=gen
  owner_member uuid:=gen_random_uuid();tech_member uuid:=gen_random_uuid();owner_role uuid;tech_role uuid;
  customer uuid:=gen_random_uuid();site uuid:=gen_random_uuid();panel uuid:=gen_random_uuid();
  q uuid:=gen_random_uuid();inv uuid:=gen_random_uuid();sale uuid:=gen_random_uuid();quote public.quotes%rowtype;i public.invoices%rowtype;
- lines jsonb;
+ lines jsonb; prospect uuid:=gen_random_uuid(); declined_q uuid:=gen_random_uuid(); prospect_q uuid:=gen_random_uuid(); prospect_inv uuid:=gen_random_uuid(); prospect_role uuid;
 begin
  select id into strict owner_role from public.roles where key='OWNER';
  select id into strict tech_role from public.roles where key='TECHNICIAN';
@@ -64,6 +64,25 @@ begin
  assert i.invoice_number='INV-0002' and i.total=4176 and i.due_date=current_date+14,'Counter sale';
  begin perform public.create_invoice(org,owner,gen_random_uuid(),jsonb_build_object('customerId',customer,'dueDate',current_date-1,'lines',jsonb_build_array(jsonb_build_object('description','x','quantity',1,'unitPrice',1))));raise exception 'Expected due date';
  exception when raise_exception then if sqlerrm<>'SALES_DUE_DATE_INVALID' then raise;end if;end;
+ -- The existing prospect becomes a customer only on the acceptance transaction.
+ select id into strict prospect_role from public.party_relationship_types where organization_id=org and key='PROSPECT';
+ insert into public.parties(id,organization_id,party_kind,display_name) values(prospect,org,'PERSON','Prospect before sale');
+ insert into public.party_relationships(organization_id,party_id,relationship_type_id) values(org,prospect,prospect_role);
+ quote:=public.save_quote(org,owner,declined_q,jsonb_build_object('prospectPartyId',prospect,'lines',lines));
+ assert quote.customer_id is null and quote.prospect_party_id=prospect,'Unconverted prospect quote';
+ perform public.set_quote_status(org,owner,declined_q,'SENT');
+ perform public.set_quote_status(org,owner,declined_q,'DECLINED','Not going ahead');
+ assert not exists(select 1 from public.customers where organization_id=org and party_id=prospect),'Decline did not create customer';
+ quote:=public.save_quote(org,owner,prospect_q,jsonb_build_object('prospectPartyId',prospect,'lines',lines));
+ perform public.set_quote_status(org,owner,prospect_q,'SENT');
+ assert not exists(select 1 from public.customers where organization_id=org and party_id=prospect),'Sending did not create customer';
+ i:=public.accept_quote(org,owner,prospect_q,prospect_inv,jsonb_build_object('acceptedByName','Prospect before sale'));
+ assert i.quote_id=prospect_q and i.customer_id is not null,'Accepted to invoice';
+ assert (select party_id=prospect from public.customers where id=i.customer_id),'One canonical party identity';
+ assert (select customer_id=i.customer_id and status='ACCEPTED' and prospect_party_id=prospect from public.quotes where id=prospect_q),'Quote retains prospect origin';
+ assert (public.accept_quote(org,owner,prospect_q,prospect_inv,jsonb_build_object('acceptedByName','Prospect before sale'))).id=prospect_inv,'Acceptance replay is same invoice';
+ assert (select count(*)=1 from public.customers where organization_id=org and party_id=prospect),'One customer only';
+ assert (select count(*)=0 from public.party_relationships where organization_id=org and party_id=prospect and relationship_type_id=prospect_role and status='ACTIVE'),'Existing conversion ended prospect role';
  begin update public.invoices set total=1 where id=sale;raise exception 'Expected direct update refused';
  exception when insufficient_privilege then null;end;
 end $test$;

@@ -68,7 +68,7 @@ export function tenderClosed(deadline, now = Date.now()) {
 }
 
 /** One open opportunity: who it suits, what the notice asks for, when to respond and the next step. */
-export function opportunityCard(o) {
+export function opportunityCard(o, sourcingReady = false) {
   const notice = safeLink(o.noticeUrl);
   const checked = Date.parse(o.checkedAt);
   const facts = [
@@ -77,6 +77,7 @@ export function opportunityCard(o) {
     ['Who it’s for', o.forWho],
     ['What the notice asks for', o.requirements?.length ? o.requirements.join(', ')
       : 'Ellie picked out no licences or papers. The notice has the full terms.'],
+    ...(o.equipment?.length?[['Equipment requirements',o.equipment.length+' explicit equipment lines found; check the source and full scope before asking for prices.']]:[]),
     ['Respond by', o.respondByLabel],
     ['Next step', o.nextStep],
   ].filter(Boolean);
@@ -88,6 +89,7 @@ export function opportunityCard(o) {
     el('dl', {className:'market-opp-facts'}, facts.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))),
     el('div', {className:'market-opp-actions'},
       notice ? el('a', {className:'btn dark small', href:notice, rel:'noopener noreferrer nofollow', target:'_blank'}, 'View the buyer’s notice') : null,
+      sourcingReady === true && UUID.test(String(o.id)) ? el('a',{className:'btn small',href:'/market/source/?opportunity='+encodeURIComponent(o.id)},'Cost equipment for this job'):null,
       Number.isFinite(checked) ? el('span', {className:'market-opp-checked'}, 'Checked against the buyer’s notice on '
         + new Date(checked).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'Africa/Lusaka'}) + '.') : null));
 }
@@ -99,10 +101,10 @@ export async function startOpportunities(root = document) {
   const list = root.getElementById('market-opps');
   if (!list) return;
   const empty = root.getElementById('market-opps-empty'), failed = root.getElementById('market-opps-error');
-  let shown = [];
+  let shown = []; let sourcingReady=false;
   const paint = () => {
     shown = stillOpen(shown);
-    list.replaceChildren(...shown.map(opportunityCard));
+    list.replaceChildren(...shown.map(o=>opportunityCard(o,sourcingReady)));
     empty.hidden = shown.length > 0;
     showStart(root, 'work', true, shown.length);
   };
@@ -113,6 +115,8 @@ export async function startOpportunities(root = document) {
     shown = opportunities;
     paint();
     setInterval(() => { if (shown.length && stillOpen(shown).length !== shown.length) paint(); }, 60_000);
+    // Do not advertise sourcing unless all its existing gates are ready.
+    try {const sr=await fetch(API+'/sourcing/status',{credentials:'omit',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});sourcingReady=sr.ok&&(await sr.json()).ready===true;if(sourcingReady)paint();}catch{}
   } catch {
     list.replaceChildren(); failed.hidden = false;
   } finally { list.setAttribute('aria-busy', 'false'); }
