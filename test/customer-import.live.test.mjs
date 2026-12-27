@@ -1,3 +1,4 @@
+import {countImportRows} from './helpers/customer-import-count.mjs';
 import {customerCsvBatchId} from '../client/src/lib/customer-import-csv.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,7 +29,7 @@ test('customer import previews real matches, saves numeric row receipts and safe
   const context=await request(w,'/organization/context');assert.deepEqual(context.operatingContext.capabilities,['CUSTOMER_MANAGEMENT']);
   return w;
  }
- async function count(w,table){const r=await admin.from(table).select('id',{count:'exact',head:true}).eq('organization_id',w.org);assert.ifError(r.error);return r.count;}
+ async function count(w,table){return countImportRows(admin,w.org,table);}
  try{
   const alpha=await workspace('Alpha'),beta=await workspace('Beta');
   const seed=(await request(alpha,'/resources/customers','POST',{name:'Existing import customer',email:'Mixed.Case@example.invalid',phone:'+260 970 333 444'},201)).customer;
