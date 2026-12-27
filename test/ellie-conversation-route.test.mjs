@@ -46,7 +46,7 @@ function fixture(){
  return db;
 }
 
-function request(db,url,body,infer,query={}){const headers={authorization:'Bearer fixture-token','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createEllieRouter(db,infer).handle({method:body===undefined?'GET':'POST',url,headers,body,query,header:k=>headers[k.toLowerCase()]},{status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
+function request(db,url,body,infer,query={}){const headers={authorization:'Bearer fixture-token','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createEllieRouter(db,infer).handle({method:body===undefined?'GET':'POST',url,headers,body,query,header:k=>headers[k.toLowerCase()]},{set(){return this;},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
 
 async function transport(db,fn){
  const env={PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED:'true',SUPABASE_URL:'https://supabase.example.invalid',SUPABASE_ANON_KEY:'fixture-anon-key',PLATFORM_ELLIE_INFERENCE_PROVIDER:'openai_compatible',PLATFORM_ELLIE_INFERENCE_BASE_URL:'http://localhost:11434/v1/chat/completions',PLATFORM_ELLIE_MODEL:'test-model',PLATFORM_ELLIE_COUNCIL_ENABLED:'false'};
@@ -407,4 +407,38 @@ test('only a stalled final question can be retried, using its existing message',
   assert.equal((await retry()).status,409);
   assert.equal(state.restWrites,0);
  });
+});
+
+test('ordinary Ellie financing request retrieves exact current native quote, payment and installation evidence; no model or external write',async()=>{
+ const db=fixture(),qid=crypto.randomUUID(),customer=crypto.randomUUID(),site=crypto.randomUUID(),inv=crypto.randomUUID(),due=crypto.randomUUID(),contract=crypto.randomUUID(),po=crypto.randomUUID(),install=crypto.randomUUID(),run=crypto.randomUUID(),a=crypto.randomUUID(),b=crypto.randomUUID(),c=crypto.randomUUID(),foreign=crypto.randomUUID();
+ db.rows.role_permissions.push(...['organization.manage','sales.read','work.read','site.read','purchasing.read','observation.read'].map(key=>({role_id:'role',permissions:{key}})));
+ db.rows.organization_capabilities.push(...['SALES','STOCK','CONTRACT_MANAGEMENT','COLLECTIONS','PAYMENT_RECONCILIATION','INSTALLATION','COMMISSIONING'].map(capability_key=>({organization_id:org,capability_key,status:'ENABLED',configuration:{}})));
+ const row=o=>({organization_id:org,...o});
+ Object.assign(db.rows,{
+  quotes:[row({id:qid,quote_number:'Q-0007',customer_id:customer,site_id:site,status:'ACCEPTED',currency:'ZMW',total:1750000,acceptance_reference:'Signed 42'}),{organization_id:foreign,id:crypto.randomUUID(),quote_number:'Q-0007',status:'ACCEPTED',currency:'ZMW',total:2999999}],
+  invoices:[row({id:inv,invoice_number:'INV-0009',quote_id:qid,status:'ISSUED',currency:'ZMW',total:1750000,due_date:'2027-02-01',customer_id:customer,site_id:site,collection_obligation_id:due})],
+  quote_project_finance_links:[row({id:crypto.randomUUID(),quote_id:qid,contract_id:contract,removed_at:null}),row({id:crypto.randomUUID(),quote_id:qid,purchase_order_id:po,removed_at:null})],
+  contracts:[row({id:contract,contract_reference:'AGREEMENT-42',customer_id:customer,site_id:site,status:'ACTIVE'})],
+  contract_payment_terms:[row({id:crypto.randomUUID(),contract_id:contract,title:'Milestone 1',status:'AGREED',amount_due:1750000,currency:'ZMW',due_at:'2027-02-01'})],
+  purchase_orders:[row({id:po,po_number:'PO-7',status:'RECEIVED',total:600000,currency:'ZMW'})],purchase_receipts:[row({id:crypto.randomUUID(),purchase_order_id:po,created_at:'2026-12-26T00:00:00Z'})],
+  market_purchase_cost_evidence:[row({id:crypto.randomUUID(),purchase_order_id:po,actual_total:595000,currency:'ZMW',reference:'Actual cost invoice'})],
+  collection_obligations:[row({id:due,customer_id:customer,currency:'ZMW',status:'PARTIALLY_PAID',amount_due:1750000,amount_allocated:40000})],
+  collection_allocations:[row({id:a,obligation_id:due,amount:20000,currency:'ZMW'}),row({id:b,obligation_id:due,amount:10000,currency:'ZMW'}),row({id:c,obligation_id:due,amount:10000,currency:'ZMW',reversed_at:'2026-12-25'})],
+  payment_reconciliation_cases:[row({id:crypto.randomUUID(),collection_allocation_id:a,collection_obligation_id:due,status:'MATCHED',currency:'ZMW',settlement_amount:20000,details:{statementEvidence:{status:'CONFIRMED'},bankAccount:'NEVER_EXPOSE'}}),row({id:crypto.randomUUID(),collection_allocation_id:c,collection_obligation_id:due,currency:'ZMW',status:'DISPUTED',details:{statementEvidence:{status:'REVERSED'}}})],
+  native_quote_installation_handoffs:[row({quote_id:qid,installation_id:install})],
+  installation_orders:[row({id:install,title:'Installation',customer_id:customer,site_id:site,status:'COMPLETED'})],
+  quote_installation_deliveries:[row({installation_id:install,asset_ids:[crypto.randomUUID()],installed_at:'2026-12-26'})],
+  commissioning_runs:[row({id:run,title:'Commissioning',site_id:site,installation_order_id:install,status:'COMPLETED'})],
+  commissioning_acceptances:[row({commissioning_run_id:run,accepted_at:'2026-12-26T08:00:00Z'})]
+ });
+ const infer=()=>{throw new Error('Do not send private funding evidence to a model');};
+ const r=await request(db,'/ellie',{message:'Prepare funding evidence for Q-0007',conversationId:conversation},infer);
+ assert.equal(r.status,200);const text=r.data.inference.rationale;
+ assert.match(text,/1,750,000/);assert.match(text,/PO-7/);assert.match(text,/595,000/);
+ assert.match(text,/20,000.00 statement-matched/);assert.match(text,/10,000.00 recorded without provider verification/);assert.match(text,/10,000.00 reversed\/reported reversal/);assert.match(text,/Independent commissioning acceptance recorded/);assert.match(text,/do not add them together/);
+ assert.doesNotMatch(JSON.stringify(r),/2,999,999|NEVER_EXPOSE/);assert.ok(db.writes.every(w=>['ellie_conversations','ellie_conversation_messages'].includes(w.table)));
+ assert.ok(!db.rows.ellie_conversation_messages.some(m=>m.role==='ASSISTANT'&&m.content.includes('1,750,000')),'financial totals not persisted in chat history');
+ db.rows.role_permissions=db.rows.role_permissions.filter(p=>p.permissions.key!=='organization.manage');
+ const denied=await request(db,'/ellie',{message:'Funding for Q-0007'},infer);assert.equal(denied.status,200);assert.match(denied.data.inference.summary,/restricted/);
+ assert.doesNotMatch(JSON.stringify(denied),/1,750,000/);
 });

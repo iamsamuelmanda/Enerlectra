@@ -110,5 +110,33 @@ try {
  await db.query("insert into public.market_sourcing_inbound_emails(id,resend_email_id,webhook_message_id,match_status,enquiry_id,request_id,received_at) values($1,$2,'newer','MATCHED',$3,$4,now())",[id(31),id(33),enquiry,request]);
  await assert.rejects(()=>read(),/MARKET_OFFER_STALE/);
  assert.equal((await rows("select has_function_privilege('authenticated','public.prepare_market_offer_purchase(uuid,uuid,uuid,uuid,uuid,uuid,boolean,text)','execute') allowed"))[0].allowed,false);
+ // Install the actual quote and contract table definitions and the new project association.
+ const sales=await migration('240_quotes_and_invoices.sql');
+ await db.exec(sales.slice(sales.indexOf('create table public.quotes ('),sales.indexOf('create index quotes_customer_idx')));
+ const native=await migration('175_native_capability_domain_records.sql');
+ await db.exec(native.slice(native.indexOf('create table if not exists public.contracts ('),native.indexOf('create table if not exists public.portfolio_report_definitions')));
+ await db.exec(await migration('284_quote_project_finance_links.sql'));
+ await db.exec(`insert into public.permissions(key,description) values('organization.manage','Manage'),('sales.read','Read sales'),('sales.write','Write sales'),('customer.read','Read customers') on conflict(key) do nothing;
+ insert into public.role_permissions(role_id,permission_id) select '${ownerRole}',id from public.permissions where key in ('organization.manage','sales.read','sales.write','customer.read') on conflict do nothing;
+ insert into public.organization_capabilities values('${org}','SALES','ENABLED'),('${org}','CONTRACT_MANAGEMENT','ENABLED'),('${other}','SALES','ENABLED'),('${other}','CONTRACT_MANAGEMENT','ENABLED');
+ insert into public.customers(id,organization_id) values('${id(60)}','${org}'),('${id(61)}','${org}'),('${id(62)}','${other}');
+ insert into public.quotes(id,organization_id,quote_number,customer_id,created_by_actor_id,status,total) values('${id(63)}','${org}','Q-0001','${id(60)}','${actor}','ACCEPTED',5000),('${id(64)}','${org}','Q-0002','${id(60)}','${actor}','ACCEPTED',7000),('${id(65)}','${other}','Q-0001','${id(62)}','${foreignActor}','ACCEPTED',9000);
+ insert into public.contracts(id,organization_id,customer_id,contract_type,title,status,created_by) values('${id(66)}','${org}','${id(60)}','SALE','Matching contract','ACTIVE','${actor}'),('${id(67)}','${org}','${id(61)}','SALE','Wrong customer','ACTIVE','${actor}'),('${id(68)}','${other}','${id(62)}','SALE','Foreign contract','ACTIVE','${foreignActor}');`);
+ const projectLink=(qid=id(63),lid=id(69),kind='CONTRACT',target=id(66),confirmed=true,remove=null,who=actor,o=org)=>rows('select * from public.change_quote_project_finance_link($1,$2,$3,$4,$5,$6,$7,$8)',[o,who,qid,lid,kind,target,confirmed,remove]);
+ await assert.rejects(()=>projectLink(id(63),id(69),'CONTRACT',id(66),true,null,viewer),/PROJECT_FINANCE_AUTHORITY_REQUIRED/);
+ await assert.rejects(()=>projectLink(id(65)),/PROJECT_FINANCE_NOT_FOUND/);
+ await assert.rejects(()=>projectLink(id(63),id(69),'CONTRACT',id(67)),/PROJECT_FINANCE_SCOPE_MISMATCH/);
+ await assert.rejects(()=>projectLink(id(63),id(69),'CONTRACT',id(68)),/PROJECT_FINANCE_SCOPE_MISMATCH/);
+ await assert.rejects(()=>projectLink(id(63),id(69),'CONTRACT',id(66),false),/PROJECT_FINANCE_INVALID/);
+ assert.equal((await projectLink())[0].id,id(69));assert.equal((await projectLink())[0].id,id(69));
+ await assert.rejects(()=>projectLink(id(64),id(70)),/PROJECT_FINANCE_LINK_CONFLICT/);
+ assert.equal((await projectLink(id(63),id(71),'PURCHASE_ORDER',order))[0].purchase_order_id,order);
+ await assert.rejects(()=>projectLink(id(64),id(72),'PURCHASE_ORDER',order),/PROJECT_FINANCE_LINK_CONFLICT/);
+ assert.ok((await projectLink(id(63),id(71),'PURCHASE_ORDER',order,true,'Wrong project link.'))[0].removed_at);
+ assert.equal((await projectLink(id(64),id(72),'PURCHASE_ORDER',order))[0].purchase_order_id,order);
+ assert.equal((await rows('select count(*) n from public.stock_movements'))[0].n,1);
+ assert.equal((await rows("select has_function_privilege('authenticated','public.change_quote_project_finance_link(uuid,uuid,uuid,uuid,text,uuid,boolean,text)','execute') allowed"))[0].allowed,false);
+ assert.equal((await rows("select has_table_privilege('anon','public.quote_project_finance_links','select') allowed"))[0].allowed,false);
+ console.log('PASS native project link: same tenant and customer/site, explicit authority, one quote per whole order/contract, reversible audited correction, no stock movement.');
  console.log('PASS actual local PostgreSQL: buyer identity, role, quote freshness, explicit consent, scoped supplier & product, one draft, no premature stock, exact delivered price, one receipt, document-bound actual costs, explicit corrections and original offer preserved.');
 } finally {await db.close();}
