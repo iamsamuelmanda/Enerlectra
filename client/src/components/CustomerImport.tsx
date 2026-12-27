@@ -440,6 +440,7 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
         else if (item.nameMatch) next[index] = contactOf(rows[index]) || rows[index].externalRef ? 'create' : 'leave';
         else delete next[index];
       }
+      if (Object.keys(checked).length !== included.length) throw new Error('Could not check every customer. Try again.');
       setMatches(checked);
       setDecisions(next);
       return { checked, next };
@@ -492,7 +493,7 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
         earlierRunAt: result.earlierRunAt ?? null,
         only: (() => {
           const added = (result.results ?? []).filter(row => row.status === 'IMPORTED' && row.customerId);
-          return added.length === 1 && sent.length === 1 ? { id: String(added[0].customerId), name: sent[0].name } : null;
+          return savedEarlier === 0 && added.length === 1 && sent.length === 1 ? { id: String(added[0].customerId), name: sent[0].name } : null;
         })(),
       });
       onImported();
