@@ -224,12 +224,12 @@ try {
     assert.equal(await title.inputValue(),'');
     await page.getByRole('form',{name:'New support case'}).getByRole('button',{name:'Cancel'}).click();
 
-    await page.getByRole('textbox',{name:'Find a record'}).fill('No matching title');
+    await page.getByRole('searchbox',{name:'Search by title'}).fill('No matching title');
     await page.getByRole('button',{name:'Search records'}).click();
     await page.getByText('No cases match your search.').waitFor();
     await page.getByRole('button',{name:'Clear filters'}).click();
     await existing.waitFor();
-    assert.equal(await page.getByRole('textbox',{name:'Find a record'}).inputValue(),'');
+    assert.equal(await page.getByRole('searchbox',{name:'Search by title'}).inputValue(),'');
     assert.equal(await page.getByRole('combobox',{name:'Status',exact:true}).inputValue(),'');
     supportError=true;
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
