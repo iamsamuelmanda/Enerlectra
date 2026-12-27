@@ -172,13 +172,14 @@ try {
     const delivery=new Date(Date.now()+28*86400000).toISOString().slice(0,10),expiry=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
     const requestId=uid(90);
     const complete={kind:'FULL',suppliers:['Fixture local supplier'],deliveredTotal:{currency:'ZMW',amount:15000},quantity:1,latestDelivery:delivery,caveats:[],commercial:{ready:true,missing:[],exactModel:'PMP482505012',landedCostEvidence:'Supplier states all costs included',validUntil:expiry,warranty:'5 years'}};
+    const importCandidate={supplierName:'Fixture direct exporter',model:'PMP482505012',quantity:1,goodsSubtotal:{amount:500,currency:'USD'},handover:{term:'FCA',place:'Johannesburg warehouse'},origin:'Netherlands',packing:'one package',validUntil:expiry,warranty:'5 years',needBy:delivery,destination:'Lusaka, Zambia'};
     const incomplete={...complete,suppliers:['Fixture other supplier'],deliveredTotal:{currency:'USD',amount:450},commercial:{ready:false,missing:['All-in freight/delivery, insurance, taxes, duties and clearing without excluded charges']}};
     await ready.route('**/api/market/**', route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/market/sourcing/status') return route.fulfill({ json: { open: true, ready: true, consent: 'x' } });
       if (path === '/api/market/opportunities') return route.fulfill({ json: { opportunities: [current], generatedAt: new Date().toISOString() } });
       if (path === '/api/market/sourcing/requests') {submitted.push(route.request().postDataJSON());return route.fulfill({status:202,json:{accepted:true}});}
-      if (path.endsWith('/verify')) return route.fulfill({json:{stage:'IN_PROGRESS',item:{quantity:1,model:'PMP482505012',destination:'Lusaka, Zambia',needBy:delivery},opportunity:{...current,stillOpen:true},opportunityLine:{...line,stillCurrent:true},answer:{state:'OPTIONS_READY',options:[complete,incomplete],notes:[]}}});
+      if (path.endsWith('/verify')) return route.fulfill({json:{stage:'IN_PROGRESS',item:{quantity:1,model:'PMP482505012',destination:'Lusaka, Zambia',needBy:delivery},opportunity:{...current,stillOpen:true},opportunityLine:{...line,stillCurrent:true},answer:{state:'OPTIONS_READY',options:[complete,incomplete],notes:[],importCandidates:[importCandidate]}}});
       return route.fulfill({ json: { deals: [], next: null, generatedAt: new Date().toISOString() } });
     });
     const page = await ready.newPage(); const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -215,6 +216,22 @@ try {
     await page.getByLabel('All remaining project costs (K)').fill('35000');
     await page.getByRole('button',{name:'Check project costs'}).click();
     await page.getByText('Below your stated cash margin target').waitFor();
+    await page.getByRole('heading',{name:'Check a direct import route'}).waitFor();
+    await page.getByRole('button',{name:'Calculate independent landed estimate'}).click();
+    await page.getByText('No landed estimate yet — missing evidence:').waitFor();
+    await page.getByLabel('Kwacha per supplier quote currency').fill('22.744');
+    await page.getByLabel('Exchange rate date',{exact:true}).fill(new Date().toISOString().slice(0,10));
+    await page.getByLabel('Exchange rate source',{exact:true}).fill('Test bank rate');
+    for(const label of ['Remaining origin/export charges after named handover','International freight to Zambia','Cargo insurance','Customs duty and any additional import levy','Import VAT or other applicable tax','Clearing and brokerage','Delivery from entry point to the requested site','Other charges (handling, storage, fees, contingency)']){
+      await page.getByLabel(label+' (K)',{exact:true}).fill(label==='International freight to Zambia'?'1500':'0');
+      await page.getByLabel(label+' — evidence reference',{exact:true}).fill('Fixture carrier or clearing quote');
+    }
+    await page.getByLabel('Freight provider’s estimated arrival at destination').fill(delivery);
+    await page.getByLabel('Arrival quote reference').fill('Test freight ETA');
+    await page.getByLabel('I checked the independent evidence covers the same goods, quantity, handover, destination and import date; no charges are counted twice.').check();
+    await page.getByRole('button',{name:'Calculate independent landed estimate'}).click();
+    await page.getByText('Estimated arrival meets need-by date').waitFor();
+    await page.getByText(/Estimated landed cash cost: K12,872.00/).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'no horizontal overflow');
     assert.deepEqual(errors,[]);
     await ready.close();

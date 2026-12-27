@@ -53,7 +53,7 @@ export type RequestRow = {
   search_ran_at: string | null; search_notes: SearchNotes; created_at: string;
 };
 
-export type SearchNotes = { sources?: DiscoveryNote[]; excluded?: ShortlistExclusion[]; picks?: number; commercial_terms_v1?: boolean; opportunity?: Opportunity; opportunityLine?:EquipmentRequirement };
+export type SearchNotes = { sources?: DiscoveryNote[]; excluded?: ShortlistExclusion[]; picks?: number; commercial_terms_v1?: boolean; commercial_terms_v2?:boolean; opportunity?: Opportunity; opportunityLine?:EquipmentRequirement };
 
 export interface RequestFlowStore extends SourcingWorkStore {
   insertRequest(row: Omit<RequestRow, 'id' | 'created_at' | 'email_verified_at' | 'search_ran_at' | 'search_notes'> & { summary: string; consent_text: string; search_notes?: SearchNotes }): Promise<RequestRow>;
@@ -166,7 +166,7 @@ export async function searchForRequest(deps: Pick<FlowDeps, 'store' | 'env' | 'n
   const found = await discoverListings(await deps.store.permittedSources(), [row.item_model, ...row.alternatives], { env: deps.env, fetchText: deps.fetchText, fetchJson: deps.fetchJson, now });
   if (found.listings.length) await deps.store.upsertListings(found.listings);
   const plan = await planShortlist(deps.store, row.id, now);
-  await deps.store.saveSearch(row.id, now.toISOString(), { sources: found.notes, excluded: plan.excluded, picks: plan.picks.length, commercial_terms_v1: true, ...(row.search_notes?.opportunity?{opportunity:row.search_notes.opportunity}:{}), ...(row.search_notes?.opportunityLine?{opportunityLine:row.search_notes.opportunityLine}:{}) });
+  await deps.store.saveSearch(row.id, now.toISOString(), { sources: found.notes, excluded: plan.excluded, picks: plan.picks.length, commercial_terms_v1: true,commercial_terms_v2:true, ...(row.search_notes?.opportunity?{opportunity:row.search_notes.opportunity}:{}), ...(row.search_notes?.opportunityLine?{opportunityLine:row.search_notes.opportunityLine}:{}) });
 }
 
 export type RequestView = {

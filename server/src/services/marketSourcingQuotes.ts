@@ -25,6 +25,10 @@ export type QuoteFacts = {
   quotedModel?: Fact<string> | null;
   landedCoverage?: Fact<string> | null;
   landedCoverageConflict?: boolean;
+  goodsSubtotal?:Fact<{amount:number;currency:string}>|null;
+  goodsIncoterm?:Fact<{term:'EXW'|'FCA'|'FOB';place:string}>|null;
+  goodsOrigin?:Fact<string>|null;
+  goodsPacking?:Fact<string>|null;
   declined: boolean;
   optOut: boolean;
 };
@@ -108,7 +112,7 @@ export function readFacts(text: string, source: FactSource, received: Date): Quo
       const delivered = /\b(delivered|including delivery|incl\.? delivery|landed|to your site)\b/.test(lower)&&!/\b(exclud(?:es|ing|ed)|not includ(?:e|ed|ing)|extra|plus delivery)\b/.test(lower);
       if (perUnit && !facts.unitPrice) facts.unitPrice = { value: { amount, currency: code }, source, words };
       else if (!perUnit && delivered && !facts.deliveredTotal) facts.deliveredTotal = { value: { amount, currency: code }, source, words };
-      else if (!perUnit && !facts.unitPrice && !facts.deliveredTotal) facts.unitPrice = { value: { amount, currency: code }, source, words };
+      // A bare amount is not known to be a unit price or a total.
     }
     if (!facts.deliveryDate && /\b(deliver|delivery|arrive)/.test(lower) && !/\b(dispatch|ship(?:ment|ping)?)\b/.test(lower)) {
       const d = readDate(sentence, received); if (d) facts.deliveryDate = { value: d, source, words };
@@ -125,7 +129,7 @@ export function readFacts(text: string, source: FactSource, received: Date): Quo
   }
   // Do not infer an exact model from the enquiry or a duty concession from country of origin.
   // Explicit labelled model and all-in cost wording are deliberately conservative.
-  const models = [...clean.matchAll(/^\s*(?:exact )?(?:model|part number|sku)\s*:\s*([^\r\n]{1,160})\s*$/gim)];
+  const models = [...clean.matchAll(/^[ \t]*(?:exact )?(?:model|part number|sku)[ \t]*:[ \t]*([^\r\n]{1,160})[ \t]*$/gim)];
   const model = models.length === 1 ? models[0] : null;
   if (model) facts.quotedModel = { value: model[1].trim(), source, words: model[0].trim() };
   const relevant = sentencesOf(clean).filter(sentence => /\b(?:vat|tax(?:es)?|dut(?:y|ies)|customs|clearance|insurance|freight|delivery)\b/i.test(sentence));
@@ -139,6 +143,20 @@ export function readFacts(text: string, source: FactSource, received: Date): Quo
     && /\b(?:insurance|all (?:charges|fees|costs))\b/i.test(sentence)
     && !exclusion.test(sentence));
   if (covered && !facts.landedCoverageConflict) facts.landedCoverage = { value: 'Delivery, insurance, taxes, duties and clearing stated included', source, words: covered.slice(0, 300) };
+  // A buyer-controlled import estimate begins with an explicit supplier goods-only subtotal and
+  // named handover point. No freight/duty/insurance rates are inferred from the country or brand.
+  const labelled = (pattern:RegExp)=>[...clean.matchAll(pattern)];
+  const goods=labelled(/^[ \t]*(?:goods|equipment|product)(?:[- ]only)?[ \t]+(?:sub)?total[ \t]*:[ \t]*(ZMW|ZK|K|USD|ZAR|R)[ \t]*((?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)[ \t]*$/gim);
+  if(goods.length===1){const amount=amountOf(goods[0][2]);const currency=CURRENCY[goods[0][1].toLowerCase()];if(amount&&currency)facts.goodsSubtotal={value:{amount,currency},source,words:goods[0][0].trim()};}
+  const incoterms=labelled(/^[ \t]*incoterm(?:s)?(?:[ \t]+2020)?[ \t]*:[ \t]*(EXW|FCA|FOB)[ \t]+([^:\r\n]{3,140})[ \t]*$/gim);
+  if(incoterms.length===1&&!/\b(?:or|TBD|TBC|to be confirmed|unknown)\b/i.test(incoterms[0][2])){
+    const term=incoterms[0][1].toUpperCase() as 'EXW'|'FCA'|'FOB';
+    facts.goodsIncoterm={value:{term,place:incoterms[0][2].trim()},source,words:incoterms[0][0].trim()};
+  }
+  const origins=labelled(/^[ \t]*(?:country of origin|origin country)[ \t]*:[ \t]*([a-z][a-z .'-]{1,60})[ \t]*$/gim);
+  if(origins.length===1&&!/\b(?:unknown|TBD|TBC|or)\b/i.test(origins[0][1]))facts.goodsOrigin={value:origins[0][1].trim(),source,words:origins[0][0].trim()};
+  const packing=labelled(/^[ \t]*(?:packing details|shipment dimensions|packing weight and volume)[ \t]*:[ \t]*([^\r\n]{3,180})[ \t]*$/gim);
+  if(packing.length===1)facts.goodsPacking={value:packing[0][1].trim(),source,words:packing[0][0].trim()};
   // Unit price × quantity is not a delivered total: delivery, taxes and duties are unknown until stated.
   return facts;
 }
@@ -148,6 +166,7 @@ function merge(primary: QuoteFacts, extra: QuoteFacts): QuoteFacts {
   return { quantityAvailable: pick('quantityAvailable'), deliveredTotal: pick('deliveredTotal'), unitPrice: pick('unitPrice'), deliveryDate: pick('deliveryDate'),
     warranty: pick('warranty'), validUntil: pick('validUntil'),
     quotedModel: primary.quotedModel, landedCoverage: primary.landedCoverage,
+    goodsSubtotal:primary.goodsSubtotal,goodsIncoterm:primary.goodsIncoterm,goodsOrigin:primary.goodsOrigin,goodsPacking:primary.goodsPacking,
     landedCoverageConflict: Boolean(primary.landedCoverageConflict || extra.landedCoverageConflict), declined: primary.declined, optOut: primary.optOut };
 }
 
@@ -221,10 +240,21 @@ export type OptionLine = {
   kind: 'FULL' | 'SPLIT'; offerId?: string; suppliers: string[]; deliveredTotal: { amount: number; currency: string };
   latestDelivery: string; quantity: number; meets: string[]; caveats: string[]; commercial?: CommercialTerms;
 };
-export type RequestAnswer =
+export type ImportGoodsCandidate = { supplierName:string; model:string; quantity:number; goodsSubtotal:{amount:number;currency:string}; handover:{term:'EXW'|'FCA'|'FOB';place:string}; origin:string; packing:string|null; validUntil:string; warranty:string; needBy:string; destination:string };
+function directImportCandidate(request:SourcingRequest,quote:Quote,now:Date):ImportGoodsCandidate|null{
+ const f=quote.facts;
+ if(f.declined||f.optOut||quote.status==='DECLINED'||quote.unconfirmedBecause.some(r=>/attachment|newer supplier reply/i.test(r)))return null;
+ if(!f.quotedModel||f.quotedModel.source!=='email'||f.quotedModel.value.toLowerCase().replace(/[^a-z0-9]/g,'')!==request.item_model.toLowerCase().replace(/[^a-z0-9]/g,'')
+   ||f.quantityAvailable?.value!==request.quantity||f.quantityAvailable.source!=='email'
+   ||f.goodsSubtotal?.source!=='email'||f.goodsIncoterm?.source!=='email'||f.goodsOrigin?.source!=='email'||f.validUntil?.source!=='email'||f.warranty?.source!=='email')return null;
+ const today=now.toISOString().slice(0,10);
+ if(f.validUntil.value<today||request.need_by<today||!['EXW','FCA','FOB'].includes(f.goodsIncoterm.value.term)||!f.goodsIncoterm.value.place)return null;
+ return {supplierName:quote.supplierName,model:f.quotedModel.value,quantity:request.quantity,goodsSubtotal:f.goodsSubtotal.value,handover:f.goodsIncoterm.value,origin:f.goodsOrigin.value,packing:f.goodsPacking?.source==='email'?f.goodsPacking.value:null,validUntil:f.validUntil.value,warranty:f.warranty.value,needBy:request.need_by,destination:request.destination_city+', '+request.destination_country};
+}
+export type RequestAnswer = (
   | { state: 'AWAITING_REPLIES'; waitingOn: string[]; nextStep: string }
   | { state: 'OPTIONS_READY'; options: OptionLine[]; notes: string[] }
-  | { state: 'NO_CONFIRMED_OPTION'; reasons: string[]; nextStep: string };
+  | { state: 'NO_CONFIRMED_OPTION'; reasons: string[]; nextStep: string }) & { importCandidates?:ImportGoodsCandidate[] };
 
 /**
  * What the buyer sees. An option is FULL only when one supplier states, in their own email text or
@@ -241,6 +271,9 @@ export function answerForRequest(
     && (!q.facts.validUntil||q.facts.validUntil.value>=today)
     && enquiries.some(e=>e.id===q.enquiryId&&e.status==='SENT');
   const stated = quotes.filter(usable);
+  const imports=quotes.filter(q=>enquiries.some(e=>e.id===q.enquiryId&&e.status==='SENT')).map(q=>directImportCandidate(request,q,now)).filter((c):c is ImportGoodsCandidate=>Boolean(c));
+  const extra=imports.length?{importCandidates:imports}:{};
+
   const meetsDate = (q: Quote) => Boolean(q.facts.deliveryDate && q.facts.deliveryDate.value>=today && q.facts.deliveryDate.value <= request.need_by);
   const full = stated.filter(q => (q.facts.quantityAvailable?.value ?? 0) >= request.quantity && meetsDate(q) && q.facts.deliveredTotal);
   const options: OptionLine[] = full.map(q => ({
@@ -275,15 +308,15 @@ export function answerForRequest(
       if (!meetsDate(q)) reasons.push(`${q.supplierName} delivers on ${q.facts.deliveryDate?.value ?? 'an unstated date'}, after ${request.need_by}`);
     }
   }
-  if (options.length) return { state: 'OPTIONS_READY', options, notes: reasons };
+  if (options.length) return { state: 'OPTIONS_READY', options, notes: reasons, ...extra };
 
   const deadlinePassed = Date.parse(`${request.need_by}T23:59:59Z`) <= now.getTime();
   const waiting = enquiries.filter(e => e.status === 'SENT' && !byEnquiry.has(e.id) && e.stillWaiting);
   if (!deadlinePassed && waiting.length) {
-    return { state: 'AWAITING_REPLIES', waitingOn: waiting.map(e => e.supplierName), nextStep: 'Ellie follows up within what you approved and tells you when there is an answer.' };
+    return { state: 'AWAITING_REPLIES', waitingOn: waiting.map(e => e.supplierName), ...extra, nextStep: 'Ellie follows up within what you approved and tells you when there is an answer.' };
   }
   for (const e of enquiries) if (e.status === 'SENT' && !byEnquiry.has(e.id)) reasons.push(`${e.supplierName} didn't reply`);
-  return { state: 'NO_CONFIRMED_OPTION', reasons: reasons.length ? reasons : ['no supplier on the shortlist could meet the request'],
+  return { state: 'NO_CONFIRMED_OPTION', ...extra, reasons: reasons.length ? reasons : ['no supplier on the shortlist could meet the request'],
     nextStep: deadlinePassed ? 'The need-by date has passed.' : 'You can widen the search (more suppliers, an alternative model, or a later date), or stop here.' };
 }
 

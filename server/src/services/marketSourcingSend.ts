@@ -59,6 +59,9 @@ export function composeEnquiry(request: SourcingRequest, enquiry: Pick<EnquiryDr
       'For cross-border shipments, state the Incoterm and named place, origin, importer of record, estimated arrival (not dispatch), and how local warranty service works.',
       'If all those charges are included, please explicitly confirm that the delivered total includes delivery, insurance, taxes, duties and customs clearing (or explain why a charge is not applicable).',
     ] : []),
+    ...(request.search_notes?.commercial_terms_v2?[
+      'If quoting goods before delivery, use separate labelled lines: Equipment total: USD [amount and currency]; Incoterm: EXW/FCA/FOB [named place]; Country of origin: [country]; Packing details: [package count, gross weight, dimensions]. Do not include an assumed freight or statutory rate. State validity and warranty.',
+    ]:[]),
     '',
     'This is an enquiry, not an order. The installer decides whether to buy.',
     `If you'd rather not get Market enquiries, reply "stop" and we won't write again.`,

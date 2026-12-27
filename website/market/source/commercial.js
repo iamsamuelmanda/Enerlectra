@@ -37,3 +37,47 @@ export function projectAssessment(option, data, today = new Date().toISOString()
     maxEquipmentSpendZmw:fromCents(limit),minimumRevenueZmw:fromCents(Math.ceil(total/(1-target/100))),
     localDifferenceZmw:baseline===null?null:fromCents(baseline-cost)};
 }
+
+// Separate the supplier's goods price from the buyer's actual carrier and clearing evidence.
+// Each cost category must be explicit, including an evidenced zero if included or not applicable.
+// This is an estimate only, not an offer that can be ordered or a declaration of taxes due.
+export const IMPORT_CHARGES=[
+ ['origin','Remaining origin/export charges after named handover'],
+ ['freight','International freight to Zambia'],
+ ['insurance','Cargo insurance'],
+ ['duty','Customs duty and any additional import levy'],
+ ['vat','Import VAT or other applicable tax'],
+ ['clearing','Clearing and brokerage'],
+ ['delivery','Delivery from entry point to the requested site'],
+ ['other','Other charges (handling, storage, fees, contingency)'],
+];
+const isoDay=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+const evidence=v=>typeof v==='string'&&v.trim().length>=3&&v.trim().length<=300;
+export function assessImportRoute(candidate,inputs,today=new Date().toISOString().slice(0,10)){
+ const missing=[];
+ if(!candidate?.model||!Number.isInteger(candidate.quantity)||candidate.quantity<=0||!['EXW','FCA','FOB'].includes(candidate.handover?.term)||!candidate.handover?.place||!candidate.origin||!isoDay(candidate.validUntil)||candidate.validUntil<today||!isoDay(candidate.needBy)||candidate.needBy<today||!candidate.warranty)
+  return {state:'NEEDS_EVIDENCE',missing:['Current, exact goods-only supplier terms']};
+ const amount=money(candidate.goodsSubtotal?.amount);
+ const currency=candidate.goodsSubtotal?.currency;
+ if(!amount||!['ZMW','USD','ZAR'].includes(currency))return {state:'NEEDS_EVIDENCE',missing:['Exact goods total and supported currency']};
+ if(currency!=='ZMW'&&(!validRate(inputs?.rate)||!evidence(inputs?.rateEvidence)||!isoDay(inputs?.rateDate)||inputs.rateDate>today||Date.parse(today)-Date.parse(inputs.rateDate)>7*86400000))
+   missing.push('Current dated exchange rate and source for supplier goods');
+ const sumGoods=currency==='ZMW'?amount:Math.round(amount*Number(inputs?.rate));
+ if(!Number.isSafeInteger(sumGoods)||sumGoods>MAX_KWACHA*100)missing.push('Valid goods value in kwacha');
+ let extras=0;
+ for(const [key,label] of IMPORT_CHARGES){
+   const charge=inputs?.charges?.[key];const v=money(charge?.amount);
+   if(v===null||!evidence(charge?.reference)){missing.push(label+' — actual amount and source (including evidenced zero)');continue;}
+   extras+=v;
+ }
+ if(!isoDay(inputs?.arrival)||inputs.arrival<today||!evidence(inputs?.arrivalEvidence))missing.push('Freight provider’s estimated arrival at the specified destination and source');
+ if(inputs?.scopeConfirmed!==true)missing.push('Confirmation that the independent quotes cover the same quantity, handover/destination, applicable import date and no duplicated charges');
+ if(missing.length)return {state:'NEEDS_EVIDENCE',missing};
+ const total=sumGoods+extras;
+ if(!Number.isSafeInteger(total)||total>MAX_KWACHA*100)return {state:'NEEDS_EVIDENCE',missing:['Valid total in kwacha']};
+ const days=Math.round((Date.parse(candidate.needBy)-Date.parse(inputs.arrival))/86400000);
+ const baseline=inputs.comparison;
+ const compare=baseline?.kind==='FULL'&&baseline.commercial?.ready&&baseline.commercial.exactModel?.toLowerCase().replace(/[^a-z0-9]/g,'')===candidate.model.toLowerCase().replace(/[^a-z0-9]/g,'')&&baseline.quantity===candidate.quantity&&baseline.deliveredTotal?.currency==='ZMW'&&isoDay(baseline.commercial.validUntil)&&baseline.commercial.validUntil>=today&&baseline.latestDelivery>=today&&baseline.latestDelivery<=candidate.needBy?money(baseline.deliveredTotal.amount):null;
+ return {state:'ESTIMATE',goodsZmw:fromCents(sumGoods),otherCostsZmw:fromCents(extras),estimatedLandedZmw:fromCents(total),estimatedArrival:inputs.arrival,daysBeforeNeed:days,meetsNeedBy:days>=0,
+  comparableOfferDifferenceZmw:compare===null?null:fromCents(compare-total)};
+}

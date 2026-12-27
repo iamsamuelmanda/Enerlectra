@@ -7,7 +7,7 @@ import { createPublicMarketSourcingRouter } from '../server/src/routes/publicMar
 import { createMarketSourcingIngressRouter } from '../server/src/routes/marketSourcingIngress.ts';
 import { sourcingTick } from '../server/src/services/marketSourcingWork.ts';
 import { candidatePages, listingsFromFeed } from '../server/src/services/marketSourcingDiscovery.ts';
-import { projectAssessment } from '../website/market/source/commercial.js';
+import { projectAssessment, assessImportRoute, IMPORT_CHARGES } from '../website/market/source/commercial.js';
 import { answerForRequest, quoteFromReply } from '../server/src/services/marketSourcingQuotes.ts';
 import { composeEnquiry, messageHash } from '../server/src/services/marketSourcingSend.ts';
 import { isOpenOpportunity } from '../server/src/services/marketOpportunities.ts';
@@ -424,4 +424,56 @@ test('source line is server-checked, persisted through email confirmation and re
   assert.equal((await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/approve`,{key:link.key,enquiry_ids:[v.picks[0].enquiryId]})).body.code,'OPPORTUNITY_LINE_CHANGED');
   assert.equal(W.outbox.filter(m=>m.kind==='enquiry').length,0);
  }finally{await W.close();}
+});
+
+
+const directTerms=`Model: PMP482505012
+We have 1 in stock.
+Equipment total: USD 500
+Incoterm: FCA Johannesburg warehouse
+Country of origin: Netherlands
+Packing details: one box, 30 kg
+Warranty 5 years.
+Valid until 2027-01-15.`;
+
+test('goods-only quote is a separate current import scenario, never a confirmed delivered option or purchase handoff',async()=>{
+ const a=await answers(directTerms);
+ assert.equal(a.state,'NO_CONFIRMED_OPTION');assert.equal(a.importCandidates.length,1);
+ assert.deepEqual(a.importCandidates[0].goodsSubtotal,{amount:500,currency:'USD'});
+ assert.equal(a.importCandidates[0].handover.term,'FCA');assert.equal(a.importCandidates[0].origin,'Netherlands');
+ assert.equal(a.options,undefined);
+ const q=await supplierQuote('Total K2000.');assert.equal(q.facts.unitPrice,null,'generic total is never multiplied as unit price');
+ for(const t of [directTerms.replace('PMP482505012','OTHER123'),directTerms.replace('We have 1','We have 2'),directTerms.replace('FCA Johannesburg warehouse','FOB'),directTerms.replace('USD 500','USD 1,2'),directTerms.replace('Valid until 2027-01-15.',''),directTerms.replace('FCA Johannesburg warehouse','CIF Durban')]){
+   assert.equal((await answers(t)).importCandidates,undefined,t);
+ }
+ const pending=await supplierQuote(directTerms);pending.unconfirmedBecause=['a newer supplier reply has not been checked'];
+ assert.equal(answerForRequest(request,[{id:'s',supplierName:'Supplier',status:'SENT',stillWaiting:false}],[pending],T0).importCandidates,undefined);
+});
+
+test('independent landed estimate needs every charge and its own evidence, date/FX and same scope; returns late if arrival misses project',async()=>{
+ const c=(await answers(directTerms)).importCandidates[0];
+ const source=Object.fromEntries(IMPORT_CHARGES.map(([key])=>[key,{amount:'0',reference:'Confirmed included/no charge on fixture evidence'}]));
+ source.freight={amount:'1500',reference:'Forwarder test quote RFQ-1'};
+ source.insurance={amount:'100',reference:'Insurer test quote INS-1'};
+ source.duty={amount:'600',reference:'Clearing agent test classification and assessment'};
+ source.vat={amount:'800',reference:'Clearing agent test VAT assessment'};
+ const baseline=(await answers(fixtureTerms)).options[0];
+ const data={rate:'22.744',rateDate:'2027-01-05',rateEvidence:'Illustrative dated bank rate',charges:source,arrival:'2027-01-16',arrivalEvidence:'Forwarder fixture ETA',scopeConfirmed:true,comparison:baseline};
+ const r=assessImportRoute(c,data,'2027-01-05');
+ assert.equal(r.state,'ESTIMATE');assert.equal(r.goodsZmw,11372);assert.equal(r.otherCostsZmw,3000);assert.equal(r.estimatedLandedZmw,14372);assert.equal(r.comparableOfferDifferenceZmw,628);assert.equal(r.daysBeforeNeed,4);
+ assert.equal(assessImportRoute(c,{...data,arrival:'2027-01-21'},'2027-01-05').meetsNeedBy,false);
+ assert.equal(assessImportRoute(c,{...data,charges:{...source,duty:{amount:'0',reference:''}}},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,charges:{...source,insurance:{amount:'',reference:'unconfirmed'}}},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,rateDate:'2026-12-20'},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,scopeConfirmed:false},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,arrivalEvidence:''},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,comparison:{...baseline,quantity:2}},'2027-01-05').comparableOfferDifferenceZmw,null);
+});
+
+test('versioned sourcing enquiries preserve previously approved v1 request wording',()=>{
+ const e={supplier_name:'Fixture',supplier_email:'supplier@example.test',reply_token:'a'.repeat(32)};
+ const v1=composeEnquiry({...request,search_notes:{commercial_terms_v1:true}},e,'replies.example.test');
+ const v2=composeEnquiry({...request,search_notes:{commercial_terms_v1:true,commercial_terms_v2:true}},e,'replies.example.test');
+ assert.doesNotMatch(v1.text,/Equipment total:/);assert.match(v2.text,/Packing details:/);
+ assert.notEqual(messageHash(v1),messageHash(v2));
 });

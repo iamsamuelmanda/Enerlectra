@@ -2,7 +2,7 @@
 // the email, shows Ellie's picks and the exact enquiries, takes the buyer's one approval, and shows
 // the answer. The private key lives only in the link's #fragment and is sent in POST bodies.
 // Everything shown comes from the server and is written with textContent, never as HTML.
-import { projectAssessment } from './commercial.js';
+import { projectAssessment, assessImportRoute, IMPORT_CHARGES } from './commercial.js';
 const API = '/api/market/sourcing';
 
 export const sourcingMessages = {
@@ -90,6 +90,60 @@ function renderProjectCheck(doc, options) {
   });box.append(form,result);return box;
 }
 
+function renderImportCheck(doc,candidates,options){
+  if(!candidates?.length)return null;
+  const box=el(doc,'section',null,'market-sourcing-pick market-project-check');
+  box.append(el(doc,'h3','Check a direct import route'),el(doc,'p','These are goods-only supplier quotes with a named handover point. Freight, insurance, customs and delivery must come from separate current evidence. No unconfirmed cost is treated as zero and no purchase is prepared from an estimate.'));
+  const chooseLabel=el(doc,'label','Goods-only offer'),choose=doc.createElement('select');
+  candidates.forEach((c,i)=>{const o=el(doc,'option',c.supplierName+' · '+c.goodsSubtotal.currency+' '+c.goodsSubtotal.amount);o.value=String(i);choose.append(o);});chooseLabel.append(choose);
+  const form=el(doc,'form',null,'market-sourcing-form');form.append(chooseLabel);
+  const info=el(doc,'p');form.append(info);
+  const field=(label,type,step)=>{
+    const wrap=el(doc,'label',label);const input=doc.createElement('input');input.type=type;
+    if(type==='number'){input.min='0';input.step=step??'0.01';input.inputMode='decimal';}
+    if(type==='text')input.maxLength=300;wrap.append(input);form.append(wrap);return {wrap,input};
+  };
+  const rate=field('Kwacha per supplier quote currency','number','0.00000001');
+  const date=field('Exchange rate date','date');const rateEvidence=field('Exchange rate source','text');
+  form.append(el(doc,'small','For each independently quoted charge, enter its kwacha amount and named source/reference. Use 0 only when the source confirms it was included or not applicable. Include documented conversion where the quote is in another currency.'));
+  const charges={};
+  for(const [key,label] of IMPORT_CHARGES){
+    const group=el(doc,'fieldset',null,'market-sourcing-pick');group.append(el(doc,'legend',label));
+    const amountLabel=el(doc,'label',label+' (K)');const amount=doc.createElement('input');amount.type='number';amount.min='0';amount.step='0.01';amount.inputMode='decimal';amountLabel.append(amount);
+    const sourceLabel=el(doc,'label',label+' — evidence reference');const reference=doc.createElement('input');reference.type='text';reference.maxLength=300;sourceLabel.append(reference);group.append(amountLabel,sourceLabel);form.append(group);charges[key]={amount,reference};
+  }
+  const arrival=field('Freight provider’s estimated arrival at destination','date');const arrivalEvidence=field('Arrival quote reference','text');
+  const compareLabel=el(doc,'label','Compare to a supplier-stated all-in offer in kwacha (optional)');const compare=doc.createElement('select');let opt=el(doc,'option','No comparison');opt.value='';compare.append(opt);
+  compareLabel.append(compare);form.append(compareLabel);
+  const check=doc.createElement('input');check.type='checkbox';const confirmed=el(doc,'label',null,'market-project-check-confirm');
+  confirmed.append(check,el(doc,'span','I checked the independent evidence covers the same goods, quantity, handover, destination and import date; no charges are counted twice.'));form.append(confirmed);
+  const submit=el(doc,'button','Calculate independent landed estimate','btn dark');submit.type='submit';form.append(submit);
+  const result=el(doc,'div',null,'market-project-result');result.setAttribute?.('role','status');result.setAttribute?.('aria-live','polite');
+  const selected=()=>candidates[Number(choose.value)||0];
+  const reset=()=>{
+    const o=selected();const foreign=o.goodsSubtotal.currency!=='ZMW';
+    info.textContent=o.quantity+' × '+o.model+'. '+o.handover.term+' '+o.handover.place+' · country of origin '+o.origin+' · destination '+o.destination+' · needed by '+o.needBy+'. Warranty: '+o.warranty+'. Quote valid until '+o.validUntil+'. Packing: '+(o.packing??'not confirmed; ask for package weight and dimensions before getting a freight quote')+'.';
+    rate.wrap.hidden=!foreign;date.wrap.hidden=!foreign;rateEvidence.wrap.hidden=!foreign;
+    rate.input.value='';date.input.value='';rateEvidence.input.value='';
+    for(const c of Object.values(charges)){c.amount.value='';c.reference.value='';}arrival.input.value='';arrivalEvidence.input.value='';check.checked=false;
+    compare.replaceChildren();let blank=el(doc,'option','No comparison');blank.value='';compare.append(blank);
+    options.forEach((other,i)=>{if(other.kind==='FULL'&&other.commercial?.ready&&other.deliveredTotal.currency==='ZMW'&&other.quantity===o.quantity&&other.commercial.exactModel?.toLowerCase().replace(/[^a-z0-9]/g,'')===o.model.toLowerCase().replace(/[^a-z0-9]/g,'')){const p=el(doc,'option',other.suppliers.join(' + ')+' · K'+other.deliveredTotal.amount);p.value=String(i);compare.append(p);}});
+    result.replaceChildren();
+  };
+  choose.addEventListener('change',reset);reset();
+  form.addEventListener('input',e=>{if(e.target!==check)check.checked=false;result.replaceChildren();});form.addEventListener('submit',e=>{
+    e.preventDefault();const values=Object.fromEntries(Object.entries(charges).map(([key,c])=>[key,{amount:c.amount.value,reference:c.reference.value}]));
+    const r=assessImportRoute(selected(),{rate:rate.input.value,rateDate:date.input.value,rateEvidence:rateEvidence.input.value,charges:values,arrival:arrival.input.value,arrivalEvidence:arrivalEvidence.input.value,scopeConfirmed:check.checked,comparison:compare.value===''?null:options[Number(compare.value)]});
+    result.replaceChildren();
+    if(r.state==='NEEDS_EVIDENCE'){const list=el(doc,'ul');r.missing.forEach(m=>list.append(el(doc,'li',m)));result.append(el(doc,'p','No landed estimate yet — missing evidence:'),list);return;}
+    result.append(el(doc,'h4',r.meetsNeedBy?'Estimated arrival meets need-by date':'Estimated arrival misses need-by date'),
+      el(doc,'p','Goods at stated exchange rate: '+kwacha(r.goodsZmw)),el(doc,'p','All other evidenced charges: '+kwacha(r.otherCostsZmw)),el(doc,'p','Estimated landed cash cost: '+kwacha(r.estimatedLandedZmw)),
+      el(doc,'p','Estimated arrival: '+r.estimatedArrival+'. '+(r.daysBeforeNeed>=0?r.daysBeforeNeed+' days before need-by':Math.abs(r.daysBeforeNeed)+' days after need-by')+'.'));
+    if(r.comparableOfferDifferenceZmw!=null)result.append(el(doc,'p',r.comparableOfferDifferenceZmw>=0?'Indicative difference below the delivered offer: '+kwacha(r.comparableOfferDifferenceZmw):'Delivered offer is cheaper by '+kwacha(-r.comparableOfferDifferenceZmw)));
+    result.append(el(doc,'small','Estimate from the evidence entered; not a confirmed tax assessment, delivery promise, bid decision or order. Actual payments and receipt still need verification.'));
+  });box.append(form,result);return box;
+}
+
 export function renderRequest(doc, view, onApprove, onCancel) {
   const box = el(doc, 'div', null, 'market-sourcing-request');
   box.append(el(doc, 'h2', `${view.item.quantity} x ${view.item.model}`), el(doc, 'p', `Delivered to ${view.item.destination} by ${view.item.needBy}`));
@@ -155,6 +209,10 @@ export function renderRequest(doc, view, onApprove, onCancel) {
     } else {
       box.append(el(doc, 'h3', 'No confirmed option')); for (const r of a.reasons) box.append(el(doc, 'p', r)); box.append(el(doc, 'p', a.nextStep));
     }
+  }
+  if(view.answer?.importCandidates?.length){
+    const route=renderImportCheck(doc,view.answer.importCandidates,view.answer.state==='OPTIONS_READY'?view.answer.options:[]);
+    if(route)box.append(route);
   }
   if (view.stage === 'READY_TO_APPROVE' || view.stage === 'IN_PROGRESS') {
     const cancel = el(doc, 'button', 'Cancel this request', 'btn'); cancel.type = 'button'; cancel.addEventListener('click', onCancel); box.append(cancel);
