@@ -21,6 +21,10 @@ export type QuoteFacts = {
   deliveryDate: Fact<string> | null;
   warranty: Fact<string> | null;
   validUntil: Fact<string> | null;
+  // New replies may carry these independently evidenced commercial terms. Missing on older quotes.
+  quotedModel?: Fact<string> | null;
+  landedCoverage?: Fact<string> | null;
+  landedCoverageConflict?: boolean;
   declined: boolean;
   optOut: boolean;
 };
@@ -119,6 +123,22 @@ export function readFacts(text: string, source: FactSource, received: Date): Quo
       if (w) facts.warranty = { value: `${w[1] ?? w[2]} years`, source, words };
     }
   }
+  // Do not infer an exact model from the enquiry or a duty concession from country of origin.
+  // Explicit labelled model and all-in cost wording are deliberately conservative.
+  const models = [...clean.matchAll(/^\s*(?:exact )?(?:model|part number|sku)\s*:\s*([^\r\n]{1,160})\s*$/gim)];
+  const model = models.length === 1 ? models[0] : null;
+  if (model) facts.quotedModel = { value: model[1].trim(), source, words: model[0].trim() };
+  const relevant = sentencesOf(clean).filter(sentence => /\b(?:vat|tax(?:es)?|dut(?:y|ies)|customs|clearance|insurance|freight|delivery)\b/i.test(sentence));
+  const exclusion = /\b(?:excl(?:uded|udes|uding)?|not (?:included|covered|paid)|unpaid|extra|additional|separate(?:ly)?|payable by (?:the )?(?:buyer|customer|importer)|subject to|to be confirmed|unknown|not yet known)\b/i;
+  facts.landedCoverageConflict = relevant.some(sentence => exclusion.test(sentence));
+  // Only an explicit, supplier-stated inclusion of delivery AND taxes AND duties qualifies.
+  const covered = relevant.find(sentence => /\b(?:includ(?:es|ed|ing)|inclusive of|covered|paid)\b/i.test(sentence)
+    && /\b(?:delivery|freight|transport)\b/i.test(sentence)
+    && /\b(?:tax(?:es)?|vat)\b/i.test(sentence) && /\bdut(?:y|ies)\b/i.test(sentence)
+    && /\b(?:clearing|clearance|all (?:charges|fees|costs))\b/i.test(sentence)
+    && /\b(?:insurance|all (?:charges|fees|costs))\b/i.test(sentence)
+    && !exclusion.test(sentence));
+  if (covered && !facts.landedCoverageConflict) facts.landedCoverage = { value: 'Delivery, insurance, taxes, duties and clearing stated included', source, words: covered.slice(0, 300) };
   // Unit price × quantity is not a delivered total: delivery, taxes and duties are unknown until stated.
   return facts;
 }
@@ -126,7 +146,9 @@ export function readFacts(text: string, source: FactSource, received: Date): Quo
 function merge(primary: QuoteFacts, extra: QuoteFacts): QuoteFacts {
   const pick = <K extends keyof QuoteFacts>(k: K) => (primary[k] ?? extra[k]) as QuoteFacts[K];
   return { quantityAvailable: pick('quantityAvailable'), deliveredTotal: pick('deliveredTotal'), unitPrice: pick('unitPrice'), deliveryDate: pick('deliveryDate'),
-    warranty: pick('warranty'), validUntil: pick('validUntil'), declined: primary.declined, optOut: primary.optOut };
+    warranty: pick('warranty'), validUntil: pick('validUntil'),
+    quotedModel: primary.quotedModel, landedCoverage: primary.landedCoverage,
+    landedCoverageConflict: Boolean(primary.landedCoverageConflict || extra.landedCoverageConflict), declined: primary.declined, optOut: primary.optOut };
 }
 
 export type ReplyAttachment = { filename: string | null; contentType: string | null; bytes: Buffer | null };
@@ -169,9 +191,35 @@ export function markChecked(quote: Quote): Quote {
 
 // ---------- The buyer's answer ----------
 
+export type CommercialTerms = {
+  ready: boolean; missing: string[];
+  exactModel: string | null; landedCostEvidence: string | null; validUntil: string | null; warranty: string | null;
+};
+
+/** Compare only an exact-quantity, exact-model, destination-bound supplier offer with explicit all-in terms.
+ * This is not independent customs, technical or warranty verification. Do not turn missing terms into zero. */
+export function commercialTerms(request: SourcingRequest, q: Quote): CommercialTerms {
+  const missing: string[] = [];
+  const f = q.facts;
+  const normalize = (v: string) => v.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const model = f.quotedModel?.source === 'email' ? f.quotedModel.value : null;
+  if (!model || normalize(model) !== normalize(request.item_model)) missing.push('Exact requested model (not an unverified substitute)');
+  if (f.quantityAvailable?.value !== request.quantity) missing.push('Delivered total for the exact requested quantity');
+  if (!f.landedCoverage || f.landedCoverage.source !== 'email' || f.landedCoverageConflict) missing.push('All-in freight/delivery, insurance, taxes, duties and clearing without excluded charges');
+  // Require the delivery location to appear in the actual evidence. The requested destination alone is not confirmation.
+  const locationEvidence = [f.deliveredTotal?.words, f.deliveryDate?.words, f.landedCoverage?.words].filter(Boolean).join(' ');
+  const location = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!(' ' + location(locationEvidence) + ' ').includes(' ' + location(request.destination_city) + ' ')) missing.push('Arrival at the requested destination');
+  if (!f.validUntil) missing.push('Quote expiry date');
+  if (!f.warranty) missing.push('Warranty coverage');
+  return { ready: !missing.length, missing, exactModel: model,
+    landedCostEvidence: f.landedCoverageConflict ? null : f.landedCoverage?.words ?? null,
+    validUntil: f.validUntil?.value ?? null, warranty: f.warranty?.value ?? null };
+}
+
 export type OptionLine = {
   kind: 'FULL' | 'SPLIT'; offerId?: string; suppliers: string[]; deliveredTotal: { amount: number; currency: string };
-  latestDelivery: string; quantity: number; meets: string[]; caveats: string[];
+  latestDelivery: string; quantity: number; meets: string[]; caveats: string[]; commercial?: CommercialTerms;
 };
 export type RequestAnswer =
   | { state: 'AWAITING_REPLIES'; waitingOn: string[]; nextStep: string }
@@ -197,7 +245,7 @@ export function answerForRequest(
   const full = stated.filter(q => (q.facts.quantityAvailable?.value ?? 0) >= request.quantity && meetsDate(q) && q.facts.deliveredTotal);
   const options: OptionLine[] = full.map(q => ({
     kind: 'FULL', ...(q.quoteId&&q.facts.quantityAvailable!.value===request.quantity&&/\b(delivered|including delivery|incl\.? delivery|landed|to your site)\b/i.test(q.facts.deliveredTotal!.words)&&!/\b(exclud(?:es|ing|ed)|not includ(?:e|ed|ing)|extra|plus delivery)\b/i.test(q.facts.deliveredTotal!.words)&&/\b(deliver|delivery|arrive)/i.test(q.facts.deliveryDate!.words)&&!/\b(dispatch|shipment|shipping)\b/i.test(q.facts.deliveryDate!.words)&&Math.abs(Math.round(q.facts.deliveredTotal!.value.amount*100)%request.quantity)===0?{offerId:q.quoteId}:{}), suppliers: [q.supplierName], deliveredTotal: q.facts.deliveredTotal!.value, latestDelivery: q.facts.deliveryDate!.value,
-    quantity: q.facts.quantityAvailable!.value, meets: ['quantity', 'delivery date', 'delivered total'],
+    quantity: q.facts.quantityAvailable!.value, meets: ['quantity', 'delivery date', 'delivered total'], commercial: commercialTerms(request, q),
     caveats: [q.checkedByPerson ? 'terms checked from the attachment' : 'stated in the supplier\'s email; not reserved', ...(q.facts.warranty ? [] : ['warranty not stated']), ...(q.facts.quantityAvailable!.value!==request.quantity?['confirm the delivered total for the exact requested quantity before ordering']:[])],
   }));
 

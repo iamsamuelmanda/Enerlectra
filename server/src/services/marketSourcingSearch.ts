@@ -15,6 +15,7 @@ export type StockLabel = 'IN_STOCK' | 'OUT_OF_STOCK' | 'BACKORDER' | 'UNKNOWN';
 export type SourcingRequest = {
   id: string; item_model: string; alternatives: string[]; quantity: number;
   destination_city: string; destination_country: string; need_by: string; status: string;
+  search_notes?: { commercial_terms_v1?: boolean };
 };
 
 export type SupplierRow = {

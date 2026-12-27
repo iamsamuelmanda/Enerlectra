@@ -133,3 +133,12 @@ export async function openOpportunities(db: SupabaseClient, now = new Date(), li
   if (error) throw new Error('MARKET_UNAVAILABLE');
   return ((data ?? []) as unknown as OpportunityLead[]).filter(l => isOpenOpportunity(l, now)).slice(0, limit).map(toOpportunity);
 }
+
+
+/** One public verified opportunity, rechecked at the time a buyer starts sourcing. */
+export async function openOpportunity(db: SupabaseClient,id:string,now = new Date()): Promise<Opportunity|null> {
+  const {data,error} = await db.from('market_demand_leads').select(COLUMNS).eq('id',id).maybeSingle();
+  if(error)throw new Error('MARKET_UNAVAILABLE');
+  const lead=data as unknown as OpportunityLead|null;
+  return lead&&isOpenOpportunity(lead,now)?toOpportunity(lead):null;
+}

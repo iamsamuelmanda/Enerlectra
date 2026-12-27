@@ -7,6 +7,10 @@ import { createPublicMarketSourcingRouter } from '../server/src/routes/publicMar
 import { createMarketSourcingIngressRouter } from '../server/src/routes/marketSourcingIngress.ts';
 import { sourcingTick } from '../server/src/services/marketSourcingWork.ts';
 import { candidatePages, listingsFromFeed } from '../server/src/services/marketSourcingDiscovery.ts';
+import { projectAssessment } from '../website/market/source/commercial.js';
+import { answerForRequest, quoteFromReply } from '../server/src/services/marketSourcingQuotes.ts';
+import { composeEnquiry, messageHash } from '../server/src/services/marketSourcingSend.ts';
+import { isOpenOpportunity } from '../server/src/services/marketOpportunities.ts';
 import { parseLink, renderRequest } from '../website/market/source/source.js';
 
 // The whole private sourcing flow, locally: controlled supplier catalogues and feeds, a controlled
@@ -73,7 +77,7 @@ function memoryStore(now) {
   return {
     s,
     // request flow (266)
-    async insertRequest(row) { const r = { ...row, id: uuid(), created_at: now().toISOString(), email_verified_at: null, search_ran_at: null, search_notes: {} }; s.requests.push(r); return r; },
+    async insertRequest(row) { const r = { ...row, id: uuid(), created_at: now().toISOString(), email_verified_at: null, search_ran_at: null, search_notes: row.search_notes ?? {} }; s.requests.push(r); return r; },
     async requestRow(id) { return req(id) ?? null; },
     async recentRequestsFor(email, since) { return s.requests.filter(r => r.buyer_email === email && r.created_at >= since).length; },
     async markVerified(id, at) { const r = req(id); if (r?.status !== 'PENDING_EMAIL') return false; Object.assign(r, { status: 'OPEN', email_verified_at: at }); return true; },
@@ -314,4 +318,83 @@ test('migration 266: verified before open, sources say where Ellie may read', as
   const root = await readFile(new URL('../server/src/index.ts', import.meta.url), 'utf8');
   assert.match(root, /app\.use\('\/api\/public\/market\/sourcing', createPublicMarketSourcingRouter\(supabase\)\)/);
   assert.match(root, /startMarketSourcingWorker\(/);
+});
+
+
+test('a verified public opportunity stays bound to the private sourcing request, not the supplier email', async()=> {
+ const W=await startWorld();
+ const id='00000000-1111-4000-8000-000000000001';
+ const snapshot={id,title:'Fixture solar works',buyer:'Fixture procuring entity',noticeUrl:'https://example.test/bid',where:'Lusaka',forWho:'Installers',requirements:[],respondBy:'2027-01-10T10:00:00Z',respondByLabel:'10 January 2027',nextStep:'Use the official notice',route:'TENDER',checkedAt:T0.toISOString()};
+ W.store.sourceOpportunity=async(i,now)=>i===id&&Date.parse(snapshot.respondBy)>now.getTime()?snapshot:null;
+ try{
+   assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({opportunity_id:'00000000-1111-4000-8000-000000000002'}))).body.code,'OPPORTUNITY_NOT_OPEN');
+   assert.equal(W.outbox.length,0);
+   assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({opportunity_id:id}))).status,202);
+   const link=linkFrom(W.outbox[0]);
+   const v=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/verify`,{key:link.key})).body;
+   assert.equal(v.opportunity.id,id);assert.equal(v.opportunity.stillOpen,true);
+   assert.equal(W.store.s.requests[0].search_notes.opportunity.id,id);
+   assert.match(v.picks[0].message.text,/Incoterm/);
+   assert.doesNotMatch(v.picks[0].message.text,/Fixture solar works|example.test\/bid|buyer-a.example/);
+   assert.equal(W.outbox.filter(m=>m.kind==='enquiry').length,0);
+   W.advance(6);
+   const later=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/view`,{key:link.key})).body;
+   assert.equal(later.opportunity.stillOpen,false);
+   assert.equal((await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/approve`,{key:link.key,enquiry_ids:[v.picks[0].enquiryId]})).body.code,'OPPORTUNITY_NOT_OPEN');
+   assert.equal(W.outbox.filter(m=>m.kind==='enquiry').length,0);
+   assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({opportunity_id:id}))).body.code,'OPPORTUNITY_NOT_OPEN');
+ }finally{await W.close();}
+});
+
+const request={id:'r',item_model:'PMP482505012',alternatives:[],quantity:1,destination_city:'Lusaka',destination_country:'Zambia',need_by:'2027-01-20',status:'OPEN'};
+const supplierQuote=async(text,name='Supplier',id='s')=>quoteFromReply({enquiryId:id,supplierName:name,text,received:T0,attachments:[]});
+const fixtureTerms=`Model: PMP482505012
+We have 1 in stock.
+Delivered total K15000 to Lusaka including delivery, insurance, all taxes, duties and customs clearing.
+Delivery to Lusaka by 2027-01-12.
+Warranty 5 years.
+Valid until 2027-01-15.`;
+const answers=async(text)=>answerForRequest(request,[{id:'s',supplierName:'Supplier',status:'SENT',stillWaiting:false}],[await supplierQuote(text)],T0);
+
+test('commercial evidence must be explicit and complete; a catalogue or ambiguous supplier quote cannot determine profit',async()=>{
+ const complete=(await answers(fixtureTerms)).options[0];assert.equal(complete.commercial.ready,true);
+ for(const text of [
+  fixtureTerms.replace('PMP482505012','PMP482505010'),
+  fixtureTerms.replace('including delivery, insurance, all taxes, duties and customs clearing','including delivery'),
+  fixtureTerms+'\nDuty payable by buyer.',
+  fixtureTerms.replace('We have 1','We have 2'),
+  fixtureTerms.replaceAll('Lusaka','Ndola'),
+  fixtureTerms.replace('Valid until 2027-01-15.',''),
+  fixtureTerms.replace('Warranty 5 years.',''),
+  fixtureTerms+'\nModel: OTHER'
+ ]){
+   const a=await answers(text);
+   assert.notEqual(a.options?.[0]?.commercial?.ready,true,text);
+ }
+ const incomplete=(await answers('We have 1 in stock. Delivered total K17058 to Lusaka. Delivery by 2027-01-12.')).options[0];
+ assert.equal(projectAssessment(incomplete,{revenue:'100000',remaining:'0',fullScope:true},'2027-01-05').state,'NEEDS_EVIDENCE');
+ // Real historical e-GP title, dates and state. Its missing bill of quantities is not an open opportunity or quote.
+ assert.equal(isOpenOpportunity({status:'CLOSED',first_deadline:'2026-12-16T08:00:00Z',verified_at:'2026-12-16T08:30:00Z',buyer_notice_url:'https://eprocure.zppa.org.zm/epps/eawarding/showDetailsOpenedTender.do?resourceId=33689531',checks:[]},new Date('2026-12-27T00:00:00Z')),false);
+});
+
+test('private project check uses explicit landed total, complete cash costs and verified exchange rate; compares on the same basis',async()=>{
+ const o=(await answers(fixtureTerms)).options[0];
+ const data={revenue:'50000',remaining:'25000',targetMargin:'20',fullScope:true,baseline:'17058',baselineComparable:true};
+ const r=projectAssessment(o,data,'2027-01-05');
+ assert.equal(r.state,'ASSESSED');assert.equal(r.landedZmw,15000);assert.equal(r.totalProjectCostZmw,40000);assert.equal(r.marginZmw,10000);assert.equal(r.meetsTarget,true);assert.equal(r.localDifferenceZmw,2058);assert.equal(r.minimumRevenueZmw,50000);
+ assert.equal(projectAssessment(o,{...data,remaining:'35000'},'2027-01-05').meetsTarget,false);
+ assert.equal(projectAssessment(o,{...data,remaining:'',fullScope:false},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(projectAssessment(o,{...data,baselineComparable:false},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(projectAssessment(o,data,'2027-01-16').state,'NEEDS_EVIDENCE');
+ const foreign={...o,deliveredTotal:{currency:'ZAR',amount:10498}};
+ assert.equal(projectAssessment(foreign,data,'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(projectAssessment(foreign,{...data,rate:'1.2829',rateEvidence:'Bank of Zambia 24 December 2026; illustrative rate'},'2027-01-05').landedZmw,13467.88);
+});
+
+test('existing approved enquiry text does not change; new request asks for exact model and all landed costs',()=>{
+ const e={supplier_name:'Fixture',supplier_email:'supplier@example.test',reply_token:'a'.repeat(32)};
+ const old=composeEnquiry(request,e,'replies.example.test');
+ const newer=composeEnquiry({...request,search_notes:{commercial_terms_v1:true}},e,'replies.example.test');
+ assert.doesNotMatch(old.text,/Incoterm/);assert.match(newer.text,/customs clearing/);
+ assert.notEqual(messageHash(old),messageHash(newer));assert.equal(messageHash(old),messageHash(composeEnquiry({...request,search_notes:{}},e,'replies.example.test')));
 });
