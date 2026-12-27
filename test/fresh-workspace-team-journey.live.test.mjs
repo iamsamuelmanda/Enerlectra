@@ -142,7 +142,8 @@ test('a blank workspace imports a customer and an invited technician finishes th
   await page.getByLabel('Choose a spreadsheet file').setInputFiles({name:'ci-customers.csv',mimeType:'text/csv',
     buffer:Buffer.from('name,email\nExample Solar Client,client@example.invalid\nRepeated client,CLIENT@example.invalid\n')});
   const [previewResponse] = await Promise.all([waitForPost('/api/resources/customers/import/preview'),
-    page.getByRole('button',{name:'Check for duplicates before saving',exact:true}).click()]);
+    // A possible duplicate stops the one-tap save, so nothing is saved until the owner decides.
+    page.getByRole('button',{name:'Save 2 customers',exact:true}).click()]);
   assert.equal(previewResponse.status(),200);
   assert.equal((await previewResponse.json()).duplicateCount,1);
   assert.equal(await count('customers'), 0);

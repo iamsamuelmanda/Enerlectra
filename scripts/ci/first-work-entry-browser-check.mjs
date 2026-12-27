@@ -259,9 +259,7 @@ async function run(mode) {
         assert.equal(imports,0);
         await page.getByRole('tab',{name:/^Spreadsheet/}).click();
         await page.getByLabel('Choose a spreadsheet file').setInputFiles({name:'customer.csv',mimeType:'text/csv',buffer:Buffer.from('Name\nFixture Customer\n')});
-        await page.getByRole('button',{name:'Check for duplicates before saving'}).click();
-        await page.getByText('New customer',{exact:true}).waitFor();
-        assert.equal(imports,0);
+        // No possible match, so one tap checks for duplicates and saves.
         await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
         await page.getByRole('status').filter({hasText:'Customers saved'}).waitFor();
         assert.equal(imports,1);
