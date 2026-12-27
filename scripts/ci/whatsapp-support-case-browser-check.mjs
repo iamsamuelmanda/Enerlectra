@@ -321,10 +321,19 @@ try {
 
     // 4. Sites: the customer's sent pin fills the form only; landmark search stays.
     await page.goto(origin + '/workspace/capabilities/SITE_MANAGEMENT', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('heading', { name: 'All sites', exact: true, level: 2 }).waitFor();
-    await page.getByText('Register a site', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Saved sites', exact: true, level: 2 }).waitFor();
+    const savedActions = page.getByLabel('Map actions for Mwila home');
+    await savedActions.getByRole('button',{name:'Directions',exact:true}).click();
+    const explorer = page.getByRole('region',{name:'Find any location'});
+    const directions = explorer.getByRole('link',{name:'Open directions in Google Maps'});
+    await directions.waitFor();
+    assert.equal(new URL(await directions.getAttribute('href')).searchParams.get('destination'),'-14.45,28.45');
+    await savedActions.getByRole('button',{name:'View satellite',exact:true}).click();
+    const satellite = explorer.getByRole('link',{name:'View satellite in Google Maps'});
+    assert.equal(new URL(await satellite.getAttribute('href')).searchParams.get('basemap'),'satellite');
+    await page.getByRole('button',{name:'Add a site',exact:true}).click();
     await page.getByRole('textbox', { name: 'Place name and town' }).first().waitFor();
-    await page.getByRole('combobox', { name: 'Customer', exact: true }).first().selectOption(customerId);
+    await page.getByRole('combobox', { name: 'Customer (optional)', exact: true }).first().selectOption(customerId);
     const sent = page.getByRole('region', { name: 'Locations the customer sent' }).first();
     await sent.getByText(/Kabwe clinic, Freedom Way/).waitFor();
     const preview = sent.getByRole('link', { name: 'Preview the pin' });
@@ -332,7 +341,6 @@ try {
     await sent.getByRole('button', { name: 'Use this location' }).click();
     await sent.getByRole('button', { name: 'Using this location' }).waitFor();
     const form = page.locator('form').filter({ has: page.getByRole('textbox', { name: 'Site name' }) }).first();
-    await form.getByText('Enter coordinates manually').click();
     assert.equal(await form.getByRole('textbox', { name: 'Latitude' }).inputValue(), '-14.446900');
     assert.equal(await form.getByRole('textbox', { name: 'Longitude' }).inputValue(), '28.446400');
     assert.equal(siteWrites, 0, 'Using a sent location saves nothing by itself');

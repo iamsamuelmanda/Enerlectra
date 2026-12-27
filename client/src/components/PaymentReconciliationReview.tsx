@@ -1,4 +1,5 @@
 import PaygOpsCaseEvidence from './PaygOpsCaseEvidence';
+import EllieInlineHelper from './EllieInlineHelper';
 import { useMemo, useState, type FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import { savePaymentReconciliationReview, type PaymentReconciliationReview as Review } from '@/lib/operational-api';
@@ -47,11 +48,48 @@ export default function PaymentReconciliationReview({id,status,transactionRefere
   {extraEvidence.length>0&&<div><h4>Other evidence</h4><ul>{extraEvidence.map(reference=><li key={reference}>{reference}</li>)}</ul></div>}
   {paygOpsEligible&&!locked&&<PaygOpsCaseEvidence key={id} id={id}/>}
   {providerReviewCue&&!locked&&<p className="notice">Ellie found a provider collection for this payment check. Compare it with the settlement record before saving a review. The provider status alone does not confirm settlement.</p>}
-  <dl>
-   <div><dt>Transaction</dt><dd>{[text(transactionReference),transaction].filter(Boolean).join(' · ')||'Unavailable'}</dd></div>
-   {(text(settlementReference)||settlement)&&<div><dt>Settlement on record</dt><dd>{[text(settlementReference),settlement].filter(Boolean).join(' · ')}</dd></div>}
-   {csv&&text(csv.fileName)&&<div><dt>Imported from</dt><dd>{text(csv.fileName)}{typeof csv.rowNumber==='number'&&' · Row '+csv.rowNumber}</dd></div>}
+  <dl className="grid grid-cols-1 gap-3 rounded border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+   <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Transaction</dt><dd className="mt-0.5 font-semibold">{transaction||'Unavailable'}</dd><dd className="text-xs text-slate-600">{text(transactionReference)||'No ref'}</dd></div>
+   <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Settlement on record</dt><dd className="mt-0.5 font-semibold">{settlement||(settlementAmount!==null&&settlementAmount!==undefined&&settlementAmount!==''?money(currency,settlementAmount):'Not recorded')}</dd><dd className="text-xs text-slate-600">{text(settlementReference)||'No ref'}</dd></div>
+   <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Difference</dt><dd className="mt-0.5 font-semibold">{(() => {
+     const tx = Number(transactionAmount), st = Number(settlementAmount);
+     if (!Number.isFinite(tx) || settlementAmount === null || settlementAmount === undefined || settlementAmount === '' || !Number.isFinite(st)) return 'Awaiting amount';
+     const diff = Math.round((st - tx) * 100) / 100;
+     if (diff === 0) return <span className="text-emerald-700">Exact match</span>;
+     return <span className={diff < 0 ? 'text-amber-700' : 'text-slate-800'}>{money(currency, Math.abs(diff))} {diff < 0 ? 'short' : 'over'}</span>;
+   })()}</dd><dd className="text-xs text-slate-600">{csv&&text(csv.fileName)?`${text(csv.fileName)}${typeof csv.rowNumber==='number'?' · Row '+csv.rowNumber:''}`:'Manual check'}</dd></div>
   </dl>
+  {!locked && (() => {
+    const tx = Number(transactionAmount), st = Number(settlementAmount);
+    const hasSettlement = settlementAmount !== null && settlementAmount !== undefined && settlementAmount !== '' && Number.isFinite(st);
+    const diff = Number.isFinite(tx) && hasSettlement ? Math.round((st - tx) * 100) / 100 : null;
+    const suggestedDecision: Review['decision'] = diff === 0 ? 'MATCHED' : diff !== null && diff < 0 ? 'PARTIALLY_MATCHED' : diff !== null && diff > 0 ? 'DISPUTED' : 'UNMATCHED';
+    const summary = diff === 0
+      ? `The transaction and settlement both equal ${money(currency, tx)}. Verify reference ${text(settlementReference) || text(transactionReference) || 'on your statement'}, then confirm as matched.`
+      : diff !== null && diff < 0
+        ? `Settlement is ${money(currency, Math.abs(diff))} short of ${money(currency, tx)}. This is often a mobile-money fee or partial transfer. Confirm the bank statement before recording it.`
+        : diff !== null && diff > 0
+          ? `Settlement is ${money(currency, Math.abs(diff))} higher than the transaction. Check whether the customer paid two invoices together.`
+          : 'No settlement amount is recorded yet. Search your Airtel Money, MTN, or bank statement by reference before marking unmatched.';
+    const draftText = diff !== null && diff < 0
+      ? `Hi, we received ${money(currency, st)} against reference ${text(transactionReference) || 'your payment'}, leaving ${money(currency, Math.abs(diff))} short of ${money(currency, tx)}. Could you confirm if that was a transfer fee or a part payment?`
+      : `Hi, could you share the transaction reference or screenshot for your payment of ${transaction || 'this balance'} so we can match it on our statement?`;
+    return (
+      <EllieInlineHelper
+        title={diff === 0 ? 'Amounts match' : diff !== null && diff < 0 ? `${money(currency, Math.abs(diff))} short` : diff !== null && diff > 0 ? `${money(currency, Math.abs(diff))} over` : 'Check statement'}
+        summary={summary}
+        draftLabel="Customer check-in draft"
+        draftText={draftText}
+        actions={canWrite ? [{
+          label: `Fill "${resultLabels[suggestedDecision]}"`,
+          onApply: () => {
+            setDecision(suggestedDecision);
+            if (!note.trim()) setNote(summary);
+          },
+        }] : []}
+      />
+    );
+  })()}
   {recordNote&&recordNote!==finalNote&&!history.some(item=>text(item.note)===recordNote)&&<p><b>Notes:</b> {recordNote}</p>}
   {older.length>0&&<details><summary>Earlier reviews ({older.length})</summary><ol>{older.map(item=><li key={item.id}><b>{resultLabels[item.decision]||'Review recorded'}</b><p>{new Date(item.recordedAt).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})} · {money(item.transactionCurrency,item.transactionAmount)}{item.settlementAmount!==null? ' compared with '+money(item.settlementCurrency,item.settlementAmount):''}</p>{text(item.settlementReference)&&<p>Settlement reference: {item.settlementReference}</p>}{text(item.evidenceReference)&&<p>Evidence: {item.evidenceReference}</p>}{text(item.note)&&<p>{item.note}</p>}</li>)}</ol></details>}
   {canWrite&&!locked?<form className="form-stack" onSubmit={event=>void submit(event)}><label className="field-wrap"><span className="field-label">What does your statement show?</span><select className="field" value={decision} onChange={event=>setDecision(event.target.value as Review['decision'] | '')}><option value="">Choose what you found</option>{decisions.map(result=><option key={result} value={result}>{resultLabels[result]}</option>)}</select></label>{needsSettlement&&<><div className="two-fields"><label className="field-wrap"><span className="field-label">Bank or provider reference *</span><input className="field" maxLength={160} required value={reference} onChange={event=>setReference(event.target.value)}/></label><label className="field-wrap"><span className="field-label">Amount received *</span><input className="field" type="number" min="0.01" step="0.01" required value={amount} onChange={event=>setAmount(event.target.value)}/></label></div><label className="field-wrap"><span className="field-label">Currency received *</span><input className="field" maxLength={3} minLength={3} required value={settlementCurrency} onChange={event=>setSettlementCurrency(event.target.value.toUpperCase())}/></label></>}{decision&&<><label className="field-wrap"><span className="field-label">Review note *</span><textarea className="field" rows={2} maxLength={2000} required value={note} onChange={event=>setNote(event.target.value)}/></label><label className="field-wrap"><span className="field-label">Where did you check? *</span><input className="field" maxLength={300} required value={evidence} onChange={event=>setEvidence(event.target.value)} placeholder="For example, a bank statement line or a receipt"/></label></>}<button className="button button-dark" disabled={busy||!decision||!note.trim()||!evidence.trim()||(needsSettlement&&(!reference.trim()||!amount||!settlementCurrency.trim()))}>{busy?'Saving…':'Save payment review'}</button></form>:<p className="muted">{locked?'This payment check is resolved.':'You do not have access to update this payment check.'}</p>}

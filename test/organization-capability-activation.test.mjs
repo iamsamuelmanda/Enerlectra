@@ -36,7 +36,10 @@ test('activation status is derived per organisation and never treats selection a
 test('workspace Home presents grouped capabilities as operational destinations rather than a generic work form', async () => {
   const home = await readFile(new URL('../client/src/components/HomeExperience.tsx', import.meta.url), 'utf8');
   assert.match(home, /className="home-work-directory"/);
-  assert.match(home, /PAYMENT_RECONCILIATION: 'Payment reconciliation', COLLECTIONS: 'Payment follow-ups'/);
+  const taxonomy = await readFile(new URL('../client/src/lib/work-area-taxonomy.ts', import.meta.url), 'utf8');
+  assert.match(taxonomy, /PAYMENT_RECONCILIATION: \{\s*title: 'Payment reconciliation'/);
+  assert.match(taxonomy, /COLLECTIONS: \{\s*title: 'Payment follow-ups'/);
+  assert.match(home,/work-area-taxonomy/);
   assert.match(home, /item\.kind === 'NATIVE' && item\.enabled && item\.authorized && item\.readiness !== 'NOT_AVAILABLE'/);
   assert.doesNotMatch(home, /nativeQuickActions|home-facelift-area-list/);
   assert.match(home, /onOpenCapability\(item\.key, 'NATIVE'\)/);

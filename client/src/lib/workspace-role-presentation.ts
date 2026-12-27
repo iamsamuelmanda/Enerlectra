@@ -1,15 +1,33 @@
+import {
+  roleBlueprintForKey,
+  rolesForBusinessModels,
+  type TeamStructure,
+} from './operating-model-blueprints';
+
 export const INVITABLE_WORKSPACE_ROLES = ['OPERATOR', 'TECHNICIAN', 'FINANCE', 'VIEWER'] as const;
 
-const JOIN_ROLE_DETAILS = {
-  OPERATOR: { label: 'Operator', next: 'Start with the work areas you have access to on Home.' },
-  TECHNICIAN: { label: 'Technician', next: 'Open Home to find your available field and service work.' },
-  FINANCE: { label: 'Finance', next: 'Open Home to find the finance work areas available to you.' },
-  VIEWER: { label: 'Viewer', next: 'You can view records your role allows, but you can’t change them. Ask a workspace administrator if you need to do more.' },
-} as const;
+export function workspaceRoleDetails(
+  roleKey?: string,
+  businessModels: readonly string[] = [],
+  teamStructure: TeamStructure = 'TEAM',
+) {
+  const key = INVITABLE_WORKSPACE_ROLES.find(item => item === roleKey);
+  if (!key) return undefined;
+  const blueprint = roleBlueprintForKey(key, businessModels, teamStructure);
+  if (!blueprint) return undefined;
+  return {
+    label: blueprint.label,
+    shortLabel: blueprint.shortLabel,
+    summary: blueprint.summary,
+    next: blueprint.nextStep,
+  };
+}
 
-export function workspaceRoleDetails(roleKey?: string) {
-  const key = INVITABLE_WORKSPACE_ROLES.find(key => key === roleKey);
-  return key ? JOIN_ROLE_DETAILS[key] : undefined;
+export function workspaceRoleOptions(
+  businessModels: readonly string[] = [],
+  teamStructure: TeamStructure = 'TEAM',
+) {
+  return rolesForBusinessModels(businessModels, teamStructure).filter(item => item.role !== 'OWNER');
 }
 
 export function ellieRoleAccessSummary(permissions?: readonly { key: string }[]) {

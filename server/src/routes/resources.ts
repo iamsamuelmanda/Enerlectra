@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { recordAudit } from '../services/audit.js';
@@ -7,6 +7,7 @@ import {resourceSearchFilter,resourceSearchOptions,resourcePage} from '../servic
 import { computeGoogleRoute } from '../services/googleRoutes.js';
 import {normalizeCustomerFields} from '../services/customerFields.js';
 import {customerImportBatchId,customerImportFailure,normalizeCustomerImportRow} from '../services/customerImport.js';
+import { CUSTOMER_OCR_ALLOWED_TYPES, CUSTOMER_OCR_MAX_BYTES, CustomerPhotoOcrError, extractCustomerTextFromPhoto } from '../services/customerPhotoOcr.js';
 import { fieldVisitAssigneeScope } from '../services/fieldVisitAccess.js';
 import { loadEquipmentLifecycle } from '../services/equipmentLifecycle.js';
 
@@ -282,6 +283,56 @@ export function createResourcesRouter(db: SupabaseClient): Router {
       const failure = customerImportFailure(error);
       if (failure) return res.status(failure.status).json({ error: failure.error, code: failure.code });
       return res.status(500).json({ error: 'Import paused. Retry the same file and batch to check the saved rows.', code: 'CUSTOMER_IMPORT_FAILED' });
+    }
+  });
+
+  // Authenticate and authorize before accepting the photo bytes.
+  const authorizeCustomerOcr = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const t = await tenant(req);
+      if (!t.permissions.includes('customer.write')) { res.status(403).json({ error: 'Forbidden', permission: 'customer.write' }); return; }
+      if (!t.permissions.includes('customer.read')) { res.status(403).json({ error: 'Access to customer records is required.', permission: 'customer.read' }); return; }
+      res.locals.customerOcrOrganizationId = t.organizationId;
+      next();
+    } catch (error) {
+      if (error instanceof TenantContextError) { res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code }); return; }
+      res.status(500).json({ error: 'Could not verify access to customer records.' });
+    }
+  };
+  const customerOcrImageUpload = (req: Request, res: Response, next: NextFunction) => {
+    express.raw({
+      type: [...CUSTOMER_OCR_ALLOWED_TYPES],
+      limit: CUSTOMER_OCR_MAX_BYTES,
+      inflate: false,
+    })(req, res, (err: unknown) => {
+      if (!err) { next(); return; }
+      const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 400;
+      const code = status === 413 ? 'CUSTOMER_OCR_IMAGE_TOO_LARGE' : 'CUSTOMER_OCR_UNSUPPORTED_IMAGE';
+      res.status(status).json({
+        error: status === 413
+          ? 'This photo is too large. Choose an image under 6 MB or crop closer to the list.'
+          : 'Take or choose a JPEG, PNG or WebP photo.',
+        code,
+      });
+    });
+  };
+
+  router.post('/customers/import/ocr', authorizeCustomerOcr, customerOcrImageUpload, async (req, res) => {
+    try {
+      if (!Buffer.isBuffer(req.body)) {
+        return res.status(400).json({ error: 'Take or choose a JPEG, PNG or WebP photo of your customer list.', code: 'CUSTOMER_OCR_IMAGE_REQUIRED' });
+      }
+      const extracted = await extractCustomerTextFromPhoto(req.body);
+      return res.json({
+        organizationId: res.locals.customerOcrOrganizationId,
+        text: extracted.text,
+        confidence: extracted.confidence,
+        lineCount: extracted.lineCount,
+      });
+    } catch (error) {
+      if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
+      if (error instanceof CustomerPhotoOcrError) return res.status(error.status).json({ error: error.message, code: error.code });
+      return res.status(500).json({ error: 'Could not read text from this photo. Try again in clearer light.', code: 'CUSTOMER_OCR_FAILED' });
     }
   });
 

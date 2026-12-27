@@ -1,4 +1,5 @@
 import CasePaymentEvidence from './CasePaymentEvidence';
+import EllieInlineHelper from './EllieInlineHelper';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, MapPin, Package, Phone, Mail, CalendarClock, Activity, CircleCheck, Wallet, Receipt, FileText, KeyRound, MessageCircle, ShieldCheck } from 'lucide-react';
 import { customerSections, type CustomerSectionKey } from '@/lib/customer-sections';
@@ -31,7 +32,7 @@ const tokenWords: Record<string, string> = { SENT: 'sent', CONFIRMED: 'confirmed
 
 const operationLabels: Record<string,string> = {
   CUSTOMER_MANAGEMENT:'Customer follow-up', INSTALLATION:'Installation', WARRANTY:'Warranty',
-  FIELD_SERVICE:'Service visit', CUSTOMER_SUPPORT:'Customer support', CONTRACT_MANAGEMENT:'Agreement',
+  FIELD_SERVICE:'Service & repair job', CUSTOMER_SUPPORT:'Customer support', CONTRACT_MANAGEMENT:'Agreement',
 };
 
 function date(value?: string | null) {
@@ -115,8 +116,39 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
       {customer.email && <a href={`mailto:${customer.email}`}><Mail size={15}/>{customer.email}</a>}
       <span><CalendarClock size={15}/> Customer since {date(customer.created_at)}</span>
     </div>
-    {/* Conversations are kept in one place: Messages. */}
-    {canMessage && <div className="button-row customer-message-link"><Link className="button button-light" to={'/workspace/messages?customer=' + encodeURIComponent(customer.id)}><MessageCircle size={15} aria-hidden="true"/> Messages</Link></div>}
+    {/* Direct actions keep customer work one tap away on phone and desktop. */}
+    <div className="button-row customer-message-link flex flex-wrap gap-2">
+      {canMessage && <Link className="button button-light" to={'/workspace/messages?customer=' + encodeURIComponent(customer.id)}><MessageCircle size={15} aria-hidden="true"/> Messages</Link>}
+      {(data.workAreas ?? []).includes('SALES') && <Link className="button button-dark" to={'/workspace/capabilities/SALES?' + new URLSearchParams({ start: '1', customerId: customer.id, ...(data.sites[0] ? { siteId: data.sites[0].id } : {}) }).toString()}><FileText size={15} aria-hidden="true"/> New quote</Link>}
+      {(data.workAreas ?? []).includes('CUSTOMER_SUPPORT') && <Link className="button button-light" to={'/workspace/capabilities/CUSTOMER_SUPPORT?' + new URLSearchParams({ start: '1', customerId: customer.id, title: 'Support for ' + customer.name }).toString()}><Activity size={15} aria-hidden="true"/> Open support case</Link>}
+      {(data.workAreas ?? []).includes('FIELD_SERVICE') && <Link className="button button-light" to={'/workspace/capabilities/FIELD_SERVICE?' + new URLSearchParams({ start: '1', customerId: customer.id, ...(data.sites[0] ? { siteId: data.sites[0].id } : {}), title: 'Service job for ' + customer.name }).toString()}><MapPin size={15} aria-hidden="true"/> Book service / repair</Link>}
+    </div>
+    {(() => {
+      const openPayments = areas.payments?.open ?? [];
+      const owed = openPayments.reduce((sum, row) => sum + row.left, 0);
+      const openQuotes = (areas.sales?.quotes ?? []).filter(q => ['DRAFT', 'SENT'].includes(q.status));
+      const summary = owed > 0
+        ? `${money(openPayments[0].currency, owed)} is still to collect across ${openPayments.length} ${openPayments.length === 1 ? 'balance' : 'balances'}. Send a polite check-in or open payment follow-up.`
+        : openQuotes.length > 0
+          ? `${openQuotes.length} open ${openQuotes.length === 1 ? 'quote is' : 'quotes are'} waiting for a decision. Follow up to close the sale.`
+          : data.assets.length === 0 && (areas.sales?.quotes ?? []).length === 0
+            ? 'No quotes or equipment recorded yet. Write a solar quote or log a site visit next.'
+            : `${data.sites.length} ${data.sites.length === 1 ? 'site' : 'sites'} and ${data.assets.length} equipment records linked. Everything looks up to date.`;
+      const draftText = owed > 0
+        ? `Hi ${customer.name}, just a friendly reminder from our team that ${money(openPayments[0].currency, owed)} is still open on your account. Please reply here if you have already paid via mobile money or need payment details.`
+        : openQuotes.length > 0
+          ? `Hi ${customer.name}, checking in on your solar quote (${openQuotes[0].number} for ${money(openQuotes[0].currency, openQuotes[0].total)}). Let us know if you have any questions or would like us to schedule installation.`
+          : `Hi ${customer.name}, thanks for reaching out! We have your details saved. Could you share your location or monthly electricity usage so we can prepare a solar quote?`;
+      return (
+        <EllieInlineHelper
+          title={owed > 0 ? 'Payment follow-up ready' : openQuotes.length > 0 ? 'Quote follow-up ready' : 'Next step for this customer'}
+          summary={summary}
+          draftLabel="WhatsApp / SMS draft"
+          draftText={draftText}
+          askPrompt={`Summarise the next useful step for customer ${customer.name}`}
+        />
+      );
+    })()}
     <div className="customer-profile-grid">
       <div className="customer-profile-stack">
         {sections.map(key => <section className="panel" key={key} aria-label={sectionTitles[key]}>{sectionBody(key)}</section>)}

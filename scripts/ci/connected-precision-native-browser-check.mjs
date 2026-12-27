@@ -18,9 +18,9 @@ const customerId = '34b86676-c53d-492e-984f-64c76628fca2';
 const user = {id:'5360a776-a1c4-4314-a479-96cd70dd6c58',email:'owner@example.invalid',aud:'authenticated'};
 const session = {access_token:'fixture-only',refresh_token:'fixture-only',expires_at:Math.floor(Date.now()/1000)+3600,user};
 const capabilities = [
-  ['CUSTOMER_MANAGEMENT','Customers'], ['SITE_MANAGEMENT','Sites'],
+  ['CUSTOMER_MANAGEMENT','Customers'], ['SITE_MANAGEMENT','Sites and equipment'],
   ['INSTALLATION','Installations'], ['COMMISSIONING','Commissioning'], ['WARRANTY','Warranty'],
-  ['MAINTENANCE','Maintenance'], ['FIELD_SERVICE','Site visits'], ['PAYMENT_RECONCILIATION','Payment reconciliation'],
+  ['MAINTENANCE','Maintenance'], ['FIELD_SERVICE','Service & repair jobs'], ['PAYMENT_RECONCILIATION','Payment reconciliation'],
   ['COLLECTIONS','Payment follow-ups'], ['CUSTOMER_SUPPORT','Customer support'], ['REMOTE_SERVICE','Remote service'],
   ['MONITORING','Monitoring'], ['CONTRACT_MANAGEMENT','Contracts'], ['PORTFOLIO_REPORTING','Reports'],
 ];

@@ -167,12 +167,12 @@ const NATIVE_CAPABILITY_PERMISSIONS: Record<string, string> = {
 
 const NATIVE_CAPABILITY_LABELS: Record<string, string> = {
   CUSTOMER_MANAGEMENT: 'Customers',
-  SITE_MANAGEMENT: 'Sites',
+  SITE_MANAGEMENT: 'Sites and equipment',
   INSTALLATION: 'Installations',
   COMMISSIONING: 'Commissioning',
   WARRANTY: 'Warranty',
   MAINTENANCE: 'Maintenance',
-  FIELD_SERVICE: 'Site visits',
+  FIELD_SERVICE: 'Service & repair jobs',
   PAYMENT_RECONCILIATION: 'Payment reconciliation',
   COLLECTIONS: 'Payment follow-ups',
   CUSTOMER_SUPPORT: 'Customer support',

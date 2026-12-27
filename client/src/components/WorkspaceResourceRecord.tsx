@@ -7,7 +7,7 @@ import { getOperationHistory, listAssets, listSites, type Asset, type OperationH
 
 const historyLabels:Record<string,string> = {
   WORK:'Work', SITE_MANAGEMENT:'Site inspection', INSTALLATION:'Installation', COMMISSIONING:'Commissioning',
-  WARRANTY:'Warranty', MAINTENANCE:'Maintenance', FIELD_SERVICE:'Site visit', CUSTOMER_SUPPORT:'Customer support',
+  WARRANTY:'Warranty', MAINTENANCE:'Maintenance', FIELD_SERVICE:'Service & repair job', CUSTOMER_SUPPORT:'Customer support',
   REMOTE_SERVICE:'Remote service', MONITORING:'Monitoring', CONTRACT_MANAGEMENT:'Contract',
   PAYMENT_RECONCILIATION:'Payment reconciliation', COLLECTIONS:'Collections',
 };
@@ -36,7 +36,7 @@ export default function WorkspaceResourceRecord({kind,recordId,permissions,organ
   const heading=useRef<HTMLHeadingElement>(null);
   const canRead=permissions.includes(kind==='site'?'site.read':'asset.read');
   const valid=uuid.test(recordId);
-  const label=kind==='site'?'Site':'Equipment';
+  const label=kind==='site'?'Location':'Equipment';
   const exactRecord=record?.record.id===recordId&&record.record.organization_id===organizationId?record:null;
   useEffect(()=>{heading.current?.focus();},[]);
   useEffect(()=>{
@@ -75,7 +75,7 @@ export default function WorkspaceResourceRecord({kind,recordId,permissions,organ
     ?exactRecord.kind==='site'?exactRecord.record.name:[exactRecord.record.manufacturer,exactRecord.record.model].filter(Boolean).join(' ')||exactRecord.record.asset_type
     :label+' record';
   return <div className="native-capability">
-    <Link className="back-link" to={directoryPath}><ArrowLeft size={15}/> Back to sites and assets</Link>
+    <Link className="back-link" to={directoryPath}><ArrowLeft size={15}/> Back to sites and equipment</Link>
     <section className="native-capability-section">
       <div className="eyebrow">{label}</div>
       <h2 tabIndex={-1} ref={heading}>{title}</h2>

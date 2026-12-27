@@ -42,16 +42,16 @@ export default function WorkFieldVisit({ work, canDispatch, fieldServiceEnabled,
     try {
       await arrangeWorkFieldVisit(work.id, { id: crypto.randomUUID(), purpose: draft.purpose.trim(), assignedTo: draft.assignedTo,
         scheduledStart: new Date(draft.start).toISOString(), scheduledEnd: new Date(draft.end).toISOString() });
-      toast.success('Technician booked. Dispatch the visit from Field service when it is ready to go.');
+      toast.success('Technician booked. Dispatch the job from Service & repair jobs when it is ready to go.');
       setForm(false); onChanged();
     } catch (error) { toast.error(error instanceof Error ? clean(error.message) : 'Could not send a technician'); }
     finally { setBusy(false); }
   };
-  return <section className="form-stack" aria-label="Site visit" style={{margin:"18px 0",paddingTop:16,borderTop:"1px solid var(--line)"}}>
-    <div className="eyebrow">SITE VISIT</div>
+  return <section className="form-stack" aria-label="Service & repair job" style={{margin:"18px 0",paddingTop:16,borderTop:"1px solid var(--line)"}}>
+    <div className="eyebrow">SERVICE & REPAIR JOB</div>
     {visit && <p><b>{visitLabel[visit.status] ?? visit.status}</b>{visit.scheduled_start ? ' · ' + new Date(visit.scheduled_start).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : ''}</p>}
-    {visit && <a className="button button-light" href={'/workspace/capabilities/FIELD_SERVICE?recordId=' + encodeURIComponent(visit.id)}>Open the visit</a>}
-    {open && <p className="muted">When the technician completes the visit with a report, this job completes with the report summary as its evidence.</p>}
+    {visit && <a className="button button-light" href={'/workspace/capabilities/FIELD_SERVICE?recordId=' + encodeURIComponent(visit.id)}>Open the service job</a>}
+    {open && <p className="muted">When the technician completes the job with a report, this work completes with the report summary as its evidence.</p>}
     {visit?.status === 'FAILED' && !closed && <p className="muted">The last visit did not finish. Book another one below.</p>}
     {canDispatch && !closed && !open && work.site && (!form
       ? <div className="button-row"><button type="button" className="button button-dark" onClick={() => setForm(true)}>Send a technician</button></div>

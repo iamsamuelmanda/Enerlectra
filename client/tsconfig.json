@@ -53,7 +53,8 @@
     "checkJs": false,
     "types": [
       "vite/client",
-      "node"
+      "node",
+      "google.maps"
     ]
   },
   "include": [

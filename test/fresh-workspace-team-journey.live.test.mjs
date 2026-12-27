@@ -91,10 +91,14 @@ test('a blank workspace imports a customer and an invited technician finishes th
   const [created] = await Promise.all([waitForPost('/api/onboarding/organizations'),page.getByRole('button',{name:'Continue',exact:true}).click()]);
   assert.equal(created.status(),201);
   organizationId = (await created.json()).organization.id;
-  await page.getByRole('heading',{name:/^What does CI Fresh Workspace/}).waitFor();
+  await page.getByRole('heading',{name:'How does CI Fresh Workspace '+run+' operate?'}).waitFor();
   await page.getByRole('button',{name:'Skip',exact:true}).click();
+  await page.getByRole('heading',{name:'How do you run daily work?'}).waitFor();
   await page.getByRole('button',{name:'Continue',exact:true}).click();
-  await page.getByRole('button',{name:'Go to my workspace',exact:true}).click();
+  await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor();
+  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+  await page.getByRole('heading',{name:'Start your first real job'}).waitFor();
+  await page.getByRole('button',{name:'Open my workspace Home',exact:true}).click();
   await page.getByRole('heading',{name:'Home',exact:true}).waitFor();
   const homeUrl = page.url();
   for (const table of ['customers', 'sites', 'monitoring_alerts', 'work_items', 'situations']) assert.equal(await count(table), 0);
@@ -103,11 +107,14 @@ test('a blank workspace imports a customer and an invited technician finishes th
   assert.deepEqual(originalContext.capabilities, [], 'A new workspace starts empty and grows as the owner adds work');
   assert.equal(await page.getByRole('radio').count(), 0, 'Home asks no questions');
   await page.goto(new URL('/workspace/settings/organisation', page.url()).href);
-  await page.getByRole('button',{name:'Edit',exact:true}).click();
-  await page.getByRole('button',{name:/^Shop, distributor or wholesaler/}).click();
-  await page.getByRole('button',{name:/^Mini-grid operator/}).click();
-  await page.getByRole('button',{name:'Save business profile',exact:true}).click();
-  await page.getByRole('status').filter({hasText:/saved/i}).first().waitFor().catch(() => undefined);
+  const profile = page.getByRole('form',{name:'Business profile configuration'});
+  await profile.getByRole('heading',{name:'Operating model'}).waitFor();
+  await profile.getByRole('button',{name:/^Shop, distributor or wholesaler/}).click();
+  await profile.getByRole('button',{name:/^Mini-grid operator/}).click();
+  // Explicitly save the models only, leaving work-area activation to the next step.
+  await profile.getByRole('checkbox',{name:/Also switch on.*recommended work/}).uncheck();
+  await profile.getByRole('button',{name:'Save business profile',exact:true}).click();
+  await profile.getByText('All changes saved',{exact:true}).waitFor();
   const savedProfile = (await call(owner, '/organization/context')).operatingContext;
   const profileConfiguration=savedProfile.profileConfiguration;
   assert.deepEqual(profileConfiguration.business_models, ['DISTRIBUTOR','MINI_GRID']);
@@ -129,23 +136,24 @@ test('a blank workspace imports a customer and an invited technician finishes th
   await page.goto(homeUrl);
   await page.getByRole('heading',{name:'Home',exact:true}).waitFor();
   const start = page.getByRole('region',{name:'Start work',exact:true});
-  await start.getByRole('link',{name:/Import customers/}).click();
-  await page.getByRole('heading',{name:'Add many customers at once'}).waitFor();
-  await page.getByLabel('Choose a CSV file').setInputFiles({name:'ci-customers.csv',mimeType:'text/csv',
+  await start.getByRole('link',{name:/Bring customers in/}).click();
+  await page.getByRole('heading',{name:'Bring your customers in'}).waitFor();
+  await page.getByRole('tab',{name:/^Spreadsheet/}).click();
+  await page.getByLabel('Choose a spreadsheet file').setInputFiles({name:'ci-customers.csv',mimeType:'text/csv',
     buffer:Buffer.from('name,email\nExample Solar Client,client@example.invalid\nRepeated client,CLIENT@example.invalid\n')});
   const [previewResponse] = await Promise.all([waitForPost('/api/resources/customers/import/preview'),
-    page.getByRole('button',{name:'Preview import',exact:true}).click()]);
+    page.getByRole('button',{name:'Check for duplicates before saving',exact:true}).click()]);
   assert.equal(previewResponse.status(),200);
   assert.equal((await previewResponse.json()).duplicateCount,1);
   assert.equal(await count('customers'), 0);
   assert.equal(await count('customer_import_records'), 0);
   const [importResponse]=await Promise.all([waitForPost('/api/resources/customers/import'),
-    page.getByRole('button',{name:'Import customers',exact:true}).click()]);
+    page.getByRole('button',{name:'Save 2 customers',exact:true}).click()]);
   assert.equal(importResponse.status(),200);
   const first = await importResponse.json();
   const { rows, batchId } = importResponse.request().postDataJSON();
   const importFile = () => call(owner, '/resources/customers/import', 'POST', { rows, batchId });
-  await page.getByRole('status').filter({hasText:'Import completed'}).waitFor();
+  await page.getByRole('status').filter({hasText:'Customers saved'}).waitFor();
   const customerId = first.results[0].customerId;
   assert.ok(customerId);
   assert.equal(first.imported, 1);
@@ -200,14 +208,14 @@ test('a blank workspace imports a customer and an invited technician finishes th
   technicianPage.on('pageerror',error=>pageTrail.push('page error: '+String(error?.message??error).slice(0,200)));
   technicianPage.on('requestfailed',request=>pageTrail.push('failed '+new URL(request.url()).pathname+' '+(request.failure()?.errorText??'')));
   technicianPage.on('response',response=>{const path=new URL(response.url()).pathname;if(path.startsWith('/api/'))pageTrail.push(response.status()+' '+path);});
-  const assignedAlert=technicianPage.getByRole('region',{name:'Needs you',exact:true})
+  const assignedAlert=technicianPage.getByRole('region',{name:'Assigned visits & alerts',exact:true})
     .getByRole('link',{name:/Test event: review inverter output sample/});
   const href=await assignedAlert.getAttribute('href').catch(async error=>{
     const home=await technicianPage.locator('body').innerText({timeout:5000}).catch(()=>'(page text unavailable)');
     throw new Error('Assigned alert missing from Home at '+technicianPage.url()+'. Page showed: '+home.replace(/\s+/g,' ').slice(0,500)+' | Trail: '+pageTrail.slice(-25).join('; '),{cause:error});
   });
   assert.equal(href,link);
-  assert.equal(await technicianPage.getByRole('link',{name:/Import customers/}).count(),0);
+  assert.equal(await technicianPage.getByRole('link',{name:/Bring customers in/}).count(),0);
   await assignedAlert.click();
   await technicianPage.waitForURL('**'+link);
   assert.ok(!(await call(owner, attention)).routing.items.some(item => item.id === alertId));

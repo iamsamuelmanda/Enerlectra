@@ -222,7 +222,7 @@ test('shared pin input uses exact coordinates, never silently selects a viewport
   ]) assert.throws(()=>parseSharedSitePin(text));
 });
 
-test('Sites exposes pin capture and saved-site search without loading any third-party map', async () => {
+test('Sites exposes optional Google Maps, pin capture and saved-site search without OpenStreetMap', async () => {
   const picker=await read('client/src/components/SitePinPicker.tsx');
   const ui=await read('client/src/components/NativeCapabilityWorkspace.tsx');
   const logic=await read('client/src/lib/site-pin.ts');
@@ -239,7 +239,10 @@ test('Sites exposes pin capture and saved-site search without loading any third-
   assert.equal((ui.match(/<SitePinPicker/g)??[]).length,2);
   assert.match(ui,/onSubmit=\{savePin\}/);
   assert.match(ui,/onSubmit=\{submitSite\}/);
-  assert.match(ui,/Search saved sites/);
+  assert.match(ui,/Filter saved sites/);
+  assert.match(picker,/const hasLiveMaps = Boolean\(GOOGLE_MAPS_API_KEY\)/);
+  assert.match(picker,/SiteMapsProvider fallback=\{fallbackSearch\}/);
+  assert.match(picker,/Find a place in Google Maps/);
   assert.match(ui,/Where is the site\?/);
   assert.match(picker,/Find a place in Google Maps/);
   assert.ok(ui.includes('updateSiteLocation(editingPin.id,pin.latitude,pin.longitude)'));
@@ -253,7 +256,7 @@ test('a late device location cannot replace a manually chosen or cancelled pin',
   assert.match(picker,/function setPin\([^\n]+\) \{\n    cancelLocation\(\)/);
   assert.match(picker,/cancelLocation\(\); onLatitude\(/);
   assert.match(picker,/cancelLocation\(\); onLongitude\(/);
-  assert.match(picker,/onClick=\{cancelLocation\}>Cancel location lookup/);
+  assert.match(picker,/onClick=\{cancelLocation\}>\s*Cancel location lookup/);
   assert.match(picker,/useEffect\(\(\) => \(\) => \{ locationRequest\.current \+= 1;/);
 });
 
@@ -328,9 +331,14 @@ test('quotes and invoices have their own screen; printed documents escape every 
   const ui = await read('client/src/components/NativeCapabilityWorkspace.tsx');
   const sales = await read('client/src/components/SalesWorkspace.tsx');
   assert.match(ui, /capabilityKey==='SALES'&&<SalesWorkspace permissions=\{permissions\} organizationName=\{organizationName\}/);
-  for (const words of ['Accept and raise invoice','Counter sale invoice','Print or save as PDF','Receipts and payment follow-up for this invoice are in Collections.','Void this invoice']) assert.ok(sales.includes(words), words);
-  const documentHtml = sales.slice(sales.indexOf('win.document.write'), sales.indexOf('win.document.close'));
-  assert.ok(!/\$\{(?!escapeHtml\(|rows\.map|details\.map)/.test(documentHtml), 'every interpolated value is escaped');
+  for (const words of ['Accept and raise invoice','New invoice','Print or save as PDF','Receipts and payment follow-up for this invoice are in Payment follow-ups.','Void this invoice']) assert.ok(sales.includes(words), words);
+  assert.doesNotMatch(sales,/document\.write|dangerouslySetInnerHTML/,'document preview renders through escaped React text');
+  assert.match(sales,/\{previewDoc\.organizationName\}/);
+  assert.match(sales,/\{row\.description\}/);
+  assert.match(sales,/sales-document-preview/);
+  const styles = await read('client/src/index.css');
+  assert.match(styles,/body:has\(\.sales-document-preview\) \* \{ visibility: hidden/);
+  assert.match(styles,/\.sales-print-hidden \{ display: none/);
   assert.match(sales, /setAcceptRequest\(crypto\.randomUUID\(\)\)/);
 });
 

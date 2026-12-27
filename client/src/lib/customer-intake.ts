@@ -1,9 +1,132 @@
-// Customer intake for businesses that don't keep spreadsheets: a pasted list (from WhatsApp, SMS,
-// a notebook) or contacts shared from a phone (.vcf). Both become the same rows as a CSV import,
-// so the same duplicate review and safe, resumable import applies.
+// Customer intake for businesses that don't keep spreadsheets: a photo of a paper notebook,
+// spoken dictation, phone-by-phone quick entry, phone contacts (.vcf / Contact Picker), or a
+// pasted list (from WhatsApp, SMS, a notebook). Every channel produces the same clean rows as CSV,
+// so duplicate detection and safe, resumable import work identically.
 export type IntakeRow = { name: string; phone: string; email: string };
 const PHONE = /(\+?\d[\d\s().-]{6,22}\d)/;
 const EMAIL = /([^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+)/;
+
+const SPOKEN_DIGIT_WORDS: Readonly<Record<string, string>> = {
+  zero: '0',
+  oh: '0',
+  o: '0',
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+};
+
+/**
+ * Turns spoken digit sequences inside speech transcripts ("oh nine seven seven one two three...")
+ * into compact numbers while leaving normal names untouched.
+ */
+export function normalizeSpokenNumbers(text: string): string {
+  const tokens = text
+    .replace(/\bplus\s+(?=(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine|\d))/gi, '+')
+    .split(/(\s+)/);
+
+  const out: string[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    const clean = token.toLowerCase().replace(/^[+,.-]+|[.,;!?-]+$/g, '');
+    const prefix = token.startsWith('+') ? '+' : '';
+    const isDigitWord = clean in SPOKEN_DIGIT_WORDS;
+    const isDigits = /^\+?\d+$/.test(token.replace(/[.,;!?-]/g, ''));
+    if (isDigitWord || isDigits) {
+      // Look ahead across whitespace to see if this is a phone-length sequence of spoken digits/chunks.
+      const run: string[] = [];
+      let j = i;
+      let digitCount = 0;
+      while (j < tokens.length) {
+        const current = tokens[j];
+        if (/^\s+$/.test(current)) {
+          j++;
+          continue;
+        }
+        const stripped = current.toLowerCase().replace(/[,.;!?-]+$/g, '');
+        if (stripped === 'plus' && run.length === 0) {
+          run.push('+');
+          j++;
+          continue;
+        }
+        const hasPlus = stripped.startsWith('+') && run.length === 0;
+        const bare = hasPlus ? stripped.slice(1) : stripped;
+        if (bare in SPOKEN_DIGIT_WORDS) {
+          if (hasPlus) run.push('+');
+          run.push(SPOKEN_DIGIT_WORDS[bare]);
+          digitCount += 1;
+          j++;
+          continue;
+        }
+        if (/^\d+$/.test(bare)) {
+          if (hasPlus) run.push('+');
+          run.push(bare);
+          digitCount += bare.length;
+          j++;
+          continue;
+        }
+        break;
+      }
+      if (digitCount >= 6) {
+        out.push((prefix && !run[0]?.startsWith('+') ? prefix : '') + run.join(''));
+        i = j;
+        continue;
+      }
+    }
+    out.push(token);
+    i++;
+  }
+  return out.join('');
+}
+
+/** Parses dictated voice input into customer intake rows ("Chanda Mulenga 0977123456 next customer ..."). */
+export function parseSpokenCustomers(transcript: string): IntakeRow[] {
+  const segmented = transcript
+    .replace(/\b(?:next customer|next person|new line|next line)\b/gi, '\n')
+    .replace(/[;]/g, '\n');
+  const normalizedLines = segmented
+    .split(/\r?\n/)
+    .map(line => normalizeSpokenNumbers(line).trim())
+    .filter(Boolean)
+    .join('\n');
+  return parsePastedCustomers(normalizedLines);
+}
+
+const NOTEBOOK_NOISE_LINE = /^(?:customer(?:\s+list|\s+names?)?|clients?|name\s*[,/&|-]\s*phone|page\s*\d+|no\.?\s*name)$/i;
+
+/**
+ * Cleans OCR text captured from a photo of paper, a notebook or business card before parsing
+ * customer rows: removes numbering prefixes, skips obvious heading lines, and repairs O/l digit slips
+ * inside phone-like tokens.
+ */
+export function cleanOcrCustomerText(rawText: string): IntakeRow[] {
+  const cleanedLines: string[] = [];
+  for (const raw of rawText.split(/\r?\n/)) {
+    let line = raw
+      .replace(/^\s*(?:\(?\d{1,3}[).:-]|[-*•●▪])\s+/, '')
+      .replace(/[|_]{2,}/g, ' ')
+      .trim();
+    if (!line || line.length < 2 || NOTEBOOK_NOISE_LINE.test(line)) continue;
+    // Repair common OCR slips inside phone-like chunks (tokens with mostly digits).
+    line = line.replace(/\b[+?\dOoIlSB]{7,16}\b/g, token => {
+      const digitLike = (token.match(/\d/g) || []).length;
+      if (digitLike < 5) return token;
+      return token
+        .replace(/[Oo]/g, '0')
+        .replace(/[Il]/g, '1')
+        .replace(/S/g, '5')
+        .replace(/B/g, '8');
+    });
+    cleanedLines.push(line);
+  }
+  return parsePastedCustomers(cleanedLines.join('\n'));
+}
 
 /** One customer per line, in any order: "Chanda Mulenga 0977 123456", "0977123456 - Chanda", "Kabwe Farms, ops@kf.co.zm". */
 export function parsePastedCustomers(text: string): IntakeRow[] {

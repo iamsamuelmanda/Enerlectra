@@ -34,7 +34,7 @@ const pageSize = 8;
 const TITLED_WORK: ReadonlyArray<readonly [keyof typeof NATIVE_RECORD_DOMAINS, string]> = [
   ['CUSTOMER_SUPPORT', 'Support case'], ['CUSTOMER_MANAGEMENT', 'Customer follow-up'], ['SITE_MANAGEMENT', 'Site inspection'],
   ['INSTALLATION', 'Installation'], ['COMMISSIONING', 'Commissioning check'], ['WARRANTY', 'Warranty claim'],
-  ['MAINTENANCE', 'Maintenance plan'], ['FIELD_SERVICE', 'Site visit'], ['CONTRACT_MANAGEMENT', 'Contract'], ['REMOTE_SERVICE', 'Remote service request'],
+  ['MAINTENANCE', 'Maintenance plan'], ['FIELD_SERVICE', 'Service & repair job'], ['CONTRACT_MANAGEMENT', 'Contract'], ['REMOTE_SERVICE', 'Remote service request'],
 ];
 
 export async function searchWorkspaceRecords(db: SupabaseClient, t: WorkspaceSearchContext, options: { query: string; kind?: WorkspaceSearchKind; recordId?: string }) {

@@ -51,15 +51,26 @@ export default function CommissioningEvidence({ runId, onRetest, acceptanceForm 
     {error ? <div role="alert">Could not load the test results. <button type="button" onClick={() => setRetry(retry + 1)}>Try again</button></div>
       : !result ? <p role="status">Loading results…</p>
       : result.total === 0 ? <p>No tests recorded yet.</p>
-      : <><ol className="form-stack">{result.attempts.map(test => <li key={test.id}>
-        <b>{test.test_name} ({test.test_code})</b>
-        <p>{resultWords[test.result] ?? heading(test.result.toLowerCase())} · {test.is_required ? 'Required' : 'Optional'} · {new Date(test.performed_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>
-        {test.measured_value != null && <p>Measurement: {describeReading(test.measured_value)}</p>}
-        {Object.entries(test.acceptance_criteria).map(([label, value]) => <p key={label}>{heading(label)}: {describeReading(value)}</p>)}
-        <p>Evidence: {test.evidence.map(item => item.reference).join(', ')}</p>
-        {onRetest && needsRetest.has(test.id) && <button className="button button-light" type="button" onClick={() => onRetest(test)}>Retest {test.test_name}</button>}
-      </li>)}</ol>
-      {result.total > 20 && <div className="button-row"><button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Newer results</button><button type="button" disabled={page * 20 >= result.total} onClick={() => setPage(page + 1)}>Older results</button></div>}</>}
+      : <><ol className="form-stack">{result.attempts.map(test => {
+        const failed = test.result === 'FAIL';
+        const passed = test.result === 'PASS';
+        const badgeClass = failed
+          ? 'inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800'
+          : passed
+          ? 'inline-block rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800'
+          : 'inline-block rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700';
+        return <li key={test.id} className={failed ? 'rounded border border-red-200 bg-red-50/40 p-3' : 'rounded border border-slate-200 p-3'}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <b>{test.test_name} ({test.test_code})</b>
+          <span className={badgeClass}>{resultWords[test.result] ?? heading(test.result.toLowerCase())}</span>
+        </div>
+        <p className="muted">{test.is_required ? 'Required check' : 'Optional check'} · {new Date(test.performed_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>
+        {test.measured_value != null && <p><b>Reading:</b> {describeReading(test.measured_value)}</p>}
+        {Object.entries(test.acceptance_criteria).map(([label, value]) => <p key={label}><b>{heading(label)}:</b> {describeReading(value)}</p>)}
+        <p><b>Evidence:</b> {test.evidence.map(item => item.reference).join(', ')}</p>
+        {onRetest && needsRetest.has(test.id) && <div className="mt-2"><button className="button button-dark" type="button" onClick={() => onRetest(test)}>Retest {test.test_name}</button></div>}
+      </li>;})}</ol>
+      {result.total > 20 && <div className="button-row"><button type="button" className="button button-light" disabled={page === 1} onClick={() => setPage(page - 1)}>Newer results</button><button type="button" className="button button-light" disabled={page * 20 >= result.total} onClick={() => setPage(page + 1)}>Older results</button></div>}</>}
   </section>
   {acceptanceForm && result && (result.acceptance === 'SOMEONE_ELSE'
     ? <section className="panel form-stack" aria-label="Commissioning acceptance"><h4>Someone else needs to accept this</h4><p>You ran these tests, so another owner or manager reviews and accepts them. They open this same page to do it.</p><p className="muted">If your team is too small for that, you can allow it in <Link to="/workspace/settings/approvals">Settings, Approvals</Link>.</p></section>
