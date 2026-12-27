@@ -1,3 +1,4 @@
+import {canReadProjectFunding,fundingIntent,fundingSummary,readProjectFundingEvidence} from '../services/projectFundingEvidence.js';
 import { readCuratedMarketReviews } from '../platform/intelligence/market-source-review.js';
 import { ellieInferenceEnv } from '../services/ellieModelSetting.js';
 import { OrganizationReadError, readOrganizationData } from '../platform/intelligence/organization-read-recovery.js';
@@ -1242,6 +1243,33 @@ export function createEllieRouter(
         }
         await db.from('ellie_conversations').update({ last_message_at: new Date().toISOString() })
           .eq('id', conversationId).eq('organization_id', tenant.organizationId);
+      }
+
+      // A funding request for an exact quote invokes the same tenant-scoped evidence reader
+      // as Sales. Do not ask a model to infer a contract or cash amount, or send finance data
+      // to an inference provider. Store only a neutral retrieval notice in history.
+      const projectFunding=fundingIntent(message);
+      if(projectFunding){
+        res.set('Cache-Control','private, no-store');
+        let reply:{summary:string;rationale:string};
+        if(!canReadProjectFunding(tenant)){
+          reply={summary:'Funding evidence is restricted to authorized business managers.',rationale:'Ask the owner to open the quote and review the project evidence.'};
+        }else if(!projectFunding.reference){
+          reply={summary:'Which quote should I check?',rationale:'Ask me about funding evidence for a single quote number, for example Q-0001.'};
+        }else{
+          try{reply=fundingSummary(await readProjectFundingEvidence(db,tenant,projectFunding.reference));}
+          catch(error){
+            const code=String((error as any)?.message??'');
+            reply=code==='PROJECT_FINANCE_NOT_FOUND'?{summary:'I could not find that quote in this business.',rationale:'Check its quote number in Sales. I have not retrieved a funding pack.'}:{summary:'I could not retrieve all current project evidence.',rationale:'No funding amount or decision has been inferred. Try the quote’s funding-evidence section again.'};
+          }
+        }
+        const inference={...reply,recommendationType:'NO_ACTION',confidence:1,evidenceUsed:[],targetResourceIds:[]};
+        if(conversationId){
+          const {error:saveError}=await db.from('ellie_conversation_messages').insert({organization_id:tenant.organizationId,conversation_id:conversationId,actor_id:null,role:'ASSISTANT',content:'Project funding evidence is private. Ask me again for the current authorized records, or open the quote in Sales.',metadata:{projectFundingLookup:true}});
+          if(saveError)throw saveError;
+          if(pendingUserMessageId){const {error:doneError}=await db.from('ellie_conversation_messages').update({metadata:{deliveryStatus:'COMPLETED',projectFundingLookup:true}}).eq('id',pendingUserMessageId).eq('organization_id',tenant.organizationId).eq('conversation_id',conversationId).eq('actor_id',tenant.actorId);if(doneError)throw doneError;}
+        }
+        return res.json({recommendation:null,inference,memoryCount:0,organizationId:tenant.organizationId,conversationId});
       }
 
       const lookupIntent = req.body?.recordLinks === true ? conversationRecordLookup(message) : null;

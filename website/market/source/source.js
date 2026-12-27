@@ -3,6 +3,7 @@
 // the answer. The private key lives only in the link's #fragment and is sent in POST bodies.
 // Everything shown comes from the server and is written with textContent, never as HTML.
 import { projectAssessment, assessImportRoute, IMPORT_CHARGES } from './commercial.js';
+import { assessFinanceReadiness, financeEvidenceText } from './finance-readiness.js';
 const API = '/api/market/sourcing';
 
 export const sourcingMessages = {
@@ -40,7 +41,69 @@ async function post(fetcher, path, body) {
 }
 
 const kwacha = n => 'K' + Number(n).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-function renderProjectCheck(doc, options) {
+function renderFundingPlan(doc,assessment,offer,opportunity){
+  const details=el(doc,'details',null,'market-project-check');
+  details.append(el(doc,'summary','Prepare funding evidence'),el(doc,'p','Ellie uses the reviewed equipment and project totals above. Add when cash actually needs to leave and when the customer is expected to pay. Keep this private until you choose to export. Do not enter bank account numbers or identity documents here.'));
+  const form=el(doc,'form',null,'market-sourcing-form');
+  const field=(parent,label,name,type='text',value='')=>{
+    const wrap=el(doc,'label',label),input=doc.createElement('input');
+    input.name=name;input.type=type;input.value=String(value);
+    if(type==='number'){input.min='0';input.max='10000000000';input.step='.01';input.inputMode='decimal';}else if(type==='text')input.maxLength=300;
+    wrap.append(input);parent.append(wrap);return input;
+  };
+  let publicNotice='';
+  try{const url=new URL(opportunity?.noticeUrl);if(url.protocol==='https:'&&!url.username&&!url.password&&!url.hash)publicNotice=url.href.slice(0,300);}catch{}
+  const project=field(form,'Project name','project','text',opportunity?.title?.slice(0,200)??''),reference=field(form,'Buyer notice or contract reference','contractReference','text',publicNotice);
+  const stageLabel=el(doc,'label','Project stage'),stage=doc.createElement('select');
+  for(const [v,t] of [['PRE_BID','Planning before contract award'],['CONTRACT_AWARDED','Contract awarded (requires evidence)']]){const o=el(doc,'option',t);o.value=v;stage.append(o);}
+  stageLabel.append(stage);form.append(stageLabel);
+  stage.addEventListener('change',()=>{if(stage.value==='CONTRACT_AWARDED'&&reference.value===publicNotice)reference.value='';});
+  const ownFunds=field(form,'Own cash available for this project (K)','ownFunds','number');
+  const ownSource=field(form,'Own cash source or evidence reference','ownFundsReference');
+  form.append(el(doc,'p','Include all future project cash costs and customer receipts. Split any deposit or milestone payments into separate rows; do not count a signed quote or awarded contract as cash received.'));
+  const rowsBox=el(doc,'div',null,'market-funding-schedule'),rows=[];
+  const status=el(doc,'div',null,'market-project-result');status.setAttribute('role','status');
+  const confirmed=doc.createElement('input');confirmed.type='checkbox';
+  function invalidate(){confirmed.checked=false;status.replaceChildren();}
+  function addRow(kind='OTHER_COST',amount='',description=''){
+    if(rows.length>=24)return;
+    const group=el(doc,'fieldset',null,'market-sourcing-pick');
+    group.append(el(doc,'legend','Cash schedule item'));
+    const kindLabel=el(doc,'label','Type'),type=doc.createElement('select');
+    for(const [v,t] of [['EQUIPMENT','Equipment payment'],['OTHER_COST','Other project cost'],['CUSTOMER_RECEIPT','Expected customer receipt']]){const o=el(doc,'option',t);o.value=v;type.append(o);}
+    type.value=kind;kindLabel.append(type);group.append(kindLabel);
+    const desc=field(group,'Description','description','text',description);
+    desc.maxLength=120;
+    const amountField=field(group,'Amount (K)','amount','number',amount);
+    const date=field(group,'Expected cash date','date','date');
+    const source=field(group,'Payment terms or evidence reference','reference');
+    const row={type,desc,amountField,date,source,group};rows.push(row);
+    const remove=el(doc,'button','Remove item','btn');remove.type='button';remove.addEventListener('click',()=>{rows.splice(rows.indexOf(row),1);group.remove();invalidate();});group.append(remove);rowsBox.append(group);invalidate();
+  }
+  form.append(rowsBox);
+  addRow('EQUIPMENT',assessment.landedZmw,'Supplier equipment payment');
+  if(assessment.totalProjectCostZmw>assessment.landedZmw)addRow('OTHER_COST',Math.round((assessment.totalProjectCostZmw-assessment.landedZmw)*100)/100,'Remaining project costs');
+  addRow('CUSTOMER_RECEIPT',assessment.revenueZmw,'Expected customer payment');
+  const add=el(doc,'button','Add cash schedule item','btn');add.type='button';add.addEventListener('click',()=>addRow());form.append(add);
+  const confirmLabel=el(doc,'label',null,'market-project-check-confirm');confirmLabel.append(confirmed,el(doc,'span','I reviewed these dates, cash amounts and references against the full project scope.'));form.append(confirmLabel);
+  const submit=el(doc,'button','Check funding gap','btn dark');submit.type='submit';form.append(submit);
+  form.addEventListener('input',e=>{if(e.target!==confirmed)invalidate();else status.replaceChildren();});
+  form.addEventListener('submit',e=>{
+    e.preventDefault();
+    const plan=assessFinanceReadiness(assessment,{stage:stage.value,project:project.value,contractReference:reference.value,ownFunds:ownFunds.value,ownFundsReference:ownSource.value,confirmed:confirmed.checked,rows:rows.map(r=>({kind:r.type.value,description:r.desc.value,amount:r.amountField.value,date:r.date.value,reference:r.source.value}))});
+    status.replaceChildren();
+    if(plan.state!=='PLANNED'){const list=el(doc,'ul');plan.missing.forEach(m=>list.append(el(doc,'li',m)));status.append(el(doc,'h4','Not enough evidence to calculate a funding gap'),list);return;}
+    status.append(el(doc,'h4','Estimated peak cash gap: '+kwacha(plan.base.peakGapZmw)),el(doc,'p',plan.qualification),el(doc,'p','When needed: '+(plan.base.peakDate??'No gap in this schedule')),el(doc,'p','If customer receipts arrive 30 days late: '+kwacha(plan.delayed.peakGapZmw)),el(doc,'p','Cash remaining after planned costs and receipts: '+kwacha(plan.base.endCashZmw)),el(doc,'small','No financing rate, repayment schedule, approval or loan eligibility is assumed. The lender must assess the evidence and actual terms.'));
+    const list=el(doc,'ul');plan.documentChecklist.forEach(d=>list.append(el(doc,'li',d)));
+    status.append(el(doc,'h4','Evidence a financier may request'),list);
+    const preview=el(doc,'details'),summary=el(doc,'summary','Review the private evidence pack'),body=el(doc,'pre',financeEvidenceText(plan,offer));body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';preview.append(summary,body);
+    const download=el(doc,'button','Download private evidence pack','btn dark');download.type='button';download.addEventListener('click',()=>{
+      const url=URL.createObjectURL(new Blob([financeEvidenceText(plan,offer)],{type:'text/plain;charset=utf-8'}));const link=doc.createElement('a');link.href=url;link.download='enerlectra-project-funding-evidence.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });status.append(preview,download);
+  });
+  details.append(form,status);return details;
+}
+function renderProjectCheck(doc, options, opportunity) {
   const ready = options.filter(o => o.kind === 'FULL' && o.commercial?.ready);
   if (!ready.length) return null;
   const box = el(doc, 'section', null, 'market-sourcing-pick market-project-check');
@@ -86,7 +149,7 @@ function renderProjectCheck(doc, options) {
       el(doc,'p','Modelled cash surplus before any unlisted costs: '+kwacha(r.marginZmw)+' ('+r.marginPct.toFixed(1)+'%)'),
       el(doc,'p','Maximum equipment spend at your target: '+kwacha(r.maxEquipmentSpendZmw)),el(doc,'p','Minimum project revenue at your target: '+kwacha(r.minimumRevenueZmw)));
     if(r.localDifferenceZmw!=null)result.append(el(doc,'p',r.localDifferenceZmw>=0?'Indicative saving against checked local price: '+kwacha(r.localDifferenceZmw):'Local price is lower by '+kwacha(-r.localDifferenceZmw)));
-    result.append(el(doc,'small','This is an estimate using your confirmed inputs, not a guaranteed saving or bid approval.'));
+    result.append(el(doc,'small','This is an estimate using your confirmed inputs, not a guaranteed saving or bid approval.'),renderFundingPlan(doc,r,o,opportunity));
   });box.append(form,result);return box;
 }
 
@@ -200,7 +263,7 @@ export function renderRequest(doc, view, onApprove, onCancel) {
         const sorted=[...group].sort((x,y)=>x.deliveredTotal.amount-y.deliveredTotal.amount);
         box.append(el(doc,'p','Lowest supplier-stated all-in price in '+currency+': '+sorted[0].suppliers.join(' + ')+' — '+currency+' '+sorted[0].deliveredTotal.amount.toLocaleString('en')+'. Check lead time and warranty before choosing.'));
       }
-      const check=renderProjectCheck(doc,a.options); if(check)box.append(check);
+      const check=renderProjectCheck(doc,a.options,view.opportunity); if(check)box.append(check);
       else if(a.options.some(o=>o.commercial))box.append(el(doc,'p','Project cost comparison is not ready: obtain the missing all-in supplier terms first.'));
       if (a.notes.length) { box.append(el(doc, 'h3', 'Not counted')); for (const n of a.notes) box.append(el(doc, 'p', n)); }
       box.append(el(doc, 'p', 'These are quotes, not reservations. You decide whether to order, directly with the supplier.'));

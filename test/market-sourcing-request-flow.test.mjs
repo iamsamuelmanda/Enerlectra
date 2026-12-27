@@ -477,3 +477,27 @@ test('versioned sourcing enquiries preserve previously approved v1 request wordi
  assert.doesNotMatch(v1.text,/Equipment total:/);assert.match(v2.text,/Packing details:/);
  assert.notEqual(messageHash(v1),messageHash(v2));
 });
+
+test('private finance pack uses reviewed totals, dated cash needs and stated downside, never determines credit eligibility',async()=>{
+ const {assessFinanceReadiness,financeEvidenceText}=await import('../website/market/source/finance-readiness.js');
+ const offer=(await answers(fixtureTerms)).options[0];
+ const assessed=projectAssessment(offer,{revenue:'50000',remaining:'25000',targetMargin:'20',fullScope:true},'2027-01-05');
+ const rows=[
+  {kind:'EQUIPMENT',description:'Equipment deposit',amount:'15000',date:'2027-01-06',reference:'Quote SUP-42'},
+  {kind:'OTHER_COST',description:'Project mobilisation',amount:'25000',date:'2027-01-12',reference:'Approved work budget'},
+  {kind:'CUSTOMER_RECEIPT',description:'Customer advance',amount:'20000',date:'2027-01-09',reference:'Proposed payment terms'},
+  {kind:'CUSTOMER_RECEIPT',description:'Final payment',amount:'30000',date:'2027-02-01',reference:'Proposed payment terms'}
+ ];
+ const data={stage:'PRE_BID',project:'Example solar installation',contractReference:'Published notice 123',ownFunds:'5000',ownFundsReference:'Reviewed cash budget',confirmed:true,rows};
+ const plan=assessFinanceReadiness(assessed,data,'2027-01-05');
+ assert.equal(plan.state,'PLANNED');assert.equal(plan.base.peakGapZmw,15000);assert.equal(plan.base.peakDate,'2027-01-12');assert.equal(plan.delayed.peakGapZmw,35000);assert.equal(plan.base.endCashZmw,15000);
+ const report=financeEvidenceText(plan,offer);
+ assert.match(report,/Planning only/);assert.match(report,/ZMW 15000.00/);assert.match(report,/ZMW 35000.00/);assert.match(report,/Nothing has been sent/);
+ assert.doesNotMatch(report,/loan approved/i);
+ assert.equal(assessFinanceReadiness(assessed,{...data,confirmed:false},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessFinanceReadiness(assessed,{...data,ownFunds:'',ownFundsReference:''},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessFinanceReadiness(assessed,{...data,rows:rows.map((r,i)=>i===1?{...r,amount:'0'}:r)},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessFinanceReadiness(assessed,{...data,rows:rows.map((r,i)=>i===3?{...r,reference:''}:r)},'2027-01-05').state,'NEEDS_EVIDENCE');
+ const sameDay=assessFinanceReadiness(assessed,{...data,rows:rows.map(r=>({...r,date:'2027-01-12'}))},'2027-01-05');assert.equal(sameDay.base.peakGapZmw,35000);
+ const awarded=assessFinanceReadiness(assessed,{...data,stage:'CONTRACT_AWARDED'},'2027-01-05');assert.match(awarded.qualification,/independently verify/);
+});

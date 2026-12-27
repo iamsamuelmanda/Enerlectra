@@ -40,6 +40,9 @@ try {
     const holds=[];
     const supplierId='aaaaaaaa-0000-4000-8000-000000000095', purchaseOrders=[];
     const offerId='aaaaaaaa-0000-4000-8000-000000000096';let marketOrder=null;
+    const fundingOrderId='aaaaaaaa-0000-4000-8000-000000000098';
+    const fundingPack={organizationId:org,checkedAt:recent,quote:{id:quoteId,reference:'QT-FIXTURE',status:'SENT',currency:'ZMW',total:200,acceptedAt:null,acceptanceReference:null},invoices:[],contract:null,terms:[],purchases:[],collections:[],installation:null,commissioning:[],missing:['Quote not accepted; this is planning evidence only.'],canLink:true,candidates:{contracts:[],purchaseOrders:[{id:fundingOrderId,po_number:'PO-FUNDING',status:'DRAFT',currency:'ZMW',total:140}]},linkControls:[]};
+
     const obligationId='aaaaaaaa-0000-4000-8000-000000000088';
     const balance=()=>100-(applications-reversals)*25.5;
     const caseRecord = () => ({ id: caseId, title: 'The inverter keeps beeping and the lights are off', status: 'OPEN', category: 'Fault', created_at: recent, updated_at: recent, customer_id: customerId, site_id: siteId,
@@ -65,6 +68,14 @@ try {
       if (p === '/api/workspace/capabilities') return route.fulfill({ json: { organizationId: org, capabilities: [], registry: { entries: keys.map((key) => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), connectionsVisible: true, connections: [] } } });
       if(p==='/api/sales/summary')return route.fulfill({json:{quotes:[quote],invoices:[],outstanding:0,canWrite:true}});
       if(p==='/api/sales/quotes/'+quoteId)return route.fulfill({json:{quote,lines}});
+      if(p==='/api/sales/quotes/'+quoteId+'/funding-evidence')return route.fulfill({json:fundingPack});
+      if(p==='/api/sales/quotes/'+quoteId+'/funding-evidence/links'){
+        const body=req.postDataJSON();assert.equal(body.kind,'PURCHASE_ORDER');assert.equal(body.targetId,fundingOrderId);assert.equal(body.confirmed,true);
+        if(body.removeReason){assert.equal(body.id,fundingPack.linkControls[0].id);fundingPack.purchases=[];fundingPack.linkControls=[];fundingPack.candidates.purchaseOrders=[{id:fundingOrderId,po_number:'PO-FUNDING',status:'DRAFT',currency:'ZMW',total:140}];}
+        else{fundingPack.purchases=[{id:fundingOrderId,reference:'PO-FUNDING',status:'DRAFT',currency:'ZMW',orderedTotal:140,expectedDeliveryOn:null,receiptRecords:[],actualLandedCost:null,linkId:body.id}];fundingPack.linkControls=[{id:body.id,kind:'PURCHASE_ORDER',targetId:fundingOrderId}];fundingPack.candidates.purchaseOrders=[];}
+        return route.fulfill({json:{organizationId:org,linkId:body.id}});
+      }
+
       if(p==='/api/stock/summary')return route.fulfill({json:{products,locations:[{id:locationId,name:'Fixture warehouse',status:'ACTIVE'}],faulty:[],canWrite:true}});
       if(p==='/api/stock/movements')return route.fulfill({json:{movements:[]}});
       if(p==='/api/stock/counts')return route.fulfill({json:{counts:[]}});
@@ -323,6 +334,21 @@ try {
     await page.getByText(/Stock is unknown/).waitFor();
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
     await page.getByRole('button',{name:'Open',exact:true}).click();
+    const funding=page.getByRole('region',{name:'Project funding evidence'});
+    await funding.getByRole('button',{name:'Prepare project evidence'}).click();
+    await funding.getByText('Still needed or requires review').waitFor();
+    await funding.getByLabel('Choose a contract or purchase order').selectOption('PURCHASE_ORDER:'+fundingOrderId);
+    assert.ok(await funding.getByRole('button',{name:'Link project record'}).isDisabled());
+    await funding.getByRole('checkbox').check();
+    await funding.getByRole('button',{name:'Link project record'}).click();
+    await funding.getByText(/PO-FUNDING · DRAFT · order amount/).waitFor();
+    const dl=page.waitForEvent('download');await funding.getByRole('button',{name:'Download private project evidence'}).click();assert.equal((await dl).suggestedFilename(),'enerlectra-project-funding-evidence.txt');
+    await funding.getByText('Correct a project link',{exact:true}).click();
+    await funding.getByLabel('Review link to remove').selectOption(fundingPack.linkControls[0].id);
+    await funding.getByLabel('Reason for unlinking').fill('Not for this project');
+    await funding.getByRole('button',{name:'Unlink record'}).click();
+    await funding.getByRole('button',{name:'Link project record'}).waitFor();
+    assert.equal(fundingPack.linkControls.length,0);
     const stockPanel=page.getByRole('region',{name:'Quote stock holds'});
     await stockPanel.getByLabel('Product to hold').selectOption(productId);
     await stockPanel.getByLabel('Stock location').selectOption(locationId);

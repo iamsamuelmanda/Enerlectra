@@ -213,6 +213,39 @@ try {
     await page.getByRole('button',{name:'Check project costs'}).click();
     await page.getByText('Meets your stated cash margin target').waitFor();
     await page.getByText(/Modelled cash surplus before any unlisted costs: K10,000.00/).waitFor();
+    await page.getByText('Prepare funding evidence',{exact:true}).click();
+    const funding=page.locator('details').filter({has:page.getByText('Prepare funding evidence',{exact:true})});
+    assert.notEqual(await funding.getByLabel('Project name').inputValue(),'','Buyer notice title is reused');
+    await funding.getByLabel('Project name').fill('Fixture installation');
+    await funding.getByLabel('Buyer notice or contract reference').fill('Tender 42');
+    await funding.getByLabel('Own cash available for this project (K)').fill('5000');
+    await funding.getByLabel('Own cash source or evidence reference').fill('Budget 12');
+    const d=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
+    const schedule=funding.locator('fieldset');
+    assert.deepEqual(await schedule.locator('input[name="amount"]').evaluateAll(els=>els.map(e=>e.value)),['15000','25000','50000']);
+    await funding.getByRole('button',{name:'Check funding gap'}).click();
+    await funding.getByText('Not enough evidence to calculate a funding gap').waitFor();
+    for(const [i,date] of [d(1),d(3),d(4)].entries()){
+      await schedule.nth(i).getByLabel('Expected cash date').fill(date);
+      await schedule.nth(i).getByLabel('Payment terms or evidence reference').fill('Fixture payment terms');
+    }
+    await schedule.nth(2).getByLabel('Amount (K)').fill('30000');
+    await funding.getByRole('button',{name:'Add cash schedule item'}).click();
+    await schedule.nth(3).getByLabel('Type').selectOption('CUSTOMER_RECEIPT');
+    await schedule.nth(3).getByLabel('Description').fill('Advance payment');
+    await schedule.nth(3).getByLabel('Amount (K)').fill('20000');
+    await schedule.nth(3).getByLabel('Expected cash date').fill(d(2));
+    await schedule.nth(3).getByLabel('Payment terms or evidence reference').fill('Fixture advance terms');
+    await funding.getByLabel('I reviewed these dates, cash amounts and references against the full project scope.').check();
+    await funding.getByRole('button',{name:'Check funding gap'}).click();
+    await funding.getByText('Estimated peak cash gap: K15,000.00').waitFor();
+    await funding.getByText('If customer receipts arrive 30 days late: K35,000.00').waitFor();
+    await funding.getByText('Review the private evidence pack',{exact:true}).click();
+    await funding.getByText(/Nothing has been sent to a finance provider/).waitFor();
+    const dl=page.waitForEvent('download');await funding.getByRole('button',{name:'Download private evidence pack'}).click();assert.equal((await dl).suggestedFilename(),'enerlectra-project-funding-evidence.txt');
+    await schedule.nth(0).getByLabel('Amount (K)').fill('14000');
+    assert.equal(await funding.getByRole('button',{name:'Download private evidence pack'}).count(),0,'changing the schedule invalidates export');
+
     await page.getByLabel('All remaining project costs (K)').fill('35000');
     await page.getByRole('button',{name:'Check project costs'}).click();
     await page.getByText('Below your stated cash margin target').waitFor();
