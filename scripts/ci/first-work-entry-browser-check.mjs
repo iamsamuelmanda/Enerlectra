@@ -25,7 +25,8 @@ async function run(mode) {
   const lostAccess = mode==='denied';
   const customerDenied = mode==='customer-denied';
   const customer = mode==='customer' || customerDenied;
-  const decidesLater = mode==='later';
+  const slowRegistry = mode==='slow-registry';
+  const decidesLater = mode==='later' || slowRegistry;
   const currentId = returning?differentOrg:orgId;
   let orgExists = returning;
   let connections = connected;
@@ -34,6 +35,11 @@ async function run(mode) {
   let discoveryReads = 0;
   let releaseDiscovery;
   const discoveryDelay = new Promise(resolve => { releaseDiscovery = resolve; });
+  let releaseRegistry;
+  const registryDelay = new Promise(resolve => { releaseRegistry = resolve; });
+  let blockedRegistry = false;
+  let markRegistryBlocked;
+  const registryBlocked = new Promise(resolve => { markRegistryBlocked = resolve; });
   let capabilityChanges = 0;
   let profileChanges = 0;
   let profileConfiguration = {};
@@ -121,6 +127,11 @@ async function run(mode) {
         enabled=next;
       }
       return route.fulfill({json:contextData()});
+    }
+    if(path==='/workspace/capabilities' && slowRegistry && profileChanges===2 && !blockedRegistry) {
+      blockedRegistry=true;
+      markRegistryBlocked();
+      await registryDelay;
     }
     if(path==='/workspace/capabilities')return route.fulfill({json:{organizationId:currentId,capabilities:connections?[source]:[],registry:{entries:[...native(),...(connections?[{...source,kind:'CONNECTED',enabled:true,authorized:true,readiness:'AVAILABLE'}]:[])],connectionsVisible:true,connections:[]}}});
     if(path==='/integrations/connections/catalogue')return route.fulfill({json:{integrations:[],organizationId:currentId}});
@@ -217,7 +228,9 @@ async function run(mode) {
       await page.getByRole('heading',{name:'How do you run daily work?'}).waitFor();
       assert.equal(profileChanges,1,'The business type and its work areas are saved together');
       await setup.getByRole('button',{name:'Continue',exact:true}).click();
-      await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor();
+      if(slowRegistry) await Promise.race([registryBlocked,new Promise((_,reject)=>setTimeout(()=>reject(Error('Registry refresh did not start')),5000).unref())]);
+      await page.getByRole('heading',{name:'Bring information and tools in'}).waitFor({timeout:slowRegistry?5000:30000});
+      if(slowRegistry) releaseRegistry();
       assert.equal(profileChanges,2,'The team plan is saved without invitations');
       await page.screenshot({path:outDir+'/'+mode+'-step3.png'});
       await page.reload({waitUntil:'domcontentloaded'});
@@ -293,8 +306,8 @@ async function run(mode) {
     assert.equal(logs.filter(path=>/^POST .*invitations(?:\/|\s|$)/i.test(path)).length,0);
     assert.deepEqual(errors,[]);
     console.log('PASS',mode);
-  } finally {releaseDiscovery();await context.close();}
+  } finally {releaseDiscovery();releaseRegistry();await context.close();}
 }
 
-try{for(const mode of (process.env.FIRST_WORK_TEST_MODES?.split(',') || ['signup','connected','field','returning','startup-recovery','denied','later','customer','customer-denied'])) await run(mode);}
+try{for(const mode of (process.env.FIRST_WORK_TEST_MODES?.split(',') || ['signup','connected','field','returning','startup-recovery','denied','later','slow-registry','customer','customer-denied'])) await run(mode);}
 finally{await browser.close();}

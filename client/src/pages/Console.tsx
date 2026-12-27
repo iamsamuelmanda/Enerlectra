@@ -878,7 +878,9 @@ export default function Console() {
     const saveWorkspaceSetup = async (input: WorkspaceSetupSaveInput) => {
       const savingOrganizationId = organizationId;
       const savingUserId = session?.user.id;
-      const before = await getOrganizationContext();
+      if (!savingUserId) throw new Error('Sign in again before saving.');
+      const scope = { organizationId: savingOrganizationId, userId: savingUserId };
+      const before = await getOrganizationContext(scope);
       const { data: auth } = await supabase.auth.getSession();
       if (!before.canManage) throw new Error('Your role cannot change this business setup. Ask a workspace administrator.');
       if (before.organizationId !== savingOrganizationId || getActiveOrganizationId() !== savingOrganizationId || auth.session?.user.id !== savingUserId) throw new Error('Your workspace or sign-in changed. Reopen setup before saving.');
@@ -920,8 +922,14 @@ export default function Console() {
         profileName: modelLabels.length ? modelLabels.join(' & ') : (current.profileName || 'Operating profile'),
         profileConfiguration: nextCfg,
         capabilities: payloadCapabilities,
-      });
-      if (savedContext.organizationId !== savingOrganizationId || getActiveOrganizationId() !== savingOrganizationId) throw new Error('Your workspace changed while saving. Reopen setup.');
+      }, scope);
+      const { data: afterAuth } = await supabase.auth.getSession();
+      if (savedContext.organizationId !== savingOrganizationId || getActiveOrganizationId() !== savingOrganizationId || afterAuth.session?.user.id !== savingUserId) throw new Error('Your workspace or sign-in changed while saving. Reopen setup.');
+      if (!savedContext.permissions.includes('organization.manage')) throw new Error('Your role cannot change this business setup.');
+      // The saved response is authoritative. Do not leave setup waiting on unrelated
+      // connection discovery or let an older context read overwrite this save.
+      contextRequest.current += 1;
+      setPermissionLookup({ scope: permissionScope, status: 'ready', permissions: savedContext.permissions, canManage: true, canReadNotifications: savedContext.canReadNotifications });
       if (input.setupCompleted) {
         try { sessionStorage.removeItem(SETUP_CURRENCY_KEY + organizationId); } catch { /* Storage is optional. */ }
       }
@@ -932,8 +940,7 @@ export default function Console() {
       setTeamStructure(chosenTeam);
       setPlannedRoles(chosenTeam === 'SOLO' ? [] : chosenPlanned);
       if (typeof nextCfg.setup_completed_at === 'string') setSetupCompletedAt(nextCfg.setup_completed_at);
-      await loadWorkspaceCapabilities();
-      void loadOperatingContext();
+      void loadWorkspaceCapabilities();
     };
     return <WorkspaceSetup businessName={currentOrg.name} offeredWorkAreas={capabilities.map(([key]) => key)}
       initialModels={businessModels}
