@@ -403,7 +403,12 @@ export function createStockRouter(db: SupabaseClient): Router {
       const {data,error}=await db.rpc('read_market_offer_for_purchase',{p_organization_id:t.organizationId,p_actor_id:t.actorId,p_offer_id:req.params.offerId});
       if(error)throw error;
       res.set('Cache-Control','no-store');return res.json({offer:data,organizationId:t.organizationId});
-    }catch(error){return fail(res,error,'Could not load this Market offer');}
+    }catch(error){
+      // The RPC deliberately conceals offers from a different verified buyer.
+      // Return the same safe domain refusals as the purchase-order route.
+      if(error && typeof error==='object'){const hit=MOVEMENT_ERRORS.find(([code])=>String((error as {message?:unknown}).message??'').includes(code));if(hit)return res.status(hit[1]).json({error:hit[2],code:hit[0]});}
+      return fail(res,error,'Could not load this Market offer');
+    }
   });
   forward('/market-offers/:offerId/purchase-order','prepare_market_offer_purchase','purchasing',req=>{
     const b=obj(req);if(!b||!UUID.test(req.params.offerId)||Object.keys(b).some(k=>!['id','supplierId','productId','confirmed','expectedVersion'].includes(k))
