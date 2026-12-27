@@ -1136,3 +1136,23 @@ test('a payment receipt goes from the business WhatsApp number, is linked only w
  delete payment.details.statementEvidence;
  assert.equal((await invoke(router,'post',path,{messageId:sentId},params)).statusCode,403,'Sending needs message access');
 });
+
+test('first-owner complaint resolves directly but still requires an outcome and proof',async()=>{
+  const {authDb,serviceDb}=databases();const router=createCapabilityOperationsRouter(authDb,serviceDb);
+  const capability='CUSTOMER_SUPPORT';
+  const created=await invoke(router,'post','/:capability/records',{title:'Test complaint',...inputs[capability]},{capability});
+  assert.equal(created.statusCode,201,JSON.stringify(created.body));const id=created.body.record.id;
+  const denied=await invoke(router,'patch','/:capability/records/:id/outcome',{status:'RESOLVED',outcome:'',evidence:[]},{capability,id});
+  assert.equal(denied.statusCode,422);assert.equal(denied.body.code,'CAPABILITY_OUTCOME_EVIDENCE_REQUIRED');
+  const resolved=await invoke(router,'patch','/:capability/records/:id/outcome',{status:'RESOLVED',outcome:'Fault fixed',evidence:[{type:'OPERATIONAL_RECORD',reference:'test repair record'}]},{capability,id});
+  assert.equal(resolved.statusCode,200,JSON.stringify(resolved.body));assert.equal(resolved.body.record.status,'RESOLVED');
+});
+
+test('dispatch does not require a new proof but preserves previous evidence',async()=>{
+  const {authDb,serviceDb}=databases();const router=createCapabilityOperationsRouter(authDb,serviceDb);const capability='FIELD_SERVICE';
+  const created=await invoke(router,'post','/:capability/records',{title:'Test booked visit',...inputs[capability]},{capability});
+  assert.equal(created.statusCode,201,JSON.stringify(created.body));const id=created.body.record.id;
+  const saved=serviceDb.tables.field_service_orders.find(row=>row.id===id);saved.evidence=[{type:'REFERENCE',reference:'existing record'}];
+  const dispatched=await invoke(router,'patch','/:capability/records/:id/outcome',{status:'DISPATCHED',outcome:'',evidence:[]},{capability,id});
+  assert.equal(dispatched.statusCode,200,JSON.stringify(dispatched.body));assert.equal(dispatched.body.record.status,'DISPATCHED');assert.deepEqual(dispatched.body.record.evidence,[{type:'REFERENCE',reference:'existing record'}]);
+});

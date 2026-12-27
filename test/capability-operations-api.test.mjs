@@ -154,6 +154,7 @@ test('first-owner flow: proof only where an outcome is settled, and a complaint 
  assert.ok(api.includes("const proofRequiredFor=(k:Key,status:unknown)=>k==='REMOTE_SERVICE'||k==='PAYMENT_RECONCILIATION'||TERMINAL[k].includes(String(status))||status==='RESOLVED'"));
  assert.ok(api.includes("OPEN:['ASSIGNED','IN_PROGRESS','RESOLVED','CLOSED']"), 'an open complaint can be resolved straight away');
  assert.ok(api.includes('b.evidence=Array.isArray(current.data.evidence)?current.data.evidence:[]'), 'a step along the way keeps earlier proof');
+ assert.ok(ui.includes("CUSTOMER_SUPPORT:{OPEN:['ASSIGNED','IN_PROGRESS','RESOLVED','CLOSED'],ASSIGNED:['IN_PROGRESS','WAITING_CUSTOMER','RESOLVED','CLOSED']"), 'the actual status selector exposes direct resolution');
  assert.ok(ui.includes("const proofNeeded=(key:NativeCapabilityKey,status:string)=>key==='REMOTE_SERVICE'||key==='PAYMENT_RECONCILIATION'||settledStatuses[key].includes(status)||status==='RESOLVED'"));
  assert.ok(ui.includes("setChannel('CASH')"), 'a payment starts as cash for the balance left');
  assert.ok(ui.includes('cashReceiptReference()'));
