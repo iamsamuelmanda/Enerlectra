@@ -43,8 +43,16 @@ try {
  await db.exec(await migration('238_stock_foundation.sql'));
  const stock=await migration('242_procurement_counts_and_after_sales.sql').catch(async()=>{throw Error('Check actual migration 242 filename');});
  await db.exec(stock.slice(0,stock.indexOf('-- STOCK-TAKING ')));
- for(const f of ['264_market_sourcing_replies.sql','265_market_sourcing_search_and_send.sql','266_market_sourcing_request_flow.sql','281_market_offer_purchase_handoff.sql'])await db.exec(await migration(f));
+ const evidence=await migration('157_private_evidence_documents.sql');
+ await db.exec(evidence.slice(0,evidence.indexOf('create index')));
+ for(const f of ['264_market_sourcing_replies.sql','265_market_sourcing_search_and_send.sql','266_market_sourcing_request_flow.sql','281_market_offer_purchase_handoff.sql','283_market_purchase_cost_evidence.sql'])await db.exec(await migration(f));
  await db.exec(`
+ insert into public.permissions(key,description) values('observation.read','Read source evidence') on conflict(key) do nothing;
+ insert into public.role_permissions(role_id,permission_id) select '${ownerRole}',id from public.permissions where key='observation.read' on conflict do nothing;
+ insert into public.evidence_documents(id,organization_id,uploaded_by_actor_id,original_filename,storage_path,mime_type,byte_size,sha256,status,uploaded_at)
+ values('${id(40)}','${org}','${actor}','Fixture invoices.pdf','fixture/40','application/pdf',100,repeat('a',64),'STORED',now()),
+ ('${id(41)}','${other}','${foreignActor}','Foreign invoices.pdf','fixture/41','application/pdf',100,repeat('b',64),'STORED',now()),
+ ('${id(42)}','${org}','${actor}','Pending.pdf','fixture/42','application/pdf',100,null,'PENDING_UPLOAD',null);
  insert into public.stock_products(id,organization_id,sku,name,tracks_serials) values('${product}','${org}','P-1','Fixture panel',false),('${foreignProduct}','${other}','P-1','Foreign panel',false);
  insert into public.stock_locations(id,organization_id,name) values('${location}','${org}','Warehouse');
  insert into public.market_sourcing_requests(id,buyer_email,summary,status,item_model,quantity,destination_city,destination_country,need_by,email_verified_at)
@@ -78,12 +86,29 @@ try {
  const origin=(await rows('select * from public.market_offer_purchase_origins'))[0];assert.equal(origin.source_quote_id,offer);
  await assert.rejects(()=>rows('select * from public.receive_purchase_order($1,$2,$3,$4::jsonb)',[org,actor,receipt,JSON.stringify({purchaseOrderId:order,locationId:location,lines:[{lineNumber:1,quantity:2}]})]),/PURCHASE_ORDER_NOT_ORDERED/);
  await rows("select * from public.set_purchase_order_status($1,$2,$3,'ORDERED')",[org,actor,order]);
+ const recordCost=(rid=id(50),document=id(40),total=2100,previous=null,reason=null,who=actor,currency='ZMW',o=org)=>rows('select * from public.record_market_purchase_cost_evidence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[o,who,order,rid,document,total,currency,'Fixture statement all charges',true,previous,reason]);
+ await assert.rejects(()=>recordCost(),/MARKET_COST_SCOPE_NOT_RECEIVED/);
  const receive=()=>rows('select * from public.receive_purchase_order($1,$2,$3,$4::jsonb)',[org,actor,receipt,JSON.stringify({purchaseOrderId:order,locationId:location,supplierReference:'Fixture supplier delivery',lines:[{lineNumber:1,quantity:2}]})]);
  assert.equal((await receive())[0].status,'RECEIVED');assert.equal((await receive())[0].status,'RECEIVED');
  assert.equal(Number((await rows('select quantity from public.stock_levels'))[0].quantity),2);
  assert.equal((await rows('select count(*) n from public.stock_movements'))[0].n,1);
+ await assert.rejects(()=>recordCost(id(50),id(41)),/MARKET_COST_DOCUMENT_REQUIRED/);
+ await assert.rejects(()=>recordCost(id(50),id(42)),/MARKET_COST_DOCUMENT_REQUIRED/);
+ await assert.rejects(()=>recordCost(id(50),id(40),2100,null,null,viewer),/MARKET_COST_AUTHORITY_REQUIRED/);
+ await assert.rejects(()=>recordCost(id(50),id(40),2100,null,null,foreignActor,'ZMW',other),/MARKET_COST_ORDER_NOT_FOUND/);
+ await assert.rejects(()=>recordCost(id(50),id(40),2100,null,null,actor,'USD'),/MARKET_COST_SCOPE_NOT_RECEIVED/);
+ const cost=(await recordCost())[0];assert.equal(Number(cost.actual_total),2100);
+ assert.equal((await recordCost())[0].id,id(50));
+ await assert.rejects(()=>recordCost(id(50),id(40),2101),/MARKET_COST_RECORD_CONFLICT/);
+ await assert.rejects(()=>recordCost(id(51)),/MARKET_COST_STALE/);
+ const corrected=(await recordCost(id(51),id(40),2130,id(50),'Additional final clearing fee.'))[0];
+ assert.equal(corrected.supersedes_id,id(50));assert.equal(Number(corrected.actual_total),2130);
+ assert.equal((await rows('select count(*) n from public.market_purchase_cost_evidence'))[0].n,2);
+ assert.equal(Number((await rows('select total from public.purchase_orders'))[0].total),2000);
+ assert.equal((await rows("select has_function_privilege('authenticated','public.record_market_purchase_cost_evidence(uuid,uuid,uuid,uuid,uuid,numeric,text,text,boolean,uuid,text)','execute') allowed"))[0].allowed,false);
+ assert.equal((await rows("select has_table_privilege('anon','public.market_purchase_cost_evidence','select') allowed"))[0].allowed,false);
  await db.query("insert into public.market_sourcing_inbound_emails(id,resend_email_id,webhook_message_id,match_status,enquiry_id,request_id,received_at) values($1,$2,'newer','MATCHED',$3,$4,now())",[id(31),id(33),enquiry,request]);
  await assert.rejects(()=>read(),/MARKET_OFFER_STALE/);
  assert.equal((await rows("select has_function_privilege('authenticated','public.prepare_market_offer_purchase(uuid,uuid,uuid,uuid,uuid,uuid,boolean,text)','execute') allowed"))[0].allowed,false);
- console.log('PASS actual local PostgreSQL: buyer identity, role, quote freshness, explicit consent, scoped supplier & product, one draft, no premature stock, exact delivered price, one receipt and source evidence.');
+ console.log('PASS actual local PostgreSQL: buyer identity, role, quote freshness, explicit consent, scoped supplier & product, one draft, no premature stock, exact delivered price, one receipt, document-bound actual costs, explicit corrections and original offer preserved.');
 } finally {await db.close();}

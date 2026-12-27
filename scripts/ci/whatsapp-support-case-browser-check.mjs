@@ -18,7 +18,7 @@ const caseId = '7a44cf17-9b42-4369-9b29-554e984d49c7';
 const siteId = '23fa2c4b-826e-45f5-b137-7bfc07bcd3e8';
 const user = { id: '79386309-8b53-4718-a16d-56159c57d568', aud: 'authenticated', role: 'authenticated', email: 'owner@example.test', app_metadata: {}, user_metadata: {} };
 const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user };
-const permissions = ['organization.read', 'organization.manage', 'communication.read', 'communication.send', 'customer.read', 'customer.write', 'site.read', 'site.write', 'work.read', 'work.execute', 'work.assign', 'situation.read', 'asset.read', 'relationship.read','sales.read','sales.write','stock.read','stock.write','purchasing.read','purchasing.write'];
+const permissions = ['organization.read', 'organization.manage', 'communication.read', 'communication.send', 'customer.read', 'customer.write', 'site.read', 'site.write', 'work.read', 'work.execute', 'work.assign', 'situation.read', 'asset.read', 'relationship.read','sales.read','sales.write','stock.read','stock.write','purchasing.read','purchasing.write','observation.read','observation.write'];
 const keys = ['CUSTOMER_SUPPORT', 'SITE_MANAGEMENT', 'CUSTOMER_MANAGEMENT', 'FIELD_SERVICE', 'PAYMENT_RECONCILIATION', 'COLLECTIONS','STOCK','SALES'];
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 
@@ -75,6 +75,12 @@ try {
         assert.deepEqual(Object.keys(body).sort(),['confirmed','expectedVersion','id','productId','supplierId']);
         marketOrder={id:body.id,po_number:'PO-MARKET',supplier_party_id:supplierId,supplierName:'Fixture supplier',status:'DRAFT',currency:'ZMW',expected_on:'2027-01-10',notes:'Prepared from Market supplier offer '+offerId,total:500,lines:[{line_number:1,product_id:productId,quantity_ordered:2,quantity_received:0,unit_cost:250}]};
         purchaseOrders.push(marketOrder);return route.fulfill({json:{result:marketOrder}});
+      }
+      if(p==='/api/evidence/documents')return route.fulfill({json:{organizationId:org,documents:[{id:quoteId,original_filename:'Actual freight and supplier invoice.pdf',status:'STORED',uploaded_at:recent,sha256:'a'.repeat(64)}]}});
+      if(marketOrder&&p==='/api/stock/purchase-orders/'+marketOrder.id+'/market-cost'){
+        const body=req.postDataJSON();assert.equal(body.documentId,quoteId);assert.equal(body.actualTotal,470);assert.equal(body.currency,'ZMW');assert.equal(body.confirmed,true);assert.equal(body.reference,'INV-42');
+        marketOrder.marketOutcome.actualCost={id:body.id,total:470,currency:'ZMW',recordedAt:recent,reference:body.reference,evidenceDocumentId:quoteId,variance:-30,basis:'STAFF_RECORDED_DOCUMENT_EVIDENCE'};
+        return route.fulfill({json:{result:{id:body.id}}});
       }
       if(p==='/api/stock/purchase-orders'){
         if(req.method()==='GET')return route.fulfill({json:{orders:purchaseOrders}});
@@ -380,6 +386,23 @@ try {
     await page.goto(origin+'/workspace/capabilities/STOCK?marketOffer='+offerId,{waitUntil:'domcontentloaded'});
     await page.getByText('This offer already has a purchase order. Review it in the orders list above.').waitFor();
     assert.equal(await page.getByRole('button',{name:'Save purchase draft'}).count(),0);
+    assert.equal(purchaseOrders.length,2);
+
+    // Stock receipt is complete; only now can an authorized buyer record documentary actual cost.
+    marketOrder.status='RECEIVED';marketOrder.lines[0].quantity_received=2;
+    marketOrder.marketOutcome={arrivalStatus:'RECEIPT_RECORDED_LATE',expectedDeliveryOn:'2027-01-10',recordedReceiptOn:'2027-01-11',quotedDeliveredTotal:500,currency:'ZMW',canReadCost:true,canRecordCost:true,actualCost:null};
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.getByRole('button',{name:'Record actual landed cost',exact:true}).click();
+    const costForm=page.locator('form').filter({has:page.getByRole('heading',{name:'Record actual landed cost for PO-MARKET'})});
+    await costForm.getByLabel('Actual total (ZMW) *').fill('470');
+    await costForm.getByLabel('Source document *').selectOption(quoteId);
+    await costForm.getByLabel('Invoice, shipment or ledger reference *').fill('INV-42');
+    assert.ok(await costForm.getByRole('button',{name:'Save actual cost evidence'}).isDisabled());
+    await costForm.getByRole('checkbox').check();
+    await costForm.getByRole('button',{name:'Save actual cost evidence'}).click();
+    await page.getByText(/Actual landed total recorded by staff: ZMW 470/).waitFor();
+    assert.equal(marketOrder.total,500,'The original quote is not overwritten by actual cost.');
+    assert.equal(marketOrder.lines[0].quantity_received,2,'Recording cost does not move stock.');
     assert.equal(purchaseOrders.length,2);
 
     // 3. Back in the chat, the same message now leads to the case.

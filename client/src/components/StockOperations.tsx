@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { getActiveOrganizationId,type ApiWriteScope } from '@/lib/api';
+import { apiGet,apiPost,getActiveOrganizationId,type ApiWriteScope } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import { getQuoteStockAvailability } from './QuoteStockHolds';
 import toast from 'react-hot-toast';
 import {
-  changeStockCount, getQuote, getMarketPurchaseOffer, prepareMarketPurchaseOffer, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordFaultyOutcome, recordStockCountLine,
+  changeStockCount, getQuote, getMarketPurchaseOffer, prepareMarketPurchaseOffer, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordMarketPurchaseCost, recordFaultyOutcome, recordStockCountLine,
   savePurchaseOrder, setPurchaseOrderStatus, startStockCount, swapStockUnit,
   type Party, type PurchaseOrder, type MarketPurchaseOffer, type StockCount, type StockLocation, type StockProduct,
 } from '@/lib/operational-api';
@@ -14,6 +14,9 @@ import {
 // ordering needs purchasing access, receiving and counting need stock access,
 // and a count is approved by someone other than the counter.
 const orderStatus: Record<string, string> = { DRAFT: 'Draft', ORDERED: 'Ordered', PARTLY_RECEIVED: 'Partly received', RECEIVED: 'Received', CLOSED: 'Closed short', CANCELLED: 'Cancelled' };
+const arrivalLabel:Record<string,string>={SCOPE_CHANGED:'Purchase quantity or currency changed; cannot compare the original promise.',NOT_COMPLETE:'Waiting for the full stock receipt.',RECEIPT_DATE_UNVERIFIED:'Full receipt date could not be established.',RECEIPT_RECORDED_ON_TIME:'Full stock receipt was recorded on or before the promised date.',RECEIPT_RECORDED_LATE:'Full stock receipt was recorded after the promised date.'};
+type CostDoc={id:string;original_filename:string;sha256:string|null;status:string;uploaded_at:string|null};
+type CostForm={order:PurchaseOrder;id:string;documentId:string;amount:string;reference:string;correctionReason:string;confirmed:boolean};
 const countStatus: Record<string, string> = { OPEN: 'Counting', SUBMITTED: 'Waiting for approval', APPROVED: 'Approved', CANCELLED: 'Cancelled' };
 const serialsOf = (text: string) => text.split(/[\n,;]/).map(item => item.trim()).filter(Boolean);
 type Props = { permissions: string[]; products: StockProduct[]; locations: StockLocation[]; faulty: { productId: string; locationId: string; quantity: number }[]; onChanged: () => void };
@@ -130,6 +133,47 @@ export default function StockOperations({ permissions, products, locations, faul
     return () => { active = false; };
   }, [fromQuote, canOrder, organizationId, canReadQuote]);
 
+  // Actual Market outcomes use the existing document store, not a second file or expense ledger.
+  const [costForm,setCostForm]=useState<CostForm|null>(null);
+  const [costScope,setCostScope]=useState<ApiWriteScope|null>(null);
+  const [costDocs,setCostDocs]=useState<CostDoc[]>([]);
+  const [costLoading,setCostLoading]=useState(false);
+  const [costUploading,setCostUploading]=useState(false);
+  useEffect(()=>{setCostForm(null);setCostScope(null);setCostDocs([]);},[organizationId]);
+  const eligibleDocs=(docs:CostDoc[])=>docs.filter(d=>d.uploaded_at&&d.sha256&&['STORED','EXTRACTION_QUEUED','EXTRACTED','REVIEW_REQUIRED','APPROVED'].includes(d.status));
+  async function openCost(order:PurchaseOrder){
+    if(!order.marketOutcome?.canRecordCost||!organizationId)return;
+    setCostLoading(true);
+    try{
+      const {data}=await supabase.auth.getSession();if(!data.session?.user.id||getActiveOrganizationId()!==organizationId)throw new Error('Sign in to the correct business.');
+      const scope={userId:data.session.user.id,organizationId};
+      const r=await apiGet<{documents:CostDoc[];organizationId:string}>('/evidence/documents',scope);
+      if(r.organizationId!==organizationId||getActiveOrganizationId()!==organizationId)return;
+      const actual=order.marketOutcome.actualCost;
+      setCostDocs(eligibleDocs(r.documents));setCostScope(scope);
+      setCostForm({order,id:crypto.randomUUID(),documentId:actual?.evidenceDocumentId??'',amount:actual?String(actual.total):'',reference:actual?.reference??'',correctionReason:'',confirmed:false});
+    }catch(e){toast.error(e instanceof Error?e.message:'Could not open cost evidence');}finally{setCostLoading(false);}
+  }
+  async function uploadCostDoc(file:File){
+    if(!costScope||!costForm||getActiveOrganizationId()!==costScope.organizationId)return;
+    const scope=costScope,orderId=costForm.order.id;
+    setCostUploading(true);
+    try{
+      if(file.size<1||file.size>20*1024*1024)throw new Error('Choose a document from 1 byte to 20 MB.');
+      const mime=file.type||(/\.pdf$/i.test(file.name)?'application/pdf':/\.png$/i.test(file.name)?'image/png':/\.jpe?g$/i.test(file.name)?'image/jpeg':'');
+      if(!['application/pdf','image/png','image/jpeg'].includes(mime))throw new Error('Choose a PDF, JPG or PNG document.');
+      const intent=await apiPost<{documentId:string;path:string;token:string;bucket:string}>('/evidence/documents/upload-intents',{filename:file.name,mimeType:mime,byteSize:file.size},scope);
+      if(getActiveOrganizationId()!==scope.organizationId)throw new Error('Business changed. Review the source again.');
+      const {error:uploadError}=await supabase.storage.from(intent.bucket).uploadToSignedUrl(intent.path,intent.token,file,{contentType:mime,upsert:false});
+      if(uploadError)throw uploadError;
+      await apiPost('/evidence/documents/'+encodeURIComponent(intent.documentId)+'/complete',{},scope);
+      const r=await apiGet<{documents:CostDoc[];organizationId:string}>('/evidence/documents',scope);
+      if(r.organizationId!==scope.organizationId||getActiveOrganizationId()!==scope.organizationId)return;
+      const docs=eligibleDocs(r.documents);setCostDocs(docs);
+      setCostForm(f=>f?.order.id===orderId?{...f,documentId:docs.some(d=>d.id===intent.documentId)?intent.documentId:'',confirmed:false}:f);
+      toast.success('Source document uploaded. Review the total before recording.');
+    }catch(e){toast.error(e instanceof Error?e.message:'Could not upload source document');}finally{setCostUploading(false);}
+  }
   // Receiving
   const [receiving, setReceiving] = useState<PurchaseOrder | null>(null); const [receiveLocation, setReceiveLocation] = useState('');
   const [receiveQty, setReceiveQty] = useState<Record<number, string>>({}); const [receiveSerials, setReceiveSerials] = useState<Record<number, string>>({});
@@ -158,8 +202,17 @@ export default function StockOperations({ permissions, products, locations, faul
           <small>{orderStatus[order.status]} · {order.currency} {Number(order.total).toLocaleString()}{order.expected_on ? ' · expected ' + new Date(order.expected_on).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</small>
           <small>{order.lines.map(line => productName(line.product_id) + ' ' + Number(line.quantity_received) + '/' + Number(line.quantity_ordered)).join(' · ')}</small>
           {order.notes && <small>{order.notes}</small>}
-          {order.closed_reason && <small>{order.closed_reason}</small>}</div>
+          {order.closed_reason && <small>{order.closed_reason}</small>}
+          {order.marketOutcome && <div className="form-stack" style={{gap:'.25rem',marginTop:'.5rem'}}>
+            <b>Market purchase outcome</b>
+            <small>{arrivalLabel[order.marketOutcome.arrivalStatus]}</small>
+            <small>Supplier promised {order.marketOutcome.expectedDeliveryOn??'an unverified date'}{order.marketOutcome.recordedReceiptOn?' · stock receipt recorded '+order.marketOutcome.recordedReceiptOn:''}. Receipt time is the recorded stock event, not independently verified arrival.</small>
+            {order.marketOutcome.quotedDeliveredTotal!==null&&<small>Original supplier quote: {order.marketOutcome.currency} {Number(order.marketOutcome.quotedDeliveredTotal).toLocaleString()}</small>}
+            {order.marketOutcome.actualCost?<small>Actual landed total recorded by staff: {order.marketOutcome.actualCost.currency} {order.marketOutcome.actualCost.total.toLocaleString()}{order.marketOutcome.actualCost.variance!==null?' · '+(order.marketOutcome.actualCost.variance>0?'over':order.marketOutcome.actualCost.variance<0?'under':'at')+' original quote '+Math.abs(order.marketOutcome.actualCost.variance).toLocaleString():''}. Source reference: {order.marketOutcome.actualCost.reference}. Not provider-verified or posted to accounts.</small>:order.marketOutcome.canReadCost?<small>Actual landed cost has not been supported by a recorded source document.</small>:null}
+          </div>}
+          </div>
         <div className="button-row" style={{ flexWrap: 'wrap' }}>
+          {order.marketOutcome?.canRecordCost&&<button type="button" className="button button-light" disabled={busy||costLoading} onClick={()=>void openCost(order)}>{order.marketOutcome.actualCost?'Correct actual cost record':'Record actual landed cost'}</button>}
           {canOrder && order.status === 'DRAFT' && <button className="button button-light" type="button" disabled={busy} onClick={() => void run(() => setPurchaseOrderStatus(order.id, { status: 'ORDERED' }), order.po_number + ' marked as ordered.')}>Mark as ordered</button>}
           {canStock && ['ORDERED', 'PARTLY_RECEIVED'].includes(order.status) && <button className="button button-dark" type="button" onClick={() => { setReceiving(order); setReceiveQty({}); setReceiveSerials({}); setReceiptRequest(crypto.randomUUID()); }}>Receive goods</button>}
           {canOrder && ['DRAFT', 'ORDERED'].includes(order.status) && !order.lines.some(line => Number(line.quantity_received) > 0) && <button className="button button-light" type="button" disabled={busy || closeReason.trim().length < 3} title="Give a reason below first" onClick={() => void run(() => setPurchaseOrderStatus(order.id, { status: 'CANCELLED', reason: closeReason }), 'Order cancelled.')}>Cancel</button>}
@@ -167,6 +220,24 @@ export default function StockOperations({ permissions, products, locations, faul
         </div>
       </article>)}</div>}
       {canOrder && orders.some(order => ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED'].includes(order.status)) && <label className="field-wrap"><span className="field-label">Reason for cancelling or closing short</span><input className="field" value={closeReason} onChange={event => setCloseReason(event.target.value)} placeholder="e.g. Supplier short-shipped 8 panels"/></label>}
+
+      {costForm&&costScope&&<form className="panel form-stack" onSubmit={event=>{
+        event.preventDefault();const f=costForm,scope=costScope;const outcome=f.order.marketOutcome;
+        if(!outcome||!outcome.currency||getActiveOrganizationId()!==scope.organizationId||!f.confirmed||!f.documentId||!f.reference.trim())return;
+        void run(()=>recordMarketPurchaseCost(f.order.id,{id:f.id,documentId:f.documentId,actualTotal:Number(f.amount),currency:outcome.currency!,reference:f.reference.trim(),confirmed:true,
+        ...(outcome.actualCost?{supersedesId:outcome.actualCost.id,correctionReason:f.correctionReason.trim()}:{})},scope),'Actual landed cost recorded from the source document.',()=>setCostForm(null));
+      }}>
+        <h3>{costForm.order.marketOutcome?.actualCost?'Correct':'Record'} actual landed cost for {costForm.order.po_number}</h3>
+        <p className="muted">Use the actual consolidated supplier invoice, transport and clearing evidence for the full original goods. Enter the total in the original quote currency; any conversion must be documented. This records evidence only, not an accounting entry.</p>
+        <label className="field-wrap"><span className="field-label">Actual total ({costForm.order.marketOutcome?.currency}) *</span><input className="field" type="number" min=".01" max="999999999999.99" step=".01" inputMode="decimal" required value={costForm.amount} onChange={e=>setCostForm(f=>f?{...f,amount:e.target.value,confirmed:false}:f)}/></label>
+        <label className="field-wrap"><span className="field-label">Source document *</span><select className="field" required value={costForm.documentId} onChange={e=>setCostForm(f=>f?{...f,documentId:e.target.value,confirmed:false}:f)}><option value="">Choose the actual cost evidence</option>{costDocs.map(d=><option key={d.id} value={d.id}>{d.original_filename}</option>)}</select></label>
+        {permissions.includes('observation.write')&&<label className="field-wrap"><span className="field-label">Upload source evidence if needed</span><input className="field" type="file" accept=".pdf,.png,.jpg,.jpeg" disabled={costUploading} onChange={e=>{const file=e.target.files?.[0];if(file)void uploadCostDoc(file);}}/></label>}
+        {costUploading&&<p role="status">Uploading source evidence…</p>}
+        <label className="field-wrap"><span className="field-label">Invoice, shipment or ledger reference *</span><input className="field" required maxLength={200} minLength={3} value={costForm.reference} onChange={e=>setCostForm(f=>f?{...f,reference:e.target.value,confirmed:false}:f)}/></label>
+        {costForm.order.marketOutcome?.actualCost&&<label className="field-wrap"><span className="field-label">Reason for correction *</span><input className="field" required minLength={3} maxLength={400} value={costForm.correctionReason} onChange={e=>setCostForm(f=>f?{...f,correctionReason:e.target.value,confirmed:false}:f)}/></label>}
+        <label className="check-row"><input type="checkbox" checked={costForm.confirmed} onChange={e=>setCostForm(f=>f?{...f,confirmed:e.target.checked}:f)}/> I reviewed the source, including all actual landed charges for the same goods and quantity.</label>
+        <div className="button-row"><button type="submit" className="button button-dark" disabled={busy||costUploading||!costForm.confirmed||!costForm.documentId}>Save actual cost evidence</button><button type="button" className="button button-light" onClick={()=>setCostForm(null)}>Cancel</button></div>
+      </form>}
 
       {receiving && <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => receivePurchaseOrder(receiving.id, { id: receiptRequest, locationId: receiveLocation, ...(supplierReference.trim() ? { supplierReference: supplierReference.trim() } : {}),
         lines: receiving.lines.filter(line => Number(receiveQty[line.line_number] || 0) > 0 || serialsOf(receiveSerials[line.line_number] || '').length).map(line => {

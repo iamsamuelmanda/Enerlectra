@@ -70,3 +70,36 @@ test('Market offer preview and purchase use active tenant and actor, never brows
  assert.deepEqual(buyer.calls[1],{name:'prepare_market_offer_purchase',args:{p_organization_id:org,p_actor_id:actor,p_offer_id:po,p_order_id:id,p_supplier_id:sc,p_product_id:inv,p_confirmed:true,p_expected_version:'a'.repeat(32)}});
  assert.equal(viewer.calls.length,0);
 });
+
+test('Market actual cost records are private, explicitly confirmed and tied to native purchase receipt',async()=>{
+ const roles=['stock.read','purchasing.read','purchasing.write','observation.read'];
+ const buyer=database(roles),keeper=database(['stock.read','stock.write']),noEvidence=database(['purchasing.write']);
+ const body={id,documentId:sc,actualTotal:490,currency:'ZMW',reference:'Invoice 42',confirmed:true};
+ const path='/purchase-orders/'+po+'/market-cost';
+ assert.equal((await stock(noEvidence,'POST',path,body)).status,403);
+ assert.equal((await stock(keeper,'POST',path,body)).status,403);
+ assert.equal((await stock(buyer,'POST',path,{...body,organizationId:'forged'})).status,422);
+ assert.equal((await stock(buyer,'POST',path,{...body,confirmed:false})).status,422);
+ assert.equal((await stock(buyer,'POST',path,body)).status,201);
+ assert.deepEqual(buyer.calls[0],{name:'record_market_purchase_cost_evidence',args:{p_organization_id:org,p_actor_id:actor,p_order_id:po,p_record_id:id,p_document_id:sc,p_actual_total:490,p_currency:'ZMW',p_reference:'Invoice 42',p_confirmed:true,p_supersedes_id:null,p_correction_reason:null}});
+ assert.equal(noEvidence.calls.length+keeper.calls.length,0);
+ for(const db of [buyer,keeper]){
+   Object.assign(db.rows,{
+    purchase_orders:[{id:po,organization_id:org,status:'RECEIVED',currency:'ZMW',total:500}],
+    purchase_order_lines:[{organization_id:org,purchase_order_id:po,line_number:1,quantity_ordered:2,quantity_received:2}],
+    market_offer_purchase_origins:[{organization_id:org,purchase_order_id:po,offer_snapshot:{quantity:2,currency:'ZMW',deliveredTotal:500,deliveryDate:'2027-01-10'}}],
+    purchase_receipts:[{organization_id:org,purchase_order_id:po,created_at:'2027-01-10T23:30:00Z'}],
+    market_purchase_cost_evidence:[{organization_id:org,purchase_order_id:po,id,actual_total:490,currency:'ZMW',reference:'Invoice 42',recorded_at:'2027-01-11T12:00:00Z',evidence_document_id:sc}]
+   });
+   const r=await stock(db,'GET','/purchase-orders');
+   assert.equal(r.status,200);
+   const o=r.data.orders[0].marketOutcome;
+   assert.equal(o.arrivalStatus,'RECEIPT_RECORDED_LATE');assert.equal(o.recordedReceiptOn,'2027-01-11');assert.equal(o.quotedDeliveredTotal,500);
+   assert.equal(o.canRecordCost,db===buyer);
+   if(db===buyer){assert.equal(o.actualCost.variance,-10);assert.equal(o.actualCost.reference,'Invoice 42');}
+   else {assert.equal(o.actualCost,null);assert.ok(!JSON.stringify(r).includes('Invoice 42'));}
+   db.rows.purchase_order_lines[0].quantity_received=1;db.rows.purchase_orders[0].status='PARTLY_RECEIVED';
+   const partial=(await stock(db,'GET','/purchase-orders')).data.orders[0].marketOutcome;
+   assert.equal(partial.arrivalStatus,'NOT_COMPLETE');assert.equal(partial.canRecordCost,false);assert.equal(partial.actualCost,null);
+ }
+});
