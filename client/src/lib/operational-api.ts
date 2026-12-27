@@ -114,7 +114,7 @@ export async function updateOrganizationContext(body: {
   profileConfiguration: Record<string, unknown>;
   capabilities: Array<{ key: string; status: string; configuration: Record<string, unknown> }>;
   policies?: Array<{ key: string; value: Record<string, unknown> }>;
-}) {
+}, scope?: ApiWriteScope) {
   return apiPut<{
     success: boolean;
     organizationId: string;
@@ -122,7 +122,7 @@ export async function updateOrganizationContext(body: {
     canReadNotifications?: boolean;
     operatingContext: OrganizationOperatingContext;
     permissions: string[];
-  }>('/organization/context', body);
+  }>('/organization/context', body, scope);
 }
 
 export async function listCustomers(options: { search?: string; group?: string; page?: number; pageSize?: number;recordId?:string } = {}) {
