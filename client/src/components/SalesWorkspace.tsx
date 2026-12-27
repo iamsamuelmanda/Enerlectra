@@ -1,5 +1,6 @@
 import SalesQuoteCustomerReview from './SalesQuoteCustomerReview';
 import SalesQuoteInstallation from './SalesQuoteInstallation';
+import SalesProjectFundingEvidence from './SalesProjectFundingEvidence';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -321,6 +322,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       </div>
       {['SENT','ACCEPTED'].includes(openQuote.quote.status)&&<SalesQuoteCustomerReview key={openQuote.quote.id} quote={openQuote.quote}
         canWrite={canWrite} permissions={permissions} onApproval={setCustomerApproved} onInvoice={invoice=>{void openInvoiceDetail(invoice.id);setView('invoices');void load();}}/>}
+      <SalesProjectFundingEvidence key={openQuote.quote.id+':funding'} quoteId={openQuote.quote.id} permissions={permissions}/>
       {openQuote.quote.status==='ACCEPTED'&&<SalesQuoteInstallation key={openQuote.quote.id+':installation'} quote={openQuote.quote}
         lines={openQuote.lines} sites={sites} canWrite={canWrite}/>}
       {canWrite && !customerApproved && ['DRAFT', 'SENT'].includes(openQuote.quote.status) && <div className="two-fields">

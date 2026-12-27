@@ -173,3 +173,24 @@ test('only communication-authorized sales staff see the exact source enquiry; it
  const save=await call(allowed,'POST','/quotes',{id:req,customerId:cust,sourceEnquiryMessageId:message,lines:[]});
  assert.equal(save.status,201);assert.equal(allowed.calls.at(-1).args.p_payload.sourceEnquiryMessageId,message);
 });
+
+test('project funding endpoint only accepts bound owner quote and exact explicit link identity',async()=>{
+ const {createProjectFundingRouter}=await import('../server/src/routes/projectFunding.ts');
+ const db=database(['organization.manage','sales.read','sales.write','customer.read']);
+ db.rows.invoices[0].quote_id=quote;
+ const request=(method,url,body,quoteId=quote)=>new Promise((resolve,reject)=>{
+  const headers={authorization:'Bearer fixture','x-organization-id':org};let status=200;
+  createProjectFundingRouter(db).handle({method,url,params:{quoteId},headers,body,query:{},header:k=>headers[k.toLowerCase()]},{set(){return this;},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);
+ });
+ const pack=await request('GET','/');
+ assert.equal(pack.status,200);assert.equal(pack.data.quote.reference,'Q-0001');assert.equal(pack.data.invoices.length,1);
+ assert.equal((await request('GET','/',undefined,req)).status,404);
+ const body={id:req,kind:'CONTRACT',targetId:inv,confirmed:true};
+ assert.equal((await request('POST','/links',{...body,organizationId:'foreign'})).status,422);
+ assert.equal((await request('POST','/links',{...body,confirmed:false})).status,422);
+ assert.equal((await request('POST','/links',body)).status,200);
+ assert.deepEqual(db.calls[0],{name:'change_quote_project_finance_link',args:{p_org:org,p_actor:actor,p_quote:quote,p_id:req,p_kind:'CONTRACT',p_target:inv,p_confirmed:true,p_remove_reason:null}});
+ db.rows.role_permissions=db.rows.role_permissions.filter(r=>r.permissions.key!=='organization.manage');
+ assert.equal((await request('GET','/')).status,403);assert.equal((await request('POST','/links',body)).status,403);
+ assert.equal(db.calls.length,1);
+});
