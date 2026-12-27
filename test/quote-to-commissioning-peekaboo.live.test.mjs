@@ -190,7 +190,6 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     await req('/customer-messages/status-links/revoke','POST',{purpose:'COMMISSIONING_STATUS_UPDATE',sourceId:commissioning.id});
     assert.equal((await checkStatus()).status,404);
     await ok(admin.from('communication_messages').update({delivery_status:'FAILED'}).eq('organization_id',org).eq('id',statusMessage.id));
-    await ok(admin.from('integration_connections').update({status:'REVOKED'}).eq('organization_id',org).eq('id',statusConnection.id));
 
 
     const equipment = await req('/capability-operations/commissioning/' + commissioning.id + '/equipment', 'POST',
@@ -200,8 +199,10 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.equal(coverage.length, 1); assert.equal(coverage[0].status, 'ACTIVE'); assert.equal(coverage[0].coverage_type, 'Manufacturer warranty');
     // The next enquiry is not a customer. Use the existing inbox prospect step,
     // quote it, decline once, then accept a new quote: no premature conversion.
-    const contact=await ok(admin.from('communication_contacts').insert({organization_id:org,channel:'WHATSAPP',external_contact_id:'ci-prospect-'+run,verification_status:'UNMATCHED'}).select('id').single());
-    const initialMessage=await ok(admin.from('communication_messages').insert({organization_id:org,contact_id:contact.id,channel:'WHATSAPP',direction:'INBOUND',message_type:'TEXT',text_body:'Synthetic enquiry for a controller',occurred_at:new Date().toISOString()}).select('id').single());
+    // Connected activity requires a same-organization connection for every provider message.
+    // Reuse the synthetic, non-executable WhatsApp connection, not a real provider credential.
+    const contact=await ok(admin.from('communication_contacts').insert({organization_id:org,connection_id:statusConnection.id,channel:'WHATSAPP',external_contact_id:'wa:260000000001',verification_status:'UNMATCHED'}).select('id').single());
+    const initialMessage=await ok(admin.from('communication_messages').insert({organization_id:org,connection_id:statusConnection.id,contact_id:contact.id,channel:'WHATSAPP',direction:'INBOUND',message_type:'text',text_body:'Synthetic enquiry for a controller',occurred_at:new Date().toISOString()}).select('id').single());
     const {partyId}=await req('/communications/contacts/'+contact.id+'/prospect','POST',{name:'CI prospective customer'},[201]);
     const inbox=(await req('/communications/conversations')).conversations.find(c=>c.contactId===contact.id);
     assert.equal(inbox.kind,'PROSPECT');assert.equal(inbox.prospectPartyId,partyId);assert.equal(inbox.customerId,null);
@@ -240,6 +241,7 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     assert.equal(preserved.contact_id,contact.id);
     const replayQuote=await req('/sales/quotes/'+acceptedProspect.id+'/customer-review/'+acceptedProspect.linkId+'/finalize','POST',{});
     assert.equal(replayQuote.invoice.id,finalized.invoice.id);assert.equal((await matchingCustomers()).length,1);
+    await ok(admin.from('integration_connections').update({status:'REVOKED'}).eq('organization_id',org).eq('id',statusConnection.id));
     // Synthetic, matched supplier evidence only, never a provider send. Market
     // stays optional; the owner authorizes carrying one offer into this business.
     marketFixtureStarted=true;
