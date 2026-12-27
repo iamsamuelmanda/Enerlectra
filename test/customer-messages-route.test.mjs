@@ -502,13 +502,19 @@ test('a PAYGo customer waiting for a token can be told their payment arrived, fr
     const response = await fetch(base + '/options?purpose=PAYGO_PAYMENT_RECEIVED&sourceId=' + ids.claim, { headers });
     assert.equal(response.status, 200);
     const options = await response.json();
-    assert.equal(options.text, 'Hello Mwila, this is Sunrise Solar. We have received your payment of ZMW 100.00. Your token is on its way and we will send it to you shortly. Thank you.');
+    assert.equal(options.text, 'Hello Mwila, this is Sunrise Solar. We have recorded your payment of ZMW 100.00. Token delivery has not been confirmed. Please reply if you need help.');
     assert.equal(options.fromPhone.available, true);
     const saved = await post(base + '/sent-from-phone', { purpose: 'PAYGO_PAYMENT_RECEIVED', sourceId: ids.claim, channel: 'SMS', idempotencyKey: 'paid-1' });
     assert.equal(saved.status, 201);
     serviceDb.tables.paygo_tokens.push({ id: 't1', organization_id: ids.organization, payment_id: ids.claim, delivery_status: 'SENT' });
     const late = await fetch(base + '/options?purpose=PAYGO_PAYMENT_RECEIVED&sourceId=' + ids.claim, { headers });
     assert.equal(late.status >= 400, true, 'Once the token is sent, the holding message is no longer offered');
+    serviceDb.tables.paygo_tokens=[];
+    serviceDb.tables.paygo_payments[0].payment_check_id='payment-check';
+    serviceDb.tables.payment_reconciliation_cases=[{id:'payment-check',organization_id:ids.organization,details:{statementEvidence:{status:'REVERSED'}}}];
+    const reversed=await fetch(base+'/options?purpose=PAYGO_PAYMENT_RECEIVED&sourceId='+ids.claim,{headers});
+    assert.equal(reversed.status,409);assert.equal((await reversed.json()).code,'CUSTOMER_NOTICE_PAYMENT_NOT_CURRENT');
+
   });
   await withServer(authDatabase({ capabilities: ['COLLECTIONS'] }), serviceDatabase(), { now: IN_HOURS, fetcher: providerStub().fetcher }, async (base) => {
     const refused = await fetch(base + '/options?purpose=PAYGO_PAYMENT_RECEIVED&sourceId=' + ids.claim, { headers });
@@ -543,4 +549,110 @@ test('once the company passes its live test, live SMS reaches real customers; th
     delete process.env.SMS_LIVE_STOP;
     if (previous === undefined) delete process.env.CUSTOMER_MESSAGING_ALLOWED_RECIPIENTS; else process.env.CUSTOMER_MESSAGING_ALLOWED_RECIPIENTS = previous;
   }
+});
+
+test('hosted customer updates use only a single verified chat, current preview and explicit send; a later job state gets a new notice',async()=>{
+  const db=serviceDatabase();const provider=providerStub();
+  const job='b1111111-0000-4000-8000-000000000010',site='b1111111-0000-4000-8000-000000000011',contact='b1111111-0000-4000-8000-000000000012';
+  db.tables.installation_orders=[{id:job,organization_id:ids.organization,customer_id:ids.customer,site_id:site,status:'INSTALLED',title:'PRIVATE INTERNAL COST',outcome:'PRIVATE NOTES'}];
+  db.tables.sites=[{id:site,organization_id:ids.organization,customer_id:ids.customer}];
+  db.tables.communication_contacts=[{id:contact,organization_id:ids.organization,connection_id:ids.whatsapp,channel:'WHATSAPP',external_contact_id:'wa:260971234567',customer_id:ids.customer,verification_status:'VERIFIED'}];
+  db.tables.communication_messages=[{id:'incoming',organization_id:ids.organization,connection_id:ids.whatsapp,contact_id:contact,channel:'WHATSAPP',direction:'INBOUND',occurred_at:'2026-12-15T07:00:00Z'}];
+  const permissions=['communication.read','communication.send','customer.read','site.read','work.read','work.assign'];
+  await withServer(authDatabase({permissions,capabilities:['INSTALLATION']}),db,{now:IN_HOURS,fetcher:provider.fetcher},async base=>{
+    const purpose='INSTALLATION_STATUS_UPDATE';const preview=async()=>{const r=await fetch(base+'/options?purpose='+purpose+'&sourceId='+job,{headers});assert.equal(r.status,200);return r.json();};
+    const a=await preview();assert.match(a.text,/recorded as complete/);assert.match(a.text,/Testing and handover are separate/);assert.doesNotMatch(a.text,/PRIVATE/);
+    assert.equal(a.channels.find(c=>c.channel==='WHATSAPP').mode,'WHATSAPP_TEXT');
+    assert.equal(provider.calls.length,0);
+    const send=v=>post(base+'/send',{purpose,sourceId:job,channel:'WHATSAPP',expectedVersion:v,idempotencyKey:'notice:'+v+':WHATSAPP'});
+    assert.equal((await send('stale')).status,409);assert.equal(provider.calls.length,0);
+    const sent=await send(a.version);assert.equal(sent.status,201);assert.equal((await sent.json()).message.delivery_status,'SENT');
+    assert.equal((await send(a.version)).status,200);assert.equal(provider.calls.length,1);
+    const b=JSON.parse(provider.calls[0].init.body);assert.equal(b.type,'text');assert.equal(b.text.body,a.text);assert.equal(b.to,'260971234567');
+    db.tables.installation_orders[0].status='ON_HOLD';
+    const changed=await preview();assert.notEqual(changed.version,a.version);
+    assert.equal((await send(a.version)).status,409);
+    assert.equal((await send(changed.version)).status,201);assert.equal(provider.calls.length,2);
+    db.tables.communication_contacts.push({...db.tables.communication_contacts[0],id:'second',external_contact_id:'wa:260971111111'});
+    const ambiguous=await preview();assert.equal(ambiguous.channels.find(c=>c.channel==='WHATSAPP').available,false);
+    assert.equal((await send(ambiguous.version)).status,409);assert.equal(provider.calls.length,2);
+    db.tables.communication_contacts.pop();db.tables.customer_message_opt_outs.push({organization_id:ids.organization,customer_id:ids.customer,channel:'WHATSAPP',withdrawn_at:null});
+    const opted=await preview();assert.equal(opted.channels.find(c=>c.channel==='WHATSAPP').available,false);assert.equal((await send(opted.version)).status,409);assert.equal(provider.calls.length,2);
+    db.tables.customer_message_opt_outs=[];db.tables.communication_messages[0].occurred_at='2026-12-13T07:00:00Z';
+    const closed=await preview();assert.equal(closed.channels.find(c=>c.channel==='WHATSAPP').available,false);
+    assert.equal(provider.calls.length,2);
+  });
+  await withServer(authDatabase({permissions:permissions.filter(p=>p!=='work.assign'),capabilities:['INSTALLATION']}),db,{now:IN_HOURS,fetcher:provider.fetcher},async base=>{
+    assert.equal((await fetch(base+'/options?purpose=INSTALLATION_STATUS_UPDATE&sourceId='+job,{headers})).status,403);
+  });
+});
+
+test('commissioning and field-visit previews use the customer of the verified record, never outcomes or internal costs',async()=>{
+ const db=serviceDatabase();const site='b1111111-0000-4000-8000-000000000015',job='b1111111-0000-4000-8000-000000000016',run='b1111111-0000-4000-8000-000000000017',visit='b1111111-0000-4000-8000-000000000018';
+ db.tables.sites=[{id:site,organization_id:ids.organization,customer_id:ids.customer}];
+ db.tables.installation_orders=[{id:job,organization_id:ids.organization,customer_id:ids.customer,site_id:site,status:'INSTALLED'}];
+ db.tables.commissioning_runs=[{id:run,organization_id:ids.organization,site_id:site,installation_order_id:job,status:'PASSED',outcome:'INTERNAL'}];
+ db.tables.field_service_orders=[{id:visit,organization_id:ids.organization,customer_id:ids.customer,site_id:site,status:'COMPLETED',outcome:'UNVERIFIED REPAIR CLAIM'}];
+ const auth=authDatabase({permissions:['communication.read','communication.send','customer.read','site.read','work.read','work.assign'],capabilities:['COMMISSIONING','FIELD_SERVICE']});
+ await withServer(auth,db,{now:IN_HOURS,fetcher:providerStub().fetcher},async base=>{
+   const get=(purpose,sourceId)=>fetch(base+'/options?purpose='+purpose+'&sourceId='+sourceId,{headers});
+   const commission=await get('COMMISSIONING_STATUS_UPDATE',run);assert.equal(commission.status,200);assert.match((await commission.json()).text,/Acceptance is still pending/);
+   const service=await get('SERVICE_VISIT_STATUS_UPDATE',visit);assert.equal(service.status,200);const text=(await service.json()).text;assert.match(text,/problem remains/);assert.doesNotMatch(text,/UNVERIFIED REPAIR CLAIM/);
+   db.tables.installation_orders[0].customer_id='a1111111-0000-4000-8000-000000000019';
+   assert.equal((await get('COMMISSIONING_STATUS_UPDATE',run)).status,409);
+   db.tables.field_service_orders[0].customer_id='a1111111-0000-4000-8000-000000000019';
+   assert.equal((await get('SERVICE_VISIT_STATUS_UPDATE',visit)).status,409);
+ });
+});
+
+test('verified customer status check is attached to one explicitly sent business notice, never another provider call on replay',async()=>{
+ const db=serviceDatabase(),provider=providerStub();
+ const contact='c1111111-0000-4000-8000-000000000001',link='c1111111-0000-4000-8000-000000000002';
+ db.tables.communication_contacts=[{id:contact,organization_id:ids.organization,connection_id:ids.whatsapp,channel:'WHATSAPP',external_contact_id:'wa:260971234567',customer_id:ids.customer,verification_status:'VERIFIED'}];
+ db.tables.communication_messages=[{id:'inbound',organization_id:ids.organization,connection_id:ids.whatsapp,contact_id:contact,channel:'WHATSAPP',direction:'INBOUND',occurred_at:'2026-12-15T07:00:00Z'}];
+ let issued=0;
+ db.rpc=async(name,args)=>{
+   if(name==='issue_customer_status_check'){
+     assert.equal(args.p_org,ids.organization);assert.equal(args.p_actor,ids.actor);assert.match(args.p_hash,/^[a-f0-9]{64}$/);
+     const queue=db.tables.communication_messages.find(m=>m.id===args.p_message);
+     assert.equal(queue.delivery_status,'QUEUED');assert.equal(queue.provenance.include_status_link,true);assert.equal(provider.calls.length,0);
+     db.tables.customer_status_check_links=[{id:link,organization_id:ids.organization,customer_id:ids.customer,purpose:'WARRANTY_CLAIM_UPDATE',source_id:ids.claim,token_hash:args.p_hash,revoked_at:null}];
+     issued++;return {data:{id:link,expiresAt:'2026-12-22T08:00:00Z'},error:null};
+   }
+   if(name==='revoke_customer_status_checks'){
+     assert.equal(args.p_org,ids.organization);assert.equal(args.p_source,ids.claim);db.tables.customer_status_check_links[0].revoked_at=IN_HOURS().toISOString();
+     return {data:1,error:null};
+   }
+   throw Error('Unexpected RPC');
+ };
+ await withServer(authDatabase(),db,{now:IN_HOURS,fetcher:provider.fetcher},async base=>{
+   const preview=await (await fetch(base+'/options?purpose=WARRANTY_CLAIM_UPDATE&sourceId='+ids.claim,{headers})).json();
+   assert.equal(preview.canShareStatus,true);assert.equal(preview.hasStatusLink,false);assert.equal(issued,0);
+   const body={purpose:'WARRANTY_CLAIM_UPDATE',sourceId:ids.claim,channel:'WHATSAPP',expectedVersion:preview.version,idempotencyKey:'notice:'+preview.version+':WHATSAPP:status',includeStatusLink:true};
+   const res=await post(base+'/send',body);assert.equal(res.status,201,JSON.stringify(await res.clone().json()));
+   const sent=JSON.parse(provider.calls[0].init.body);
+   const token=sent.text.body.match(/https:\/\/app\.enerlectra\.com\/customer-update#([A-Za-z0-9_-]{43})$/)?.[1];assert.ok(token);
+   assert.equal(db.tables.customer_status_check_links[0].token_hash,createHash('sha256').update(token).digest('hex'));
+   assert.equal(db.tables.communication_messages.at(-1).text_body,sent.text.body);
+   assert.equal((await post(base+'/send',body)).status,200);assert.equal(provider.calls.length,1);assert.equal(issued,1);
+   assert.equal((await post(base+'/status-links/revoke',{purpose:body.purpose,sourceId:body.sourceId})).status,200);
+   const revoked=await (await fetch(base+'/options?purpose=WARRANTY_CLAIM_UPDATE&sourceId='+ids.claim,{headers})).json();assert.equal(revoked.hasStatusLink,false);
+ });
+});
+
+test('public customer status route returns only coarse status, never private fields or raw tokens',async()=>{
+ const {createPublicCustomerStatusRouter}=await import('../server/src/routes/publicCustomerStatus.ts');
+ const token='x'.repeat(43);
+ const calls=[];
+ const db={rpc:async(name,args)=>{calls.push({name,args});return {data:{title:'Installation status',status:'Handover recorded',detail:null,checkedAt:'2026-12-15T08:00:00Z',expiresAt:'2026-12-22T08:00:00Z',customerId:'HIDDEN',notes:'SECRET',amount:123},error:null};}};
+ const app=express();app.use(express.json());app.use('/api/public/customer-status',createPublicCustomerStatusRouter(db));
+ const server=app.listen(0);await once(server,'listening');
+ try{
+   const url='http://127.0.0.1:'+server.address().port+'/api/public/customer-status/resolve';
+   const r=await post(url,{token});
+   assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'private, no-store');assert.equal(r.headers.get('referrer-policy'),'no-referrer');
+   assert.deepEqual(Object.keys(await r.json()).sort(),['checkedAt','detail','expiresAt','status','title']);
+   assert.deepEqual(calls,[{name:'resolve_customer_status_check',args:{p_token_hash:createHash('sha256').update(token).digest('hex')}}]);
+   assert.equal((await post(url,{token,customerId:'other'})).status,404);assert.equal(calls.length,1);
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });

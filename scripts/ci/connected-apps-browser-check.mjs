@@ -70,7 +70,7 @@ try {
       const run = p.match(/^\/api\/integrations\/connected-apps\/[^/]+\/tools\/([^/]+)\/run$/);
       if (run) {
         const body = req.postDataJSON(); runs.push([run[1], body]);
-        return route.fulfill({ json: { ok: true, app: 'Solar Monitor', text: run[1] === 'get_site_power' ? 'Kabwe: 4.2 kW, battery 81%' : 'Inverter at Kitwe restarted' } });
+        return route.fulfill({ json: { ok: true, app: 'Solar Monitor', ...(run[1]==='get_site_power'?{}:{status:'SUCCEEDED',runId:'fixture-run'}),text: run[1] === 'get_site_power' ? 'Kabwe: 4.2 kW, battery 81%' : 'Inverter at Kitwe restarted' } });
       }
       return route.fulfill({ json: {} });
     });
@@ -121,7 +121,10 @@ try {
       await change.getByLabel('I understand this changes data in Solar Monitor.').check();
       await change.getByRole('button', { name: 'Run' }).click();
       await change.getByText('Inverter at Kitwe restarted').waitFor();
-      assert.deepEqual(runs[1], ['restart_inverter', { input: { site: 'Kitwe' }, confirmed: true }]);
+      assert.equal(runs[1][0],'restart_inverter');assert.equal(runs[1][1].confirmed,true);assert.deepEqual(runs[1][1].input,{site:'Kitwe'});assert.match(runs[1][1].requestId,/^[a-f0-9-]{36}$/i);
+      await change.getByText(/App reported success/).waitFor();assert.equal(await change.getByRole('button',{name:'Run',exact:true}).isDisabled(),true);
+      assert.equal(runs.length,2,'Another run must be an explicit new request');
+      await change.getByRole('button',{name:'Prepare another run'}).click();assert.equal(await change.getByRole('button',{name:'Run',exact:true}).isDisabled(),true);
     } else {
       assert.equal(await home.getByRole('button', { name: /Restart inverter/ }).count(), 0, 'Members never see tools that change data');
     }

@@ -45,7 +45,7 @@ test('connecting WhatsApp sets up Enerlectra’s standard messages: only missing
     return Response.json({ id: 'new', status: 'PENDING', category: 'UTILITY' });
   };
   const result = await provisionStandardTemplates(account, fetcher);
-  assert.deepEqual(posted.map(p => p.name), ['enerlectra_warranty_claim_update', 'enerlectra_warranty_end_date', 'enerlectra_payment_received'], 'The existing one is not created again');
+  assert.deepEqual(posted.map(p => p.name), ['enerlectra_warranty_claim_update', 'enerlectra_warranty_end_date', 'enerlectra_payment_recorded_v2'], 'The existing one is not created again');
   assert.deepEqual(Object.keys(result.mapping).sort(), ['COLLECTION_PAYMENT_REMINDER', 'PAYGO_PAYMENT_RECEIVED', 'WARRANTY_CLAIM_UPDATE']);
   assert.equal(result.statuses.enerlectra_warranty_end_date, 'NOT_CREATED', 'One failure is recorded and the others still go ahead');
   for (const template of STANDARD_TEMPLATES) {

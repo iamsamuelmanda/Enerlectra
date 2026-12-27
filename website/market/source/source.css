@@ -3,3 +3,7 @@
 .market-sourcing-pick{border:1px solid rgba(23,37,29,.15);border-radius:.5rem;padding:1rem;margin:0 0 1rem}
 .market-sourcing-pick pre{white-space:pre-wrap;font:inherit;background:rgba(23,37,29,.04);padding:.75rem;border-radius:.375rem}
 .market-sourcing-stage{font-weight:600}
+.market-project-check{margin:1.25rem 0}.market-project-check .market-sourcing-form{margin:.75rem 0}.market-project-check .market-project-check-confirm{display:flex;gap:.6rem;align-items:flex-start}.market-project-check-confirm input{width:auto;flex:none;margin-top:.25rem}.market-project-result{overflow-wrap:anywhere}
+.market-project-check [hidden]{display:none}
+
+.market-sourcing-pick [hidden]{display:none}.market-sourcing-pick .market-project-check-confirm{display:flex;gap:.6rem;align-items:flex-start}.market-sourcing-pick .market-project-check-confirm input{width:auto;flex:none;margin-top:.25rem}

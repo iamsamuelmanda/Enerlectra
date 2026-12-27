@@ -7,6 +7,10 @@ import { createPublicMarketSourcingRouter } from '../server/src/routes/publicMar
 import { createMarketSourcingIngressRouter } from '../server/src/routes/marketSourcingIngress.ts';
 import { sourcingTick } from '../server/src/services/marketSourcingWork.ts';
 import { candidatePages, listingsFromFeed } from '../server/src/services/marketSourcingDiscovery.ts';
+import { projectAssessment, assessImportRoute, IMPORT_CHARGES } from '../website/market/source/commercial.js';
+import { answerForRequest, quoteFromReply } from '../server/src/services/marketSourcingQuotes.ts';
+import { composeEnquiry, messageHash } from '../server/src/services/marketSourcingSend.ts';
+import { isOpenOpportunity } from '../server/src/services/marketOpportunities.ts';
 import { parseLink, renderRequest } from '../website/market/source/source.js';
 
 // The whole private sourcing flow, locally: controlled supplier catalogues and feeds, a controlled
@@ -73,7 +77,7 @@ function memoryStore(now) {
   return {
     s,
     // request flow (266)
-    async insertRequest(row) { const r = { ...row, id: uuid(), created_at: now().toISOString(), email_verified_at: null, search_ran_at: null, search_notes: {} }; s.requests.push(r); return r; },
+    async insertRequest(row) { const r = { ...row, id: uuid(), created_at: now().toISOString(), email_verified_at: null, search_ran_at: null, search_notes: row.search_notes ?? {} }; s.requests.push(r); return r; },
     async requestRow(id) { return req(id) ?? null; },
     async recentRequestsFor(email, since) { return s.requests.filter(r => r.buyer_email === email && r.created_at >= since).length; },
     async markVerified(id, at) { const r = req(id); if (r?.status !== 'PENDING_EMAIL') return false; Object.assign(r, { status: 'OPEN', email_verified_at: at }); return true; },
@@ -292,6 +296,13 @@ test('the page writes server text as text, never as HTML, and keeps the key out 
   assert.ok(nodes.some(n => n.textContent === '1 x <img src=x onerror=alert(1)>'));
   assert.equal(parseLink('#r=00000000-0000-4000-8000-000000000001&k=' + 'a'.repeat(43)).id, '00000000-0000-4000-8000-000000000001');
   assert.equal(parseLink('#r=bad&k=short'), null);
+  const offerId='00000000-0000-4000-8000-000000000011';
+  renderRequest(doc,{stage:'IN_PROGRESS',item:view.item,answer:{state:'OPTIONS_READY',notes:[],options:[
+    {kind:'FULL',offerId,suppliers:['Fixture'],deliveredTotal:{currency:'ZMW',amount:100},quantity:1,latestDelivery:'2027-01-20',caveats:[]},
+    {kind:'SPLIT',offerId,suppliers:['Fixture','Other'],deliveredTotal:{currency:'ZMW',amount:100},quantity:1,latestDelivery:'2027-01-20',caveats:[]},
+    {kind:'FULL',offerId:'javascript:alert(1)',suppliers:['Fixture'],deliveredTotal:{currency:'ZMW',amount:100},quantity:1,latestDelivery:'2027-01-20',caveats:[]}
+  ]}},()=>{},()=>{});
+  assert.deepEqual(nodes.filter(n=>n.tag==='a').map(n=>n.href),['https://app.enerlectra.com/workspace/capabilities/STOCK?marketOffer='+offerId]);
   const js = await readFile(new URL('../website/market/source/source.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /innerHTML/);
   const html = await readFile(new URL('../website/market/source/index.html', import.meta.url), 'utf8');
@@ -307,4 +318,162 @@ test('migration 266: verified before open, sources say where Ellie may read', as
   const root = await readFile(new URL('../server/src/index.ts', import.meta.url), 'utf8');
   assert.match(root, /app\.use\('\/api\/public\/market\/sourcing', createPublicMarketSourcingRouter\(supabase\)\)/);
   assert.match(root, /startMarketSourcingWorker\(/);
+});
+
+
+test('a verified public opportunity stays bound to the private sourcing request, not the supplier email', async()=> {
+ const W=await startWorld();
+ const id='00000000-1111-4000-8000-000000000001';
+ const snapshot={id,title:'Fixture solar works',buyer:'Fixture procuring entity',noticeUrl:'https://example.test/bid',where:'Lusaka',forWho:'Installers',requirements:[],respondBy:'2027-01-10T10:00:00Z',respondByLabel:'10 January 2027',nextStep:'Use the official notice',route:'TENDER',checkedAt:T0.toISOString()};
+ W.store.sourceOpportunity=async(i,now)=>i===id&&Date.parse(snapshot.respondBy)>now.getTime()?snapshot:null;
+ try{
+   assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({opportunity_id:'00000000-1111-4000-8000-000000000002'}))).body.code,'OPPORTUNITY_NOT_OPEN');
+   assert.equal(W.outbox.length,0);
+   assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({opportunity_id:id}))).status,202);
+   const link=linkFrom(W.outbox[0]);
+   const v=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/verify`,{key:link.key})).body;
+   assert.equal(v.opportunity.id,id);assert.equal(v.opportunity.stillOpen,true);
+   assert.equal(W.store.s.requests[0].search_notes.opportunity.id,id);
+   assert.match(v.picks[0].message.text,/Incoterm/);
+   assert.doesNotMatch(v.picks[0].message.text,/Fixture solar works|example.test\/bid|buyer-a.example/);
+   assert.equal(W.outbox.filter(m=>m.kind==='enquiry').length,0);
+   W.advance(6);
+   const later=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/view`,{key:link.key})).body;
+   assert.equal(later.opportunity.stillOpen,false);
+   assert.equal((await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/approve`,{key:link.key,enquiry_ids:[v.picks[0].enquiryId]})).body.code,'OPPORTUNITY_NOT_OPEN');
+   assert.equal(W.outbox.filter(m=>m.kind==='enquiry').length,0);
+   assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({opportunity_id:id}))).body.code,'OPPORTUNITY_NOT_OPEN');
+ }finally{await W.close();}
+});
+
+const request={id:'r',item_model:'PMP482505012',alternatives:[],quantity:1,destination_city:'Lusaka',destination_country:'Zambia',need_by:'2027-01-20',status:'OPEN'};
+const supplierQuote=async(text,name='Supplier',id='s')=>quoteFromReply({enquiryId:id,supplierName:name,text,received:T0,attachments:[]});
+const fixtureTerms=`Model: PMP482505012
+We have 1 in stock.
+Delivered total K15000 to Lusaka including delivery, insurance, all taxes, duties and customs clearing.
+Delivery to Lusaka by 2027-01-12.
+Warranty 5 years.
+Valid until 2027-01-15.`;
+const answers=async(text)=>answerForRequest(request,[{id:'s',supplierName:'Supplier',status:'SENT',stillWaiting:false}],[await supplierQuote(text)],T0);
+
+test('commercial evidence must be explicit and complete; a catalogue or ambiguous supplier quote cannot determine profit',async()=>{
+ const complete=(await answers(fixtureTerms)).options[0];assert.equal(complete.commercial.ready,true);
+ for(const text of [
+  fixtureTerms.replace('PMP482505012','PMP482505010'),
+  fixtureTerms.replace('including delivery, insurance, all taxes, duties and customs clearing','including delivery'),
+  fixtureTerms+'\nDuty payable by buyer.',
+  fixtureTerms.replace('We have 1','We have 2'),
+  fixtureTerms.replaceAll('Lusaka','Ndola'),
+  fixtureTerms.replace('Valid until 2027-01-15.',''),
+  fixtureTerms.replace('Warranty 5 years.',''),
+  fixtureTerms+'\nModel: OTHER'
+ ]){
+   const a=await answers(text);
+   assert.notEqual(a.options?.[0]?.commercial?.ready,true,text);
+ }
+ const incomplete=(await answers('We have 1 in stock. Delivered total K17058 to Lusaka. Delivery by 2027-01-12.')).options[0];
+ assert.equal(projectAssessment(incomplete,{revenue:'100000',remaining:'0',fullScope:true},'2027-01-05').state,'NEEDS_EVIDENCE');
+ // Real historical e-GP title, dates and state. Its missing bill of quantities is not an open opportunity or quote.
+ assert.equal(isOpenOpportunity({status:'CLOSED',first_deadline:'2026-12-16T08:00:00Z',verified_at:'2026-12-16T08:30:00Z',buyer_notice_url:'https://eprocure.zppa.org.zm/epps/eawarding/showDetailsOpenedTender.do?resourceId=33689531',checks:[]},new Date('2026-12-27T00:00:00Z')),false);
+});
+
+test('private project check uses explicit landed total, complete cash costs and verified exchange rate; compares on the same basis',async()=>{
+ const o=(await answers(fixtureTerms)).options[0];
+ const data={revenue:'50000',remaining:'25000',targetMargin:'20',fullScope:true,baseline:'17058',baselineComparable:true};
+ const r=projectAssessment(o,data,'2027-01-05');
+ assert.equal(r.state,'ASSESSED');assert.equal(r.landedZmw,15000);assert.equal(r.totalProjectCostZmw,40000);assert.equal(r.marginZmw,10000);assert.equal(r.meetsTarget,true);assert.equal(r.localDifferenceZmw,2058);assert.equal(r.minimumRevenueZmw,50000);
+ assert.equal(projectAssessment(o,{...data,remaining:'35000'},'2027-01-05').meetsTarget,false);
+ assert.equal(projectAssessment(o,{...data,remaining:'',fullScope:false},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(projectAssessment(o,{...data,baselineComparable:false},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(projectAssessment(o,data,'2027-01-16').state,'NEEDS_EVIDENCE');
+ const foreign={...o,deliveredTotal:{currency:'ZAR',amount:10498}};
+ assert.equal(projectAssessment(foreign,data,'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(projectAssessment(foreign,{...data,rate:'1.2829',rateEvidence:'Bank of Zambia 24 December 2026; illustrative rate'},'2027-01-05').landedZmw,13467.88);
+});
+
+test('existing approved enquiry text does not change; new request asks for exact model and all landed costs',()=>{
+ const e={supplier_name:'Fixture',supplier_email:'supplier@example.test',reply_token:'a'.repeat(32)};
+ const old=composeEnquiry(request,e,'replies.example.test');
+ const newer=composeEnquiry({...request,search_notes:{commercial_terms_v1:true}},e,'replies.example.test');
+ assert.doesNotMatch(old.text,/Incoterm/);assert.match(newer.text,/customs clearing/);
+ assert.notEqual(messageHash(old),messageHash(newer));assert.equal(messageHash(old),messageHash(composeEnquiry({...request,search_notes:{}},e,'replies.example.test')));
+});
+
+
+test('source line is server-checked, persisted through email confirmation and refuses approval after an amendment',async()=>{
+ const W=await startWorld();
+ const id='00000000-1111-4000-8000-000000000001',lineId='a'.repeat(24);
+ const row={id:lineId,description:'Lithium battery',model:'Pylontech US3000C',quantity:10,unit:'EACH',sourceUrl:'https://fixture.example/boq.pdf',page:3,row:7,guideline:false};
+ let current={id,title:'Fixture opportunity with actual BOQ',buyer:'Fixture',noticeUrl:'https://fixture.example/notice',where:'Lusaka',forWho:'Installer',requirements:[],respondBy:'2027-01-10T10:00:00Z',respondByLabel:'10 Jan',nextStep:'Official',route:'TENDER',checkedAt:T0.toISOString(),equipment:[row]};
+ W.store.sourceOpportunity=async(k,now)=>k===id&&now<new Date(current.respondBy)?current:null;
+ try{
+  const normal={opportunity_id:id,opportunity_line_id:lineId,opportunity_line_confirmed:'true'};
+  for(const [extra,expected] of [[{opportunity_line_confirmed:false},'OPPORTUNITY_LINE_REVIEW'],[{quantity:11},'OPPORTUNITY_LINE_CHANGED'],[{item_model:'OTHER'},'OPPORTUNITY_LINE_CHANGED'],[{alternatives:['OTHER']},'OPPORTUNITY_LINE_CHANGED'],[{opportunity_line_id:'b'.repeat(24)},'OPPORTUNITY_LINE_CHANGED']]){
+    assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask({...normal,...extra}),Math.random().toString())).body.code,expected);
+  }
+  assert.equal(W.outbox.length,0);
+  assert.equal((await W.call('POST','/api/public/market/sourcing/requests',ask(normal))).status,202);
+  const link=linkFrom(W.outbox[0]);
+  const v=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/verify`,{key:link.key})).body;
+  assert.equal(v.opportunityLine.id,lineId);assert.equal(v.opportunityLine.stillCurrent,true);assert.equal(v.item.quantity,10);
+  assert.equal(W.store.s.requests[0].search_notes.opportunityLine.id,lineId);
+  assert.doesNotMatch(v.picks[0].message.text,/Fixture opportunity|fixture.example\/boq/);
+  current={...current,equipment:[{...row,id:'c'.repeat(24),quantity:15}]};
+  const stale=(await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/view`,{key:link.key})).body;
+  assert.equal(stale.opportunityLine.stillCurrent,false);
+  assert.equal((await W.call('POST',`/api/public/market/sourcing/requests/${link.id}/approve`,{key:link.key,enquiry_ids:[v.picks[0].enquiryId]})).body.code,'OPPORTUNITY_LINE_CHANGED');
+  assert.equal(W.outbox.filter(m=>m.kind==='enquiry').length,0);
+ }finally{await W.close();}
+});
+
+
+const directTerms=`Model: PMP482505012
+We have 1 in stock.
+Equipment total: USD 500
+Incoterm: FCA Johannesburg warehouse
+Country of origin: Netherlands
+Packing details: one box, 30 kg
+Warranty 5 years.
+Valid until 2027-01-15.`;
+
+test('goods-only quote is a separate current import scenario, never a confirmed delivered option or purchase handoff',async()=>{
+ const a=await answers(directTerms);
+ assert.equal(a.state,'NO_CONFIRMED_OPTION');assert.equal(a.importCandidates.length,1);
+ assert.deepEqual(a.importCandidates[0].goodsSubtotal,{amount:500,currency:'USD'});
+ assert.equal(a.importCandidates[0].handover.term,'FCA');assert.equal(a.importCandidates[0].origin,'Netherlands');
+ assert.equal(a.options,undefined);
+ const q=await supplierQuote('Total K2000.');assert.equal(q.facts.unitPrice,null,'generic total is never multiplied as unit price');
+ for(const t of [directTerms.replace('PMP482505012','OTHER123'),directTerms.replace('We have 1','We have 2'),directTerms.replace('FCA Johannesburg warehouse','FOB'),directTerms.replace('USD 500','USD 1,2'),directTerms.replace('Valid until 2027-01-15.',''),directTerms.replace('FCA Johannesburg warehouse','CIF Durban')]){
+   assert.equal((await answers(t)).importCandidates,undefined,t);
+ }
+ const pending=await supplierQuote(directTerms);pending.unconfirmedBecause=['a newer supplier reply has not been checked'];
+ assert.equal(answerForRequest(request,[{id:'s',supplierName:'Supplier',status:'SENT',stillWaiting:false}],[pending],T0).importCandidates,undefined);
+});
+
+test('independent landed estimate needs every charge and its own evidence, date/FX and same scope; returns late if arrival misses project',async()=>{
+ const c=(await answers(directTerms)).importCandidates[0];
+ const source=Object.fromEntries(IMPORT_CHARGES.map(([key])=>[key,{amount:'0',reference:'Confirmed included/no charge on fixture evidence'}]));
+ source.freight={amount:'1500',reference:'Forwarder test quote RFQ-1'};
+ source.insurance={amount:'100',reference:'Insurer test quote INS-1'};
+ source.duty={amount:'600',reference:'Clearing agent test classification and assessment'};
+ source.vat={amount:'800',reference:'Clearing agent test VAT assessment'};
+ const baseline=(await answers(fixtureTerms)).options[0];
+ const data={rate:'22.744',rateDate:'2027-01-05',rateEvidence:'Illustrative dated bank rate',charges:source,arrival:'2027-01-16',arrivalEvidence:'Forwarder fixture ETA',scopeConfirmed:true,comparison:baseline};
+ const r=assessImportRoute(c,data,'2027-01-05');
+ assert.equal(r.state,'ESTIMATE');assert.equal(r.goodsZmw,11372);assert.equal(r.otherCostsZmw,3000);assert.equal(r.estimatedLandedZmw,14372);assert.equal(r.comparableOfferDifferenceZmw,628);assert.equal(r.daysBeforeNeed,4);
+ assert.equal(assessImportRoute(c,{...data,arrival:'2027-01-21'},'2027-01-05').meetsNeedBy,false);
+ assert.equal(assessImportRoute(c,{...data,charges:{...source,duty:{amount:'0',reference:''}}},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,charges:{...source,insurance:{amount:'',reference:'unconfirmed'}}},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,rateDate:'2026-12-20'},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,scopeConfirmed:false},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,arrivalEvidence:''},'2027-01-05').state,'NEEDS_EVIDENCE');
+ assert.equal(assessImportRoute(c,{...data,comparison:{...baseline,quantity:2}},'2027-01-05').comparableOfferDifferenceZmw,null);
+});
+
+test('versioned sourcing enquiries preserve previously approved v1 request wording',()=>{
+ const e={supplier_name:'Fixture',supplier_email:'supplier@example.test',reply_token:'a'.repeat(32)};
+ const v1=composeEnquiry({...request,search_notes:{commercial_terms_v1:true}},e,'replies.example.test');
+ const v2=composeEnquiry({...request,search_notes:{commercial_terms_v1:true,commercial_terms_v2:true}},e,'replies.example.test');
+ assert.doesNotMatch(v1.text,/Equipment total:/);assert.match(v2.text,/Packing details:/);
+ assert.notEqual(messageHash(v1),messageHash(v2));
 });

@@ -1,10 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { discoverListings, type DiscoveryNote, type FoundListing, type PermittedSource } from './marketSourcingDiscovery.js';
-import type { FetchText, ShortlistExclusion } from './marketSourcingSearch.js';
+import { modelKey, type FetchText, type ShortlistExclusion } from './marketSourcingSearch.js';
+import type { EquipmentRequirement } from './marketEquipmentRequirements.js';
 import { composeEnquiry, runApprovedSends, sourcingSendConfig, type ResendMessageId, type ResendSend } from './marketSourcingSend.js';
 import { approveEnquiries, planShortlist, requestAnswer, supabaseSourcingWorkStore, type SourcingWorkStore } from './marketSourcingWork.js';
 import type { RequestAnswer } from './marketSourcingQuotes.js';
+import { openOpportunity, type Opportunity } from './marketOpportunities.js';
 import { sourcingInboundConfig } from './marketSourcingReplies.js';
 
 // Enerlectra Market sourcing: the installer's private request, start to finish, with no workspace
@@ -42,7 +44,7 @@ export function sourcingCarriesThrough(env: NodeJS.ProcessEnv, permittedSourceCo
 }
 
 export type NewRequestInput = {
-  item_model: unknown; alternatives?: unknown; quantity: unknown; destination_city: unknown; destination_country: unknown; need_by: unknown; email: unknown;
+  item_model: unknown; alternatives?: unknown; quantity: unknown; destination_city: unknown; destination_country: unknown; need_by: unknown; email: unknown; opportunity_id?: unknown; opportunity_line_id?: unknown; opportunity_line_confirmed?: unknown;
 };
 
 export type RequestRow = {
@@ -51,11 +53,12 @@ export type RequestRow = {
   search_ran_at: string | null; search_notes: SearchNotes; created_at: string;
 };
 
-export type SearchNotes = { sources?: DiscoveryNote[]; excluded?: ShortlistExclusion[]; picks?: number };
+export type SearchNotes = { sources?: DiscoveryNote[]; excluded?: ShortlistExclusion[]; picks?: number; commercial_terms_v1?: boolean; commercial_terms_v2?:boolean; opportunity?: Opportunity; opportunityLine?:EquipmentRequirement };
 
 export interface RequestFlowStore extends SourcingWorkStore {
-  insertRequest(row: Omit<RequestRow, 'id' | 'created_at' | 'email_verified_at' | 'search_ran_at' | 'search_notes'> & { summary: string; consent_text: string }): Promise<RequestRow>;
+  insertRequest(row: Omit<RequestRow, 'id' | 'created_at' | 'email_verified_at' | 'search_ran_at' | 'search_notes'> & { summary: string; consent_text: string; search_notes?: SearchNotes }): Promise<RequestRow>;
   requestRow(id: string): Promise<RequestRow | null>;
+  sourceOpportunity?(id:string,now:Date):Promise<Opportunity|null>;
   recentRequestsFor(email: string, sinceIso: string): Promise<number>;
   markVerified(id: string, at: string): Promise<boolean>;
   saveSearch(id: string, at: string, notes: SearchNotes): Promise<void>;
@@ -107,9 +110,23 @@ export async function submitRequest(deps: FlowDeps, input: NewRequestInput): Pro
   const r = validateRequest(input, now);
   if (await deps.store.recentRequestsFor(r.email, new Date(now.getTime() - 86_400_000).toISOString()) >= 5) throw new FlowError('TOO_MANY_REQUESTS', 429);
   const key = randomBytes(32).toString('base64url');
+  let opportunity: Opportunity|null = null;let opportunityLine:EquipmentRequirement|null=null;
+  if(input.opportunity_id != null && input.opportunity_id !== ''){
+    if(typeof input.opportunity_id !== 'string'||!/^([0-9a-f]{8}-){1}[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.opportunity_id) || !deps.store.sourceOpportunity)
+      throw new FlowError('OPPORTUNITY_NOT_OPEN',409);
+    opportunity=await deps.store.sourceOpportunity(input.opportunity_id,now);
+    if(!opportunity)throw new FlowError('OPPORTUNITY_NOT_OPEN',409);
+  }
+  if(input.opportunity_line_id!=null&&input.opportunity_line_id!==''){
+    if(typeof input.opportunity_line_id!=='string'||!opportunity||!/^([0-9a-f]{24})$/.test(input.opportunity_line_id)||!(input.opportunity_line_confirmed===true||input.opportunity_line_confirmed==='true'))
+      throw new FlowError('OPPORTUNITY_LINE_REVIEW',409);
+    opportunityLine=opportunity.equipment?.find(l=>l.id===input.opportunity_line_id)??null;
+    if(!opportunityLine||opportunityLine.quantity!==r.quantity||(opportunityLine.model&&(modelKey(opportunityLine.model)!==modelKey(r.item_model)||r.alternatives.length>0)))
+      throw new FlowError('OPPORTUNITY_LINE_CHANGED',409);
+  }
   const row = await deps.store.insertRequest({ buyer_email: r.email, status: 'PENDING_EMAIL', item_model: r.item_model, alternatives: r.alternatives, quantity: r.quantity,
     destination_city: r.destination_city, destination_country: r.destination_country, need_by: r.need_by, request_key_hash: keyHash(key), verify_sent_at: now.toISOString(),
-    summary: `${r.quantity} x ${r.item_model} to ${r.destination_city}, ${r.destination_country} by ${r.need_by}`, consent_text: SOURCING_CONSENT });
+    summary: `${r.quantity} x ${r.item_model} to ${r.destination_city}, ${r.destination_country} by ${r.need_by}`, consent_text: SOURCING_CONSENT, ...(opportunity?{search_notes:{opportunity,...(opportunityLine?{opportunityLine}:{})}}:{}) });
   const link = `${deps.config.site}/market/source/#r=${row.id}&k=${key}`;
   await deps.sendEmail({ idempotencyKey: `market-sourcing-verify-${row.id}`, from: deps.config.from, to: r.email,
     subject: `Confirm your request: ${r.quantity} x ${r.item_model}`,
@@ -139,7 +156,7 @@ export async function verifyAndSearch(deps: FlowDeps, id: unknown, key: unknown)
     await deps.store.markVerified(row.id, now.toISOString());
   }
   const fresh = await deps.store.requestRow(row.id) as RequestRow;
-  if (fresh.status === 'OPEN' && !fresh.search_ran_at) await searchForRequest(deps, fresh);
+  if (fresh.status === 'OPEN' && !fresh.search_ran_at) { await checkOpportunityForAction(deps,fresh); await searchForRequest(deps, fresh); }
   return viewRequest(deps, id, key);
 }
 
@@ -149,7 +166,7 @@ export async function searchForRequest(deps: Pick<FlowDeps, 'store' | 'env' | 'n
   const found = await discoverListings(await deps.store.permittedSources(), [row.item_model, ...row.alternatives], { env: deps.env, fetchText: deps.fetchText, fetchJson: deps.fetchJson, now });
   if (found.listings.length) await deps.store.upsertListings(found.listings);
   const plan = await planShortlist(deps.store, row.id, now);
-  await deps.store.saveSearch(row.id, now.toISOString(), { sources: found.notes, excluded: plan.excluded, picks: plan.picks.length });
+  await deps.store.saveSearch(row.id, now.toISOString(), { sources: found.notes, excluded: plan.excluded, picks: plan.picks.length, commercial_terms_v1: true,commercial_terms_v2:true, ...(row.search_notes?.opportunity?{opportunity:row.search_notes.opportunity}:{}), ...(row.search_notes?.opportunityLine?{opportunityLine:row.search_notes.opportunityLine}:{}) });
 }
 
 export type RequestView = {
@@ -157,6 +174,8 @@ export type RequestView = {
   stage: 'CONFIRM_EMAIL' | 'SEARCHING' | 'NO_MATCH' | 'READY_TO_APPROVE' | 'IN_PROGRESS' | 'CANCELLED' | 'CLOSED';
   picks: Array<{ enquiryId: string; supplier: string; reason: string; unknowns: string[]; status: string; message: { to: string; subject: string; text: string } }>;
   excluded: Array<{ supplier: string; why: string }>; sources: DiscoveryNote[]; answer: RequestAnswer | null;
+  opportunity?: Opportunity & { stillOpen:boolean };
+  opportunityLine?: EquipmentRequirement & { stillCurrent:boolean };
   approval: { followUpMax: number; followUpAfterDays: number; validUntil: string; revoked: boolean } | null;
 };
 
@@ -180,17 +199,30 @@ export async function viewRequest(deps: FlowDeps, id: unknown, key: unknown): Pr
       : [`none of the permitted sources lists ${row.item_model}`], nextStep: 'You can try an alternative model, a later date, or stop here. No supplier was contacted.' };
   } else if (!approval) stage = 'READY_TO_APPROVE';
   else { stage = 'IN_PROGRESS'; answer = await requestAnswer(deps.store, row.id, now); }
+  // The link can remain useful after a notice closes. It must not imply an active tender.
+  const source=notes.opportunity;
+  const current=source&&deps.store.sourceOpportunity?await deps.store.sourceOpportunity(source.id,now).catch(()=>null):null;
   return {
-    id: row.id, status: row.status, stage, picks, excluded, sources: notes.sources ?? [], answer,
+    ...(source?{opportunity:{...(current??source),stillOpen:Boolean(current)}}:{}), ...(notes.opportunityLine?{opportunityLine:{...notes.opportunityLine,stillCurrent:Boolean(current?.equipment?.some(l=>l.id===notes.opportunityLine!.id))}}:{}), id: row.id, status: row.status, stage, picks, excluded, sources: notes.sources ?? [], answer,
     item: { model: row.item_model, alternatives: row.alternatives, quantity: row.quantity, destination: `${row.destination_city}, ${row.destination_country}`, needBy: row.need_by },
     approval: approval ? { followUpMax: approval.follow_up_max, followUpAfterDays: approval.follow_up_after_days, validUntil: approval.valid_until, revoked: Boolean(approval.revoked_at) } : null,
   };
+}
+
+async function checkOpportunityForAction(deps:FlowDeps,row:RequestRow):Promise<void>{
+ const source=row.search_notes?.opportunity;if(!source)return;
+ const current=deps.store.sourceOpportunity?await deps.store.sourceOpportunity(source.id,deps.now()):null;
+ if(!current)throw new FlowError('OPPORTUNITY_NOT_OPEN',409);
+ const line=row.search_notes?.opportunityLine;
+ if(line&&!current.equipment?.some(l=>l.id===line.id&&l.quantity===row.quantity&&(!l.model||modelKey(l.model)===modelKey(row.item_model))))
+   throw new FlowError('OPPORTUNITY_LINE_CHANGED',409);
 }
 
 /** Step 4: the buyer approves the exact enquiries once. Sends at once when sending is switched on. */
 export async function approveRequest(deps: FlowDeps, id: unknown, key: unknown, input: { enquiry_ids?: unknown; follow_up_max?: unknown; follow_up_after_days?: unknown }): Promise<RequestView> {
   const row = await openRequest(deps, id, key);
   if (row.status !== 'OPEN') throw new FlowError('REQUEST_NOT_OPEN', 409);
+  await checkOpportunityForAction(deps,row);
   if (await deps.store.latestApproval(row.id)) throw new FlowError('ALREADY_APPROVED', 409);
   const ids = Array.isArray(input.enquiry_ids) ? input.enquiry_ids.filter((v): v is string => typeof v === 'string') : [];
   const followUpMax = input.follow_up_max === undefined ? 1 : Number(input.follow_up_max);
@@ -224,6 +256,7 @@ export function supabaseRequestFlowStore(db: SupabaseClient): RequestFlowStore {
   const columns = 'id,buyer_email,status,item_model,alternatives,quantity,destination_city,destination_country,need_by,request_key_hash,email_verified_at,verify_sent_at,search_ran_at,search_notes,created_at';
   return {
     ...work,
+    async sourceOpportunity(id,now){return openOpportunity(db,id,now);},
     async insertRequest(row) { return must(await db.from('market_sourcing_requests').insert(row).select(columns).single()) as RequestRow; },
     async requestRow(id) { return must(await db.from('market_sourcing_requests').select(columns).eq('id', id).maybeSingle()) as RequestRow | null; },
     async recentRequestsFor(email, since) {
