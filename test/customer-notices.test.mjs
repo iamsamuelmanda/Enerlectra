@@ -62,3 +62,15 @@ test('WhatsApp template sender posts body parameters and refuses unsafe paramete
     bodyParameters: ['line one\nline two'], accessToken: 'test-token', graphApiVersion: 'v24.0',
   }, async () => { throw new Error('must not be called'); }), /WHATSAPP_OUTBOUND_PAYLOAD_INVALID/);
 });
+
+test('lifecycle updates distinguish installation, commissioning acceptance and completed visit without claiming repair or service restoration',async()=>{
+ const {composeLifecycleUpdate}=await import('../server/src/services/customerNotices.ts');
+ const base={customerName:'Mwila',organizationName:'Sunrise Solar'};
+ assert.match(composeLifecycleUpdate({...base,purpose:'INSTALLATION_STATUS_UPDATE',status:'INSTALLED'}).text,/Testing and handover are separate/);
+ assert.match(composeLifecycleUpdate({...base,purpose:'INSTALLATION_STATUS_UPDATE',status:'OPEN',equipmentRecorded:true}).text,/handover is not yet recorded/);
+ assert.match(composeLifecycleUpdate({...base,purpose:'COMMISSIONING_STATUS_UPDATE',status:'PASSED'}).text,/Acceptance is still pending/);
+ assert.match(composeLifecycleUpdate({...base,purpose:'COMMISSIONING_STATUS_UPDATE',status:'FAILED'}).text,/Further checks are needed/);
+ assert.match(composeLifecycleUpdate({...base,purpose:'SERVICE_VISIT_STATUS_UPDATE',status:'COMPLETED'}).text,/problem remains/);
+ assert.throws(()=>composeLifecycleUpdate({...base,purpose:'SERVICE_VISIT_STATUS_UPDATE',status:'UNKNOWN'}),/STATUS_UNKNOWN/);
+ assert.equal(whatsappTemplateFor('PAYGO_PAYMENT_RECEIVED',{message_templates:{PAYGO_PAYMENT_RECEIVED:{name:'enerlectra_payment_received',language:'en'}}}),null);
+});

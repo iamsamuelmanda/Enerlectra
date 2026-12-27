@@ -3,6 +3,7 @@ import { articleText, publicHttpUrl } from './marketSource.js';
 import type { FetchText } from './marketSourcingSearch.js';
 import { fetchReceivedEmail, isAutoReply, newReplyToken, receivedEmailId, threadIdsOf, type FetchLike, type ReceivedEmail } from './marketSourcingReplies.js';
 import { downloadReplyAttachment } from './marketSourcingQuotes.js';
+import { htmlEquipmentRequirements, linkedEquipmentPdf, pdfEquipmentRequirements } from './marketEquipmentRequirements.js';
 import { isDemandPdf } from './marketDemandPdf.js';
 import { DEMAND_USER_AGENT, findCandidates, verifyLead, verifyDemandPdf, type DemandSource, type LeadRow, type NoticeText, type Verification } from './marketDemandLeads.js';
 import { composeOffer, installerAnswer, rankInstallers, respondBy, type InstallerRow } from './marketDemandMatch.js';
@@ -31,6 +32,7 @@ export interface DemandStore {
   leadsWithStatus(status: string, limit: number): Promise<LeadRow[]>;
   lead(id: string): Promise<LeadRow | null>;
   pendingPdfReviews?(limit: number): Promise<LeadRow[]>;
+  dueNoticeReviews?(limit:number,cutoff:string):Promise<LeadRow[]>;
   saveVerification(leadId: string, v: Verification, now: string, previousStatus?: string): Promise<void>;
   setLeadStatus(leadId: string, from: string[], to: string, reasons: string[]): Promise<boolean>;
   setLeadOutcome(leadId: string, outcome: string, inboundId: string, at: string): Promise<void>;
@@ -71,12 +73,12 @@ export interface DemandStore {
 /** A FetchText that only reaches public https addresses, checks every redirect, and caps the size. */
 export function safeFetchText(fetchImpl: typeof fetch = fetch): FetchText {
   return async (raw: string) => {
-    let current = raw;
+    let current = raw; let origin:string;try{origin=new URL(raw).origin;}catch{return {ok:false,status:0,text:async()=>''};}
     for (let hop = 0; hop < 5; hop++) {
       const url = await publicHttpUrl(current);
-      if (!url || url.protocol !== 'https:') return { ok: false, status: 0, text: async () => '' };
+      if (!url || url.protocol !== 'https:' || url.origin!==origin) return { ok: false, status: 0, text: async () => '' };
       const response = await fetchImpl(url.href, { redirect: 'manual', headers: { 'User-Agent': DEMAND_USER_AGENT, Accept: 'text/html,text/plain;q=0.9' }, signal: AbortSignal.timeout(15_000) });
-      if (response.status >= 300 && response.status < 400 && response.headers.get('location')) { current = new URL(response.headers.get('location') as string, url).href; continue; }
+      if (response.status >= 300 && response.status < 400 && response.headers.get('location')) { await response.body?.cancel(); current = new URL(response.headers.get('location') as string, url).href; continue; }
       const type = response.headers.get('content-type') ?? '';
       return { ok: response.ok && (!type || /html|text|xml/i.test(type)), status: response.status, text: async () => (await response.text()).slice(0, 3_000_000) };
     }
@@ -91,7 +93,7 @@ export async function readNotice(url: string, fetchText: FetchText): Promise<Not
   const html = await page.text();
   const article = articleText(html);
   const text = article.text.length >= 200 ? article.text : html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/[ \t]+/g, ' ').slice(0, 60_000);
-  return text.trim().length >= 80 ? { url, title: article.title, text } : null;
+  return text.trim().length >= 80 ? { url, title: article.title, text, equipment:htmlEquipmentRequirements(html,url), linkedEquipmentPdf:linkedEquipmentPdf(html,url) } : null;
 }
 
 // ---------- The worker ----------
@@ -113,7 +115,9 @@ export async function demandTick(deps: TickDeps, now: Date): Promise<TickReport>
     }
     const found = await store.leadsWithStatus('FOUND', 10);
     const earlier = deps.readPdf ? await store.pendingPdfReviews?.(5) ?? [] : [];
-    for (const lead of [...found, ...earlier]) {
+    const due=await store.dueNoticeReviews?.(3,new Date(now.getTime()-24*3600000).toISOString())??[];
+    for (const lead of [...found, ...earlier,...due]) {
+      if(lead.status==='VERIFIED'&&!sources.some(s=>s.id===lead.source_id&&s.buyer_domain===lead.buyer_domain))continue;
       let verification: Verification;
       if (lead.buyer_notice_url && isDemandPdf(lead.buyer_notice_url)) {
         const source = sources.find(s => s.id === lead.source_id && s.buyer_domain === lead.buyer_domain);
@@ -123,6 +127,14 @@ export async function demandTick(deps: TickDeps, now: Date): Promise<TickReport>
         verification = verifyDemandPdf(lead, pages, now);
       } else {
         const notice = lead.buyer_notice_url && lead.buyer_domain ? await readNotice(lead.buyer_notice_url, deps.fetchText).catch(() => null) : null;
+        // A public notice can explicitly link one BOQ/specification document on the same buyer host.
+        // Do not follow ambiguous documents or a PDF from an unapproved source, and do not promote
+        // the notice's verification status just because a table was found.
+        const source=sources.find(s=>s.id===lead.source_id&&s.buyer_domain===lead.buyer_domain);
+        if(notice?.linkedEquipmentPdf&&source?.list_url&&deps.readPdf&&notice.equipment?.state!=='PARTIAL'){
+          const pages=await deps.readPdf(notice.linkedEquipmentPdf,source.list_url).catch(()=>null);
+          if(pages)notice.equipment=pdfEquipmentRequirements(pages,notice.linkedEquipmentPdf);
+        }
         verification = verifyLead(lead, notice, now);
       }
       await store.saveVerification(lead.id, verification, now.toISOString(), lead.status);
@@ -395,6 +407,12 @@ export function supabaseDemandStore(db: SupabaseClient): DemandStore {
         .order('created_at').limit(limit);
       fail('READ_PDF_REVIEWS', error);
       return (data ?? []).map(r => lead(r as Record<string, unknown>));
+    },
+    async dueNoticeReviews(limit,cutoff){
+      const {data,error}=await db.from('market_demand_leads').select(LEAD_COLUMNS+',market_demand_sources!inner(enabled,kind,permission)')
+        .eq('status','VERIFIED').eq('buyer_domain_basis','SOURCE').eq('market_demand_sources.enabled',true).eq('market_demand_sources.kind','BUYER_PAGE')
+        .eq('market_demand_sources.permission','ROBOTS_ALLOWED_PAGES').lt('verified_at',cutoff).order('verified_at').limit(limit);
+      fail('READ_NOTICE_REVIEWS',error);return (data??[]).map(r=>lead(r as unknown as Record<string,unknown>));
     },
     async saveVerification(leadId, v, now, previousStatus = 'FOUND') {
       let write = db.from('market_demand_leads').update({

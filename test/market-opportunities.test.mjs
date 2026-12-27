@@ -4,6 +4,7 @@ import express from 'express';
 import { createPublicMarketRouter } from '../server/src/routes/publicMarket.ts';
 import { renderDealPage } from '../server/src/routes/marketDealPage.ts';
 import { cacheSecondsFor, isOpenOpportunity, openOpportunities, routeOf, toOpportunity } from '../server/src/services/marketOpportunities.ts';
+import { htmlEquipmentRequirements } from '../server/src/services/marketEquipmentRequirements.ts';
 import { sourcingCarriesThrough } from '../server/src/services/marketSourcingRequests.ts';
 import { createPublicMarketSourcingRouter } from '../server/src/routes/publicMarketSourcing.ts';
 
@@ -143,4 +144,14 @@ test('"Find equipment" waits until a request can be carried through to an answer
   const formOnly = await status({ ...READY_ENV, MARKET_SOURCING_WORKER_ENABLED: 'false' }, 2);
   assert.deepEqual([formOnly.open, formOnly.ready], [true, false], 'A form that accepts requests but goes nowhere does not count');
   assert.deepEqual([(await status(READY_ENV, 0)).ready, (await status(READY_ENV, 2)).ready, (await status(READY_ENV, new Error('down'))).ready], [false, true, false]);
+});
+
+
+test('only safe buyer-origin structured equipment metadata is exposed for an existing verified opportunity',()=>{
+ const lead=emailRfq();const own=htmlEquipmentRequirements('<table><tr><th>Description</th><th>Model</th><th>Qty</th><th>Unit</th></tr><tr><td>Hybrid inverter</td><td>PMP482505012</td><td>4</td><td>Each</td></tr></table>',lead.buyer_notice_url);
+ lead.checks[0].equipment={...own,rows:[...own.rows,{...own.rows[0],sourceUrl:'https://elsewhere.example/secret.pdf'},{...own.rows[0],description:'contact secret@example.test for Solar equipment'}]};
+ const o=toOpportunity(lead,NOW);assert.equal(o.equipment.length,1);
+ assert.equal(toOpportunity(lead,new Date(NOW.getTime()+25*3600000)).equipment,undefined,'old source quantities are not presented as current');assert.equal(o.equipment[0].quantity,4);
+ assert.equal(o.equipment[0].model,'PMP482505012');assert.doesNotMatch(JSON.stringify(o),/secret@example|elsewhere/);
+ assert.equal(isOpenOpportunity({...lead,status:'REVIEW'},NOW),false);
 });

@@ -1,3 +1,4 @@
+import { marketPurchaseOutcome } from '../services/marketPurchaseOutcome.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -42,6 +43,19 @@ const MOVEMENT_ERRORS_LIST: [string, number, string][] = [
   ['STOCK_CAPABILITY_REQUIRED', 409, 'Turn on Stock to record stock'],
   ['STOCK_MOVEMENT_INVALID', 422, 'Check the movement details'],
   ['PURCHASING_AUTHORITY_REQUIRED', 403, 'Ordering needs purchasing access'],
+  ['MARKET_OFFER_NOT_FOUND',404,'Sign in with the email used for the verified Market request.'],
+  ['MARKET_OFFER_STALE',409,'The supplier offer is no longer current. Check Market for a newer response.'],
+  ['MARKET_OFFER_TERMS_INVALID',422,'The exact quantity, delivered total or delivery date must be confirmed before preparing a purchase.'],
+  ['MARKET_OFFER_USED',409,'This offer already has a purchase order. Review the existing order instead.'],
+  ['MARKET_OFFER_SUPPLIER_MISMATCH',422,'Choose the supplier contact with the email used for this offer.'],
+  ['MARKET_COST_AUTHORITY_REQUIRED',403,'Purchasing and evidence access are required to record actual landed cost.'],
+  ['MARKET_COST_INVALID',422,'Check amount, currency, document reference and explicit confirmation.'],
+  ['MARKET_COST_ORDER_NOT_FOUND',404,'Market purchase order not found.'],
+  ['MARKET_COST_SCOPE_NOT_RECEIVED',409,'Receive the full original equipment quantity in the original quote currency first.'],
+  ['MARKET_COST_DOCUMENT_REQUIRED',422,'Choose an uploaded source document from this business.'],
+  ['MARKET_COST_RECORD_CONFLICT',409,'This recording reference was already used.'],
+  ['MARKET_COST_STALE',409,'Actual cost evidence was updated. Review the current record before correcting it.'],
+  ['MARKET_OFFER_CONFIRM_REQUIRED',422,'Review and confirm the equipment and supplier offer first.'],
   ['PURCHASE_SUPPLIER_INVALID', 422, 'Choose a supplier from your contacts'],
   ['PURCHASE_LINES_REQUIRED', 422, 'Add at least one product line'],
   ['PURCHASE_LINE_INVALID', 422, 'Each line needs an active product, a quantity above zero and a cost'],
@@ -357,13 +371,14 @@ export function createStockRouter(db: SupabaseClient): Router {
   });
 
   // Buying, counting and after-sales (migration 242). Each write goes through one database function.
-  const forward = (path: string, fn: string, mode: 'stock' | 'purchasing', shape: (req: Request) => Record<string, unknown> | null, action: string, fallback: string) =>
+  const forward = (path: string, fn: string, mode: 'stock' | 'purchasing', shape: (req: Request) => Record<string, unknown> | null, action: string, fallback: string, extraPermission?:string) =>
     router.post(path, async (req, res) => {
       try {
         const t = await resolve(req);
         if (!t.operatingContext.capabilities.includes('STOCK')) return res.status(409).json({ error: 'Turn on Stock to use it', code: 'CAPABILITY_NOT_ENABLED' });
         const permission = mode === 'stock' ? 'stock.write' : 'purchasing.write';
         if (!t.permissions.includes(permission)) return res.status(403).json({ error: mode === 'stock' ? 'Your role cannot change stock' : 'Ordering needs purchasing access', code: 'MISSING_PERMISSION', permission });
+        if(extraPermission&&!t.permissions.includes(extraPermission))return res.status(403).json({error:'Your role cannot read the source evidence',code:'MISSING_PERMISSION',permission:extraPermission});
         const args = shape(req);
         if (!args) return res.status(422).json({ error: 'Check the details', code: 'STOCK_REQUEST_INVALID' });
         const { data, error } = await db.rpc(fn, { p_organization_id: t.organizationId, p_actor_id: t.actorId, ...args });
@@ -379,6 +394,29 @@ export function createStockRouter(db: SupabaseClient): Router {
     const more = extra ? extra(obj(req) ?? {}) : {};
     return more ? { [idKey]: req.params[param], ...more } : null;
   };
+  router.get('/market-offers/:offerId',async(req,res)=>{
+    try{
+      const t=await resolve(req);
+      if(!t.operatingContext.capabilities.includes('STOCK'))return res.status(409).json({error:'Turn on Stock to use it'});
+      if(!t.permissions.includes('purchasing.write'))return res.status(403).json({error:'Ordering needs purchasing access'});
+      if(!UUID.test(req.params.offerId))return res.status(404).json({error:'Market offer not found'});
+      const {data,error}=await db.rpc('read_market_offer_for_purchase',{p_organization_id:t.organizationId,p_actor_id:t.actorId,p_offer_id:req.params.offerId});
+      if(error)throw error;
+      res.set('Cache-Control','no-store');return res.json({offer:data,organizationId:t.organizationId});
+    }catch(error){return fail(res,error,'Could not load this Market offer');}
+  });
+  forward('/market-offers/:offerId/purchase-order','prepare_market_offer_purchase','purchasing',req=>{
+    const b=obj(req);if(!b||!UUID.test(req.params.offerId)||Object.keys(b).some(k=>!['id','supplierId','productId','confirmed','expectedVersion'].includes(k))
+      ||!UUID.test(String(b.id??''))||!UUID.test(String(b.supplierId??''))||!UUID.test(String(b.productId??''))||b.confirmed!==true||typeof b.expectedVersion!=='string'||! /^[a-f0-9]{32}$/.test(b.expectedVersion))return null;
+    return {p_offer_id:req.params.offerId,p_order_id:b.id,p_supplier_id:b.supplierId,p_product_id:b.productId,p_confirmed:true,p_expected_version:b.expectedVersion};
+  },'MARKET_OFFER_PURCHASE_PREPARED','Could not prepare this Market purchase');
+  forward('/purchase-orders/:orderId/market-cost','record_market_purchase_cost_evidence','purchasing',req=>{
+    const b=obj(req);if(!b||!UUID.test(String(req.params.orderId))||Object.keys(b).some(k=>!['id','documentId','actualTotal','currency','reference','confirmed','supersedesId','correctionReason'].includes(k))
+    ||!UUID.test(String(b.id??''))||!UUID.test(String(b.documentId??''))||typeof b.actualTotal!=='number'||!Number.isFinite(b.actualTotal)||b.actualTotal<=0||b.actualTotal>999999999999.99
+    ||typeof b.currency!=='string'||!/^[A-Z]{3}$/.test(b.currency)||typeof b.reference!=='string'||b.reference.trim().length<3||b.reference.length>200||b.confirmed!==true
+    ||(b.supersedesId!==undefined&&!UUID.test(String(b.supersedesId)))||(b.correctionReason!==undefined&&(typeof b.correctionReason!=='string'||b.correctionReason.trim().length<3||b.correctionReason.length>400)))return null;
+    return {p_order_id:req.params.orderId,p_record_id:b.id,p_document_id:b.documentId,p_actual_total:b.actualTotal,p_currency:b.currency,p_reference:b.reference,p_confirmed:true,p_supersedes_id:b.supersedesId??null,p_correction_reason:b.correctionReason??null};
+  },'MARKET_PURCHASE_COST_RECORDED','Could not record the actual landed cost','observation.read');
   forward('/purchase-orders', 'save_purchase_order', 'purchasing', withId('p_order_id'), 'PURCHASE_ORDER_SAVED', 'Could not save this order');
   forward('/purchase-orders/:orderId/status', 'set_purchase_order_status', 'purchasing', pathId('p_order_id', 'orderId', b => ['ORDERED','DRAFT','CANCELLED','CLOSED'].includes(b.status) && (b.reason === undefined || typeof b.reason === 'string') ? { p_status: b.status, p_reason: b.reason ?? null } : null), 'PURCHASE_ORDER_STATUS_CHANGED', 'Could not update this order');
   forward('/purchase-orders/:orderId/receipts', 'receive_purchase_order', 'stock', req => { const b = obj(req); if (!b || typeof b.id !== 'string' || !UUID.test(b.id) || !UUID.test(String(req.params.orderId))) return null; const { id, ...payload } = b; return { p_receipt_id: id, p_payload: { ...payload, purchaseOrderId: req.params.orderId } }; }, 'PURCHASE_ORDER_RECEIVED', 'Could not receive against this order');
@@ -406,8 +444,22 @@ export function createStockRouter(db: SupabaseClient): Router {
       if ((lines as any).error) throw (lines as any).error;
       if ((suppliers as any).error) throw (suppliers as any).error;
       const names = new Map(((suppliers as any).data ?? []).map((p: any) => [p.id, p.display_name]));
-      return res.json({ orders: (orders.data ?? []).map((o: any) => ({ ...o, supplierName: names.get(o.supplier_party_id) ?? null,
-        lines: ((lines as any).data ?? []).filter((l: any) => l.purchase_order_id === o.id).sort((a: any, b: any) => a.line_number - b.line_number) })),
+      const origins=ids.length?await db.from('market_offer_purchase_origins').select('purchase_order_id,offer_snapshot').eq('organization_id',t.organizationId).in('purchase_order_id',ids):{data:[],error:null};
+      if(origins.error)throw origins.error;
+      const linked=(origins.data??[]).map((o:any)=>o.purchase_order_id);
+      const canReadCost=t.permissions.includes('observation.read')&&(t.permissions.includes('purchasing.read')||t.permissions.includes('purchasing.write'));
+      const [receipts,costs]=await Promise.all([
+        linked.length?db.from('purchase_receipts').select('purchase_order_id,created_at').eq('organization_id',t.organizationId).in('purchase_order_id',linked):Promise.resolve({data:[],error:null}),
+        linked.length&&canReadCost?db.from('market_purchase_cost_evidence').select('id,purchase_order_id,actual_total,currency,recorded_at,reference,evidence_document_id').eq('organization_id',t.organizationId).in('purchase_order_id',linked).order('recorded_at',{ascending:false}).order('id',{ascending:false}):Promise.resolve({data:[],error:null})
+      ]);
+      if(receipts.error)throw receipts.error;if(costs.error)throw costs.error;
+      return res.json({ orders: (orders.data ?? []).map((o: any) => {
+        const orderLines=((lines as any).data??[]).filter((l:any)=>l.purchase_order_id===o.id).sort((a:any,b:any)=>a.line_number-b.line_number);
+        const origin=(origins.data??[]).find((r:any)=>r.purchase_order_id===o.id);
+        const latestCost=(costs.data??[]).find((r:any)=>r.purchase_order_id===o.id)??null;
+        return {...o,supplierName:names.get(o.supplier_party_id)??null,lines:orderLines,
+          ...(origin?{marketOutcome:marketPurchaseOutcome(o,orderLines,origin,(receipts.data??[]).filter((r:any)=>r.purchase_order_id===o.id),latestCost,canReadCost,canReadCost&&t.permissions.includes('purchasing.write'))}:{})};
+      }),
         canOrder: t.permissions.includes('purchasing.write'), canReceive: t.permissions.includes('stock.write') });
     } catch (error) { return fail(res, error, 'Could not load purchase orders'); }
   });

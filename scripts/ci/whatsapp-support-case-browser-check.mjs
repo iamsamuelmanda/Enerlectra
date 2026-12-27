@@ -18,7 +18,7 @@ const caseId = '7a44cf17-9b42-4369-9b29-554e984d49c7';
 const siteId = '23fa2c4b-826e-45f5-b137-7bfc07bcd3e8';
 const user = { id: '79386309-8b53-4718-a16d-56159c57d568', aud: 'authenticated', role: 'authenticated', email: 'owner@example.test', app_metadata: {}, user_metadata: {} };
 const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user };
-const permissions = ['organization.read', 'organization.manage', 'communication.read', 'communication.send', 'customer.read', 'customer.write', 'site.read', 'site.write', 'work.read', 'work.execute', 'work.assign', 'situation.read', 'asset.read', 'relationship.read','sales.read','sales.write','stock.read','stock.write'];
+const permissions = ['organization.read', 'organization.manage', 'communication.read', 'communication.send', 'customer.read', 'customer.write', 'site.read', 'site.write', 'work.read', 'work.execute', 'work.assign', 'situation.read', 'asset.read', 'relationship.read','sales.read','sales.write','stock.read','stock.write','purchasing.read','purchasing.write','observation.read','observation.write'];
 const keys = ['CUSTOMER_SUPPORT', 'SITE_MANAGEMENT', 'CUSTOMER_MANAGEMENT', 'FIELD_SERVICE', 'PAYMENT_RECONCILIATION', 'COLLECTIONS','STOCK','SALES'];
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 
@@ -34,10 +34,12 @@ try {
     let shared = '', applications=0, imports=0, reversals=0;
     const productId='aaaaaaaa-0000-4000-8000-000000000090', emptyId='aaaaaaaa-0000-4000-8000-000000000091',unknownId='aaaaaaaa-0000-4000-8000-000000000092';
     const quoteId='aaaaaaaa-0000-4000-8000-000000000093', locationId='aaaaaaaa-0000-4000-8000-000000000094';
-    const products=[[productId,'Fixture inverter','INV'],[emptyId,'Fixture batteries','BAT'],[unknownId,'Fixture cable','CBL']].map(([id,name,sku])=>({id,name,sku,unit:'each',status:'ACTIVE',sale_price:200,onHand:id===productId?6:0,low:id===productId}));
+    const products=[[productId,'Fixture inverter','INV'],[emptyId,'Fixture batteries','BAT'],[unknownId,'Fixture cable','CBL']].map(([id,name,sku])=>({id,name,sku,unit:'each',status:'ACTIVE',sale_price:200,onHand:id===productId?6:0,low:id===productId,levels:id===productId?[{locationId,quantity:6}]:[]}));
     const quote={id:quoteId,status:'SENT',quote_number:'QT-FIXTURE',customer_id:customerId,total:200,subtotal:200,tax_total:0,currency:'ZMW',updated_at:recent};
     const lines=[{line_number:1,product_id:productId,description:'Fixture inverter',quantity:4,unit_price:200,tax_rate:0,line_subtotal:800,line_tax:0}];
     const holds=[];
+    const supplierId='aaaaaaaa-0000-4000-8000-000000000095', purchaseOrders=[];
+    const offerId='aaaaaaaa-0000-4000-8000-000000000096';let marketOrder=null;
     const obligationId='aaaaaaaa-0000-4000-8000-000000000088';
     const balance=()=>100-(applications-reversals)*25.5;
     const caseRecord = () => ({ id: caseId, title: 'The inverter keeps beeping and the lights are off', status: 'OPEN', category: 'Fault', created_at: recent, updated_at: recent, customer_id: customerId, site_id: siteId,
@@ -63,12 +65,40 @@ try {
       if (p === '/api/workspace/capabilities') return route.fulfill({ json: { organizationId: org, capabilities: [], registry: { entries: keys.map((key) => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), connectionsVisible: true, connections: [] } } });
       if(p==='/api/sales/summary')return route.fulfill({json:{quotes:[quote],invoices:[],outstanding:0,canWrite:true}});
       if(p==='/api/sales/quotes/'+quoteId)return route.fulfill({json:{quote,lines}});
-      if(p==='/api/stock/summary')return route.fulfill({json:{products,locations:[{id:locationId,name:'Fixture warehouse',status:'ACTIVE'}]}});
+      if(p==='/api/stock/summary')return route.fulfill({json:{products,locations:[{id:locationId,name:'Fixture warehouse',status:'ACTIVE'}],faulty:[],canWrite:true}});
+      if(p==='/api/stock/movements')return route.fulfill({json:{movements:[]}});
+      if(p==='/api/stock/counts')return route.fulfill({json:{counts:[]}});
+      if(p==='/api/resources/parties')return route.fulfill({json:{organizationId:org,parties:[{id:supplierId,display_name:'Fixture supplier',email:'supplier@example.test',party_kind:'ORGANIZATION'}]}});
+      if(p==='/api/stock/market-offers/'+offerId&&req.method()==='GET')return route.fulfill({json:{organizationId:org,offer:{version:'a'.repeat(32),offerId,requestId:quoteId,supplierName:'Fixture supplier',supplierEmail:'supplier@example.test',requestedModel:'Fixture inverter',alternatives:[],quantity:2,deliveredTotal:500,unitCost:250,currency:'ZMW',deliveryDate:'2027-01-10',validUntil:'2027-01-04',destination:'Kabwe, Zambia',quotedAt:recent,existingOrderId:marketOrder?.id??null,quantityEvidence:'Two in stock',priceEvidence:'Delivered total K500',deliveryEvidence:'Delivery by 10 Jan 2027'}}});
+      if(p==='/api/stock/market-offers/'+offerId+'/purchase-order'){
+        const body=req.postDataJSON();assert.equal(marketOrder,null);assert.equal(body.supplierId,supplierId);assert.equal(body.productId,productId);assert.equal(body.confirmed,true);assert.equal(body.expectedVersion,'a'.repeat(32));
+        assert.deepEqual(Object.keys(body).sort(),['confirmed','expectedVersion','id','productId','supplierId']);
+        marketOrder={id:body.id,po_number:'PO-MARKET',supplier_party_id:supplierId,supplierName:'Fixture supplier',status:'DRAFT',currency:'ZMW',expected_on:'2027-01-10',notes:'Prepared from Market supplier offer '+offerId,total:500,lines:[{line_number:1,product_id:productId,quantity_ordered:2,quantity_received:0,unit_cost:250}]};
+        purchaseOrders.push(marketOrder);return route.fulfill({json:{result:marketOrder}});
+      }
+      if(p==='/api/evidence/documents')return route.fulfill({json:{organizationId:org,documents:[{id:quoteId,original_filename:'Actual freight and supplier invoice.pdf',status:'STORED',uploaded_at:recent,sha256:'a'.repeat(64)}]}});
+      if(marketOrder&&p==='/api/stock/purchase-orders/'+marketOrder.id+'/market-cost'){
+        const body=req.postDataJSON();assert.equal(body.documentId,quoteId);assert.equal(body.actualTotal,470);assert.equal(body.currency,'ZMW');assert.equal(body.confirmed,true);assert.equal(body.reference,'INV-42');
+        marketOrder.marketOutcome.actualCost={id:body.id,total:470,currency:'ZMW',recordedAt:recent,reference:body.reference,evidenceDocumentId:quoteId,variance:-30,basis:'STAFF_RECORDED_DOCUMENT_EVIDENCE'};
+        return route.fulfill({json:{result:{id:body.id}}});
+      }
+      if(p==='/api/stock/purchase-orders'){
+        if(req.method()==='GET')return route.fulfill({json:{orders:purchaseOrders}});
+        const body=req.postDataJSON();
+        assert.equal(purchaseOrders.length,0);
+        assert.equal(body.supplierId,supplierId);
+        assert.equal(body.expectedOn,'2027-01-10');
+        assert.ok(body.notes.includes('QT-FIXTURE ('+quoteId+')'));
+        assert.ok(body.notes.includes('SUP-42'));
+        assert.deepEqual(body.lines,[{productId,quantity:2,unitCost:110},{productId:emptyId,quantity:2,unitCost:95}]);
+        const order={id:body.id,po_number:'PO-FIXTURE',supplier_party_id:supplierId,supplierName:'Fixture supplier',status:'DRAFT',currency:'ZMW',expected_on:body.expectedOn,notes:body.notes,total:410,lines:body.lines.map((line,index)=>({line_number:index+1,product_id:line.productId,quantity_ordered:line.quantity,quantity_received:0,unit_cost:line.unitCost}))};
+        purchaseOrders.push(order);return route.fulfill({json:{result:order}});
+      }
       if(p==='/api/stock/quote-availability'){
         const held=holds.filter(hold=>!hold.released_at).reduce((sum,hold)=>sum+hold.quantity,0);
         return route.fulfill({json:{levels:[
-          {product_id:productId,location_id:locationId,on_hand:6,reserved:held,available:6-held,checked_at:recent},
-          {product_id:emptyId,location_id:locationId,on_hand:0,reserved:0,available:0,checked_at:recent}
+          {product_id:productId,location_id:locationId,on_hand:6,reserved:held,available:6-held,checked_at:new Date().toISOString()},
+          {product_id:emptyId,location_id:locationId,on_hand:0,reserved:0,available:0,checked_at:new Date().toISOString()}
         ]}});
       }
       if(p==='/api/stock/quote-holds/'+quoteId)return route.fulfill({json:{holds,canReserve:true}});
@@ -190,6 +220,7 @@ try {
       return route.fulfill({ json: { organizationId: org, items: [], records: [], customers: [], sites: [], assets: [], parties: [], members: [], imports: [], visits: [], total: 0 } });
     });
     const page = await context.newPage();
+    page.on('pageerror',error=>console.error('Browser error:',error.message));
     const errors = []; page.on('pageerror', (error) => errors.push(error.message));
 
     // 1. Open a case from the WhatsApp chat.
@@ -307,7 +338,72 @@ try {
     await stockPanel.getByLabel('Reason for release').fill('Equipment no longer needed');
     await stockPanel.getByRole('button',{name:'Confirm release'}).click();
     await stockPanel.getByText(/No longer held/).waitFor();
+
     assert.equal(holds.length,1);
+
+    // Re-use the established purchase order, with shortages derived from the saved draft quote.
+    // Duplicate product lines are grouped; unknown cable stock is not turned into an order.
+    quote.status='DRAFT';
+    lines.push({...lines[0],line_number:2},{...lines[0],line_number:3,product_id:emptyId,description:'Fixture batteries',quantity:2},{...lines[0],line_number:4,product_id:unknownId,description:'Fixture cable',quantity:3});
+    await page.goto(origin+'/workspace/capabilities/SALES',{waitUntil:'domcontentloaded'});
+    await page.getByRole('button',{name:'Open',exact:true}).click();
+    await page.getByRole('link',{name:'Review shortages for purchase'}).click();
+    await page.waitForURL(u=>u.pathname.endsWith('/STOCK') && u.searchParams.get('fromQuote')===quoteId);
+    await page.getByText(/Items with missing or stale stock were not added/).waitFor().catch(async error => {console.error('Stock handoff page:',(await page.locator('body').innerText()).slice(0,2500));throw error;});
+    const orderForm=page.locator('[data-stock-operations] details').filter({has:page.locator('summary').filter({hasText:/^New purchase order$/})});
+    await orderForm.waitFor();
+    const orderProducts=orderForm.getByRole('combobox',{name:/Product/});
+    const orderQuantities=orderForm.getByRole('spinbutton',{name:/Quantity/});
+    await orderProducts.first().waitFor().catch(async error=>{console.error('PO form:',await orderForm.innerText());throw error;});
+    assert.equal(await orderProducts.count(),2);
+    assert.deepEqual(await orderProducts.evaluateAll(els=>els.map(el=>el.value)),[productId,emptyId]);
+    assert.deepEqual(await orderQuantities.evaluateAll(els=>els.map(el=>el.value)),['2','2']);
+    assert.equal(purchaseOrders.length,0,'Reviewing a quote must not order anything.');
+    await orderForm.getByRole('combobox',{name:/Supplier/}).selectOption(supplierId);
+    await orderForm.getByLabel('Expected delivery').fill('2027-01-10');
+    const costs=orderForm.getByLabel('Unit cost',{exact:true});
+    assert.deepEqual(await costs.evaluateAll(els=>els.map(el=>el.value)),['','']);
+    await costs.nth(0).fill('110');await costs.nth(1).fill('95');
+    await orderForm.getByLabel('Supplier quotation or order reference').fill('SUP-42');
+    await orderForm.getByRole('button',{name:'Save draft order'}).click();
+    await page.getByText('PO-FIXTURE · Fixture supplier',{exact:true}).waitFor();
+    assert.equal(purchaseOrders.length,1);assert.equal(purchaseOrders[0].status,'DRAFT');
+    assert.equal(holds.length,1,'Preparing a purchase does not reserve or remove stock.');
+
+    // A verified Market offer opens the same purchasing area, not a separate store.
+    await page.goto(origin+'/workspace/capabilities/STOCK?marketOffer='+offerId,{waitUntil:'domcontentloaded'});
+    const market=page.getByRole('region',{name:'Market supplier offer'});
+    await market.getByText('ZMW 500',{exact:true}).waitFor();
+    await market.getByText(/delivered to Kabwe, Zambia by 2027-01-10/).waitFor();
+    const saveMarket=market.getByRole('button',{name:'Save purchase draft'});
+    assert.ok(await saveMarket.isDisabled());assert.equal(purchaseOrders.length,1);
+    await market.getByLabel('Matching supplier *').selectOption(supplierId);
+    await market.getByLabel('Matching stock product *').selectOption(productId);
+    assert.ok(await saveMarket.isDisabled());assert.equal(marketOrder,null);
+    await market.getByRole('checkbox').check();await saveMarket.click();
+    await page.getByText('PO-MARKET · Fixture supplier',{exact:true}).waitFor();
+    assert.equal(purchaseOrders.length,2);assert.equal(marketOrder.status,'DRAFT');assert.equal(holds.length,1);
+    await page.goto(origin+'/workspace/capabilities/STOCK?marketOffer='+offerId,{waitUntil:'domcontentloaded'});
+    await page.getByText('This offer already has a purchase order. Review it in the orders list above.').waitFor();
+    assert.equal(await page.getByRole('button',{name:'Save purchase draft'}).count(),0);
+    assert.equal(purchaseOrders.length,2);
+
+    // Stock receipt is complete; only now can an authorized buyer record documentary actual cost.
+    marketOrder.status='RECEIVED';marketOrder.lines[0].quantity_received=2;
+    marketOrder.marketOutcome={arrivalStatus:'RECEIPT_RECORDED_LATE',expectedDeliveryOn:'2027-01-10',recordedReceiptOn:'2027-01-11',quotedDeliveredTotal:500,currency:'ZMW',canReadCost:true,canRecordCost:true,actualCost:null};
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.getByRole('button',{name:'Record actual landed cost',exact:true}).click();
+    const costForm=page.locator('form').filter({has:page.getByRole('heading',{name:'Record actual landed cost for PO-MARKET'})});
+    await costForm.getByLabel('Actual total (ZMW) *').fill('470');
+    await costForm.getByLabel('Source document *').selectOption(quoteId);
+    await costForm.getByLabel('Invoice, shipment or ledger reference *').fill('INV-42');
+    assert.ok(await costForm.getByRole('button',{name:'Save actual cost evidence'}).isDisabled());
+    await costForm.getByRole('checkbox').check();
+    await costForm.getByRole('button',{name:'Save actual cost evidence'}).click();
+    await page.getByText(/Actual landed total recorded by staff: ZMW 470/).waitFor();
+    assert.equal(marketOrder.total,500,'The original quote is not overwritten by actual cost.');
+    assert.equal(marketOrder.lines[0].quantity_received,2,'Recording cost does not move stock.');
+    assert.equal(purchaseOrders.length,2);
 
     // 3. Back in the chat, the same message now leads to the case.
     await page.goto(origin + '/workspace/messages', { waitUntil: 'domcontentloaded' });
