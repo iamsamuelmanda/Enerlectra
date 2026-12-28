@@ -87,11 +87,11 @@ export function connectionStatusDetail(connection: ConnectionStatusInput): strin
       : 'Finish Google sign-in to connect an account. Gmail hasn’t been checked yet.';
   }
   const code = connection.last_error_code ?? '';
-  if (code === 'GOOGLE_GMAIL_API_NOT_ENABLED') return "At the last sync, Google reported the Gmail API was disabled for this connection’s project. If the API is now enabled, try syncing again. If it still fails, ask an administrator to check which Google Cloud project this connection uses.";
+  if (code === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'At the last sync, Google reported that Gmail was switched off by a setting on Enerlectra’s side, not yours. Try syncing again. If it still fails, email hello@enerlectra.com.';
   if (code === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Google reports that Gmail is unavailable for this account. Ask your Workspace administrator to check Gmail access, then sync again.';
   if (code === 'GOOGLE_GMAIL_SCOPE_REQUIRED') return 'Gmail read access has not been approved for this account. Choose Review Google access and approve Gmail messages (read only).';
-  if (code === 'GOOGLE_DRIVE_API_NOT_ENABLED') return "Enerlectra's Google Cloud project has not enabled the Drive API.";
-  if (code === 'GOOGLE_SHEETS_API_NOT_ENABLED') return "Enerlectra's Google Cloud project has not enabled the Sheets API.";
+  if (code === 'GOOGLE_DRIVE_API_NOT_ENABLED') return 'Google turned down access to Drive because of a setting on Enerlectra’s side, not yours. Email hello@enerlectra.com.';
+  if (code === 'GOOGLE_SHEETS_API_NOT_ENABLED') return 'Google turned down access to Sheets because of a setting on Enerlectra’s side, not yours. Email hello@enerlectra.com.';
   if (code === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Your Workspace policy blocks Enerlectra. Ask your administrator to allow this app.';
   if (code === 'CREDENTIAL_EXPIRED' || code === 'GOOGLE_REFRESH_FAILED') return 'Google sign-in has expired. Choose Review Google access to reconnect.';
   if (connection.sync_status === 'PENDING_AUTH' && hasAccountIdentity(connection)) return 'Your Google account remains linked. A previous access update did not finish; try syncing with the existing access or review Google access again.';

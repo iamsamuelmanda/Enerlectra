@@ -23,11 +23,13 @@ const jobs = [
   { key: 'MESSAGE_CUSTOMERS', title: 'Message your customers', example: 'A payment reminder reaches the customer.', workAreas: ['COLLECTIONS'],
     freeWay: { title: 'Send from your own phone', how: 'Enerlectra opens WhatsApp or SMS on your phone.', status: 'AVAILABLE' },
     tools: [{ ...tool('whatsapp-business', 'WHATSAPP_BUSINESS', 'WhatsApp Business', 'ONE_TAP', 'AVAILABLE', 'WORKING'), lastWorkedAt: '2026-12-20T09:00:00Z' },
-      tool('africas-talking-sms', 'AFRICAS_TALKING_SMS', 'SMS (Africa’s Talking)', 'WITH_HELP', 'AVAILABLE', 'TESTING')] },
+      tool('africas-talking-sms', 'AFRICAS_TALKING_SMS', 'SMS (Africa’s Talking)', 'WITH_HELP', 'AVAILABLE', 'TESTING'),
+      tool('business-phone', 'PHONE_SMS_GATEWAY', 'Your business phone (SMS)', 'WITH_HELP', 'AVAILABLE', 'SETTING_UP')] },
 ];
 jobs.push({key:'EMAIL_AND_FILES',title:'Customer emails',example:'Read mail',workAreas:['CUSTOMER_SUPPORT'],freeWay:{title:'Manual',how:'Add notes',status:'AVAILABLE'},tools:[
   {...tool('gmail','GOOGLE_WORKSPACE','Gmail','ONE_TAP','AVAILABLE','WORKING'),lastWorkedAt:'2026-12-20T09:00:00Z'},
   tool('google-sheets','GOOGLE_WORKSPACE','Google Sheets','ONE_TAP','AVAILABLE','CONNECTED'),
+  tool('gmail-send','GOOGLE_WORKSPACE','Gmail sending','ONE_TAP','AVAILABLE','SETTING_UP'),
   tool('victron-vrm',null,'Victron','ONE_TAP','COMING_SOON','NOT_CONNECTED'),
 ]});
 const catalogue = { categories: [{ key: 'MESSAGING', label: 'Communications', description: '' }, { key: 'MOBILE_MONEY', label: 'Payments', description: '' }],
@@ -77,7 +79,13 @@ try {
     const section = page.getByRole('region', { name: 'Connections', exact:true });
     await section.waitFor();
     const paid = section.getByRole('article', { name: 'pawaPay' });
-    await paid.getByText('Ready to connect').waitFor();
+    // Three plain groups, in the order a person needs them; an optional part left off is not a fault.
+    assert.deepEqual(await section.getByRole('heading', { level: 2 }).allInnerTexts(), ['Needs attention', 'In use', 'Add a tool']);
+    const phone = section.getByRole('article', { name: 'Your business phone (SMS)' });
+    await phone.getByText('Setup not finished', { exact: true }).waitFor();
+    await phone.getByRole('button', { name: 'Finish setup Your business phone (SMS)' }).waitFor();
+    await section.getByRole('article', { name: 'Google Workspace', exact: true }).getByText('Not turned on', { exact: true }).waitFor();
+    assert.equal(await page.getByText(/tenant-scoped|provenance|canonical|synchroni[sz]/i).count(), 0, 'No developer wording on Tools');
     assert.equal(await section.getByText('Record payments or upload your statement').count(), 0, 'Native work is not duplicated in Settings');
     await paid.getByText('What you’ll need').click();
     await paid.getByText('Your business pays its own Mobile money collection (pawaPay) account.').waitFor();

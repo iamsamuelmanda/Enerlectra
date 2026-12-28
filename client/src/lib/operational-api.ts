@@ -512,7 +512,7 @@ export type IntegrationIdentityLink = {
   } | null;
 };
 export type IntegrationReconciliationCase = {
-  id: string; source_record_id: string; canonical_entity_type: string | null; canonical_entity_id: string | null;
+  id: string; source_record_id: string; entity_type?: string | null; canonical_entity_type: string | null; canonical_entity_id: string | null;
   conflict_key: string; conflict_kind: string; source_value: Record<string, unknown> | null;
   canonical_value: Record<string, unknown> | null; evidence: Record<string, unknown>; status: string; created_at: string;
 };

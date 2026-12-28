@@ -1355,8 +1355,9 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (connectionError) return res.status(500).json({ error: 'Connection lookup failed', code: 'INTEGRATION_CONNECTION_LOOKUP_FAILED' });
       if (!connection) return res.status(404).json({ error: 'Connection not found' });
       const { data: sourceRecords, error: sourceError } = await serviceDb.from('integration_source_records')
-        .select('id').eq('organization_id', t.organizationId).eq('connection_id', connection.id).limit(500);
+        .select('id,entity_type').eq('organization_id', t.organizationId).eq('connection_id', connection.id).limit(500);
       if (sourceError) return res.status(500).json({ error: 'Could not load source records', code: 'INTEGRATION_SOURCE_RECORD_LOOKUP_FAILED' });
+      const entityTypes = new Map((sourceRecords ?? []).map((record: any) => [record.id, record.entity_type]));
       const sourceIds = (sourceRecords ?? []).map((record: any) => record.id);
       if (!sourceIds.length) return res.json({ cases: [], identityLinks: [], organizationId: t.organizationId });
       const [{ data: cases, error: casesError }, { data: identityLinks, error: linksError }] = await Promise.all([
@@ -1376,7 +1377,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const assetIds = links.filter((link: any) => link.canonical_entity_type === 'ASSET').map((link: any) => link.canonical_entity_id);
       const siteIds = links.filter((link: any) => link.canonical_entity_type === 'SITE').map((link: any) => link.canonical_entity_id);
       const [customers, assets, sites] = await Promise.all([
-        customerIds.length ? serviceDb.from('customers').select('id,email,phone').eq('organization_id', t.organizationId).in('id', customerIds) : Promise.resolve({ data: [], error: null }),
+        customerIds.length ? serviceDb.from('customers').select('id,name,email,phone').eq('organization_id', t.organizationId).in('id', customerIds) : Promise.resolve({ data: [], error: null }),
         assetIds.length ? serviceDb.from('assets').select('id,asset_type,manufacturer,model,serial_number').eq('organization_id', t.organizationId).in('id', assetIds) : Promise.resolve({ data: [], error: null }),
         siteIds.length ? serviceDb.from('sites').select('id,name,address').eq('organization_id', t.organizationId).in('id', siteIds) : Promise.resolve({ data: [], error: null }),
       ]);
@@ -1389,7 +1390,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
         ...link,
         canonicalRecord: canonicalById.get(link.canonical_entity_type + ':' + link.canonical_entity_id) ?? null,
       }));
-      return res.json({ cases: cases ?? [], identityLinks: enrichedLinks, organizationId: t.organizationId });
+      return res.json({ cases: (cases ?? []).map((item: any) => ({ ...item, entity_type: entityTypes.get(item.source_record_id) ?? null })), identityLinks: enrichedLinks, organizationId: t.organizationId });
     } catch (error) { return tenantError(error, res, 'Could not load identity review'); }
   });
 

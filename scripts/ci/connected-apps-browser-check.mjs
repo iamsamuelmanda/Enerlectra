@@ -82,7 +82,7 @@ try {
       await page.goto(origin + '/workspace/settings/connections', { waitUntil: 'domcontentloaded' });
       assert.equal(await page.getByRole('region', { name: 'Apps connected by MCP address' }).count(), 0, 'Not a separate section on the page');
       assert.equal(await page.getByRole('heading', { name: 'All tools' }).count(), 0, 'One list, no duplicates');
-      await page.getByRole('article', { name: 'Connected apps', exact:true }).getByRole('button', { name: 'Manage Connected apps' }).click();
+      await page.getByRole('article', { name: 'Connected apps', exact:true }).getByRole('button', { name: 'Finish setup Connected apps' }).click();
       const section = page.getByRole('region', { name: 'Apps connected by MCP address' });
       await section.getByRole('button', { name: 'Connect an app' }).click();
       await section.getByLabel('Name').fill('Solar Monitor');
