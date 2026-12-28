@@ -1,3 +1,4 @@
+import { cancelledByDatabase } from '../platform/supabase/cancelled-by-database.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -385,6 +386,7 @@ export async function cancelAgentRunIfRequested(
 export async function decideAgentApproval(
   actorDb: SupabaseClient,
   input: { approvalId: string; organizationId: string; decision: 'APPROVED' | 'REJECTED'; reason?: string; expectedActionTarget?: Record<string, unknown> },
+  pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 1500)),
 ): Promise<{ status: string; run_status?: string; wakeup_id?: string }> {
   if (!UUID.test(input.approvalId ?? '') || !UUID.test(input.organizationId ?? '')) throw new Error('AGENT_APPROVAL_TRUSTED_IDENTITIES_REQUIRED');
   if (input.reason !== undefined && (typeof input.reason !== 'string' || input.reason.length > 2000)) {
@@ -392,13 +394,19 @@ export async function decideAgentApproval(
   }
   if (input.expectedActionTarget !== undefined && !object(input.expectedActionTarget)) throw new Error('AGENT_APPROVAL_INVALID_TARGET');
   const reviewed = input.expectedActionTarget !== undefined;
-  const { data, error } = await actorDb.rpc(reviewed ? 'decide_agent_approval_with_target' : 'decide_agent_approval', {
+  const decide = () => actorDb.rpc(reviewed ? 'decide_agent_approval_with_target' : 'decide_agent_approval', {
     p_approval_id: input.approvalId,
     p_organization_id: input.organizationId,
     p_decision: input.decision,
     p_decision_reason: input.reason?.trim() || null,
     ...(reviewed ? { p_expected_action_target: input.expectedActionTarget } : {}),
   });
+  let { data, error } = await decide();
+  if (cancelledByDatabase(error)) {
+    await pause();
+    ({ data, error } = await decide());
+    if (cancelledByDatabase(error)) throw new Error('AGENT_APPROVAL_BUSY');
+  }
   if (error) throw new Error(error.message);
   if (!object(data) || typeof data.status !== 'string') throw new Error('AGENT_APPROVAL_INVALID_RESPONSE');
   return data as { status: string; run_status?: string; wakeup_id?: string };
