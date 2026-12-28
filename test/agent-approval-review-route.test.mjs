@@ -43,3 +43,23 @@ test('decision endpoint never reports an expired or opposite decision as success
 test('existing approval requests without a linked Action remain usable',async()=>{
  const db=fixture();db.rows.agent_approval_requests[0].action_id=null;const response=await request(db);assert.equal(response.data.approvals[0].canApprove,true);assert.equal(response.data.approvals[0].canReject,true);
 });
+
+test('an approval the database cancelled is tried once more; anything uncertain is not repeated',async()=>{
+ const input={approvalId:'11111111-1111-4111-8111-111111111111',organizationId:'22222222-2222-4222-8222-222222222222',decision:'APPROVED',expectedActionTarget:{name:'Exact reviewed name'}};
+ const timeout={code:'57014',message:'canceling statement due to statement timeout'};
+ async function decide(failures){
+  const calls=[];let pauses=0;
+  const db={rpc:async(...args)=>{calls.push(args);const error=failures[calls.length-1];return error?{data:null,error}:{data:{status:'APPROVED'},error:null};}};
+  const result=await decideAgentApproval(db,input,async()=>{pauses++;}).catch(error=>error);
+  return {result,calls,pauses};
+ }
+ const saved=await decide([timeout]);
+ assert.equal(saved.result.status,'APPROVED');assert.equal(saved.pauses,1);
+ assert.equal(saved.calls.length,2);assert.deepEqual(saved.calls[1],saved.calls[0],'the retry sends the exact reviewed details');
+ const busy=await decide([timeout,timeout,timeout]);
+ assert.equal(busy.result.message,'AGENT_APPROVAL_BUSY');assert.equal(busy.calls.length,2);
+ for(const error of [{code:'57014',message:'canceling statement due to user request'},{code:'',message:'TypeError: fetch failed'},{code:'P0001',message:'AGENT_APPROVAL_TARGET_CHANGED'}]){
+  const failed=await decide([error]);
+  assert.equal(failed.result.message,error.message);assert.equal(failed.calls.length,1,error.message);
+ }
+});
