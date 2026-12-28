@@ -177,9 +177,12 @@ export async function createPartyEngagement(partyId:string,input:{engagementType
 }
 
 export async function getParty(partyId:string) { return apiGet<{party:Party;organizationId:string}>('/resources/parties/'+encodeURIComponent(partyId)); }
-export async function listParties(search = '') {
-  const query = search.trim() ? '?search=' + encodeURIComponent(search.trim()) : '';
-  return apiGet<{ parties: Party[]; truncated?: boolean; organizationId: string }>('/resources/parties' + query);
+export async function listParties(search = '', group = '') {
+  const params = new URLSearchParams();
+  if (search.trim()) params.set('search', search.trim());
+  if (group) params.set('group', group);
+  const query = params.size ? '?' + params : '';
+  return apiGet<{ parties: Party[]; groups?: string[]; truncated?: boolean; organizationId: string }>('/resources/parties' + query);
 }
 export async function listPartyRelationshipTypes() {
   return apiGet<{ relationshipTypes: PartyRelationshipType[]; organizationId: string }>('/resources/relationship-types');

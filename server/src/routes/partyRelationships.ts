@@ -150,8 +150,15 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
       const t = await resolve(req);
       if (!requirePermission(t, 'relationship.read', res)) return;
       const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
-      let query = db.from('parties')
-        .select('id,party_kind,display_name,email,phone,external_ref,metadata,created_at,updated_at')
+      const group = typeof req.query.group === 'string' ? req.query.group.trim() : '';
+      if (group.length > 80) return res.status(400).json({ error: 'Choose a valid group', code: 'INVALID_CUSTOMER_GROUP' });
+      const canReadCustomers = t.permissions.includes('customer.read');
+      if (group && !requirePermission(t, 'customer.read', res)) return;
+      const columns = 'id,party_kind,display_name,email,phone,external_ref,metadata,created_at,updated_at';
+      // Groups are saved on the customer, so a group lists only the contacts who are customers in it.
+      let query = (group
+        ? db.from('parties').select(columns + ',customers!customers_party_tenant_fk!inner(id)').contains('customers.metadata', { customerGroups: [group] })
+        : db.from('parties').select(columns))
         .eq('organization_id', t.organizationId)
         .order('display_name', { ascending: true }).limit(100);
       if (search) {
@@ -159,9 +166,14 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
         const term = '"%' + search.replace(/[,%()\\*"]/g, ' ') + '%"';
         query = query.or(['display_name', 'phone', 'email'].map(column => column + '.ilike.' + term).join(','));
       }
-      const { data, error } = await query;
+      const [{ data, error }, groupResult] = await Promise.all([query, canReadCustomers
+        ? db.from('customers').select('metadata').eq('organization_id', t.organizationId).not('metadata->customerGroups', 'is', null).limit(1000)
+        : { data: [], error: null }]);
       if (error) throw error;
-      const parties = data ?? [];
+      if (groupResult.error) throw groupResult.error;
+      const groups = [...new Set((groupResult.data ?? []).flatMap((item: any) => Array.isArray(item.metadata?.customerGroups) ? item.metadata.customerGroups : [])
+        .filter((name: unknown): name is string => typeof name === 'string' && Boolean(name.trim())))].sort((a, b) => a.localeCompare(b));
+      const parties = (data ?? []).map(({ customers: _customers, ...party }: any) => party);
       const partyIds = parties.map((party: any) => party.id);
       const relationshipResult = partyIds.length
         ? await db.from('party_relationships')
@@ -179,7 +191,7 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
       if (typeResult.error) throw typeResult.error;
       const types = new Map((typeResult.data ?? []).map((item: any) => [item.id, item]));
       // One customer list: say which contacts are customers so the screen can open their record.
-      const customerResult = partyIds.length && t.permissions.includes('customer.read')
+      const customerResult = partyIds.length && canReadCustomers
         ? await db.from('customers').select('id,party_id').eq('organization_id', t.organizationId).in('party_id', partyIds)
         : { data: [], error: null };
       if (customerResult.error) throw customerResult.error;
@@ -193,6 +205,7 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
       return res.json({
         parties: parties.map((party: any) => ({ ...party, customerId: customerIds.get(party.id) ?? null, relationships: relationships.get(party.id) ?? [] })),
         truncated: parties.length >= 100,
+        groups,
         organizationId: t.organizationId,
       });
     } catch (error) { return sendError(res, error, 'Could not load parties'); }

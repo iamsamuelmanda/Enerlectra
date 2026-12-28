@@ -35,6 +35,7 @@ try {
     'scripts/ci/customer-import-browser-check.mjs',
     'scripts/ci/commissioning-browser-check.mjs',
     'scripts/ci/installation-browser-check.mjs',
+    'scripts/ci/site-activity-browser-check.mjs',
     'scripts/ci/home-order-browser-check.mjs',
     'scripts/ci/settings-access-browser-check.mjs',
     'scripts/ci/connection-recovery-browser-check.mjs',

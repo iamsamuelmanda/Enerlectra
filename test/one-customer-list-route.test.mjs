@@ -12,11 +12,13 @@ class Query {
   is(k,v){this.filters.push(['is',k,v]);return this;}
   in(k,vs){this.filters.push(['in',k,vs]);return this;}
   ilike(){return this;}
+  contains(k,v){this.filters.push(['contains',k,v]);return this;}
+  not(k){this.filters.push(['not',k]);return this;}
   or(expr){this.filters.push(['or',expr]);return this;}
   order(){return this;}
   limit(){return this;}
   insert(row){this.row={id:id(100+(this.db.tables[this.table]??=[]).length),...row};this.db.tables[this.table].push(this.row);return this;}
-  run(){const rows=(this.db.tables[this.table]??[]).filter(r=>this.filters.every(([kind,k,v])=>kind==='or'?true:kind==='in'?v.includes(r[k]):kind==='is'?(r[k]??null)===v:r[k]===v));return {data:rows,error:this.table===this.db.failTable?{code:'FAILED'}:null};}
+  run(){const rows=(this.db.tables[this.table]??[]).filter(r=>this.filters.every(([kind,k,v])=>kind==='not'?Boolean(r.metadata?.customerGroups):kind==='contains'?this.db.tables.customers.some(c=>c.organization_id===r.organization_id&&c.party_id===r.id&&v.customerGroups.every(name=>c.metadata?.customerGroups?.includes(name))):kind==='or'?true:kind==='in'?v.includes(r[k]):kind==='is'?(r[k]??null)===v:r[k]===v));return {data:rows,error:this.table===this.db.failTable?{code:'FAILED'}:null};}
   single(){return Promise.resolve({data:this.row,error:null});}
   maybeSingle(){const result=this.run();return Promise.resolve({...result,data:result.data[0]??null});}
   then(yes,no){return Promise.resolve(this.row?{data:this.row,error:null}:this.run()).then(yes,no);}
@@ -57,6 +59,22 @@ test('the contact list says which contacts are customers in this organisation', 
   assert.equal(byId[supplier].relationships[0].type.label,'Supplier');
   assert.equal(res.body.truncated,false);
   assert.ok(db.queries.find(q=>q.table==='customers').filters.some(([kind,k,v])=>kind==='eq'&&k==='organization_id'&&v===org));
+});
+
+test('a group lists only this business’s customers in it, and needs customer access', async () => {
+  const {db,call}=fixture();
+  db.tables.customers[0].metadata={customerGroups:['Priority','Kabwe']};
+  db.tables.customers[1].metadata={customerGroups:['Foreign group']};
+  let res=await call('get','/parties',{},{group:'Priority'});
+  assert.equal(res.code,200,JSON.stringify(res.body));
+  assert.deepEqual(res.body.parties.map(p=>p.id),[buyer]);
+  assert.deepEqual(res.body.groups,['Kabwe','Priority'],'another business’s groups are never listed');
+  assert.ok(!('customers' in res.body.parties[0]));
+  assert.equal((await call('get','/parties',{},{group:'x'.repeat(81)})).code,400);
+  const limited=fixture(['relationship.read']);
+  assert.equal((await limited.call('get','/parties',{},{group:'Priority'})).code,403);
+  assert.deepEqual((await limited.call('get','/parties')).body.groups,[]);
+  assert.ok(!limited.db.queries.some(q=>q.table==='customers'));
 });
 
 test('customer links are not read without customer access, and a failed lookup is not an empty list', async () => {
