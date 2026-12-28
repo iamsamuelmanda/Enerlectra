@@ -88,7 +88,7 @@ export function opportunityCard(o, sourcingReady = false) {
     ['Respond by', o.respondByLabel],
     ['Next step', o.nextStep],
   ].filter(Boolean);
-  return el('li', {className:'market-opp', 'data-id':o.id},
+  return el('li', {className:'market-opp', 'data-id':o.id, id:jobAnchor(o.id)},
     el('div', {className:'market-deal-meta'},
       el('span', {className:'market-deal-type'}, 'Open opportunity'),
       el('span', {className:'market-deal-deadline'}, 'Respond by ' + o.respondByLabel)),
@@ -99,6 +99,19 @@ export function opportunityCard(o, sourcingReady = false) {
       sourcingReady === true && UUID.test(String(o.id)) ? el('a',{className:'btn small',href:'/market/source/?opportunity='+encodeURIComponent(o.id)},'Cost equipment for this job'):null,
       Number.isFinite(checked) ? el('span', {className:'market-opp-checked'}, (portal ? 'Checked on the official e-GP notice on ' : 'Checked against the buyer’s notice on ')
         + new Date(checked).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'Africa/Lusaka'}) + '.') : null));
+}
+
+/** The address of one job on the page, so a WhatsApp Channel update can link straight to it:
+ * https://enerlectra.com/market/#job-<id>. Only ids made of letters, digits and dashes get one. */
+export const jobAnchor = id => /^[A-Za-z0-9-]{1,64}$/.test(String(id ?? '')) ? 'job-' + id : null;
+
+/** Bring a linked job into view once, after the jobs load. A link to a job that has closed lands on the list. */
+export function showLinkedJob(root = document, hash = globalThis.location?.hash ?? '') {
+  if (!/^#job-[A-Za-z0-9-]{1,64}$/.test(hash)) return false;
+  const card = root.getElementById(hash.slice(1));
+  if (!card) return false;
+  card.scrollIntoView?.({block:'start'});
+  return true;
 }
 
 /** Jobs whose respond-by time is still ahead. A page left open drops a job the moment it closes. */
@@ -124,6 +137,7 @@ export async function startOpportunities(root = document) {
     const {opportunities = []} = await response.json();
     shown = opportunities;
     paint();
+    showLinkedJob(root);
     setInterval(() => { if (shown.length && stillOpen(shown).length !== shown.length) paint(); }, 60_000);
     // Do not advertise sourcing unless all its existing gates are ready.
     try {const sr=await fetch(API+'/sourcing/status',{credentials:'omit',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});sourcingReady=sr.ok&&(await sr.json()).ready===true;if(sourcingReady)paint();}catch{}
@@ -133,6 +147,25 @@ export async function startOpportunities(root = document) {
 }
 
 export const NO_OPPORTUNITIES = 'No verified open opportunities right now.';
+
+/** Market's WhatsApp Channel. Empty until the Channel exists; set it to the Channel's own invite link
+ * (https://whatsapp.com/channel/...) and the "Follow on WhatsApp" link appears. Updates are posted by hand. */
+export const MARKET_CHANNEL_URL = '';
+
+/** Only a real WhatsApp Channel invite link is shown; anything else keeps the link hidden. */
+export const channelLink = url => /^https:\/\/(www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]{10,40}$/.test(String(url ?? '')) ? String(url) : null;
+
+export function startChannelLink(root = document, url = MARKET_CHANNEL_URL) {
+  const link = channelLink(url);
+  const places = [...root.querySelectorAll('[data-market-channel]')];
+  for (const place of places) {
+    const a = place.querySelector('a');
+    if (!link || !a) { place.hidden = true; continue; }
+    a.href = link;
+    place.hidden = false;
+  }
+  return Boolean(link) && places.length > 0;
+}
 export const workNote = count => count === 0 ? NO_OPPORTUNITIES
   : count + (count === 1 ? ' open job' : ' open jobs') + ', each checked against the buyer’s own notice.';
 
@@ -315,6 +348,6 @@ export async function startHomePreview(root = document) {
 }
 
 if (typeof document !== 'undefined') {
-  const start = () => { void startOpportunities(); void startEquipment(); startMarketFeed(); startShareForm(); void startHomePreview(); void startFollow(); };
+  const start = () => { void startOpportunities(); void startEquipment(); startMarketFeed(); startShareForm(); void startHomePreview(); void startFollow(); startChannelLink(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 }

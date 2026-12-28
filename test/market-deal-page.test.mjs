@@ -28,6 +28,7 @@ test('each deal has its own brief page, with the source linked and nothing inven
     assert.match(html, /<link rel="canonical" href="https:\/\/enerlectra.com\/market\/deal\/0c6da793-1111-4222-8333-444455556666">/);
     assert.match(html, /<meta property="og:title" content="AfDB approves \$400m loan for Nigeria &lt;power&gt; reforms \| Enerlectra Market">/);
     assert.doesNotMatch(html, /<power>/, 'Card text is escaped');
+    assert.match(html, /<script defer src="\/_vercel\/insights\/script.js"><\/script>/, 'Visits to a deal page are counted like the Market page');
     assert.match(html, /href="https:\/\/www.esi-africa.com\/finance\/afdb-nigeria-loan\/" rel="noopener noreferrer nofollow" target="_blank">Read the original source</);
     assert.match(html, /What happened[\s\S]*What the source confirms[\s\S]*<dt>Amount<\/dt><dd>\$400 million<\/dd>/);
     assert.match(html, /not a claim from the source/, 'Why it matters is labelled as Ellie’s reading');

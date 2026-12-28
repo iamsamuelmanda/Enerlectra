@@ -97,6 +97,7 @@ ${canonical ? `<meta property="og:url" content="${escapeHtml(canonical)}">` : ''
 <link rel="stylesheet" href="/site-depth.css">
 <link rel="stylesheet" href="/market/market.css">
 <script src="/script.js" defer></script>
+<script defer src="/_vercel/insights/script.js"></script>
 <script src="/market/market-deal.js" type="module"></script>
 </head>
 <body>
