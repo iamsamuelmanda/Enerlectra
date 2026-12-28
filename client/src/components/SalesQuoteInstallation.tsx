@@ -1,13 +1,15 @@
-import {useEffect,useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {Link} from 'react-router-dom';
 import {apiGet,apiPost} from '@/lib/api';
 import type {Quote,SalesLine,Site} from '@/lib/operational-api';
 
 type Handoff={enabled:boolean;installationId?:string|null;installations?:{id:string;title:string;status:string}[];payment?:{currency:string;applied:number;outstanding:number;status:string}|null};
-export default function SalesQuoteInstallation({quote,lines,sites,canWrite}:{
- quote:Quote;lines:SalesLine[];sites:Site[];canWrite:boolean;
+export default function SalesQuoteInstallation({quote,lines,sites,canWrite,focusRequested=false}:{
+ quote:Quote;lines:SalesLine[];sites:Site[];canWrite:boolean;focusRequested?:boolean;
 }){
  const path='/sales/quotes/'+encodeURIComponent(quote.id)+'/installation-handoff';
+ const section=useRef<HTMLElement>(null);
+ useEffect(()=>{if(focusRequested){section.current?.scrollIntoView({block:'start'});section.current?.focus({preventScroll:true});}},[focusRequested]);
  const [result,setResult]=useState<Handoff|null>(null);
  const [siteId,setSiteId]=useState(quote.site_id??'');
  const [target,setTarget]=useState('');
@@ -32,15 +34,15 @@ export default function SalesQuoteInstallation({quote,lines,sites,canWrite}:{
   }catch(e){setError(e instanceof Error?e.message:'Could not hand this quote to Installation.');}
   finally{setBusy(false);}
  };
- if(!result?.enabled)return error?<p role="alert">{error}</p>:null;
- return <section className="panel form-stack" aria-label="Handoff to Installation">
+ if(!result?.enabled)return focusRequested?<section ref={section} tabIndex={-1} className="panel form-stack" aria-label="Handoff to Installation"><h3>Plan installation</h3>{error?<p role="alert">{error}</p>:result?<p className="muted">Installation must be enabled and you need customer, site and work access to plan this job.</p>:<p role="status">Checking installation details…</p>}</section>:error?<p role="alert">{error}</p>:null;
+ return <section ref={section} tabIndex={-1} className="panel form-stack" aria-label="Handoff to Installation">
   <h3>Handoff to Installation</h3>
   {result.payment?<p role="status">Invoice balance: {result.payment.currency} {result.payment.applied.toFixed(2)} applied · {result.payment.currency} {result.payment.outstanding.toFixed(2)} outstanding.</p>:
     <p className="muted">The invoice balance could not be confirmed here. Check with Finance.</p>}
-  <p className="muted">This quote has no deposit rule in Enerlectra. Check any agreed payment terms before scheduling. A staff-only payment record does not reduce this balance.</p>
+  <p className="muted">This quote has no deposit rule in Enerlectra. Check any agreed payment terms before scheduling. The balance changes when a payment is applied to this invoice.</p>
   {result.installationId?<Link className="button button-light" to={'/workspace/capabilities/INSTALLATION?recordId='+encodeURIComponent(result.installationId)}>
    Open the linked installation</Link>:!canWrite?<p className="muted">Ask someone with Sales and Installation access to hand off this quote.</p>:
-  !equipment.length?<p className="muted">There are no stock product lines to hand off. Open Installation to plan this work separately.</p>:
+  !equipment.length?<><p className="muted">This quote has no stock product lines to hand off. You can still plan a separate installation using the customer and site already saved.</p><Link className="button button-light" to={'/workspace/capabilities/INSTALLATION?'+new URLSearchParams({start:'1',...(quote.customer_id?{customerId:quote.customer_id}:{}),...(quote.site_id?{siteId:quote.site_id}:{}),title:'Installation for '+quote.quote_number}).toString()}>Plan separate installation</Link></>:
   <form className="form-stack" onSubmit={event=>void save(event)}>
    {quote.site_id?<p>Site: {sites.find(site=>site.id===siteId)?.name??'Site on this quote'}</p>:
    <label>Installation site<select className="field" aria-label="Installation site" value={siteId} onChange={event=>setSiteId(event.target.value)} required>

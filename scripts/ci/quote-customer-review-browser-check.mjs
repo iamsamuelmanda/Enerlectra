@@ -10,7 +10,7 @@ const [org,customer,site,quoteId,linkId,invoiceId,installId,productId]=[1,2,3,4,
 const user={id:id(9),aud:'authenticated',role:'authenticated',email:'owner@example.test',app_metadata:{},user_metadata:{}};
 const session={access_token:'fixture-token',refresh_token:'fixture-refresh',expires_at:Math.floor(Date.now()/1000)+3600,token_type:'bearer',user};
 const permissions=['organization.read','organization.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read','communication.read','communication.send','relationship.read','relationship.write'];
-const keys=['SALES','INSTALLATION','COLLECTIONS','CUSTOMER_MANAGEMENT','SITE_MANAGEMENT','STOCK'];
+const keys=['SALES','INSTALLATION','COLLECTIONS','CUSTOMER_MANAGEMENT','SITE_MANAGEMENT','STOCK','FIELD_SERVICE'];
 const browser=await chromium.launch({...(process.env.BROWSER_PATH?{executablePath:process.env.BROWSER_PATH}:{}),args:['--no-sandbox']});
 try{
  for(const width of [390,1280]){
@@ -24,7 +24,7 @@ try{
     total:250,subtotal:250,tax_total:0,paid:0,outstanding:250,paymentStatus:'UNPAID',issue_date:version,due_date:expiresAt};
   let review=null,issued=0,invoices=0,handoffs=0,decisionCalls=0,quoteMessages=0,replyWindowOpen=false;
   const quoteContact=id(10),otherContact=id(11),quoteMessageId=id(12),prospectParty=id(14),prospectContact=id(15);
-  let prospectQuote=null,prospectLines=[];
+  let prospectQuote=null,prospectLines=[],prefillOnly=true;
   await staff.addInitScript(({storageKey,session,org})=>{
    localStorage.setItem(storageKey,JSON.stringify(session));
    sessionStorage.setItem('enerlectra.activeOrganizationId',org);
@@ -41,8 +41,8 @@ try{
       operatingContext:{profileName:'Installer',capabilities:keys,capabilityConfiguration:{},capabilityStatuses:Object.fromEntries(keys.map(key=>[key,'ENABLED'])),policies:{}}});
    if(p==='/api/workspace/capabilities')return json({organizationId:org,capabilities:[],registry:{entries:keys.map(key=>({key,label:key,kind:'NATIVE',enabled:true,authorized:true,readiness:'AVAILABLE'})),connections:[],connectionsVisible:true}});
    if(p==='/api/resources/parties/'+prospectParty)return json({party:{id:prospectParty,display_name:'Fixture prospect',party_kind:'PERSON'},organizationId:org,relationships:[],associations:[]});
-   if(p==='/api/resources/customers')return json({customers:[{id:customer,name:'Fixture customer',status:'ACTIVE'}],organizationId:org,total:1});
-   if(p==='/api/resources/sites')return json({sites:[{id:site,name:'Fixture site',customer_id:customer,status:'ACTIVE'}],total:1,pages:1});
+   if(p==='/api/resources/customers')return json({customers:(!prefillOnly||u.searchParams.get('recordId')===customer)?[{id:customer,name:'Fixture customer',status:'ACTIVE'}]:[],organizationId:org,total:1});
+   if(p==='/api/resources/sites')return json({sites:(!prefillOnly||u.searchParams.get('recordId')===site)?[{id:site,name:'Fixture site',customer_id:customer,status:'ACTIVE'}]:[],organizationId:org,total:1,pages:1});
    if(p==='/api/stock/summary')return json({products:[],locations:[]});
    if(p==='/api/sales/summary')return json({quotes:[quote,...(prospectQuote?[prospectQuote]:[])],invoices:invoices?[invoice]:[],outstanding:invoices?250:0,canWrite:true});
    if(p==='/api/sales/quote-enquiry/'+id(16)){assert.equal(u.searchParams.get('prospectId'),prospectParty);return json({organizationId:org,enquiry:{id:id(16),channel:'WHATSAPP',text:'How much is a controller?',at:version}});}
@@ -103,6 +103,22 @@ try{
    return json({organizationId:org,items:[],records:[],customers:[],sites:[],assets:[],parties:[],members:[],imports:[],visits:[],total:0});
   });
   const sharePage=await staff.newPage();
+  // A customer outside the initial list is resolved by exact ID from both quick actions.
+  const fromCustomer='?start=1&customerId='+customer+'&siteId='+site;
+  await sharePage.goto(base+'/workspace/capabilities/SALES'+fromCustomer,{waitUntil:'domcontentloaded'});
+  await sharePage.getByRole('heading',{name:'Write a quote'}).waitFor();
+  const quoteCustomer=sharePage.getByRole('combobox',{name:/^Customer/});
+  await quoteCustomer.getByRole('option',{name:'Fixture customer'}).waitFor({state:'attached'});
+  assert.equal(await quoteCustomer.inputValue(),customer);
+  const quoteSite=sharePage.getByRole('combobox',{name:'Site',exact:true});
+  await quoteSite.getByRole('option',{name:'Fixture site'}).waitFor({state:'attached'});assert.equal(await quoteSite.inputValue(),site);
+  await sharePage.goto(base+'/workspace/capabilities/FIELD_SERVICE'+fromCustomer+'&title=Service%20job',{waitUntil:'domcontentloaded'});
+  const visitForm=sharePage.locator('#native-create-record');
+  const visitCustomer=visitForm.getByRole('combobox',{name:/^Customer/});
+  await visitCustomer.getByRole('option',{name:'Fixture customer'}).waitFor({state:'attached'});assert.equal(await visitCustomer.inputValue(),customer);
+  const visitSite=visitForm.getByRole('combobox',{name:/^Location/});
+  await visitSite.getByRole('option',{name:'Fixture site'}).waitFor({state:'attached'});assert.equal(await visitSite.inputValue(),site);
+  prefillOnly=false;
   await sharePage.goto(base+'/workspace/capabilities/SALES',{waitUntil:'domcontentloaded'});
   await sharePage.getByRole('button',{name:'Open',exact:true}).click();
   const staffReview=sharePage.getByRole('region',{name:'Customer quote approval'});
@@ -159,6 +175,7 @@ try{
   await sharePage.getByRole('button',{name:'Plan installation',exact:true}).click();
   const handoff=sharePage.getByRole('region',{name:'Handoff to Installation'});
   await handoff.waitFor();
+  assert.equal(await handoff.evaluate(el=>el===document.activeElement),true,'Plan installation focuses the handoff');
   assert.ok(sharePage.url().includes('/workspace/capabilities/SALES'));
   assert.equal(handoffs,0,'Planning must not create an unlinked installation');
   await handoff.getByText(/ZMW 0.00 applied · ZMW 250.00 outstanding/).waitFor();

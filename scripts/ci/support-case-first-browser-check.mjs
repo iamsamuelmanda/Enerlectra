@@ -214,7 +214,7 @@ try {
     await title.fill('Abandoned entry');
     teamUnavailable=false;
     await page.getByRole('button',{name:'Retry team list'}).click();
-    await page.getByRole('combobox',{name:'Work owner'}).selectOption(user.id);
+    await page.getByRole('combobox',{name:'Responsible person'}).selectOption(user.id);
     assert.equal(await title.inputValue(),'Abandoned entry');
     await page.getByRole('form',{name:'New support case'}).getByRole('button',{name:'Cancel'}).click();
     await title.waitFor({state:'hidden'});
@@ -224,12 +224,12 @@ try {
     assert.equal(await title.inputValue(),'');
     await page.getByRole('form',{name:'New support case'}).getByRole('button',{name:'Cancel'}).click();
 
-    await page.getByRole('textbox',{name:'Find a record'}).fill('No matching title');
-    await page.getByRole('button',{name:'Search records'}).click();
+    await page.getByRole('searchbox',{name:'Search by title'}).fill('No matching title');
+    // Search by title filters automatically in this work area.
     await page.getByText('No cases match your search.').waitFor();
     await page.getByRole('button',{name:'Clear filters'}).click();
     await existing.waitFor();
-    assert.equal(await page.getByRole('textbox',{name:'Find a record'}).inputValue(),'');
+    assert.equal(await page.getByRole('searchbox',{name:'Search by title'}).inputValue(),'');
     assert.equal(await page.getByRole('combobox',{name:'Status',exact:true}).inputValue(),'');
     supportError=true;
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
@@ -244,7 +244,7 @@ try {
     const form=page.getByRole('form',{name:'New support case'});
     await title.fill('A new inverter case');
     await form.getByRole('combobox',{name:'Customer'}).selectOption(customerId);
-    await form.getByRole('textbox',{name:'Category'}).fill('Inverter');
+    await form.getByRole('combobox',{name:/^What kind of problem/}).selectOption('Fault');
     await form.getByRole('button',{name:'Save case'}).click();
     await page.getByRole('combobox',{name:'Status',exact:true}).selectOption('IN_PROGRESS');
     await page.getByText('No cases match your search.').waitFor();

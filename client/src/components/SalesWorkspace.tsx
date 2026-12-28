@@ -1,5 +1,6 @@
 import SalesQuoteCustomerReview from './SalesQuoteCustomerReview';
 import SalesQuoteInstallation from './SalesQuoteInstallation';
+import ResourcePicker from './ResourcePicker';
 import SalesProjectFundingEvidence from './SalesProjectFundingEvidence';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -11,8 +12,8 @@ import EllieInlineHelper from './EllieInlineHelper';
 import QuoteStockHolds,{getQuoteStockAvailability,type QuoteStockLevel} from './QuoteStockHolds';
 import InvoiceAfterSales from './InvoiceAfterSales';
 import {
-  acceptQuote, createInvoice, getInvoice, getParty, getQuote, getQuoteEnquiry, getSalesSummary, getStockSummary, saveQuote, setQuoteStatus, voidInvoice,
-  type CreditNote, type Invoice, type Quote, type QuoteEnquiry, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
+  acceptQuote, createInvoice, getInvoice, getParty, getQuote, getQuoteEnquiry, getSalesSummary, getStockSummary, listSites, saveQuote, setQuoteStatus, voidInvoice,
+  type CreditNote, type Customer, type Invoice, type Quote, type QuoteEnquiry, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
 } from '@/lib/operational-api';
 
 // Quotes and invoices (migration 240). Totals are worked out by the server from the lines.
@@ -52,7 +53,7 @@ function formatPreviewSummary(doc: PreviewDoc) {
   ].join('\n');
 }
 
-export default function SalesWorkspace({ permissions, organizationName, customers, sites }: { permissions: string[]; organizationName: string; customers: { id: string; name: string }[]; sites: Site[] }) {
+export default function SalesWorkspace({ permissions, organizationName, customers, sites }: { permissions: string[]; organizationName: string; customers: Customer[]; sites: Site[] }) {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [outstanding, setOutstanding] = useState(0);
@@ -72,7 +73,9 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [prospectRecipient,setProspectRecipient]=useState<{id:string;name:string}|null>(null);
   const [preparingProspect,setPreparingProspect]=useState(false);
   const [enquiry,setEnquiry]=useState<QuoteEnquiry|null>(null);
-  const [customerId, setCustomerId] = useState(''); const [siteId, setSiteId] = useState(''); const [dateValue, setDateValue] = useState(''); const [notes, setNotes] = useState('');
+  const [customerId, setCustomerId] = useState(''); const [siteId, setSiteId] = useState('');
+  const [exactSite,setExactSite]=useState<Site|null>(null);
+  const [focusInstallation,setFocusInstallation]=useState(false); const [dateValue, setDateValue] = useState(''); const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   // Open document
   const [customerApproved,setCustomerApproved]=useState(false);
@@ -148,9 +151,16 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     if (change.productId !== undefined) { const product = products.find(item => item.id === change.productId); if (product) { next.description = product.name; if (product.sale_price !== null) next.unitPrice = String(Number(product.sale_price)); } }
     return next;
   }));
+  useEffect(()=>{
+    if(!editing||!siteId||sites.some(site=>site.id===siteId)||!permissions.includes('site.read'))return;
+    let active=true;const org=getActiveOrganizationId();
+    void listSites({recordId:siteId,pageSize:1}).then(result=>{if(active&&getActiveOrganizationId()===org&&result.organizationId===org)setExactSite(result.sites.find(site=>site.id===siteId)??null);}).catch(()=>{if(active)setExactSite(null);});
+    return()=>{active=false;};
+  },[editing,siteId,sites,permissions]);
+  const siteChoices=[...sites,...(exactSite?.id===siteId&&!sites.some(site=>site.id===siteId)?[exactSite]:[])].filter(site=>!customerId||!site.customer_id||site.customer_id===customerId);
   const lineInputs = (): SalesLineInput[] => lines.map(line => ({ ...(line.productId ? { productId: line.productId } : {}), description: line.description.trim(), quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), taxRate: Number(line.taxRate || 0) }));
   const submitEditor = async (event: FormEvent) => {
-    event.preventDefault(); if (!editing) return; setSaving(true);
+    event.preventDefault(); if (!editing) return; if(siteId&&!siteChoices.some(site=>site.id===siteId)){toast.error('Choose an available site for this customer.');return;} setSaving(true);
     try {
       if (editing.kind === 'quote') {
         const result = await saveQuote({ id: editing.id, ...(prospectRecipient?{prospectPartyId:prospectRecipient.id}:{customerId}), ...(enquiry?{sourceEnquiryMessageId:enquiry.id}:{}), ...(siteId ? { siteId } : {}), ...(dateValue ? { validUntil: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
@@ -162,7 +172,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     } catch (saveError) { toast.error(saveError instanceof Error ? saveError.message : 'Could not save'); }
     finally { setSaving(false); }
   };
-  const openQuoteDetail = async (id: string) => { try { setCustomerApproved(false);setOpenQuote(await getQuote(id)); setOpenInvoice(null); setEditing(null); setAcceptedBy(''); setAcceptanceReference(''); setDueDate(''); setReason(''); setAcceptRequest(crypto.randomUUID()); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not open this quote'); } };
+  const openQuoteDetail = async (id: string, installation=false) => { try { setCustomerApproved(false);setFocusInstallation(installation);setOpenQuote(await getQuote(id)); setOpenInvoice(null); setEditing(null); setAcceptedBy(''); setAcceptanceReference(''); setDueDate(''); setReason(''); setAcceptRequest(crypto.randomUUID()); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not open this quote'); } };
   const openInvoiceDetail = async (id: string) => { try { setOpenInvoice(await getInvoice(id)); setOpenQuote(null); setEditing(null); setReason(''); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not open this invoice'); } };
   const act = async (work: () => Promise<unknown>, success: string, after: () => Promise<void>) => {
     setSaving(true);
@@ -187,7 +197,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <div className="panel">
         <div className="eyebrow">STILL TO COLLECT</div>
         <p className="mt-1 text-lg font-semibold">{money(outstanding)}</p>
-        <p className="muted text-xs">{invoices.filter(i => i.outstanding > 0).length} unpaid invoices</p>
+        <p className="muted text-xs">{invoices.filter(i => i.outstanding > 0).length} unpaid {invoices.filter(i => i.outstanding > 0).length === 1 ? 'invoice' : 'invoices'}</p>
       </div>
       <div className={overdueInvoices.length > 0 ? 'panel border-amber-300 bg-amber-50/50' : 'panel'}>
         <div className="eyebrow">OVERDUE</div>
@@ -254,8 +264,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <form className="panel form-stack" onSubmit={submitEditor}>
         {enquiry&&<EnquiryContext enquiry={enquiry}/>}
         <div className="two-fields">
-          {prospectRecipient?<div className="field-wrap"><span className="field-label">Prospect</span><strong>{prospectRecipient.name}</strong><small className="muted">Their existing contact stays a prospect until the quote is accepted.</small></div>:<label className="field-wrap"><span className="field-label">Customer *</span><select className="field" required value={customerId} onChange={event => { setCustomerId(event.target.value); setSiteId(''); setEnquiry(null); }}><option value="">Choose a customer</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>}
-          <label className="field-wrap"><span className="field-label">Site</span><select className="field" disabled={Boolean(prospectRecipient)} value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">No site</option>{sites.filter(site => !customerId || !site.customer_id || site.customer_id === customerId).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
+          {prospectRecipient?<div className="field-wrap"><span className="field-label">Prospect</span><strong>{prospectRecipient.name}</strong><small className="muted">Their existing contact stays a prospect until the quote is accepted.</small></div>:<ResourcePicker kind="customer" label="Customer" required value={customerId} initial={customers} canSearch={permissions.includes('customer.read')} onChange={id=>{setCustomerId(id);setSiteId('');setEnquiry(null);}}/>}
+          <label className="field-wrap"><span className="field-label">Site</span><select className="field" disabled={Boolean(prospectRecipient)} value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">No site</option>{siteId&&!siteChoices.some(site=>site.id===siteId)&&<option value={siteId} disabled>Selected site unavailable</option>}{siteChoices.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
         </div>
         <label className="field-wrap"><span className="field-label">{editing.kind === 'quote' ? 'Valid until' : 'Due date (default: 14 days)'}</span><input className="field" type="date" value={dateValue} onChange={event => setDateValue(event.target.value)}/></label>
         {editing.kind==='quote' && <div className="button-row">
@@ -324,7 +334,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         canWrite={canWrite} permissions={permissions} onApproval={setCustomerApproved} onInvoice={invoice=>{void openInvoiceDetail(invoice.id);setView('invoices');void load();}}/>}
       <SalesProjectFundingEvidence key={openQuote.quote.id+':funding'} quoteId={openQuote.quote.id} permissions={permissions}/>
       {openQuote.quote.status==='ACCEPTED'&&<SalesQuoteInstallation key={openQuote.quote.id+':installation'} quote={openQuote.quote}
-        lines={openQuote.lines} sites={sites} canWrite={canWrite}/>}
+        lines={openQuote.lines} sites={sites} canWrite={canWrite} focusRequested={focusInstallation}/>}
       {canWrite && !customerApproved && ['DRAFT', 'SENT'].includes(openQuote.quote.status) && <div className="two-fields">
         <form className="panel form-stack" onSubmit={event => { event.preventDefault(); const nextInvoiceId = acceptRequest; void act(() => acceptQuote(openQuote.quote.id, { invoiceId: nextInvoiceId, acceptedByName: acceptedBy, ...(acceptanceReference.trim() ? { acceptanceReference: acceptanceReference.trim() } : {}), ...(dueDate ? { dueDate } : {}) }), 'Quote accepted. Opening the new invoice.', async () => { setView('invoices'); await openInvoiceDetail(nextInvoiceId); }); }}>
           <h3>Customer accepted</h3>{!openQuote.quote.customer_id&&<p className="muted">Confirming acceptance links this quote to the existing prospect, creates their customer record if needed, and raises one invoice.</p>}
@@ -364,7 +374,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <div className="button-row flex flex-wrap gap-2">
         <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Invoice', number: openInvoice.invoice.invoice_number, organizationName, customer: customerName(openInvoice.invoice.customer_id), rows: openInvoice.lines, totals: { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, currency: openInvoice.invoice.currency, details: ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] })}><Printer size={15}/> Preview or share</button>
         {openInvoice.invoice.collection_obligation_id && <Link className="button button-light" to={'/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id)}>Open payment follow-up</Link>}
-        {openInvoice.invoice.quote_id && openInvoice.invoice.status !== 'VOID' && <button className="button button-light" type="button" disabled={saving} onClick={() => { setView('quotes'); void openQuoteDetail(openInvoice.invoice.quote_id!); }}>Plan installation</button>}
+        {openInvoice.invoice.quote_id && openInvoice.invoice.status !== 'VOID' && <button className="button button-light" type="button" disabled={saving} onClick={() => { setView('quotes'); void openQuoteDetail(openInvoice.invoice.quote_id!,true); }}>Plan installation</button>}
       </div>
       {canWrite && openInvoice.invoice.status === 'ISSUED' && Number(openInvoice.invoice.paid) === 0 && <details><summary>Void this invoice</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void act(() => voidInvoice(openInvoice.invoice.id, { reason }), 'Invoice voided.', () => openInvoiceDetail(openInvoice.invoice.id)); }}>
         <label className="field-wrap"><span className="field-label">Reason *</span><input className="field" required value={reason} onChange={event => setReason(event.target.value)} placeholder="e.g. Raised for the wrong customer"/></label>
