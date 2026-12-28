@@ -54,7 +54,23 @@ type PermissionRow = {
   permissions: { key: string } | { key: string }[] | null;
 };
 
-export function createTenantContextResolver(client: SupabaseClient): TenantContextResolver {
+// Recover a confirmed database statement timeout on a read only. Construct a fresh
+// query rather than reusing a result; never retry explicit cancellations, access
+// denials, or mutations. Every request still resolves current tenant authority.
+async function readOperatingSetting<T extends { error: { code?: string; message?: string } | null }>(
+  read: () => PromiseLike<T>,
+  pause: () => Promise<void>,
+): Promise<T> {
+  const result = await read();
+  if (result.error?.code !== '57014' || !/^cancel(?:l)?ing statement due to statement timeout$/i.test(result.error.message ?? '')) return result;
+  await pause();
+  return await read();
+}
+
+export function createTenantContextResolver(
+  client: SupabaseClient,
+  pauseAfterReadTimeout: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 1500)),
+): TenantContextResolver {
   return {
     async resolve(input: ResolverInput): Promise<TenantContext> {
       if (!input.accessToken || input.accessToken.trim().length === 0) {
@@ -164,9 +180,9 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
 
       const [permissions, profileResult, capabilityResult, policyResult] = await Promise.all([
         permissionsPromise,
-        client.from('operating_model_profiles').select('id,name,configuration').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').maybeSingle(),
-        client.from('organization_capabilities').select('capability_key,status,configuration').eq('organization_id', membership.organization_id),
-        client.from('organization_policies').select('policy_key,value,status,effective_from,effective_to').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').is('effective_to', null),
+        readOperatingSetting(() => client.from('operating_model_profiles').select('id,name,configuration').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').maybeSingle(), pauseAfterReadTimeout),
+        readOperatingSetting(() => client.from('organization_capabilities').select('capability_key,status,configuration').eq('organization_id', membership.organization_id), pauseAfterReadTimeout),
+        readOperatingSetting(() => client.from('organization_policies').select('policy_key,value,status,effective_from,effective_to').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').is('effective_to', null), pauseAfterReadTimeout),
       ]);
 
       if (profileResult.error) throw new Error(`Tenant operating profile lookup failed: ${profileResult.error.message}`);
