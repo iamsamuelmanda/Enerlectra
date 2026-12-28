@@ -2,7 +2,7 @@ import {useEffect,useState,type FormEvent} from 'react';
 import {apiGet,apiPost} from '@/lib/api';
 import {getOrganizationContext,type Asset} from '@/lib/operational-api';
 
-type Correction={id:string;revision:number;action:'WITHDRAW'|'RESTORE';reason:string;recorded_at:string;actor?:{display_name:string|null}|null};
+type Correction={id:string;revision:number;action:'WITHDRAW'|'RESTORE';reason:string;recorded_at:string;actor?:{display_name:string|null;email?:string|null}|null};
 type EquipmentRecord={id:string;asset_id:string;recorded_at:string;revision:number;linkStatus:'ACTIVE'|'WITHDRAWN';correction:Correction|null;equipment:Pick<Asset,'asset_type'|'manufacturer'|'model'|'serial_number'>};
 type Draft={recordId:string;action:Correction['action'];reason:string;expectedRevision:number;requestKey:string};
 const label=(item:EquipmentRecord['equipment'])=>[item.manufacturer,item.model,item.asset_type].filter(Boolean).join(' ');
@@ -24,7 +24,7 @@ function CorrectionHistory({runId,recordId}:{runId:string;recordId:string}){
  },[runId,recordId,page,retry]);
  return <div className="form-stack" aria-label="Equipment correction history">
   {error?<div role="alert"><p>{error}</p><button className="button button-light" type="button" onClick={()=>setRetry(value=>value+1)}>Try again</button></div>:!data?<p role="status">Loading correction history…</p>:<>
-   {data.corrections.length?<ol className="form-stack">{data.corrections.map(item=><li key={item.id} style={{overflowWrap:'anywhere'}}><b>{correctionLabel(item.action)}</b><p>{item.reason}</p><small>{item.actor?.display_name||'Team member'} · {new Date(item.recorded_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small></li>)}</ol>:<p>No corrections have been recorded.</p>}
+   {data.corrections.length?<ol className="form-stack">{data.corrections.map(item=><li key={item.id} style={{overflowWrap:'anywhere'}}><b>{correctionLabel(item.action)}</b><p>{item.reason}</p><small>{item.actor?.display_name||item.actor?.email||'Team member'} · {new Date(item.recorded_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small></li>)}</ol>:<p>No corrections have been recorded.</p>}
    {(page>1||data.more)&&<div className="button-row"><button className="button button-light" type="button" disabled={page===1} onClick={()=>setPage(value=>value-1)}>Newer corrections</button><button className="button button-light" type="button" disabled={!data.more} onClick={()=>setPage(value=>value+1)}>Older corrections</button></div>}
   </>}
  </div>;
@@ -96,7 +96,7 @@ export default function CommissionedEquipment({runId,siteId,assets,canRead,canWr
     const applicable=editing&&(draft.action==='WITHDRAW'?record.linkStatus!=='WITHDRAWN':record.linkStatus==='WITHDRAWN');
     return <li key={record.id} className="form-stack" style={{overflowWrap:'anywhere'}}>
      <div><b>{label(record.equipment)}</b><p>{record.linkStatus==='WITHDRAWN'?'Link removed from this acceptance':'Linked to this acceptance'}</p>{record.equipment.serial_number&&<p>Serial number: {record.equipment.serial_number}</p>}<small>Originally recorded {new Date(record.recorded_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small></div>
-     {record.correction&&<div><p>{record.correction.reason}</p><small>{record.correction.actor?.display_name||'Team member'} · {new Date(record.correction.recorded_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small></div>}
+     {record.correction&&<div><p>{record.correction.reason}</p><small>{record.correction.actor?.display_name||record.correction.actor?.email||'Team member'} · {new Date(record.correction.recorded_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small></div>}
      <div className="button-row"><button className="button button-light" type="button" aria-expanded={historyId===record.id} onClick={()=>setHistoryId(value=>value===record.id?'':record.id)}>{historyId===record.id?'Hide correction history':'View correction history'}</button>{canCorrect&&!draft&&<button className="button button-light" type="button" disabled={saving} onClick={()=>startCorrection(record)}>{record.linkStatus==='WITHDRAWN'?'Restore equipment link':'Correct equipment link'}</button>}</div>
      {historyId===record.id&&<CorrectionHistory key={record.id+':'+record.revision} runId={runId} recordId={record.id}/>}
      {editing&&<form className="form-stack" onSubmit={event=>void saveCorrection(event)}>

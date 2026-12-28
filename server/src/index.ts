@@ -163,8 +163,13 @@ const apiLimiter = rateLimit({
   message: { error: 'RATE_LIMITED' },
 });
 
+// Reads under /api/intelligence only load saved records; no GET calls a model. Home refreshes one every
+// minute, so counting them used up a person's daily Ellie allowance just by leaving the app open.
+const spendsAiAllowance = (req: express.Request) => req.method !== 'GET' && req.method !== 'HEAD';
+
 const aiLimiter = rateLimit({
   windowMs: 60_000,
+  skip: req => !spendsAiAllowance(req),
   limit: Number(process.env.AI_RATE_LIMIT_PER_MINUTE || 20),
   keyGenerator: req => rateLimitKey(req.header('authorization'), req.ip),
   standardHeaders: 'draft-7',
@@ -193,6 +198,7 @@ function tokenSubject(req: express.Request): string | null {
 }
 
 async function enforceAiDailyQuota(req: express.Request, res: express.Response, next: express.NextFunction): Promise<void> {
+  if (!spendsAiAllowance(req)) return next();
   const subject = tokenSubject(req);
   if (!subject) return next();
   try {

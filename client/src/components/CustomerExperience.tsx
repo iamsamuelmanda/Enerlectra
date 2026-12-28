@@ -27,7 +27,7 @@ type CustomerOverview = {
 };
 
 const money = (currency: string, amount: number) => currency + ' ' + amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const day = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const day = (value?: string | null) => value ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 const tokenWords: Record<string, string> = { SENT: 'sent', CONFIRMED: 'confirmed by the customer', FAILED: 'not delivered' };
 
 const operationLabels: Record<string,string> = {
@@ -38,7 +38,7 @@ const operationLabels: Record<string,string> = {
 function date(value?: string | null) {
   if (!value) return 'Not recorded';
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? 'Not recorded' : parsed.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return Number.isNaN(parsed.getTime()) ? 'Not recorded' : parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export default function CustomerExperience({ customerId, onBack, canMessage = false }: { customerId: string; onBack: () => void; canMessage?: boolean }) {
@@ -66,7 +66,8 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
         kind: operationLabels[item.source] || 'Customer activity', title: item.title,
         detail: item.status.replaceAll('_', ' ').toLowerCase(),
         href:Object.prototype.hasOwnProperty.call(operationLabels,item.source)?'/workspace/capabilities/'+item.source+'?recordId='+encodeURIComponent(item.id):undefined })),
-      ...data.observations.map(item => ({ id: item.id, at: item.received_at, kind: 'Update received', title: item.observation_type.replaceAll('_', ' ').toLowerCase(), detail: item.source })),
+      // The workspace's own records already appear above and below as the work itself.
+      ...data.observations.filter(item => item.source !== 'enerlectra_workspace').map(item => ({ id: item.id, at: item.received_at, kind: 'Update received', title: item.observation_type.replaceAll('_', ' ').toLowerCase(), detail: item.source })),
       ...data.situations.map(item => ({ id: item.id, at: item.opened_at, kind: 'Request', title: item.title, detail: item.status.replaceAll('_', ' ').toLowerCase() })),
       ...data.work.map(item => ({ id: item.id, at: item.created_at, kind: 'Work', title: item.title || item.work_type.replaceAll('_', ' ').toLowerCase(), detail: item.status.replaceAll('_', ' ').toLowerCase() })),
     ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());

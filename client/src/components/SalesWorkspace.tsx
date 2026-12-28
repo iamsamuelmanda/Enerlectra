@@ -167,7 +167,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         toast.success('Quote ' + result.quote.quote_number + ' saved.'); setEditing(null); await load(); await openQuoteDetail(result.quote.id);
       } else {
         const result = await createInvoice({ id: editing.id, customerId, ...(siteId ? { siteId } : {}), ...(dateValue ? { dueDate: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
-        toast.success('Invoice ' + result.invoice.invoice_number + ' raised. It is now in Collections.'); setEditing(null); await load(); await openInvoiceDetail(result.invoice.id);
+        toast.success('Invoice ' + result.invoice.invoice_number + ' raised. It is now in Payment follow-ups.'); setEditing(null); await load(); await openInvoiceDetail(result.invoice.id);
       }
     } catch (saveError) { toast.error(saveError instanceof Error ? saveError.message : 'Could not save'); }
     finally { setSaving(false); }

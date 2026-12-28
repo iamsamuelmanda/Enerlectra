@@ -102,7 +102,7 @@ test('a delayed authentication refresh cannot send a settings save into the newl
   globalThis.__activationTestSupabase={auth:{getSession:()=>session}};
   globalThis.fetch=async(url,options)=>{sent={url,...options};return new Response(JSON.stringify({success:true}),{status:200});};
   try{
-    const source=(await readFile(new URL('../client/src/lib/api.ts',import.meta.url),'utf8')).replace("import { supabase } from './supabase';",'const supabase = globalThis.__activationTestSupabase;');
+    const source=(await readFile(new URL('../client/src/lib/api.ts',import.meta.url),'utf8')).replace("import { supabase } from './supabase';",'const supabase = globalThis.__activationTestSupabase;').replace('./api-error-message',new URL('../client/src/lib/api-error-message.ts',import.meta.url).href);
     const {code}=transformSync(source,{loader:'ts',format:'esm'});
     const api=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
     const pending=api.apiPut('/organization/context',{capabilities:[]});

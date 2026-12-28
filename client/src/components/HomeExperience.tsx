@@ -51,6 +51,8 @@ type Props = {
   permissionStatus: 'loading' | 'ready' | 'error';
   onRetryPermissions: () => Promise<void>;
   onOpenMessages: () => void;
+  /** Set only for an owner whose first setup was never finished. */
+  onResumeSetup?: () => void;
   onOpenCapability: (key: string, kind: 'NATIVE' | 'CONNECTED', connectionId?: string) => void;
 };
 
@@ -102,6 +104,7 @@ export default function HomeExperience({
   permissionStatus,
   onRetryPermissions,
   onOpenMessages,
+  onResumeSetup,
   onOpenCapability,
 }: Props) {
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -468,6 +471,11 @@ export default function HomeExperience({
                 </section>
               );
             })}
+          </div>
+        ) : available && onResumeSetup ? (
+          <div className="home-facelift-note form-stack">
+            <p>Your setup isn’t finished, so there are no work areas here yet. It takes a few minutes and you can change everything later.</p>
+            <div><button type="button" className="button button-dark" onClick={onResumeSetup}>Finish setting up</button></div>
           </div>
         ) : (
           <p className="home-facelift-note">
