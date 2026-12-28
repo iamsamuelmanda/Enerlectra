@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, Banknote, Headset, MapPin, UserPlus, Wrench } from 'lucide-react';
 import EllieFlowmark from '@/components/EllieFlowmark';
@@ -66,22 +66,33 @@ export default function HomeMorningBrief({
   const [attempt, setAttempt] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const pending = useRef<AbortController | null>(null);
   const load = useCallback(async (quiet = false) => {
+    if (quiet && pending.current) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     if (!quiet) setLoading(true);
     setError(false);
     try {
-      const response = await apiGet<BriefApiResponse>('/intelligence/ellie/brief');
+      const response = await apiGet<BriefApiResponse>('/intelligence/ellie/brief', undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      if (response.organizationId !== organizationId) throw new Error('Workspace changed');
       setData(response);
       setNowMs(Date.now());
     } catch {
-      if (!quiet) setError(true);
+      if (!controller.signal.aborted && !quiet) setError(true);
     } finally {
-      setLoading(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     void load(false);
+    return () => { pending.current?.abort(); pending.current = null; };
   }, [organizationId, refreshKey, attempt, load]);
 
   // Update quietly in the background as time passes or when returning to this tab.

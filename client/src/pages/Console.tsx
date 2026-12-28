@@ -195,6 +195,8 @@ export default function Console() {
   const queueRequest = useRef(0);
   const customerRequest = useRef(0);
   const contextRequest = useRef(0);
+  const contextController = useRef<AbortController | null>(null);
+  const capabilityController = useRef<AbortController | null>(null);
   const contextSaveRequest = useRef(0);
   const capabilityRequest = useRef(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -215,6 +217,7 @@ export default function Console() {
     | { scope: string; status: 'ready'; permissions: string[]; canManage: boolean; canReadNotifications?: boolean }
     | { scope: string; status: 'error' }
   >();
+  const [contextReadRoute, setContextReadRoute] = useState<{ scope: string; path: string }>();
   const currentAccess = permissionScope && permissionLookup?.scope === permissionScope ? permissionLookup : undefined;
   const permissionStatus = currentAccess?.status ?? 'loading';
   const permissions = currentAccess?.status === 'ready' ? currentAccess.permissions : NO_PERMISSIONS;
@@ -338,11 +341,14 @@ export default function Console() {
 
   const loadWorkspaceCapabilities = useCallback(async (background = false) => {
     const requestId = ++capabilityRequest.current;
-    if (!organizationId) { setWorkspaceCapabilities([]); setWorkspaceCapabilityRegistry([]); setWorkspaceConnectionInventory([]); setWorkspaceCapabilityInventoryStatus('UNAVAILABLE'); return; }
+    capabilityController.current?.abort();
+    const controller = new AbortController();
+    capabilityController.current = controller;
+    if (!organizationId || !session?.user.id) { setWorkspaceCapabilities([]); setWorkspaceCapabilityRegistry([]); setWorkspaceConnectionInventory([]); setWorkspaceCapabilityInventoryStatus('UNAVAILABLE'); return; }
     if (!background) setWorkspaceCapabilityInventoryStatus('LOADING');
     try {
-      const result = await listWorkspaceCapabilities();
-      if (requestId !== capabilityRequest.current) return;
+      const result = await listWorkspaceCapabilities({ organizationId, userId: session.user.id }, controller.signal);
+      if (controller.signal.aborted || requestId !== capabilityRequest.current) return;
       if (result.organizationId === organizationId) {
         setWorkspaceCapabilities(result.capabilities || []);
         setWorkspaceCapabilityRegistry(result.registry?.entries || []);
@@ -355,17 +361,22 @@ export default function Console() {
         setWorkspaceCapabilityInventoryStatus('UNAVAILABLE');
       }
     } catch (error) {
-      if (requestId !== capabilityRequest.current) return;
+      if (controller.signal.aborted || requestId !== capabilityRequest.current) return;
       setWorkspaceCapabilities([]);
       setWorkspaceCapabilityRegistry([]);
       setWorkspaceConnectionInventory([]);
       setWorkspaceCapabilityInventoryStatus('UNAVAILABLE');
       if (path.includes('/workspace/tools/')) toast.error(error instanceof Error ? error.message : 'Could not load connected tools');
     }
-  }, [organizationId, path]);
+  }, [organizationId, path, session?.user.id]);
+  // Authorize and load the route's operating model first. The inventory is
+  // secondary; starting it in parallel duplicates the same tenant queries
+  // while the settings form has not yet received its essential response.
+  const contextReadyForRoute = contextReadRoute?.scope === permissionScope && contextReadRoute.path === path && permissionStatus === 'ready';
   useEffect(() => {
-    if (session?.user.id && organizationsReady && organizationId) void loadWorkspaceCapabilities();
-  }, [session?.user.id, organizationsReady, organizationId, loadWorkspaceCapabilities]);
+    if (session?.user.id && organizationsReady && organizationId && contextReadyForRoute) void loadWorkspaceCapabilities();
+    return () => { capabilityController.current?.abort(); };
+  }, [session?.user.id, organizationsReady, organizationId, contextReadyForRoute, loadWorkspaceCapabilities]);
 
   const loadQueue = useCallback(async () => {
     if (!organizationId) return;
@@ -406,9 +417,14 @@ export default function Console() {
     const userId = session?.user.id;
     if (!organizationId || !userId) return;
     const requestId = ++contextRequest.current;
+    contextController.current?.abort();
+    const controller = new AbortController();
+    contextController.current = controller;
+    // A bounded, cancellable read. This allows a slow membership lookup to
+    // finish without keeping an obsolete request alive after navigation.
     try {
-      const result = await getOrganizationContext({ organizationId, userId, timeoutMs: 15000 });
-      if (requestId !== contextRequest.current || getActiveOrganizationId() !== organizationId) return;
+      const result = await getOrganizationContext({ organizationId, userId }, AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]));
+      if (controller.signal.aborted || requestId !== contextRequest.current || getActiveOrganizationId() !== organizationId) return;
       if (result.organizationId !== organizationId || !Array.isArray(result.permissions) || typeof result.canManage !== 'boolean') {
         throw new Error('Could not confirm access for this organisation.');
       }
@@ -432,10 +448,11 @@ export default function Console() {
       setPaymentModels(asList('payment_models'));
       setOperatingModelDescription(typeof cfg.operating_model_description === 'string' ? cfg.operating_model_description : '');
       setPermissionLookup({ scope: permissionScope, status: 'ready', permissions: result.permissions, canManage: result.canManage, canReadNotifications: result.canReadNotifications });
+      setContextReadRoute({ scope: permissionScope, path });
     } catch {
-      if (requestId === contextRequest.current) setPermissionLookup({ scope: permissionScope, status: 'error' });
+      if (!controller.signal.aborted && requestId === contextRequest.current) setPermissionLookup({ scope: permissionScope, status: 'error' });
     }
-  }, [organizationId, permissionScope, session?.user.id]);
+  }, [organizationId, permissionScope, session?.user.id, path]);
 
   useEffect(() => {
     if (!sessionReady) return;
@@ -464,16 +481,17 @@ export default function Console() {
       isCurrentOrganization: () => getActiveOrganizationId() === organizationId,
       refreshSituations: () => void loadQueue(),
       refreshWork: () => void loadWorkCentre(true),
-      refreshCapabilities: () => void loadWorkspaceCapabilities(true),
+      refreshCapabilities: () => { if (contextReadyForRoute) void loadWorkspaceCapabilities(true); },
     });
-  }, [session, organizationsReady, organizationId, path, loadQueue, loadWorkCentre, loadWorkspaceCapabilities]);
+  }, [session, organizationsReady, organizationId, path, loadQueue, loadWorkCentre, loadWorkspaceCapabilities, contextReadyForRoute]);
 
   useEffect(() => {
     if (session && organizationsReady && organizationId) void loadOperatingContext();
+    return () => { contextController.current?.abort(); };
   }, [session, organizationsReady, organizationId, path, loadOperatingContext]);
 
   useEffect(() => {
-    if (session && organizationsReady && organizationId && (path === '/workspace' || path.endsWith('/customers') || path.endsWith('/new'))) void loadCustomers();
+    if (session && organizationsReady && organizationId && (path === '/workspace/customers')) void loadCustomers();
   }, [session, organizationsReady, organizationId, path, loadCustomers]);
 
   const saveCustomer = async (event: FormEvent) => {

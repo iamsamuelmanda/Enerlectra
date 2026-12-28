@@ -39,26 +39,26 @@ export function createOrganizationContextRouter(
     };
   }
 
-  async function tenant(req: Request) {
+  async function tenant(req: Request, includeDisabledCapabilityConfigurationForManage = false) {
     return resolver.resolve({
       accessToken: bearer(req),
       organizationId: req.header('x-organization-id') || undefined,
       correlationId: req.header('x-correlation-id') || crypto.randomUUID(),
       requestId: req.header('x-request-id') || crypto.randomUUID(),
       source: 'api',
+      includeDisabledCapabilityConfigurationForManage,
     });
   }
 
   router.get('/', async (req: Request, res: Response) => {
     try {
-      const t = await tenant(req);
-      const capabilitySettings = await loadCapabilitySettings(t.organizationId, t.permissions.includes('organization.manage'));
+      const t = await tenant(req, true);
       return res.json({
         organizationId: t.organizationId,
         canManage: t.permissions.includes('organization.manage'),
         permissions: t.permissions,
         canReadNotifications: canReadEllieNotifications(t),
-        operatingContext: { ...t.operatingContext, ...capabilitySettings },
+        operatingContext: t.operatingContext,
         capabilityActivation: getOrganizationCapabilityActivation(t.operatingContext.capabilities),
       });
     } catch (error) {

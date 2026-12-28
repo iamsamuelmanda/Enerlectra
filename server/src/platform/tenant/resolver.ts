@@ -23,6 +23,7 @@ type ResolverInput = {
   accessToken: string;
   organizationId?: string;
   requiredPermission?: string;
+  includeDisabledCapabilityConfigurationForManage?: boolean;
   correlationId: string;
   requestId: string;
   source: TenantSource;
@@ -118,11 +119,10 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
       const membership = memberships[0];
       // Do not embed organizations through PostgREST: legacy and newer FK
       // paths can make the relationship ambiguous. Resolve by the trusted FK value.
-      const organizationResult = await client
-        .from('organizations')
-        .select('id,status')
-        .eq('id', membership.organization_id)
-        .maybeSingle();
+      const [organizationResult, roleResult] = await Promise.all([
+        client.from('organizations').select('id,status').eq('id', membership.organization_id).maybeSingle(),
+        client.from('membership_roles').select('role_id, roles!membership_roles_role_id_fkey!inner(key)').eq('membership_id', membership.id),
+      ]);
       if (organizationResult.error) {
         throw new Error(`Tenant organization lookup failed: ${organizationResult.error.message}`);
       }
@@ -135,10 +135,6 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
 
       // membership_roles is the canonical role-assignment source. memberships.role_id
       // remains a compatibility pointer and is deliberately not used for authorization.
-      const roleResult = await client
-        .from('membership_roles')
-        .select('role_id, roles!membership_roles_role_id_fkey!inner(key)')
-        .eq('membership_id', membership.id);
 
       if (roleResult.error) {
         throw new Error(`Tenant role lookup failed: ${roleResult.error.message}`);
@@ -194,7 +190,7 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
           capabilities: [...new Set(capabilityRows.filter((row) => row.status === 'ENABLED').map((row) => row.capability_key))],
           capabilityStatuses: Object.fromEntries(capabilityRows.map(row => [row.capability_key, row.status])),
           capabilityConfiguration: Object.fromEntries(
-            capabilityRows.filter((row) => row.status === 'ENABLED').map((row) => [row.capability_key, row.configuration ?? {}])
+            capabilityRows.filter((row) => row.status === 'ENABLED' || (input.includeDisabledCapabilityConfigurationForManage && permissions.includes('organization.manage'))).map((row) => [row.capability_key, row.configuration ?? {}])
           ),
           policies: Object.fromEntries(policyRows.map((row) => [row.policy_key, row.value])),
         },

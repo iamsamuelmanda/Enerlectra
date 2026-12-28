@@ -98,7 +98,7 @@ export type OperationalQueueItem = {
   }>;
 };
 
-export async function getOrganizationContext(scope?: ApiWriteScope) {
+export async function getOrganizationContext(scope?: ApiWriteScope, signal?: AbortSignal) {
   return apiGet<{
     organizationId: string;
     canManage: boolean;
@@ -106,7 +106,7 @@ export async function getOrganizationContext(scope?: ApiWriteScope) {
     operatingContext: OrganizationOperatingContext;
     capabilityActivation: CapabilityActivation[];
     canReadNotifications?: boolean;
-  }>('/organization/context', scope);
+  }>('/organization/context', scope, signal);
 }
 
 export async function updateOrganizationContext(body: {
@@ -435,8 +435,8 @@ export async function listIntegrationSourceRecords(connectionId: string, resourc
 export type WorkspaceCapability = { key: string; label: string; providerKey: string; connectionId: string; connectionName: string; rendererKey: 'connected-records'; resourceKeys: string[]; access: 'READ'; canReply?: boolean; savedOnly?: boolean; requiredPermission: string; lastSyncAt: string | null };
 export type WorkspaceConnectionStatus = { connectionId: string; connectorKey: string; providerKey: string; displayName: string; status: string; syncStatus: string | null; readiness: 'AVAILABLE' | 'PARTIAL' | 'NOT_AVAILABLE'; grantedRead: boolean; availableCapabilityKeys: string[]; missingRequirements: string[]; lastSyncAt: string | null };
 export type WorkspaceCapabilityRegistryEntry = { key: string; kind: 'NATIVE' | 'CONNECTED'; label: string; enabled: boolean; readiness: 'AVAILABLE' | 'PARTIAL' | 'NOT_AVAILABLE'; access: 'INTERNAL' | 'READ' | 'RESTRICTED'; authorized: boolean; requiredPermission: string; supportedWorkflows: string[]; missingWorkflows: string[]; explanation: string; rendererKey: 'native-workspace' | 'connected-records'; routeKey?: string; providerKey?: string; connectionId?: string; connectionName?: string; resourceKeys?: string[]; lastSyncAt?: string | null; savedOnly?: boolean; sheetsPicker?: boolean };
-export async function listWorkspaceCapabilities() {
-  return apiGet<{ organizationId: string; capabilities: WorkspaceCapability[]; registry: { entries: WorkspaceCapabilityRegistryEntry[]; nativeCapabilities: WorkspaceCapabilityRegistryEntry[]; connectedCapabilities: WorkspaceCapability[]; connections: WorkspaceConnectionStatus[]; connectionsVisible: boolean }; generatedAt: string }>('/workspace/capabilities');
+export async function listWorkspaceCapabilities(scope?: ApiWriteScope, signal?: AbortSignal) {
+  return apiGet<{ organizationId: string; capabilities: WorkspaceCapability[]; registry: { entries: WorkspaceCapabilityRegistryEntry[]; nativeCapabilities: WorkspaceCapabilityRegistryEntry[]; connectedCapabilities: WorkspaceCapability[]; connections: WorkspaceConnectionStatus[]; connectionsVisible: boolean }; generatedAt: string }>('/workspace/capabilities', scope, signal);
 }
 
 export type IntegrationEventRecord = { id: string; source_event_id: string; event_type: string; occurred_at: string; received_at: string; status: string; attempt_count: number; processed_at: string|null; last_error_code: string|null; };

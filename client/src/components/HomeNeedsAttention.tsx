@@ -33,21 +33,27 @@ function useAttentionFeed<T extends { organizationId: string }>(organizationId: 
     let active = true;
     let version = 0;
     const commit = (feed: Feed<T>) => setSnapshot({ organizationId, path, attempt, feed });
+    let pending: AbortController | null = null;
     async function load() {
+      if (pending) return;
+      const controller = new AbortController();
+      pending = controller;
       const request = ++version;
       commit({ state: 'loading' });
       try {
-        const result = await apiGet<T>(path!);
+        const result = await apiGet<T>(path!, undefined, controller.signal);
         if (!active || request !== version) return;
         commit(result.organizationId === organizationId && valid(result) ? { state: 'ready', value: result } : { state: 'error' });
       } catch {
-        if (active && request === version) commit({ state: 'error' });
+        if (active && request === version && !controller.signal.aborted) commit({ state: 'error' });
+      } finally {
+        if (pending === controller) pending = null;
       }
     }
     const onVisibility = () => { if (document.visibilityState === 'visible') void load(); };
     void load();
     document.addEventListener('visibilitychange', onVisibility);
-    return () => { active = false; document.removeEventListener('visibilitychange', onVisibility); };
+    return () => { active = false; pending?.abort(); document.removeEventListener('visibilitychange', onVisibility); };
   }, [organizationId, path, attempt, valid]);
 
   if (!path) return { state: 'idle' };
