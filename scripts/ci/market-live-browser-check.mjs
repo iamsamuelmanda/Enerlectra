@@ -91,7 +91,7 @@ try {
     await feed.getByRole('link', { name: /Deal number 1:/ }).waitFor();
     assert.equal(await feed.getByRole('listitem').filter({ has: page.getByRole('heading') }).count(), 20);
     assert.equal(await page.getByText(/Background briefs|Evelyn Hone/).count(), 0, 'Nothing hand-written on the page');
-    await page.getByText(/^Live · latest story/).waitFor();
+    await page.getByText(/^Live · latest deal/).waitFor();
     // A new deal arrives while the page is open.
     deals = [deal(0, { id: uid(1000), headline: 'Fresh: Kenya signs 40 MW solar PPA', type: 'PPA', amount: null, publishedAt: new Date().toISOString() }), ...deals];
     await page.getByRole('button', { name: 'Show 1 new deal' }).click();
@@ -110,6 +110,13 @@ try {
     assert.ok(requests.some(r => r.includes('type=PPA')));
     await page.getByRole('button', { name: 'Tenders' }).click();
     await page.getByText(/No deals of this kind yet/).waitFor();
+    // Audit 28 Dec 2026: a filter shows fewer deals, not an older Market. The line still gives Market's newest deal.
+    await page.getByText(/^Live · latest deal (just now|\d+ min ago)/).waitFor();
+    // The email box comes after the news, so the first screens are jobs and deals.
+    assert.ok(await page.evaluate(() => {
+      const news = document.getElementById('market-feed-title'), follow = document.querySelector('[data-market-follow]');
+      return !!(news.compareDocumentPosition(follow) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }), 'Email sign-up after Market news');
     // Submit a deal for review: a bad link is refused, a good one is received and nothing is promised.
     const form = page.locator('#market-share-form');
     await form.getByLabel('Link to the announcement or notice').fill('https://example.com/not-a-notice');
@@ -140,6 +147,40 @@ try {
     await context.close();
   }
   // Nothing yet: the page says Ellie is collecting, not a blank.
+  // An official portal tender (audit 28 Dec 2026): reference, scope, stated terms and unknowns on a phone, before any news.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const egp = { id: '33333333-3333-4333-8333-333333333333', title: 'TENDER FOR SUPPLY CONSTRUCTION /INSTALLATION AND COMMISSIONING OF A PHOTOVOLTAIC (PV) SOLAR POWER SYSTEM',
+      buyer: 'Evelyn hone college management board', noticeUrl: 'https://eprocure.zppa.org.zm/epps/cft/prepareViewCfTWS.do?resourceId=33463076', where: null,
+      forWho: 'Installers who take on solar work.', requirements: [], respondBy: '2099-01-11T08:00:00.000Z', respondByLabel: 'Mon, 11 Jan 2027, 10:00 Lusaka time', route: 'EGP',
+      nextStep: 'Register as a supplier on ZPPA e-GP, get the bid documents there and submit online before Mon, 11 Jan 2027, 10:00 Lusaka time.', checkedAt: new Date().toISOString(),
+      reference: '23338/1/1325/2026', scope: 'PV SOLAR SYSTEM\nLot 1: Administration Block 2\nLot 2: Business Block', submission: 'ZPPA e-GP: ONLINE VIA EGP',
+      terms: ['Works, Open Bidding National', 'No Participation Fee', 'Bid Securing Declaration Required', '2 lots'],
+      unknown: ['System size and equipment list: not on the public notice', 'Budget or contract value: not on the public notice'] };
+    const old = deal(1, { publishedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() });
+    await context.route('**/api/market/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/market/opportunities') return route.fulfill({ json: { opportunities: [egp], generatedAt: new Date().toISOString() } });
+      if (path.endsWith('/status')) return route.fulfill({ json: { open: false, ready: false } });
+      return route.fulfill({ json: { deals: [old], next: null, generatedAt: new Date().toISOString() } });
+    });
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.abort());
+    const page = await context.newPage();
+    await page.goto(origin + '/market/');
+    const card = page.getByRole('list', { name: 'Open opportunities' }).getByRole('listitem').first();
+    await card.getByText('23338/1/1325/2026').waitFor();
+    for (const fact of ['Tender reference', 'What is being bought', 'Terms on the notice', 'Not stated on the notice', 'How to bid', 'Respond by', 'Next step'])
+      assert.equal(await card.getByText(fact, { exact: true }).count(), 1, fact);
+    assert.equal(await card.getByText('What the notice asks for', { exact: true }).count(), 0, 'No guessed papers for a portal tender');
+    assert.equal(await card.getByRole('link', { name: 'View the notice on ZPPA e-GP' }).getAttribute('href'), egp.noticeUrl);
+    const top = await card.boundingBox(), news = await page.getByRole('heading', { name: 'Market news' }).boundingBox();
+    assert.ok(top.y < news.y, 'The open tender comes before the news on a phone');
+    assert.ok(top.y < 844, 'The open tender starts on the first screen of a phone, at ' + Math.round(top.y));
+    await page.getByText(/^Latest deal 3 days ago$/).waitFor();
+    assert.equal(await page.getByText(/^Live/).count(), 0, 'Three days without a deal is not called live');
+    await page.screenshot({ path: process.env.MARKET_SHOT_DIR ? process.env.MARKET_SHOT_DIR + '/market-egp-390.png' : '/dev/null', fullPage: false }).catch(() => {});
+    await context.close();
+  }
   const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
   await context.route('**/api/market/**', route => route.fulfill({ json: { deals: [], next: null, generatedAt: new Date().toISOString() } }));
   const page = await context.newPage();

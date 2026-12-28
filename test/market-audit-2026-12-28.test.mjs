@@ -188,3 +188,18 @@ test('reviewing a story publishes it with its evidence, project and stage, and l
   assert.equal(db.tables.market_deal_companies.length, 3, 'All three parties are linked (as private proposals until reviewed)');
   assert.ok(db.tables.market_companies.every(c => c.status === 'PROPOSED'));
 });
+
+test('audit: the Mailo 3 page lists the other report and the project’s other stage, linked, and escapes what it shows', async () => {
+  const { renderDealPage } = await import('../server/src/routes/marketDealPage.ts');
+  const html = renderDealPage({ id: '22b6a6e6-db6e-45de-b779-908d196777b9', headline: 'Mailo 3 solar reaches financial close', deal_type: 'FINANCING',
+    countries: ['Zambia'], technologies: ['solar'], parties: ['Solarcentury Africa'], source_url: 'https://esgnews.example/mailo', publisher: 'ESG News',
+    published_at: '2026-12-22T08:00:00Z', project_key: 'zambia:mailo:3', milestone: 'FINANCIAL_CLOSE',
+    also_reported: [{ publisher: 'Solarbytes <b>', url: 'https://solarbytes.example/mailo', published_at: '2026-12-18T08:00:00Z' }, { publisher: 'Bad link', url: 'javascript:alert(1)' }],
+    project_stages: [{ id: '11111111-2222-4333-8444-555555555555', headline: 'Mailo 3 solar commissioned', milestone: 'COMMISSIONED', published_at: '2027-06-01T08:00:00Z' }] });
+  assert.match(html, /<dt>Stage<\/dt><dd>Financial close<\/dd>/);
+  assert.match(html, /<h2>Also reported by<\/h2>/);
+  assert.match(html, /href="https:\/\/solarbytes\.example\/mailo" rel="noopener noreferrer nofollow"/);
+  assert.match(html, /Solarbytes &lt;b&gt;/);
+  assert.doesNotMatch(html, /javascript:/, 'An unsafe link is left out');
+  assert.match(html, /<a href="\/market\/deal\/11111111-2222-4333-8444-555555555555">Commissioned<\/a>: Mailo 3 solar commissioned/);
+});

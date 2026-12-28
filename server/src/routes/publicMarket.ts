@@ -32,7 +32,8 @@ export function createPublicMarketRouter(db: SupabaseClient): Router {
       deals: deals.map(d => ({ id: d.id, headline: d.headline, summary: d.summary, whyItMatters: d.why_it_matters, type: d.deal_type,
         amount: d.amount_text, amountUsd: d.amount_usd == null ? null : Number(d.amount_usd), countries: d.countries ?? [],
         technologies: d.technologies ?? [], parties: d.parties ?? [], sourceUrl: d.source_url, publisher: d.publisher, tenderDeadline: d.tender_deadline ?? null,
-        sharedBy: d.shared_by ?? null, fromLinkedIn: d.source_kind === 'SHARED_POST', submitted: d.source_kind === 'SUBMISSION', publishedAt: d.published_at })),
+        sharedBy: d.shared_by ?? null, fromLinkedIn: d.source_kind === 'SHARED_POST', submitted: d.source_kind === 'SUBMISSION', publishedAt: d.published_at,
+        milestone: d.milestone ?? null, alsoReported: Array.isArray(d.also_reported) ? (d.also_reported as Array<{ publisher?: string }>).map(r => r.publisher).filter(Boolean).slice(0, 5) : [] })),
       next: deals.length === limit ? deals[deals.length - 1].published_at : null,
       generatedAt: new Date().toISOString(),
     });
