@@ -65,6 +65,7 @@ import { createMarketSourcingIngressRouter } from './routes/marketSourcingIngres
 import { createMarketDemandIngressRouter } from './routes/marketDemandIngress.js';
 import { publicDemandPdf } from './services/marketDemandPdf.js';
 import { demandTick, safeFetchText, startMarketDemandWorker, supabaseDemandStore } from './services/marketDemandWork.js';
+import { portalTick, supabasePortalStore } from './services/marketPortalNotices.js';
 import { demandConfig, resendDemandSender } from './services/marketDemandIntro.js';
 import { createWorkspaceCapabilitiesRouter } from './routes/workspaceCapabilities.js';
 import { createWorkspaceRecordSearchRouter } from './routes/workspaceRecordSearch.js';
@@ -489,8 +490,13 @@ app.use('/api/integrations', createMarketSourcingIngressRouter(supabase, { log: 
 // Market demand finder: installer and buyer replies via Resend. Returns 404 until MARKET_DEMAND_INBOUND_ENABLED=true (see routes/marketDemandIngress.ts).
 app.use('/api/integrations', createMarketDemandIngressRouter(supabase, { log: (event, detail) => logger.info({ event, ...detail }, 'Market demand webhook') }));
 // Its worker runs only with MARKET_DEMAND_WORKER_ENABLED=true; watching and sending each have their own switch.
-startMarketDemandWorker(() => {
+startMarketDemandWorker(async () => {
   const config = demandConfig(process.env);
+  // Official portal tenders (ZPPA e-GP) are read with watching; they are listed, never emailed.
+  if (config.watch) {
+    const portal = await portalTick(supabasePortalStore(supabase), safeFetchText(), new Date());
+    if (portal.read || portal.added || portal.errors.length) logger.info({ event: 'market_portal_tick', ...portal }, 'Market portal tenders read');
+  }
   return demandTick({ store: supabaseDemandStore(supabase), config, fetchText: safeFetchText(), readPdf: publicDemandPdf(), sender: config.send && config.apiKey ? resendDemandSender(config.apiKey) : null }, new Date());
 }, process.env, (error) => logger.error({ err: error }, 'Market demand worker failed'));
 app.use('/api/integrations/connections', createPawapayConnectionsRouter(supabase, supabase));

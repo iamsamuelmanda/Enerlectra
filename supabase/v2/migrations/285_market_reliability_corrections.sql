@@ -207,6 +207,11 @@ insert into public.market_demand_sources (name, kind, buyer_name, buyer_domain, 
 select 'ZPPA e-GP latest tenders', 'OFFICIAL_PORTAL', 'Zambia Public Procurement Authority (e-GP)', 'eprocure.zppa.org.zm',
        'https://eprocure.zppa.org.zm/epps/home.do', 'PUBLIC_NOTICE_PAGES', false
 where not exists (select 1 from public.market_demand_sources where kind = 'OFFICIAL_PORTAL' and buyer_domain = 'eprocure.zppa.org.zm');
+-- LISTED: a portal tender verified on its own notice page and shown as open. It is bid on the portal by the
+-- supplier, so the email introduction path (which reads VERIFIED) never picks it up.
+alter table public.market_demand_leads drop constraint market_demand_leads_status_check;
+alter table public.market_demand_leads add constraint market_demand_leads_status_check
+  check (status in ('FOUND', 'VERIFIED', 'LISTED', 'REVIEW', 'REJECTED', 'OFFERING', 'NO_FIT', 'INTRODUCED', 'CLOSED'));
 alter table public.market_demand_leads
   add column tender_reference text check (tender_reference is null or length(tender_reference) between 3 and 80),
   add column submission_route text check (submission_route is null or length(submission_route) between 3 and 200),
