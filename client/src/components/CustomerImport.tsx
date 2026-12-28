@@ -14,6 +14,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { apiPost, apiPostBinary } from '@/lib/api';
+import { openSpreadsheet } from '@/lib/open-spreadsheet';
 import { parseCustomerCsv, customerCsvBatchId, customerCsvRowProblem } from '@/lib/customer-import-csv';
 import {
   cleanOcrCustomerText,
@@ -43,6 +44,7 @@ type Receipt = {
 };
 /** What to do with one row: leave it out, skip it as an existing customer, or save it as a new one. */
 type Decision = 'leave' | 'skip' | 'create';
+const customerHeadings = ['name', 'full name', 'customer', 'customer name', 'client', 'client name', 'business name', 'company name', 'email', 'email address', 'phone', 'phone number', 'mobile', 'mobile number', 'cell', 'telephone', 'tel', 'customer id', 'reference', 'account number'];
 type IntakeMethod = 'photo' | 'quick' | 'voice' | 'contacts' | 'paste' | 'spreadsheet';
 
 type BrowserSpeechRecognition = {
@@ -388,11 +390,10 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
     clear();
     setBusy(true);
     try {
-      const text = await file.text();
       if (/\.vcf$/i.test(file.name) || /vcard/i.test(file.type)) {
-        stageIntakeRows(parseVcard(text), file.name, false);
+        stageIntakeRows(parseVcard(await file.text()), file.name, false);
       } else {
-        useTable(text, file.name);
+        useTable((await openSpreadsheet(file, customerHeadings)).source, file.name);
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not read this spreadsheet.');
@@ -856,12 +857,12 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
       {method === 'spreadsheet' && (
         <div role="tabpanel" aria-label="Upload a spreadsheet" className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 space-y-3">
           <p className="m-0 text-xs text-slate-700 leading-relaxed">
-            If you already keep customers in Excel or Google Sheets, export or save it as CSV and pick it here.
+            Choose the Excel file you already use. From Google Sheets, download it as Excel first.
           </p>
           <label className="customer-import-file min-h-[52px]">
             <FileSpreadsheet size={18} aria-hidden="true" />
             <span className="customer-import-file-name">
-              {sourceLabel && !isSimpleIntake ? sourceLabel : 'Choose a spreadsheet (CSV)'}
+              {sourceLabel && !isSimpleIntake ? sourceLabel : 'Choose an Excel or CSV file'}
             </span>
             {sourceLabel && !isSimpleIntake && (
               <span className="customer-import-file-action" aria-hidden="true">Change file</span>
@@ -869,7 +870,7 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
             <input
               aria-label={sourceLabel ? 'Choose a different spreadsheet file' : 'Choose a spreadsheet file'}
               type="file"
-              accept=".csv,text/csv,.vcf,text/vcard,text/x-vcard"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.csv,text/csv,.vcf,text/vcard,text/x-vcard"
               onChange={event => {
                 const file = event.target.files?.[0];
                 event.currentTarget.value = '';

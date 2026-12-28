@@ -746,7 +746,7 @@ export async function setQuoteStatus(quoteId: string, body: { status:'SENT'|'DEC
 export async function acceptQuote(quoteId: string, body: { invoiceId:string; acceptedByName:string; acceptanceReference?:string; dueDate?:string }) { return apiPost<{ invoice: Invoice }>('/sales/quotes/' + encodeURIComponent(quoteId) + '/accept', body); }
 export async function createInvoice(body: { id:string; customerId:string; siteId?:string; dueDate?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ invoice: Invoice }>('/sales/invoices', body); }
 export async function voidInvoice(invoiceId: string, body: { reason:string }) { return apiPost<{ invoice: Invoice }>('/sales/invoices/' + encodeURIComponent(invoiceId) + '/void', body); }
-export type StockImportResult = { row:number; sku:string; product:'created'|'existing'|'failed'; received?:number; error?:string };
+export type StockImportResult = { row:number; sku:string; product:'created'|'existing'|'failed'; received?:number; kept?:boolean; error?:string };
 export async function importStock(body: { importId:string; rows: Array<Record<string, unknown>> }) { return apiPost<{ results: StockImportResult[]; imported:number; failed:number }>('/stock/import', body); }
 export type PaygoImportResult = { row:number; accountNumber:string; status?:string; error?:string };
 export async function importPaygoAccounts(body: { importId:string; rows: Array<Record<string, unknown>> }) { return apiPost<{ results: PaygoImportResult[]; imported:number; failed:number }>('/paygo/import', body); }

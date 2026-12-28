@@ -6,7 +6,8 @@ import {
   type Site, type StockImportResult, type StockLocation, type StockMovement, type StockMovementType, type StockProduct, type StockUnit,
 } from '@/lib/operational-api';
 import StockOperations from './StockOperations';
-import { parseStockCsv, stockImportId, type StockImportRow } from '@/lib/stock-import-csv';
+import { parseStockCsv, stockHeadings, stockImportId, type StockImportOptions, type StockSheet } from '@/lib/stock-import-csv';
+import { openSpreadsheet } from '@/lib/open-spreadsheet';
 
 // Stock: what you hold, where it is, and every movement (migration 238).
 const movementLabels: Record<StockMovementType, string> = {
@@ -53,8 +54,10 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
   // Serial lookup
   const [serialSearch, setSerialSearch] = useState(''); const [units, setUnits] = useState<StockUnit[] | null>(null);
   // Spreadsheet import
-  const [sheet, setSheet] = useState<{ fileName: string; source: string; rows: StockImportRow[]; problems: string[]; unknownColumns: string[] } | null>(null);
+  const [sheet, setSheet] = useState<StockSheet & { fileName: string; sheetName?: string; source: string; options: StockImportOptions } | null>(null);
   const [importResults, setImportResults] = useState<StockImportResult[] | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const count = (what: 'created' | 'kept' | 'failed') => (importResults ?? []).filter(item => what === 'failed' ? item.error : what === 'kept' ? item.kept : item.product === 'created' && !item.error).length;
 
   const load = useCallback(async (searchText = query) => {
     setBusy(true); setError('');
@@ -111,17 +114,27 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
   const chooseSheet = async (file: File | undefined) => {
     setImportResults(null);
     if (!file) { setSheet(null); return; }
-    if (file.size > 2_000_000) { toast.error('Choose a CSV file under 2 MB.'); return; }
-    try { const source = await file.text(); setSheet({ fileName: file.name, source, ...parseStockCsv(source) }); }
-    catch (parseError) { toast.error(parseError instanceof Error ? parseError.message : 'Could not read this file'); }
+    try {
+      const [{ source, sheetName, rowNumbers }, held] = await Promise.all([openSpreadsheet(file, stockHeadings), getStockSummary('')]);
+      const names = new Map(held.locations.map(location => [location.id, location.name]));
+      const active = held.locations.filter(location => location.status === 'ACTIVE');
+      const options: StockImportOptions = { rowNumbers, defaultLocation: active.length === 0 ? 'Main store' : active.length === 1 ? active[0].name : undefined,
+        products: held.products.map(product => ({ sku: product.sku, name: product.name, countedAt: product.levels.map(level => names.get(level.locationId) ?? '') })) };
+      setSheet({ fileName: file.name, sheetName, source, options, ...parseStockCsv(source, options) });
+    } catch (parseError) { setSheet(null); toast.error(parseError instanceof Error ? parseError.message : 'Could not read this file'); }
   };
+  const keepSheetAt = (defaultLocation: string) => setSheet(current => {
+    if (!current) return current;
+    const options = { ...current.options, defaultLocation: defaultLocation || undefined };
+    return { ...current, options, ...parseStockCsv(current.source, options) };
+  });
   const runImport = async () => {
-    if (!sheet || sheet.problems.length) return;
+    if (!sheet || sheet.problems.length || (sheet.needsLocation && !sheet.options.defaultLocation)) return;
     setSaving(true);
     try {
-      const result = await importStock({ importId: await stockImportId(sheet.source), rows: sheet.rows });
-      setImportResults(result.results);
-      if (result.failed) toast.error(result.failed + ' rows need attention. The others were imported.'); else toast.success(result.imported + ' rows imported.');
+      const result = await importStock({ importId: await stockImportId(sheet.source), rows: sheet.rows.map(({ counted: _counted, ...row }) => row) });
+      setImportResults(result.results); setSheet(null);
+      if (result.failed) toast.error(result.failed + ' rows need attention. The others were imported.'); else toast.success('Your stock sheet is in.');
       await load();
     } catch (importError) { toast.error(importError instanceof Error ? importError.message : 'Could not import this spreadsheet'); }
     finally { setSaving(false); }
@@ -143,7 +156,7 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
         <button className="button button-dark" type="submit"><Search size={15}/> Search</button>
       </form>
       {busy && products.length === 0 ? <p className="muted" role="status">Loading stock…</p>
-        : products.length === 0 ? <p className="muted">{query ? 'No products match this search.' : 'No products yet. Add the panels, batteries, inverters or systems you hold.'}</p>
+        : products.length === 0 ? <div className="form-stack"><p className="muted">{query ? 'No products match this search.' : 'No products yet. Bring in the stock sheet you already use, or add products one by one below.'}</p>{!query && canWrite && !importOpen && <div><button className="button button-dark" type="button" onClick={() => setImportOpen(true)}>Bring in a stock sheet</button></div>}</div>
         : <div className="native-record-list">{products.map(product => <article key={product.id} style={{ flexWrap: 'wrap' }}>
           <Boxes size={18}/>
           <div className="native-record-copy" style={{ flex: '1 1 220px', minWidth: 0 }}><b>{product.name}</b>
@@ -163,6 +176,24 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
           </div></article>)}</div>}
       </div>}
     </section>
+
+    {canWrite && <details open={importOpen} onToggle={event => setImportOpen(event.currentTarget.open)}><summary>Import from a spreadsheet</summary><div className="panel form-stack">
+      <p className="muted">Choose the stock sheet you already use. Enerlectra finds the products, prices and counts in it, and shows you before anything is saved.</p>
+      <label className="field-wrap"><span className="field-label">Excel or CSV file</span><input className="field" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => void chooseSheet(event.target.files?.[0])}/></label>
+      {sheet && <>
+        <p><strong>{sheet.rows.length} {sheet.rows.length === 1 ? 'product' : 'products'}</strong> found in {sheet.fileName}{sheet.sheetName ? ', sheet ' + sheet.sheetName : ''}</p>
+        {sheet.unknownColumns.length > 0 && <p className="muted">Not imported: {sheet.unknownColumns.join(', ')}</p>}
+        {sheet.needsLocation && <label className="field-wrap"><span className="field-label">Where is this stock kept?</span><select className="field" value={sheet.options.defaultLocation ?? ''} onChange={event => keepSheetAt(event.target.value)}>
+          {activeLocations.length === 0 ? <option value="Main store">Main store</option> : <><option value="">Choose a location</option>{activeLocations.map(location => <option key={location.id} value={location.name}>{location.name}</option>)}</>}</select></label>}
+        {sheet.alreadyCounted > 0 && <p className="muted">{sheet.alreadyCounted} {sheet.alreadyCounted === 1 ? 'product is' : 'products are'} already counted in Enerlectra. {sheet.alreadyCounted === 1 ? 'Its count stays' : 'Their counts stay'} as {sheet.alreadyCounted === 1 ? 'it is' : 'they are'}.</p>}
+        {sheet.problems.length > 0 ? <div className="notice" role="alert"><ul>{sheet.problems.slice(0, 8).map(problem => <li key={problem}>{problem}</li>)}</ul>{sheet.problems.length > 8 && <p>…and {sheet.problems.length - 8} more. Fix the file and choose it again.</p>}</div>
+          : <><div className="native-record-list">{sheet.rows.slice(0, 5).map((row, index) => <article key={index}><div className="native-record-copy"><b>{row.name || row.sku}</b><small>{row.counted ? 'Already counted here' : Number(row.quantity) > 0 ? row.quantity + (row.location ? ' at ' + row.location : ' in stock') : 'None in stock'}{row.serialNumbers ? ' · ' + row.serialNumbers.length + ' serial numbers' : ''}{row.salePrice ? ' · sells at ' + row.salePrice : ''}</small></div></article>)}</div>
+            {sheet.rows.length > 5 && <p className="muted">…and {sheet.rows.length - 5} more</p>}</>}
+        <button className="button button-dark" type="button" disabled={saving || sheet.problems.length > 0 || (sheet.needsLocation && !sheet.options.defaultLocation)} onClick={() => void runImport()}>{saving ? 'Importing…' : 'Import ' + sheet.rows.length + ' products'}</button>
+      </>}
+      {importResults && <div className="native-record-list" aria-live="polite">{importResults.filter(item => item.error).map(item => <article key={item.row}><div className="native-record-copy"><b>{item.sku || 'Row ' + item.row}</b><small>{item.error}</small></div></article>)}
+        <p>{[count('created') + ' added', count('kept') ? count('kept') + ' kept the count already here' : '', count('failed') ? count('failed') + ' need attention' : ''].filter(Boolean).join(' · ')}</p></div>}
+    </div></details>}
 
     <StockOperations permissions={permissions} products={products} locations={locations} faulty={faulty} onChanged={() => void load()}/>
 
@@ -213,17 +244,6 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
         <label className="checkbox-row"><input type="checkbox" checked={tracksSerials} onChange={event => setTracksSerials(event.target.checked)}/> Each unit has a serial number (inverters, batteries, home systems)</label>
         <button className="button button-dark" disabled={saving}>Save product</button>
       </form></details>
-      <details><summary>Import from a spreadsheet</summary><div className="panel form-stack">
-        <p className="muted">Save your stock sheet as CSV. Columns are matched by name: SKU, Name, Category, Unit, Reorder level, Unit cost, Sale price, Location, Quantity, Serial numbers (separated by ;). Missing locations are created. Importing the same file again does not add the stock twice.</p>
-        <label className="field-wrap"><span className="field-label">CSV file</span><input className="field" type="file" accept=".csv,text/csv" onChange={event => void chooseSheet(event.target.files?.[0])}/></label>
-        {sheet && <>
-          <p><strong>{sheet.rows.length} products</strong> in {sheet.fileName}{sheet.unknownColumns.length ? ' · ignoring columns: ' + sheet.unknownColumns.join(', ') : ''}</p>
-          {sheet.problems.length > 0 ? <div className="notice" role="alert"><ul>{sheet.problems.slice(0, 8).map(problem => <li key={problem}>{problem}</li>)}</ul>{sheet.problems.length > 8 && <p>…and {sheet.problems.length - 8} more. Fix the file and choose it again.</p>}</div>
-            : <div className="native-record-list">{sheet.rows.slice(0, 5).map((row, index) => <article key={index}><div className="native-record-copy"><b>{row.sku} · {row.name}</b><small>{row.quantity ? row.quantity + ' at ' + row.location : 'No opening stock'}{row.serialNumbers ? ' · ' + row.serialNumbers.length + ' serial numbers' : ''}</small></div></article>)}{sheet.rows.length > 5 && <p className="muted">…and {sheet.rows.length - 5} more.</p>}</div>}
-          <button className="button button-dark" type="button" disabled={saving || sheet.problems.length > 0} onClick={() => void runImport()}>{saving ? 'Importing…' : 'Import ' + sheet.rows.length + ' products'}</button>
-        </>}
-        {importResults && <div className="native-record-list" aria-live="polite">{importResults.filter(item => item.error).map(item => <article key={item.row}><div className="native-record-copy"><b>Row {item.row + 1}{item.sku ? ' · ' + item.sku : ''}</b><small>{item.error}</small></div></article>)}{importResults.every(item => !item.error) && <p className="muted">Every row was imported.</p>}</div>}
-      </div></details>
       <details><summary>Add a location</summary><form className="panel form-stack" onSubmit={submitLocation}>
         <Field label="Name" value={locationName} onChange={setLocationName} required placeholder="e.g. Lusaka warehouse or Van 2"/>
         <label className="field-wrap"><span className="field-label">Type</span><select className="field" value={locationType} onChange={event => setLocationType(event.target.value)}>{Object.entries(locationTypeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>

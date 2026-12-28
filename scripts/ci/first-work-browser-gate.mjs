@@ -33,6 +33,7 @@ try {
     'scripts/ci/connected-precision-native-browser-check.mjs',
     'scripts/ci/customer-record-browser-check.mjs',
     'scripts/ci/customer-import-browser-check.mjs',
+    'scripts/ci/excel-import-browser-check.mjs',
     'scripts/ci/commissioning-browser-check.mjs',
     'scripts/ci/installation-browser-check.mjs',
     'scripts/ci/site-activity-browser-check.mjs',

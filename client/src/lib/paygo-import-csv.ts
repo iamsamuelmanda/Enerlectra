@@ -1,6 +1,7 @@
 import { parseCustomerCsv } from './customer-import-csv';
+import { heading } from './open-spreadsheet';
 
-// Existing pay-as-you-go accounts from a spreadsheet saved as CSV, matched by common column names.
+// Existing pay-as-you-go accounts from a business's own spreadsheet, matched by common column names.
 export type PaygoImportRow = { accountNumber: string; customerName?: string; phone?: string; planName?: string; amountPaid?: string; paidUntil?: string; deviceSerial?: string };
 const columns: Record<keyof PaygoImportRow, string[]> = {
   accountNumber: ['account number', 'account', 'account no', 'account id', 'loan id', 'contract'],
@@ -11,10 +12,20 @@ const columns: Record<keyof PaygoImportRow, string[]> = {
   paidUntil: ['paid until', 'paid up to', 'expiry', 'expires', 'credit until', 'next due'],
   deviceSerial: ['device serial', 'serial', 'serial number', 'device'],
 };
-export function parsePaygoCsv(source: string): { rows: PaygoImportRow[]; problems: string[] } {
+export const paygoHeadings = Object.values(columns).flat();
+/** 20/12/2026 is 20 December here, never a month-first date. */
+const isoDate = (value: string) => {
+  const parts = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(value);
+  if (!parts) return value;
+  const iso = parts[3] + '-' + parts[2].padStart(2, '0') + '-' + parts[1].padStart(2, '0');
+  const date = new Date(iso + 'T00:00:00Z');
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : 'not a date';
+};
+export function parsePaygoCsv(source: string, rowNumbers: number[] = []): { rows: PaygoImportRow[]; problems: string[] } {
   const table = parseCustomerCsv(source.replace(/^﻿/, ''));
   if (table.length < 2) return { rows: [], problems: ['The file needs a header row and at least one account.'] };
-  const header = table[0].map(cell => cell.trim().toLowerCase());
+  const header = table[0].map(heading);
+  const rowNumber = (index: number) => rowNumbers[index + 1] ?? index + 2;
   const position = Object.fromEntries((Object.keys(columns) as (keyof PaygoImportRow)[]).map(key => [key, header.findIndex(cell => columns[key].includes(cell))])) as Record<keyof PaygoImportRow, number>;
   const problems: string[] = [];
   for (const [key, label] of [['accountNumber', 'an account number'], ['planName', 'a plan']] as const) if (position[key] < 0) problems.push('Add a column for ' + label + '.');
@@ -24,8 +35,9 @@ export function parsePaygoCsv(source: string): { rows: PaygoImportRow[]; problem
     const row: PaygoImportRow = { accountNumber: '' };
     for (const key of Object.keys(columns) as (keyof PaygoImportRow)[]) { const value = position[key] >= 0 ? (cells[position[key]] ?? '').trim() : ''; if (value) row[key] = value; }
     if (row.amountPaid) row.amountPaid = row.amountPaid.replace(/[^0-9.]/g, '');
-    if (row.paidUntil && !Number.isFinite(Date.parse(row.paidUntil))) problems.push('Row ' + (index + 2) + ': the paid-up date is not a date (use 2026-12-31).');
-    if (!row.accountNumber) problems.push('Row ' + (index + 2) + ': the account number is empty.');
+    if (row.paidUntil) row.paidUntil = isoDate(row.paidUntil);
+    if (row.paidUntil && !Number.isFinite(Date.parse(row.paidUntil))) problems.push('Row ' + rowNumber(index) + ': the paid-up date is not a date (use 31/12/2026).');
+    if (!row.accountNumber) problems.push('Row ' + rowNumber(index) + ': the account number is empty.');
     return row;
   });
   return { rows, problems };

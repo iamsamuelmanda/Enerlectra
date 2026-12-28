@@ -1,4 +1,4 @@
-export function parseCustomerCsv(source: string): string[][] {
+export function parseCustomerCsv(source: string, separator = ','): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], field = '', quoted = false;
   for (let i = 0; i < source.length; i++) {
@@ -8,7 +8,7 @@ export function parseCustomerCsv(source: string): string[][] {
       else if (char === '"') quoted = false;
       else field += char;
     } else if (char === '"' && field.length === 0) quoted = true;
-    else if (char === ',') { row.push(field); field = ''; }
+    else if (char === separator) { row.push(field); field = ''; }
     else if (char === '\n' || char === '\r') {
       if (char === '\r' && source[i + 1] === '\n') i++;
       row.push(field); field = '';
