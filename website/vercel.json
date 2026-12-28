@@ -10,15 +10,7 @@
       ]
     }
   ],
-  "rewrites": [
-    {
-      "source": "/market/deal/:id",
-      "destination": "https://enerlectra.onrender.com/api/public/market/deals/:id/page"
-    },
-    {
-      "source": "/market/sitemap.xml",
-      "destination": "https://enerlectra.onrender.com/api/public/market/deals/sitemap.xml"
-    },
+  "redirects": [
     {
       "source": "/",
       "has": [
@@ -27,7 +19,18 @@
           "value": "market.enerlectra.com"
         }
       ],
-      "destination": "/market/"
+      "destination": "/market/",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/market/deal/:id",
+      "destination": "https://enerlectra.onrender.com/api/public/market/deals/:id/page"
+    },
+    {
+      "source": "/market/sitemap.xml",
+      "destination": "https://enerlectra.onrender.com/api/public/market/deals/sitemap.xml"
     },
     {
       "source": "/api/market/:path*",

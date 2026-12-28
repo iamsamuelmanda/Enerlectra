@@ -186,7 +186,9 @@ test('the Market website shows only live deals, nothing hand-written', async () 
     await assert.rejects(access(new URL('../website/market/' + gone, import.meta.url)));
   const config = JSON.parse(await readFile(new URL('../website/vercel.json', import.meta.url), 'utf8'));
   assert.ok(config.rewrites.some(r => r.source === '/api/market/:path*' && r.destination === 'https://enerlectra.onrender.com/api/public/market/:path*'));
-  assert.ok(config.rewrites.some(r => r.has?.[0]?.value === 'market.enerlectra.com' && r.destination === '/market/'));
+  // Vercel serves website/index.html before it reads rewrites, so the Market address needs a redirect.
+  assert.ok(config.redirects.some(r => r.source === '/' && r.has?.[0]?.value === 'market.enerlectra.com' && r.destination === '/market/' && r.permanent === false));
+  assert.equal(config.rewrites.some(r => r.source === '/'), false);
   const csp = config.headers.flatMap(h => h.headers).find(h => h.key === 'Content-Security-Policy').value;
   assert.doesNotMatch(csp, /workers\.dev/);
 });
