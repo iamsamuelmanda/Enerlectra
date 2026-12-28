@@ -28,6 +28,7 @@ import {
   providerLabel,
   suggestPaygoPresets,
 } from '@/lib/mobile-money-parser';
+import CustomerConversation from './CustomerConversation';
 import QuickPaymentSheet from './QuickPaymentSheet';
 import './home-facelift.css';
 
@@ -640,6 +641,8 @@ export default function PaygoWorkspace({
               style={{ width: `${paidPercent(detail.account)}%` }}
             />
           </div>
+
+          <CustomerConversation key={detail.account.id} customerId={detail.account.customer_id} permissions={permissions} />
 
           {(detailAsset || detailSite) && (
             <div className="button-row" style={{ alignItems: 'center', justifyContent: 'space-between', marginTop: '0.5rem' }}>

@@ -1,7 +1,8 @@
+import CustomerConversation from './CustomerConversation';
 import CasePaymentEvidence from './CasePaymentEvidence';
 import EllieInlineHelper from './EllieInlineHelper';
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, MapPin, Package, Phone, Mail, CalendarClock, Activity, CircleCheck, Wallet, Receipt, FileText, KeyRound, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, MapPin, Package, Phone, Mail, CalendarClock, Activity, CircleCheck, Wallet, Receipt, FileText, KeyRound, ShieldCheck } from 'lucide-react';
 import { customerSections, type CustomerSectionKey } from '@/lib/customer-sections';
 import { Link } from 'react-router-dom';
 import { apiGet } from '@/lib/api';
@@ -41,7 +42,7 @@ function date(value?: string | null) {
   return Number.isNaN(parsed.getTime()) ? 'Not recorded' : parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export default function CustomerExperience({ customerId, onBack, canMessage = false }: { customerId: string; onBack: () => void; canMessage?: boolean }) {
+export default function CustomerExperience({ customerId, onBack, permissions }: { customerId: string; onBack: () => void; permissions: string[] }) {
   const [data, setData] = useState<CustomerOverview | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -119,11 +120,11 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
     </div>
     {/* Direct actions keep customer work one tap away on phone and desktop. */}
     <div className="button-row customer-message-link flex flex-wrap gap-2">
-      {canMessage && <Link className="button button-light" to={'/workspace/messages?customer=' + encodeURIComponent(customer.id)}><MessageCircle size={15} aria-hidden="true"/> Messages</Link>}
       {(data.workAreas ?? []).includes('SALES') && <Link className="button button-dark" to={'/workspace/capabilities/SALES?' + new URLSearchParams({ start: '1', customerId: customer.id, ...(data.sites[0] ? { siteId: data.sites[0].id } : {}) }).toString()}><FileText size={15} aria-hidden="true"/> New quote</Link>}
       {(data.workAreas ?? []).includes('CUSTOMER_SUPPORT') && <Link className="button button-light" to={'/workspace/capabilities/CUSTOMER_SUPPORT?' + new URLSearchParams({ start: '1', customerId: customer.id, title: 'Support for ' + customer.name }).toString()}><Activity size={15} aria-hidden="true"/> Open support case</Link>}
       {(data.workAreas ?? []).includes('FIELD_SERVICE') && <Link className="button button-light" to={'/workspace/capabilities/FIELD_SERVICE?' + new URLSearchParams({ start: '1', customerId: customer.id, ...(data.sites[0] ? { siteId: data.sites[0].id } : {}), title: 'Service job for ' + customer.name }).toString()}><MapPin size={15} aria-hidden="true"/> Book service / repair</Link>}
     </div>
+    <CustomerConversation customerId={customer.id} permissions={permissions}/>
     {(() => {
       const openPayments = areas.payments?.open ?? [];
       const owed = openPayments.reduce((sum, row) => sum + row.left, 0);

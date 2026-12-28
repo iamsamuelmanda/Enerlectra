@@ -87,7 +87,7 @@ try {
 
     await page.getByRole('button',{name:'Sync now',exact:true}).click();
     await page.getByRole('alert').getByText('Gmail access needs attention.',{exact:false}).waitFor();
-    assert.equal(await page.getByRole('link',{name:'Check Google access in Settings'}).getAttribute('href'),'/workspace/settings/connections');
+    await page.getByRole('alert').getByRole('button',{name:'Fix Gmail'}).waitFor();
     assert.equal(await page.getByText('Internal provider detail').count(),0);
     assert.equal(await page.getByText('Prior imported inspection').count(),1);
     assert.equal(await page.getByText('Last synced',{exact:false}).count(),1);

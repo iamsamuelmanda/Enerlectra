@@ -1,11 +1,11 @@
 import GmailCompose from './GmailCompose';
+import ConnectTool from './ConnectTool';
 import EmailEnquiryQuote from './EmailEnquiryQuote';
 import {GmailOwnerRoutingCues} from './GmailSupportRouting';
 import { confirmWhatsAppReply, resumeWhatsAppReply } from '@/lib/whatsapp-reply-attempt';
 import ConnectedMessageSupportCases from './ConnectedMessageSupportCases';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
 import { Activity, ArrowDownLeft, ArrowUpRight, RefreshCw, Send, Link2, AlertCircle, CheckCircle2, Paperclip } from 'lucide-react';
 import { ApiRequestError, apiGet, apiPost, getActiveOrganizationId, type ApiWriteScope } from '@/lib/api';
 import { createPartyEngagement, listCustomers, listParties, listPartyEngagements, type Customer, type Party, type PartyEngagement, type WorkspaceCapability } from '@/lib/operational-api';
@@ -303,7 +303,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     {inbox && !isEmail && !canSendWhatsApp && <p className="muted">You can read messages. Replies aren’t available with your current access or connection.</p>}
     {isEmail && <div className="form-stack"><p className="muted">{inbox?.lastSyncAt ? 'Last synced '+new Date(inbox.lastSyncAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Not synced yet'}.</p>
       {gmailFeedback && <p role={['access','unconfirmed'].includes(gmailFeedback.kind)?'alert':'status'}>
-        {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<Link to="/workspace/settings/connections">Check Google access in Settings</Link>}
+        {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<ConnectTool label="Fix Gmail" provider="GOOGLE_WORKSPACE"/>}
       </p>}
       <label className="field-wrap"><span className="field-label">Search email</span><input className="field" value={emailQuery} onChange={event=>setEmailQuery(event.target.value)}/></label></div>}
     {isEmail&&scope&&connectionId&&inbox?.canReply&&permissions.includes('communication.send')&&<GmailCompose scope={scope} connectionId={connectionId} onSent={loadMessages}/>}

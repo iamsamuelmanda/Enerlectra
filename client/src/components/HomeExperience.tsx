@@ -22,7 +22,7 @@ import {
 import HomeNeedsAttention, { responsibilityWritePermissions } from '@/components/HomeNeedsAttention';
 import './home-facelift.css';
 import type { WorkspaceConnectionStatus, WorkspaceCapabilityRegistryEntry } from '@/lib/operational-api';
-import { brokenTools, HomeTools, useWorkspaceTools } from './WorkspaceTools';
+import { HomeTools, useWorkspaceTools } from './WorkspaceTools';
 import { WORK_AREA_GROUPS, WORK_AREA_META } from '@/lib/work-area-taxonomy';
 import { byOpenedMost } from '@/lib/home-order';
 import {
@@ -308,7 +308,7 @@ export default function HomeExperience({
       </section>
     ) : null,
 
-    tools: tools.any || brokenTools(tools, connections).length > 0
+    tools: tools.any || tools.canManage
       ? <HomeTools key="tools" tools={tools} connections={connections} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />
       : null,
 

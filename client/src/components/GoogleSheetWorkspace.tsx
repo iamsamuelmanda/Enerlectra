@@ -1,5 +1,6 @@
+import ConnectTool from './ConnectTool';
 import {useEffect,useState} from 'react';
-import {Link,useSearchParams} from 'react-router-dom';
+import {useSearchParams} from 'react-router-dom';
 import {apiPost,ApiRequestError,getActiveOrganizationId,type ApiWriteScope} from '@/lib/api';
 import {listIntegrationSourceRecords,type IntegrationSourceRecord,type WorkspaceCapability,type WorkspaceCapabilityRegistryEntry,type WorkspaceConnectionStatus} from '@/lib/operational-api';
 import {readGoogleSheetSnapshot} from '@/lib/google-sheet-range';
@@ -59,7 +60,7 @@ export default function GoogleSheetWorkspace({scope,canRead,canManage,capabiliti
  }
  if(pickerEnabled&&connectionId)return <GoogleSheetPickerWorkspace key={org+':'+connectionId} scope={scope} connectionId={connectionId} canManage={canManage} onUpdated={()=>void onSyncComplete?.()}/>;
  if(canRead&&needsRange)return <section className="cp-native-surface"><header className="page-title"><div><h1>Google Sheets</h1><p>Spreadsheet editing is not yet enabled for this workspace.</p></div></header><p>Once the connection is ready, you can choose a file and tab here without entering a link or cell range.</p></section>;
- if(!canRead||!connectionId)return <section className="cp-native-surface"><header className="page-title"><div><h1>Google Sheets</h1><p>No spreadsheet is open yet.</p></div></header><div className="panel"><p>{canManage?'Connect your Google account first. If spreadsheet editing is enabled, you can choose a file and tab inside Enerlectra.':'Ask the business owner to connect a spreadsheet.'}</p>{canManage&&<Link className="button button-dark" to="/workspace/settings/connections">Manage connection</Link>}</div></section>;
+ if(!canRead||!connectionId)return <section className="cp-native-surface"><header className="page-title"><div><h1>Google Sheets</h1><p>No spreadsheet is open yet.</p></div></header><div className="panel"><p>{canManage?'Connect your Google account first. If spreadsheet editing is enabled, you can choose a file and tab inside Enerlectra.':'Ask the business owner to connect a spreadsheet.'}</p>{canManage&&<ConnectTool label="Connect Google" provider="GOOGLE_WORKSPACE" className="button button-dark"/>}</div></section>;
  const snapshot=record?readGoogleSheetSnapshot(record.current_normalized):null;
  const query=filter.trim().toLowerCase();
  const rows=snapshot?.rows.filter(row=>!query||row.values.some(cell=>String(cell??'').toLowerCase().includes(query)))??[];
@@ -80,6 +81,6 @@ export default function GoogleSheetWorkspace({scope,canRead,canManage,capabiliti
       </tbody></table>
      </div>}
    </>}
-  {canManage&&<Link to="/workspace/settings/connections">Manage spreadsheet connection</Link>}
+  {canManage&&<ConnectTool label="Manage spreadsheet connection" provider="GOOGLE_WORKSPACE"/>}
  </section>;
 }

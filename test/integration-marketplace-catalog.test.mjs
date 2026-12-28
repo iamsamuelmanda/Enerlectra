@@ -9,7 +9,7 @@ test('marketplace catalogue treats each provider ecosystem as one connection wit
   assert.equal(google.existingAccountRequired, true);
   assert.equal(google.accountCreationByEnerlectra, false);
   assert.equal(google.capabilities.find(item => item.key === 'gmail_read')?.availability, 'AVAILABLE');
-  for (const key of ['sheets_read', 'drive_file_access', 'docs_read', 'calendar_read']) {
+  for (const key of ['sheets_read', 'drive_file_access', 'docs_read', 'calendar']) {
     assert.equal(google.capabilities.find(item => item.key === key)?.availability, 'PLANNED');
   }
 });

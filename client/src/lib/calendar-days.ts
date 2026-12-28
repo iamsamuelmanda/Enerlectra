@@ -1,0 +1,17 @@
+const two = (value: number) => String(value).padStart(2, '0');
+export const dayKey = (date: Date) => date.getFullYear() + '-' + two(date.getMonth() + 1) + '-' + two(date.getDate());
+export const dayFrom = (key: string) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
+/** The value a date-and-time field takes, in this person's own time. */
+export const localInput = (value: string | Date) => { const date = new Date(value); return dayKey(date) + 'T' + two(date.getHours()) + ':' + two(date.getMinutes()); };
+/** Six Monday-first weeks at most, always covering the whole month. */
+export function monthDays(month: Date): Date[] {
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const lead = (first.getDay() + 6) % 7, length = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  return Array.from({ length: Math.ceil((lead + length) / 7) * 7 }, (_, index) => new Date(first.getFullYear(), first.getMonth(), 1 - lead + index));
+}
+/** Whether something touches this day. An event that ends at midnight doesn't spill into the next day. */
+export function onDay(item: { start: string; end: string; allDay: boolean }, key: string): boolean {
+  if (item.allDay) return item.start <= key && key <= item.end;
+  const start = dayKey(new Date(item.start)), end = dayKey(new Date(Math.max(Date.parse(item.start), Date.parse(item.end) - 1)));
+  return start <= key && key <= end;
+}

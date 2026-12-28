@@ -2,14 +2,13 @@ import { useState } from 'react';
 import { ArrowRight, MessageSquare, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { WorkspaceCapability, WorkspaceConnectionStatus } from '@/lib/operational-api';
+import ConnectTool from './ConnectTool';
 import ConnectedWorkspaceTools from './ConnectedWorkspaceTools';
 import CommunicationHistory from './CommunicationHistory';
 import ProviderIcon from './ProviderIcon';
 import InboxConversations from './InboxConversations';
 import './workspace-work.css';
 import { isWorkspaceMessageCapability } from '@/lib/workspace-message-sources';
-
-const settings = '/workspace/settings/connections';
 
 export { isWorkspaceMessageCapability };
 
@@ -68,8 +67,8 @@ export default function WorkspaceMessages({ organizationId, userId, permissions,
   const notReady = <section className="panel">
         <MessageSquare size={20} aria-hidden="true"/>
         <h2>{capabilityKey ? 'This message source isn’t available here' : sources.length ? 'Choose a message source' : hasUnreadyMessaging ? 'Messages aren’t ready yet' : 'No message sources available'}</h2>
-        <p>{capabilityKey && sources.length ? 'Choose an available source above.' : sources.length ? 'Open a connected source above to view its messages.' : canManage ? 'Check the connection and message access in Settings.' : 'Ask a workspace administrator to check whether a message source is connected and available to your role.'}</p>
-        {canManage && (!sources.length || capabilityKey) && <Link to={settings}>Open Tools in Settings</Link>}
+        <p>{capabilityKey && sources.length ? 'Choose an available source above.' : sources.length ? 'Open a connected source above to view its messages.' : canManage ? 'Connect WhatsApp or Gmail and your messages open here.' : 'Ask a workspace administrator to check whether a message source is connected and available to your role.'}</p>
+        {canManage && (!sources.length || capabilityKey) && <ConnectTool label={capabilityKey === 'google.gmail' ? 'Connect Gmail' : capabilityKey === 'whatsapp.inbox' ? 'Connect WhatsApp' : 'Connect a tool'} provider={capabilityKey === 'google.gmail' ? 'GOOGLE_WORKSPACE' : capabilityKey === 'whatsapp.inbox' ? 'WHATSAPP_BUSINESS' : undefined}/>}
       </section>;
   return <div className="workspace-messages">
     {selected || pendingGmail ? <><Link className="tap-link" to="/workspace">Back to Home</Link>

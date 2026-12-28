@@ -81,7 +81,8 @@ try {
     assert.deepEqual((await menu.allInnerTexts()).map(text => text.trim()), ['Home', 'Ellie', 'More'], 'Ellie stays in the middle');
     const tools = page.getByRole('region', { name: 'Tools', exact: true });
     await tools.getByText('WhatsApp Business').waitFor();
-    assert.equal(await tools.getByRole('link', { name: 'Fix it' }).getAttribute('href'), '/workspace/settings/connections');
+    await tools.getByRole('button', { name: 'Fix it' }).waitFor();
+    assert.equal(await tools.getByRole('link').count(), 0, 'Fixing a tool doesn’t send anyone to Settings');
     assert.equal(await tools.getByText(/coming soon/i).count(), 0);
     await noOverflow(page); await shot(page, 'list-' + width);
     await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
@@ -136,7 +137,7 @@ try {
     await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
     const tools = page.getByRole('region', { name: 'Tools', exact: true });
     await tools.getByRole('button', { name: 'Gmail', exact: true }).waitFor();
-    assert.equal(await tools.getByRole('link').count(), 0);
+    assert.equal(await tools.getByRole('button', { name: /Fix it|Connect/ }).count(), 0);
     await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
     await page.getByText('Solar for my shop').click();
     await page.getByText('Please quote a 5 kVA system for my shop.').last().waitFor();

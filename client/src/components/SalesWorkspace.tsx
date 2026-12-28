@@ -2,6 +2,7 @@ import SalesQuoteCustomerReview from './SalesQuoteCustomerReview';
 import SalesQuoteInstallation from './SalesQuoteInstallation';
 import ResourcePicker from './ResourcePicker';
 import QuoteConversation from './QuoteConversation';
+import CustomerConversation from './CustomerConversation';
 import SalesProjectFundingEvidence from './SalesProjectFundingEvidence';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -316,6 +317,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <p><strong>Total {money(openQuote.quote.total, openQuote.quote.currency)}</strong> <span className="muted">({money(openQuote.quote.subtotal, openQuote.quote.currency)} + VAT {money(openQuote.quote.tax_total, openQuote.quote.currency)}){openQuote.quote.valid_until ? ' · valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</span></p>
       {openQuote.quote.accepted_by_name && <p className="muted">Accepted by {openQuote.quote.accepted_by_name}{openQuote.quote.acceptance_reference ? ' · ' + openQuote.quote.acceptance_reference : ''}</p>}
       {openQuote.enquiry&&<><EnquiryContext enquiry={openQuote.enquiry}/><QuoteConversation key={openQuote.quote.id} enquiry={openQuote.enquiry} permissions={permissions} quoteText={quoteMessage(openQuote)}/></>}
+      {!openQuote.enquiry&&openQuote.quote.customer_id&&<CustomerConversation key={openQuote.quote.id} customerId={openQuote.quote.customer_id} permissions={permissions} startingText={quoteMessage(openQuote)} replyLabel="Reply with this quote"/>}
       <EllieInlineHelper
         title={openQuote.quote.status === 'DRAFT' ? openQuote.enquiry?.channel === 'EMAIL' ? 'Send this quote' : 'Send this quote via WhatsApp' : openQuote.quote.status === 'SENT' ? 'Follow up to win this quote' : 'Quote summary'}
         summary={openQuote.quote.status === 'DRAFT'

@@ -1,3 +1,4 @@
+import ConnectTool from './ConnectTool';
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Search, ShieldCheck, MailOpen } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -122,13 +123,13 @@ export default function ConnectedWorkspaceTools({ capabilities, capabilityKey, o
     <h1>Gmail message reader</h1>
     {canManage ? <>
       <p>Finish Google sign-in before you can sync messages.</p>
-      <Link className="button button-dark" to="/workspace/settings/connections?tool=google">Continue Google connection</Link>
+      <ConnectTool label="Continue Google connection" provider="GOOGLE_WORKSPACE" className="button button-dark"/>
     </> : <p>Ask a workspace administrator to finish connecting Google before you can read messages here.</p>}
   </section>;
   const displayLabel = capability?.label ?? 'Gmail message reader';
   return <div>
     {!embedded && capabilities.length > 0 && <nav className="workspace-tool-tabs" aria-label="Connected apps">{capabilities.map(item => <Link key={item.key} to={'/workspace/tools/' + item.key} className={item.key === capabilityKey ? 'active' : ''}>{item.label}</Link>)}</nav>}
-    <div className="page-title"><div><div className="eyebrow">CONNECTED APP</div><h1>{displayLabel}</h1><p>Records from {connectionName}. Email access is read-only; connection access is managed from <Link to="/workspace/settings/connections">Connected tools</Link>.</p></div><div className="connected-tool-actions"><button className="button button-dark" onClick={() => void refresh()} disabled={busy || (!canManage && isGmailCapability)}><RefreshCw size={15}/> {busy ? 'Synchronizing…' : isGmailCapability ? (canManage ? 'Sync messages' : 'Ask an administrator to sync') : 'Refresh records'}</button></div></div>
+    <div className="page-title"><div><div className="eyebrow">CONNECTED APP</div><h1>{displayLabel}</h1><p>Records from {connectionName}.</p></div><div className="connected-tool-actions"><button className="button button-dark" onClick={() => void refresh()} disabled={busy || (!canManage && isGmailCapability)}><RefreshCw size={15}/> {busy ? 'Synchronizing…' : isGmailCapability ? (canManage ? 'Sync messages' : 'Ask an administrator to sync') : 'Refresh records'}</button></div></div>
     <div className="notice"><ShieldCheck size={17}/> {isGmailCapability ? 'Gmail messages are synchronized into Enerlectra and can be read here. Enerlectra does not send, delete or modify your email.' : 'WhatsApp messages available to this organisation are shown here. Message delivery and replies remain governed by the WhatsApp workspace.'}</div>
     <section className="panel"><div className="panel-head"><div><div className="eyebrow">SOURCE RECORDS</div><h2>{visible.length} records</h2></div><span className="status status-neutral">READ ONLY</span></div>
       <label className="field-wrap"><span className="field-label">Search connected records</span><span className="search-wrap"><Search size={15}/><input className="field" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search this connected source"/></span></label>

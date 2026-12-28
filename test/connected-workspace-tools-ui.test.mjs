@@ -47,8 +47,8 @@ test('provider onboarding explains exact access and capability boundaries before
  assert.match(setup,/Google asks you to approve only the individual files/);
  assert.doesNotMatch(setup,/Spreadsheet link|Cells to sync/);
  // The connect screen states each boundary in one line before the provider's consent screen.
- assert.match(ui, /Approve read-only access in Google\./);
- assert.match(ui, /Enerlectra can’t send, change or delete Gmail messages with read-only access\./);
+ assert.match(ui, /gmailSendOffered \? 'Sign in with Google and allow reading and sending\.[^']*Nothing is sent until someone presses Send\.'/);
+ assert.match(ui, /: 'Sign in with Google and allow reading\. Your recent emails open from Home\. Enerlectra can’t send, change or delete them\.'/);
  assert.match(ui, /choose spreadsheets inside Enerlectra/);
  const directory = await readFile(new URL('../client/src/components/ConnectorJobs.tsx', import.meta.url), 'utf8');
  const catalogue = await readFile(new URL('../server/src/services/connectorJobs.ts', import.meta.url), 'utf8');

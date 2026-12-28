@@ -59,6 +59,13 @@ export const smsNumber = (value: string | null | undefined) => {
 export type SmsMode = 'CONNECTED' | 'PHONE';
 const title = (item: Conversation) => item.kind === 'NEW_CONTACT' ? (item.phone ?? 'New contact') : item.name;
 
+/** An SMS chat with a customer who has no messages yet. */
+export const smsDraft = (customer: { id: string; name: string; phone?: string | null }): Conversation => ({
+  key: 'customer:' + customer.id + ':SMS', kind: 'CUSTOMER', name: customer.name, phone: smsNumber(customer.phone),
+  customerId: customer.id, contactId: '', topics: [], channels: ['SMS'], replyContacts: {},
+  last: { text: null, direction: 'OUTBOUND', channel: 'SMS', status: '', at: new Date().toISOString() }, needsReply: false,
+});
+
 /** Runs `tick` now and every few seconds while the page is visible. */
 function useLiveRefresh(tick: () => void, active = true) {
   const latest = useRef(tick);
@@ -81,9 +88,7 @@ export default function InboxConversations({ scope, permissions, emptyFallback, 
   const [params, setParams] = useSearchParams();
   const canStartSms = channel !== 'WHATSAPP' && permissions.includes('communication.send') && permissions.includes('customer.read');
   const startSms = useCallback((customer: { id: string; name: string; phone?: string | null }) => {
-    const item: Conversation = { key: 'customer:' + customer.id + ':SMS', kind: 'CUSTOMER', name: customer.name, phone: smsNumber(customer.phone),
-      customerId: customer.id, contactId: '', topics: [], channels: ['SMS'], replyContacts: {},
-      last: { text: null, direction: 'OUTBOUND', channel: 'SMS', status: '', at: new Date().toISOString() }, needsReply: false };
+    const item = smsDraft(customer);
     setDraft(item); setOpenRef({ key: item.key, contacts: [] });
   }, []);
   // Opened from a customer record: "Messages" opens that customer's conversation on whatever channels
@@ -164,10 +169,10 @@ export default function InboxConversations({ scope, permissions, emptyFallback, 
   </div>;
 }
 
-export function ConversationThread({ conversation, scope, permissions, smsMode, onBack, onChanged, insideQuote = false, startingText = '' }: {
+export function ConversationThread({ conversation, scope, permissions, smsMode, onBack, onChanged, embedded = false, startingText = '' }: {
   conversation: Conversation; scope: ApiWriteScope; permissions: string[]; smsMode: SmsMode; onBack: () => void; onChanged: () => Promise<void>;
-  /** Open inside the quote this chat led to: same chat and reply box, without starting another quote. */
-  insideQuote?: boolean; startingText?: string;
+  /** Open inside a quote, job or other record: same chat and reply box, without starting another quote. */
+  embedded?: boolean; startingText?: string;
 }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -228,15 +233,15 @@ export function ConversationThread({ conversation, scope, permissions, smsMode, 
 
   return <section className="panel chat-thread" aria-label={'Conversation with ' + title(conversation)}>
     <header className="chat-thread-head">
-      <button type="button" className="button button-light chat-back" onClick={onBack} aria-label={insideQuote ? 'Close conversation' : 'Back to conversations'}>←</button>
+      {!embedded && <button type="button" className="button button-light chat-back" onClick={onBack} aria-label="Back to conversations">←</button>}
       <div><h2>{title(conversation)}</h2>
         <p className="muted">{[CHANNEL[channel], conversation.kind === 'NEW_CONTACT' ? (conversation.name !== 'New contact' ? conversation.name : null) : conversation.phone, conversation.kind === 'PROSPECT' ? 'Prospect' : conversation.kind === 'NEW_CONTACT' ? 'New contact' : null].filter(Boolean).join(' · ')}</p></div>
     </header>
     {canSend && conversation.kind !== 'NEW_CONTACT' && conversation.contactId && <TopicChips conversation={conversation} scope={scope} onChanged={onChanged} />}
     {channel === 'WHATSAPP' && conversation.kind === 'CUSTOMER' && lastInboundWhatsApp && <CaseFromChat key={lastInboundWhatsApp.id} messageId={lastInboundWhatsApp.id} scope={scope} permissions={permissions} />}
     {conversation.kind === 'NEW_CONTACT' && <NewContactBar conversation={conversation} scope={scope} permissions={permissions} onDone={async () => { await onChanged(); }} onIgnored={onBack} />}
-    {!insideQuote && conversation.kind === 'PROSPECT' && <ProspectBar enquiryMessageId={lastInbound?.id} loading={messages===null} conversation={conversation} scope={scope} permissions={permissions} onDone={async () => { await onChanged(); }} />}
-    {!insideQuote&&conversation.kind==='CUSTOMER'&&conversation.customerId&&lastInbound&&permissions.includes('sales.write')&&<div className="button-row"><button type="button" className="button button-light" onClick={()=>navigate('/workspace/capabilities/SALES?start=1&customerId='+encodeURIComponent(conversation.customerId!)+'&enquiryId='+encodeURIComponent(lastInbound.id))}>Prepare quote</button></div>}
+    {!embedded && conversation.kind === 'PROSPECT' && <ProspectBar enquiryMessageId={lastInbound?.id} loading={messages===null} conversation={conversation} scope={scope} permissions={permissions} onDone={async () => { await onChanged(); }} />}
+    {!embedded&&conversation.kind==='CUSTOMER'&&conversation.customerId&&lastInbound&&permissions.includes('sales.write')&&<div className="button-row"><button type="button" className="button button-light" onClick={()=>navigate('/workspace/capabilities/SALES?start=1&customerId='+encodeURIComponent(conversation.customerId!)+'&enquiryId='+encodeURIComponent(lastInbound.id))}>Prepare quote</button></div>}
     {failed && !messages && <p role="alert">Could not load this conversation. <button type="button" className="button button-light" onClick={() => void load()}>Try again</button></p>}
     {!messages && !failed && <p role="status">Loading…</p>}
     {messages && <ol className="inbox-messages">{messages.map((message) => <li key={message.id} className={message.direction === 'INBOUND' ? 'is-in' : 'is-out'}>

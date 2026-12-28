@@ -28,6 +28,7 @@ const CAPABILITY_NAMES: Record<string,string> = {
   'mcp-app':'Manage connected app tools',
   'gmail':'Gmail · read messages',
   'gmail-send':'Gmail · send and reply',
+  'google-calendar':'Google Calendar · visits and events',
   'google-sheets':'Google Sheets · chosen files',
 };
 const HELP_EMAIL = 'hello@enerlectra.com';

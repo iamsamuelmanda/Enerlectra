@@ -124,6 +124,19 @@ test('one inbox: one chat per person per channel (a notice and later texts on SM
   });
 });
 
+test('inside one customer’s job, only that customer’s chats are read, and only by staff who may see customers', async () => {
+  await serve(['communication.read', 'customer.read'], async (call, rows) => {
+    const { body } = await call('GET', '/conversations?customerId=' + MWILA);
+    assert.deepEqual(body.conversations.map(c => [c.customerId, c.channels[0]]), [[MWILA, 'SMS'], [MWILA, 'WHATSAPP']]);
+    assert.deepEqual(body.newContacts, []);
+    rows.communication_contacts.find(c => c.id === C.wa).verification_status = 'UNMATCHED';
+    assert.equal((await call('GET', '/conversations?customerId=' + MWILA)).body.conversations.length, 1, 'A chat nobody confirmed as theirs isn’t shown as theirs');
+    assert.deepEqual((await call('GET', '/conversations?customerId=' + OTHER_ORG)).body.conversations, []);
+    assert.equal((await call('GET', '/conversations?customerId=nonsense')).status, 403);
+  });
+  await serve(['communication.read'], async call => assert.equal((await call('GET', '/conversations?customerId=' + MWILA)).status, 403));
+});
+
 test('ignoring a new contact hides it; only staff who can edit customers may decide; a linked customer cannot be ignored', async () => {
   await serve(['communication.read'], async (call) => {
     assert.equal((await call('POST', '/contacts/' + C.stranger + '/ignore', {})).status, 403);

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ChevronRight, MapPin, MessageSquare, Plug } from 'lucide-react';
+import { ChevronRight, MapPin, MessageSquare } from 'lucide-react';
+import ConnectTool from './ConnectTool';
+import type { ConnectProvider } from '@/lib/connection-return';
 import ProviderIcon from '@/components/ProviderIcon';
 import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { ConnectedAppItems, ConnectedAppRunner, useConnectedAppTools } from './ConnectedApps';
@@ -13,7 +15,6 @@ import './home-facelift.css';
  * Tools: open an app from Home and work in it, without starting a job first. Only tools that open here are listed; connecting one is done once, in Settings.
  */
 export const MAP_TOOL_PATH = '/workspace/tools/map';
-const CONNECT = '/workspace/settings/connections';
 
 const isMessage = (item: WorkspaceCapabilityRegistryEntry) =>
   item.resourceKeys?.some(resource => ['whatsapp_messages', 'gmail_messages'].includes(resource));
@@ -31,12 +32,13 @@ export function useWorkspaceTools({ organizationId, inventory, available, permis
   const sheets = connected.filter(item => item.key === 'google.sheets' && (item.sheetsPicker || item.resourceKeys?.includes('google_sheets')) &&
     (item.readiness === 'AVAILABLE' || canManage));
   const canOpenMessages = messageAccess && connected.some(item => item.resourceKeys?.includes('whatsapp_messages'));
-  const others = connected.filter(item => !isMessage(item) && item.key !== 'google.sheets');
+  const others = connected.filter(item => !isMessage(item) && item.key !== 'google.sheets' && item.key !== 'google.calendar');
+  const calendars = connected.filter(item => item.key === 'google.calendar');
   const { apps } = useConnectedAppTools(organizationId, available);
   const canOpenMap = available && Boolean(GOOGLE_MAPS_API_KEY) && permissions.includes('site.read') &&
     inventory.some(item => item.key === 'SITE_MANAGEMENT' && item.enabled && item.authorized);
-  return { canManage, gmail, sheets, canOpenMessages, others, apps, canOpenMap,
-    any: canOpenMessages || canOpenMap || gmail.length > 0 || sheets.length > 0 || others.length > 0 || apps.length > 0 };
+  return { canManage, gmail, sheets, calendars, canOpenMessages, others, apps, canOpenMap,
+    any: canOpenMessages || canOpenMap || gmail.length > 0 || sheets.length > 0 || calendars.length > 0 || others.length > 0 || apps.length > 0 };
 }
 export type WorkspaceToolSet = ReturnType<typeof useWorkspaceTools>;
 
@@ -71,6 +73,9 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
             {note && <p className="home-facelift-note">{note}</p>}
           </li>;
         })}
+        {tools.calendars.map(item => <li key={item.key + ':' + item.connectionId}><button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
+          <span className="home-connected-tool-name"><GoogleToolIcon tool="calendar" /> {tools.calendars.length > 1 && item.connectionName ? 'Google Calendar · ' + item.connectionName : 'Google Calendar'}</span><ChevronRight size={16} aria-hidden="true" />
+        </button></li>)}
         {tools.canOpenMessages && <li><button type="button" onClick={onOpenMessages}>
           <span><MessageSquare size={18} aria-hidden="true" /> Messages</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
@@ -97,10 +102,11 @@ export function HomeTools({ tools, connections, onOpenMessages, onOpenCapability
   const broken = brokenTools(tools, connections);
   return <section className="home-facelift-lead-section" aria-labelledby="home-connected-tools">
     <h2 id="home-connected-tools">Tools</h2>
-    <WorkspaceToolList tools={tools} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />
+    {tools.any && <WorkspaceToolList tools={tools} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />}
     {broken.length > 0 && <div className="workspace-tools-broken" role="group" aria-label="Not opening">{broken.map(item =>
-      <p key={item.connectionId}><span><b>{item.displayName}</b> isn’t opening.</span> <Link className="text-link" to={CONNECT}>Fix it</Link></p>)}</div>}
-    {tools.canManage && <Link className="text-link workspace-tools-add" to={CONNECT}><Plug size={16} aria-hidden="true" /> Connect a tool</Link>}
+      <div key={item.connectionId}><p><b>{item.displayName}</b> isn’t opening.</p>
+        <ConnectTool label="Fix it" provider={item.providerKey as ConnectProvider} /></div>)}</div>}
+    {tools.canManage && <ConnectTool label="Connect a tool" />}
   </section>;
 }
 

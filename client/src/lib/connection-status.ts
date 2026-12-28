@@ -114,6 +114,8 @@ export function connectionScopeLabel(scope: unknown): string {
     'https://www.googleapis.com/auth/drive.metadata.readonly': 'Drive file details · read only',
     'https://www.googleapis.com/auth/drive.readonly': 'Google Drive files · read only',
     'https://www.googleapis.com/auth/drive.file': 'Files selected for Enerlectra',
+    'https://www.googleapis.com/auth/calendar.events.owned': 'Your Google calendars · see and plan',
+    'https://www.googleapis.com/auth/gmail.send': 'Gmail · send email',
     'https://www.googleapis.com/auth/spreadsheets.readonly': 'Google Sheets contents · read only',
   };
   return known[scope] ?? `Other approved access: ${scope}`;

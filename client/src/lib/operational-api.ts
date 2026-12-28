@@ -471,7 +471,7 @@ export async function completeWhatsAppEmbeddedSignup(body: { state: string; code
     '/integrations/connections/whatsapp/embedded-signup/callback', body
   );
 }
-export async function startGoogleOAuth(id: string, capabilities: Array<'gmail_read'|'drive_files'|'sheets_read'|'gmail_send'>, attemptId: string, scope?: ApiWriteScope) {
+export async function startGoogleOAuth(id: string, capabilities: Array<'gmail_read'|'drive_files'|'sheets_read'|'gmail_send'|'calendar'>, attemptId: string, scope?: ApiWriteScope) {
   return apiPost<{ authorizationUrl: string; expiresInSeconds: number; requestedCapabilities: string[]; returnMode?: 'SETTINGS_BOUND' }>('/integrations/connections/' + encodeURIComponent(id) + '/google/oauth-url', { capabilities, attemptId }, scope);
 }
 export async function completeGoogleConnection(id: string, attemptId: string) {

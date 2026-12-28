@@ -231,9 +231,23 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       if (!context.permissions.includes('communication.read')) {
         return res.status(403).json({ error:'Forbidden', permission:'communication.read' });
       }
-      const { data: messages, error } = await db.from('communication_messages')
+      // Opened inside one customer's job or payment: only their conversations, however old.
+      const onlyCustomer = typeof req.query.customerId === 'string' ? req.query.customerId : '';
+      let onlyContacts: string[] | null = null;
+      if (onlyCustomer) {
+        if (!UUID.test(onlyCustomer) || !context.permissions.includes('customer.read')) {
+          return res.status(403).json({ error:'Customer history requires customer.read', permission:'customer.read' });
+        }
+        const { data: theirs, error: theirsError } = await db.from('communication_contacts').select('id')
+          .eq('organization_id',context.organizationId).eq('customer_id',onlyCustomer).eq('verification_status','VERIFIED');
+        if (theirsError) throw theirsError;
+        onlyContacts = (theirs ?? []).map((item:any)=>String(item.id));
+      }
+      let messageQuery = db.from('communication_messages')
         .select('id,contact_id,channel,direction,text_body,delivery_status,occurred_at')
-        .eq('organization_id',context.organizationId).in('channel',['SMS','WHATSAPP'])
+        .eq('organization_id',context.organizationId).in('channel',['SMS','WHATSAPP']);
+      if (onlyContacts) messageQuery = messageQuery.in('contact_id',onlyContacts);
+      const { data: messages, error } = await messageQuery
         .order('occurred_at',{ascending:false}).order('id',{ascending:false}).limit(500);
       if (error) throw error;
       const rows = (messages ?? []).filter((row:any)=>row.contact_id);
