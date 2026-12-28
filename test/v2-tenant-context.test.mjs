@@ -228,3 +228,27 @@ test('an authorized action still receives operating settings', async () => {
   assert.deepEqual(context.permissions, ['action.authorize']);
   assert.deepEqual(context.operatingContext.capabilities, ['MONITORING']);
 });
+
+test('settings can read disabled capability configuration from the same authoritative read, only for managers', async () => {
+  for (const [manage, optIn] of [[true, true], [true, false], [false, true]]) {
+    const client = makeClient({
+      user: baseUser, actor: baseActor, memberships: [baseMembership],
+      membershipRoles: [operatorRole], permissions: manage ? ['organization.manage'] : ['organization.read'],
+      capabilities: [
+        { capability_key: 'FIELD_SERVICE', status: 'ENABLED', configuration: { dispatch_window_hours: 24 } },
+        { capability_key: 'CONTRACT_MANAGEMENT', status: 'DISABLED', configuration: { template: 'standard' } },
+      ],
+    });
+    const original = client.from.bind(client);
+    let capabilityReads = 0;
+    client.from = table => { if (table === 'organization_capabilities') capabilityReads++; return original(table); };
+    const result = await createTenantContextResolver(client).resolve({
+      accessToken: 'valid-token', organizationId: 'org-1', requestId: 'r', correlationId: 'c',
+      source: 'api', includeDisabledCapabilityConfigurationForManage: optIn,
+    });
+    assert.equal(capabilityReads, 1);
+    assert.deepEqual(result.operatingContext.capabilities, ['FIELD_SERVICE']);
+    assert.deepEqual(result.operatingContext.capabilityConfiguration.CONTRACT_MANAGEMENT,
+      manage && optIn ? { template: 'standard' } : undefined);
+  }
+});
