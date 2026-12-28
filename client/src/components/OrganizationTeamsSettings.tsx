@@ -1,6 +1,7 @@
 import { FormEvent,useCallback,useEffect,useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { getActiveOrganizationId } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error-message';
 import toast from 'react-hot-toast';
 
 type Person={actor_id:string;display_name:string|null;email:string|null};
@@ -8,7 +9,7 @@ type Team={id:string;name:string;description:string|null;status:'ACTIVE'|'ARCHIV
 async function request<T>(base:string,path:string,init:RequestInit={}):Promise<T>{
  const {data}=await supabase.auth.getSession();const token=data.session?.access_token;if(!token)throw new Error('Your session expired. Sign in again.');
  const response=await fetch(base+path,{...init,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Organization-ID':getActiveOrganizationId()||'',...(init.headers||{})}});
- const body=await response.json();if(!response.ok)throw new Error(body?.code||body?.error||'Team request failed');return body as T;
+ const body=await response.json();if(!response.ok)throw new Error(apiErrorMessage(body, response.status));return body as T;
 }
 export default function OrganizationTeamsSettings(){
  const [teams,setTeams]=useState<Team[]>([]);const [people,setPeople]=useState<Person[]>([]);const [canManage,setCanManage]=useState(false);

@@ -69,7 +69,7 @@ export default function WorkspaceMessages({ organizationId, userId, permissions,
         <MessageSquare size={20} aria-hidden="true"/>
         <h2>{capabilityKey ? 'This message source isn’t available here' : sources.length ? 'Choose a message source' : hasUnreadyMessaging ? 'Messages aren’t ready yet' : 'No message sources available'}</h2>
         <p>{capabilityKey && sources.length ? 'Choose an available source above.' : sources.length ? 'Open a connected source above to view its messages.' : canManage ? 'Check the connection and message access in Settings.' : 'Ask a workspace administrator to check whether a message source is connected and available to your role.'}</p>
-        {canManage && (!sources.length || capabilityKey) && <Link to={settings}>Open Settings → Connections</Link>}
+        {canManage && (!sources.length || capabilityKey) && <Link to={settings}>Open Tools in Settings</Link>}
       </section>;
   return <div className="workspace-messages">
     <header className="page-title"><div><h1>Messages</h1><p>Every customer conversation in one place. Reply right where the message is.</p></div></header>

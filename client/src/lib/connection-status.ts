@@ -126,7 +126,7 @@ export function gmailSetupRequired(connection: { missingRequirements: string[]; 
 }
 
 export function connectedReaderError(error: unknown): string {
-  if (error instanceof Error && error.message.includes('(INTEGRATION_CREDENTIALS_MISSING)')) {
+  if ((error as { code?: unknown } | null)?.code === 'INTEGRATION_CREDENTIALS_MISSING') {
     return 'Finish Google sign-in in Connected tools before syncing messages.';
   }
   return 'Could not load messages. Check the connection in Connected tools, then try again.';

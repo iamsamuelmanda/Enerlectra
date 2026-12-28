@@ -1364,7 +1364,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   if(!UUID.test(req.params.id)||!Number.isSafeInteger(page)||page<1||page>100000)return err(res,422,'Choose a valid commissioning record and page','COMMISSIONED_ASSET_QUERY_INVALID');
   const run=await serviceDb.from('commissioning_runs').select('id').eq('organization_id',t.organizationId).eq('id',req.params.id).maybeSingle();
   if(run.error)throw run.error;if(!run.data)return err(res,404,'Commissioning run not found','RUN_NOT_FOUND');
-  const result=await serviceDb.from('asset_commissioning_records').select('id,asset_id,acceptance_id,recorded_at,equipment:assets!asset_commissioning_records_asset_fk(asset_type,manufacturer,model,serial_number),corrections:asset_commissioning_corrections(id,revision,action,reason,recorded_at,actor:actors(display_name))')
+  const result=await serviceDb.from('asset_commissioning_records').select('id,asset_id,acceptance_id,recorded_at,equipment:assets!asset_commissioning_records_asset_fk(asset_type,manufacturer,model,serial_number),corrections:asset_commissioning_corrections(id,revision,action,reason,recorded_at,actor:actors(display_name,email))')
    .eq('organization_id',t.organizationId).eq('commissioning_run_id',req.params.id).order('recorded_at',{ascending:false}).order('id').range((page-1)*25,page*25)
    .order('revision',{referencedTable:'corrections',ascending:false}).limit(1,{referencedTable:'corrections'});
   if(result.error)throw result.error;const records=result.data??[];
@@ -1391,7 +1391,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   if(!UUID.test(req.params.id)||!UUID.test(req.params.recordId)||!Number.isSafeInteger(page)||page<1||page>100000)return err(res,422,'Choose a valid equipment record and page','ASSET_HANDOVER_QUERY_INVALID');
   const target=await serviceDb.from('asset_commissioning_records').select('id').eq('organization_id',t.organizationId).eq('commissioning_run_id',req.params.id).eq('id',req.params.recordId).maybeSingle();
   if(target.error)throw target.error;if(!target.data)return err(res,404,'Equipment handover record not found','ASSET_HANDOVER_RECORD_NOT_FOUND');
-  const result=await serviceDb.from('asset_commissioning_corrections').select('id,revision,action,reason,recorded_at,actor:actors(display_name)')
+  const result=await serviceDb.from('asset_commissioning_corrections').select('id,revision,action,reason,recorded_at,actor:actors(display_name,email)')
    .eq('organization_id',t.organizationId).eq('record_id',req.params.recordId).order('revision',{ascending:false}).range((page-1)*20,page*20);
   if(result.error)throw result.error;const rows=result.data??[];
   return res.json({corrections:rows.slice(0,20),more:rows.length>20});

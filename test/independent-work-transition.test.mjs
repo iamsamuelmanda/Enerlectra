@@ -17,6 +17,6 @@ test('independent work lifecycle is tenant- and actor-governed with append-only 
   assert.match(migration, /COMPLETION_STATEMENT/);
   assert.match(route, /\/work\/:workItemId\/transition/);
   assert.match(route, /transition_independent_work_item/);
-  assert.match(client, /Complete work with evidence/);
-  assert.match(client, /not marked independently verified/);
+  assert.match(client, /Complete work/);
+  assert.match(client, /has not been checked by anyone else/);
 });

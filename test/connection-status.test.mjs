@@ -53,7 +53,7 @@ test('the Gmail reader points to authorization instead of asking for another syn
   assert.equal(gmailSetupRequired({ missingRequirements: ['PROVIDER_AUTHORIZATION_REQUIRED'], syncStatus: 'HEALTHY' }), true);
   assert.equal(gmailSetupRequired({ missingRequirements: [], syncStatus: 'PENDING_AUTH' }), true);
   assert.equal(gmailSetupRequired({ missingRequirements: [], syncStatus: 'CONNECTED' }), false);
-  assert.match(connectedReaderError(new Error('Authorize Google Workspace before syncing (INTEGRATION_CREDENTIALS_MISSING)')), /Finish Google sign-in/);
+  assert.match(connectedReaderError(Object.assign(new Error('Authorize Google Workspace before syncing'), { code: 'INTEGRATION_CREDENTIALS_MISSING' })), /Finish Google sign-in/);
   assert.doesNotMatch(connectedReaderError(new Error('private provider response')), /private provider response/);
 });
 

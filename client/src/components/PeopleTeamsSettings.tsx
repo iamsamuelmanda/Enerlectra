@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { getActiveOrganizationId } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error-message';
 import {
   INVITABLE_WORKSPACE_ROLES,
   ellieRoleAccessSummary,
@@ -62,7 +63,7 @@ async function request<T>(scope: { organizationId: string; userId: string }, pat
   });
   const body = await response.json();
   await checkedSession(scope);
-  if (!response.ok) throw new Error(body?.code || body?.error || 'Membership request failed');
+  if (!response.ok) throw new Error(apiErrorMessage(body, response.status));
   return body as T;
 }
 
@@ -178,8 +179,13 @@ export default function PeopleTeamsSettings({
     }
   };
 
+  const confirmations: Record<string, string> = {
+    REVOKE: 'Remove this person from the workspace? They lose access straight away.',
+    SUSPEND: 'Suspend this person? They can’t open the workspace until you reactivate them.',
+    REACTIVATE: 'Give this person access to the workspace again?',
+  };
   const update = async (member: Member, operation: string, nextRole?: string) => {
-    if (!window.confirm(operation === 'REVOKE' ? 'Revoke this membership? This cannot be undone from this screen.' : operation + ' this membership?')) return;
+    if (!window.confirm(confirmations[operation] ?? 'Change this person’s role?')) return;
     try {
       await people('/' + encodeURIComponent(member.membershipId), {
         method: 'PATCH',
@@ -297,7 +303,7 @@ export default function PeopleTeamsSettings({
         <div className="member-list">
           {invitations.map(invitation => {
             const expired = invitation.status === 'PENDING' && new Date(invitation.expires_at).getTime() <= Date.now();
-            const status = expired ? 'EXPIRED' : invitation.status;
+            const status = expired ? 'Expired' : ({ PENDING: 'Waiting', ACCEPTED: 'Joined', REVOKED: 'Revoked', EXPIRED: 'Expired' } as Record<string, string>)[invitation.status] ?? invitation.status;
             return (
               <article className="member-row" key={invitation.id}>
                 <div>
@@ -319,7 +325,7 @@ export default function PeopleTeamsSettings({
                     })}
                   </p>
                 </div>
-                <span className="muted">{status}</span>
+                <span className="muted">{status}</span>{' '}
                 {invitation.status === 'PENDING' && !expired && (
                   <button type="button" className="button button-light" onClick={() => void revokeInvitation(invitation)}>
                     Revoke invitation
@@ -345,7 +351,7 @@ export default function PeopleTeamsSettings({
               <article className="role-permission-card" key={role.key}>
                 <h4>{blueprint?.label ?? role.name}</h4>
                 <p className="muted">{blueprint?.summary ?? role.description ?? role.key}</p>
-                <span className="muted">{role.permissions.length} permissions</span>
+                <span className="muted">{role.permissions.length} {role.permissions.length === 1 ? 'permission' : 'permissions'}</span>
                 <details>
                   <summary>View permissions</summary>
                   <ul>
