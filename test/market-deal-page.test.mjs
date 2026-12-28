@@ -56,8 +56,11 @@ test('the feed keeps filters in the address, says when the latest story was, and
   assert.equal(filtersQuery({ type: 'TENDER', country: 'South Africa' }), '?type=tender&country=South+Africa');
   assert.equal(filtersQuery({ type: '', country: '' }), '');
   const now = Date.parse('2026-12-18T12:00:00Z');
-  assert.equal(latestStory([{ publishedAt: '2026-12-18T09:00:00Z' }, { publishedAt: '2026-12-18T11:00:00Z' }], now), 'Live · latest story 1 hour ago');
-  assert.equal(latestStory([], now), 'Live · no stories yet');
+  assert.equal(latestStory([{ publishedAt: '2026-12-18T09:00:00Z' }, { publishedAt: '2026-12-18T11:00:00Z' }], now), 'Live · latest deal 1 hour ago');
+  assert.equal(latestStory([], now), 'No deals published yet');
+  // Audit 28 Dec 2026: three days without a new deal is not "live", and an old date never reads as live.
+  assert.equal(latestStory([{ publishedAt: '2026-12-15T12:00:00Z' }], now), 'Latest deal 3 days ago');
+  assert.equal(latestStory([{ publishedAt: '2026-12-01T12:00:00Z' }], now), 'Latest deal on 1 Dec 2026');
   assert.equal(backHref(JSON.stringify({ url: '/market/?type=tender&country=Zambia' })), '/market/?type=tender&country=Zambia');
   for (const saved of [JSON.stringify({ url: 'https://evil.example.com/' }), JSON.stringify({ url: '//evil.example.com/market/' }), '{bad', null])
     assert.equal(backHref(saved), '/market/');

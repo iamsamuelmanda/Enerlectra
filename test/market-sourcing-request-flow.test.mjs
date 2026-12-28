@@ -501,3 +501,34 @@ test('private finance pack uses reviewed totals, dated cash needs and stated dow
  const sameDay=assessFinanceReadiness(assessed,{...data,rows:rows.map(r=>({...r,date:'2027-01-12'}))},'2027-01-05');assert.equal(sameDay.base.peakGapZmw,35000);
  const awarded=assessFinanceReadiness(assessed,{...data,stage:'CONTRACT_AWARDED'},'2027-01-05');assert.match(awarded.qualification,/independently verify/);
 });
+
+// Audit 28 Dec 2026: the commercial journey from a real, verified tender. The Evelyn Hone College PV tender
+// (ZPPA e-GP 23338/1/1325/2026) is read from its notice fixture, listed by the existing rules, and starts
+// the existing sourcing flow. Its notice states no system size, so no equipment line is carried; the buyer
+// names the item and quantity, and nothing about the tender reaches a supplier.
+test('a verified ZPPA e-GP tender starts the existing sourcing flow, with unknown sizes left unknown', async () => {
+  const { readPortalNotice, verifyPortalNotice, withTerms } = await import('../server/src/services/marketPortalNotices.ts');
+  const { toOpportunity } = await import('../server/src/services/marketOpportunities.ts');
+  const url = 'https://eprocure.zppa.org.zm/epps/cft/prepareViewCfTWS.do?resourceId=33463076';
+  const html = await readFile(new URL('./fixtures/zppa/notice-33463076.html', import.meta.url), 'utf8');
+  const read = readPortalNotice(html, url);
+  const w = withTerms(verifyPortalNotice(read, null, new Date('2026-12-28T12:00:00Z')), read);
+  const id = '00000000-1111-4000-8000-000000000033';
+  const lead = { id, title: w.title, buyer_name: w.buyer_name, buyer_notice_url: url, province: null, districts: [], work_kind: null, approx_kva: null,
+    requirements: w.requirements, first_deadline: w.first_deadline, checks: w.checks, status: w.status, verified_at: w.verified_at,
+    updated_at: w.verified_at, tender_reference: w.tender_reference, submission_route: w.submission_route, scope: w.scope };
+  const W = await startWorld();
+  W.store.sourceOpportunity = async (i, now) => i === id && isOpenOpportunity(lead, now) ? toOpportunity(lead, now) : null;
+  try {
+    assert.equal((await W.call('POST', '/api/public/market/sourcing/requests', ask({ opportunity_id: id }))).status, 202);
+    const link = linkFrom(W.outbox[0]);
+    const v = (await W.call('POST', `/api/public/market/sourcing/requests/${link.id}/verify`, { key: link.key })).body;
+    assert.equal(v.opportunity.reference, '23338/1/1325/2026');
+    assert.equal(v.opportunity.route, 'EGP');
+    assert.equal(v.opportunity.stillOpen, true);
+    assert.ok(v.opportunity.unknown.some(u => /System size/.test(u)), 'The size the notice leaves out stays unknown');
+    assert.equal(W.store.s.requests[0].search_notes.opportunityLine, undefined, 'No equipment line is invented');
+    for (const pick of v.picks) assert.doesNotMatch(pick.message.text, /Evelyn|23338|eprocure|PHOTOVOLTAIC/i, 'Suppliers see the item, not the tender');
+    assert.equal(W.outbox.filter(m => m.kind === 'enquiry').length, 0, 'Nobody is asked until the buyer approves');
+  } finally { await W.close(); }
+});

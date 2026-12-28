@@ -53,7 +53,8 @@ export function dealCard(deal, now = Date.now()) {
       tags.length ? el('ul', {className:'market-deal-tags', 'aria-label':'Where and what'}, tags.map(t => el('li', {}, t))) : null,
       el('span', {className:'market-deal-source'}, deal.fromLinkedIn ? 'Shared on LinkedIn by ' + (deal.sharedBy ?? deal.publisher) : 'Source: ' + (deal.publisher ?? 'news'),
         deal.submitted && deal.sharedBy ? ' · Submitted by ' + deal.sharedBy : null,
-        link ? [' · ', el('a', {href:link, rel:'noopener noreferrer nofollow', target:'_blank'}, deal.fromLinkedIn ? 'View the post' : 'Read the original source')] : null),
+        link ? [' · ', el('a', {href:link, rel:'noopener noreferrer nofollow', target:'_blank'}, deal.fromLinkedIn ? 'View the post' : 'Read the original source')] : null,
+        deal.alsoReported?.length ? ' · Also reported by ' + deal.alsoReported.slice(0, 3).join(', ') : null),
       brief ? el('button', {type:'button', className:'market-share-button', 'data-share-url':SITE + brief, 'data-share-title':deal.headline}, 'Share') : null,
       brief ? el('span', {className:'market-share-status', role:'status', 'aria-live':'polite'}) : null));
 }
@@ -71,12 +72,18 @@ export function tenderClosed(deadline, now = Date.now()) {
 export function opportunityCard(o, sourcingReady = false) {
   const notice = safeLink(o.noticeUrl);
   const checked = Date.parse(o.checkedAt);
+  const portal = o.route === 'EGP';
   const facts = [
     o.buyer ? ['Buyer', o.buyer] : null,
+    o.reference ? ['Tender reference', o.reference] : null,
+    o.scope ? ['What is being bought', o.scope] : null,
     o.where ? ['Where', o.where] : null,
     ['Who it’s for', o.forWho],
-    ['What the notice asks for', o.requirements?.length ? o.requirements.join(', ')
+    portal ? null : ['What the notice asks for', o.requirements?.length ? o.requirements.join(', ')
       : 'Ellie picked out no licences or papers. The notice has the full terms.'],
+    o.terms?.length ? ['Terms on the notice', o.terms.join('. ') + '.'] : null,
+    o.unknown?.length ? ['Not stated on the notice', o.unknown.join('. ') + '.'] : null,
+    o.submission ? ['How to bid', o.submission] : null,
     ...(o.equipment?.length?[['Equipment requirements',o.equipment.length+' explicit equipment lines found; check the source and full scope before asking for prices.']]:[]),
     ['Respond by', o.respondByLabel],
     ['Next step', o.nextStep],
@@ -88,9 +95,9 @@ export function opportunityCard(o, sourcingReady = false) {
     el('h3', {}, o.title),
     el('dl', {className:'market-opp-facts'}, facts.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))),
     el('div', {className:'market-opp-actions'},
-      notice ? el('a', {className:'btn dark small', href:notice, rel:'noopener noreferrer nofollow', target:'_blank'}, 'View the buyer’s notice') : null,
+      notice ? el('a', {className:'btn dark small', href:notice, rel:'noopener noreferrer nofollow', target:'_blank'}, portal ? 'View the notice on ZPPA e-GP' : 'View the buyer’s notice') : null,
       sourcingReady === true && UUID.test(String(o.id)) ? el('a',{className:'btn small',href:'/market/source/?opportunity='+encodeURIComponent(o.id)},'Cost equipment for this job'):null,
-      Number.isFinite(checked) ? el('span', {className:'market-opp-checked'}, 'Checked against the buyer’s notice on '
+      Number.isFinite(checked) ? el('span', {className:'market-opp-checked'}, (portal ? 'Checked on the official e-GP notice on ' : 'Checked against the buyer’s notice on ')
         + new Date(checked).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'Africa/Lusaka'}) + '.') : null));
 }
 
@@ -101,11 +108,14 @@ export async function startOpportunities(root = document) {
   const list = root.getElementById('market-opps');
   if (!list) return;
   const empty = root.getElementById('market-opps-empty'), failed = root.getElementById('market-opps-error');
+  const lead = root.querySelector('.market-opps-lead');
   let shown = []; let sourcingReady=false;
   const paint = () => {
     shown = stillOpen(shown);
     list.replaceChildren(...shown.map(o=>opportunityCard(o,sourcingReady)));
     empty.hidden = shown.length > 0;
+    // With nothing open, one line says so; the explanation is for when there are jobs to read.
+    if (lead) lead.hidden = shown.length === 0;
     showStart(root, 'work', true, shown.length);
   };
   try {
@@ -146,10 +156,17 @@ export async function startEquipment(root = document) {
   } catch { showStart(root, 'equipment', false); }
 }
 
-/** The newest story's time, which is what "updated" should mean to a reader. */
+/** How long a feed may go without a new deal and still be called live. */
+export const LIVE_FOR_MS = 48 * 3_600_000;
+/**
+ * The newest deal on all of Market, which is what "updated" should mean to a reader. Pass the unfiltered
+ * feed: a filter shows fewer deals, not an older Market. "Live" only while the newest deal is recent.
+ */
 export function latestStory(deals, now = Date.now()) {
   const newest = deals.map(d => Date.parse(d.publishedAt)).filter(Number.isFinite).sort((a, b) => b - a)[0];
-  return newest ? 'Live · latest story ' + ago(new Date(newest).toISOString(), now) : 'Live · no stories yet';
+  if (!newest) return 'No deals published yet';
+  const when = ago(new Date(newest).toISOString(), now);
+  return now - newest <= LIVE_FOR_MS ? 'Live · latest deal ' + when : 'Latest deal ' + (/^\d+ (min|hour|day)/.test(when) ? when : 'on ' + when);
 }
 
 /** Filters live in the address, so Back, refresh and shared links keep them. */
@@ -214,7 +231,7 @@ export function startMarketFeed(root = document) {
       state.next = result.next; more.hidden = !result.next;
       state.pages = append ? state.pages + 1 : 1;
       if (!append) { state.newest = result.deals[0]?.publishedAt ?? null; state.pending = []; fresh.hidden = true; }
-      if (!append) setPulse(latestStory(result.deals));
+      if (!append) setPulse(latestStory(state.type || state.country ? (await getDeals({limit:'1'})).deals : result.deals));
     } catch {
       setPulse('The feed could not be reached. Retrying shortly.');
     } finally { feed.setAttribute('aria-busy', 'false'); }
@@ -230,7 +247,7 @@ export function startMarketFeed(root = document) {
         fresh.textContent = incoming.length === 1 ? 'Show 1 new deal' : 'Show ' + incoming.length + ' new deals';
         fresh.hidden = false;
       }
-      if (!state.type && !state.country) setPulse(latestStory(result.deals));
+      setPulse(latestStory(state.type || state.country ? (await getDeals({limit:'1'})).deals : result.deals));
     } catch { /* keep what is shown; the next poll tries again */ }
   }
   fresh.addEventListener('click', () => {

@@ -63,8 +63,8 @@ test('Ellie Market review serves curated evidence on the authenticated route wit
   assert.equal(r.data.organizationId, org);
   assert.equal(r.data.coverage, 'CURATED_SOURCE_PREVIEW');
   assert.equal(r.data.items.length, 2);
-  assert.equal(r.data.items[0].opportunityStatus, 'NEEDS_CONFIRMATION');
-  assert.equal(r.data.items[0].confirmedDeadline, null);
+  assert.equal(r.data.items[0].opportunityStatus, 'OPEN');
+  assert.equal(r.data.items[0].confirmedDeadline, '2027-01-11T08:00:00.000Z', 'Read from the e-GP tender page on 28 Dec 2026');
   assert.equal(r.data.items[0].sources.length, 2);
   assert.equal(r.data.items[1].opportunityStatus, 'PUBLISHED_WINDOW_ELAPSED');
   assert.match(r.data.items[1].explanation, /does not make them eligible/);
