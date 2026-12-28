@@ -10,8 +10,7 @@ import { listSites, type Site, type WorkspaceCapabilityRegistryEntry, type Works
 import './home-facelift.css';
 
 /**
- * Tools: the place to open an app and work in it, without starting a job first. Home and the Tools
- * page show the same list. Only tools that open here are listed; connecting one is done once, in Settings.
+ * Tools: open an app from Home and work in it, without starting a job first. Only tools that open here are listed; connecting one is done once, in Settings.
  */
 export const MAP_TOOL_PATH = '/workspace/tools/map';
 const CONNECT = '/workspace/settings/connections';
@@ -41,8 +40,8 @@ export function useWorkspaceTools({ organizationId, inventory, available, permis
 }
 export type WorkspaceToolSet = ReturnType<typeof useWorkspaceTools>;
 
-export function WorkspaceToolList({ tools, showMessages = false, onOpenMessages, onOpenCapability }: {
-  tools: WorkspaceToolSet; showMessages?: boolean; onOpenMessages: () => void;
+export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
+  tools: WorkspaceToolSet; onOpenMessages: () => void;
   onOpenCapability: (key: string, kind: 'NATIVE' | 'CONNECTED', connectionId?: string) => void;
 }) {
   const [openAppTool, setOpenAppTool] = useState<{ appId: string; tool: string } | null>(null);
@@ -72,7 +71,7 @@ export function WorkspaceToolList({ tools, showMessages = false, onOpenMessages,
             {note && <p className="home-facelift-note">{note}</p>}
           </li>;
         })}
-        {(tools.canOpenMessages || showMessages) && <li><button type="button" onClick={onOpenMessages}>
+        {tools.canOpenMessages && <li><button type="button" onClick={onOpenMessages}>
           <span><MessageSquare size={18} aria-hidden="true" /> Messages</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
         {tools.canOpenMap && <li><button type="button" onClick={() => navigate(MAP_TOOL_PATH)}>
@@ -89,30 +88,24 @@ export function WorkspaceToolList({ tools, showMessages = false, onOpenMessages,
   </>;
 }
 
-export default function WorkspaceTools({ organizationId, inventory, inventoryStatus, permissionStatus, permissions, connections, onRetry, onOpenMessages, onOpenCapability }: {
-  organizationId: string; inventory: WorkspaceCapabilityRegistryEntry[]; inventoryStatus: 'LOADING' | 'AVAILABLE' | 'UNAVAILABLE';
-  permissionStatus: 'loading' | 'ready' | 'error'; permissions: string[]; connections: WorkspaceConnectionStatus[]; onRetry: () => void;
-  onOpenMessages: () => void; onOpenCapability: (key: string, kind: 'NATIVE' | 'CONNECTED', connectionId?: string) => void;
+/** Home's Tools section: open an app and work in it, see at once when one stopped opening, or add another. */
+export function HomeTools({ tools, connections, onOpenMessages, onOpenCapability }: {
+  tools: WorkspaceToolSet; connections: WorkspaceConnectionStatus[]; onOpenMessages: () => void;
+  onOpenCapability: (key: string, kind: 'NATIVE' | 'CONNECTED', connectionId?: string) => void;
 }) {
-  const available = inventoryStatus === 'AVAILABLE' && permissionStatus === 'ready';
-  const tools = useWorkspaceTools({ organizationId, inventory, available, permissions });
-  const showMessages = permissions.includes('communication.read');
   // A connected account that stopped opening would otherwise vanish from the list without a word.
-  const broken = tools.canManage ? connections.filter(item => item.readiness === 'NOT_AVAILABLE' && item.status !== 'DISABLED') : [];
-  const failed = inventoryStatus === 'UNAVAILABLE' || permissionStatus === 'error';
-  return <section className="workspace-more workspace-tools" aria-labelledby="workspace-tools-title">
-    <h1 id="workspace-tools-title">Tools</h1>
-    {failed ? <><p role="alert">Couldn’t load your tools.</p><button type="button" className="button button-light" onClick={onRetry}>Try again</button></>
-      : !available ? <p className="muted" role="status">Loading your tools…</p> : <>
-        {tools.any || showMessages
-          ? <WorkspaceToolList tools={tools} showMessages={showMessages} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />
-          : <p className="muted">{tools.canManage ? 'No tools connected yet.' : 'No tools are open to your role yet. Your administrator can add them.'}</p>}
-        {broken.length > 0 && <div className="workspace-tools-broken" role="group" aria-label="Not opening">{broken.map(item =>
-          <p key={item.connectionId}><span><b>{item.displayName}</b> isn’t opening.</span> <Link className="text-link" to={CONNECT}>Fix it</Link></p>)}</div>}
-        {tools.canManage && <Link className="button button-light workspace-tools-add" to={CONNECT}><Plug size={16} aria-hidden="true" /> Connect a tool</Link>}
-      </>}
+  const broken = brokenTools(tools, connections);
+  return <section className="home-facelift-lead-section" aria-labelledby="home-connected-tools">
+    <h2 id="home-connected-tools">Tools</h2>
+    <WorkspaceToolList tools={tools} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />
+    {broken.length > 0 && <div className="workspace-tools-broken" role="group" aria-label="Not opening">{broken.map(item =>
+      <p key={item.connectionId}><span><b>{item.displayName}</b> isn’t opening.</span> <Link className="text-link" to={CONNECT}>Fix it</Link></p>)}</div>}
+    {tools.canManage && <Link className="text-link workspace-tools-add" to={CONNECT}><Plug size={16} aria-hidden="true" /> Connect a tool</Link>}
   </section>;
 }
+
+export const brokenTools = (tools: WorkspaceToolSet, connections: WorkspaceConnectionStatus[]) =>
+  tools.canManage ? connections.filter(item => item.readiness === 'NOT_AVAILABLE' && item.status !== 'DISABLED') : [];
 
 /** Google Maps on its own: find a place, see your sites, get directions, or save a new site there. */
 export function MapTool({ permissions }: { permissions: string[] }) {
@@ -135,7 +128,7 @@ export function MapTool({ permissions }: { permissions: string[] }) {
     navigate('/workspace/capabilities/SITE_MANAGEMENT?' + params);
   };
   return <section aria-labelledby="map-tool-title">
-    <Link className="tap-link" to="/workspace/tools">Back to Tools</Link>
+    <Link className="tap-link" to="/workspace">Back to Home</Link>
     <header className="page-title"><div><h1 id="map-tool-title">Google Maps</h1></div></header>
     {!canRead ? <p role="status">Your role doesn’t include access to sites.</p> : !GOOGLE_MAPS_API_KEY ? <p role="status">Maps aren’t available right now.</p> : <>
       {failed && <p role="alert">Couldn’t load your saved sites. <button type="button" className="text-link" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}

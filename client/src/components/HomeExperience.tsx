@@ -21,8 +21,8 @@ import {
 } from 'lucide-react';
 import HomeNeedsAttention, { responsibilityWritePermissions } from '@/components/HomeNeedsAttention';
 import './home-facelift.css';
-import type { WorkspaceCapabilityRegistryEntry } from '@/lib/operational-api';
-import { useWorkspaceTools, WorkspaceToolList } from './WorkspaceTools';
+import type { WorkspaceConnectionStatus, WorkspaceCapabilityRegistryEntry } from '@/lib/operational-api';
+import { brokenTools, HomeTools, useWorkspaceTools } from './WorkspaceTools';
 import { WORK_AREA_GROUPS, WORK_AREA_META } from '@/lib/work-area-taxonomy';
 import { byOpenedMost } from '@/lib/home-order';
 import {
@@ -37,6 +37,7 @@ type Props = {
   organizationName: string;
   userName?: string;
   onRetryCapabilities: () => void;
+  connections: WorkspaceConnectionStatus[];
   capabilityInventory: WorkspaceCapabilityRegistryEntry[];
   capabilityInventoryStatus: 'LOADING' | 'AVAILABLE' | 'UNAVAILABLE';
   permissions: string[];
@@ -89,6 +90,7 @@ export default function HomeExperience({
   userName,
   onRetryCapabilities,
   capabilityInventory,
+  connections,
   capabilityInventoryStatus,
   permissions,
   roles,
@@ -306,12 +308,9 @@ export default function HomeExperience({
       </section>
     ) : null,
 
-    tools: tools.any ? (
-      <section className="home-facelift-lead-section" aria-labelledby="home-connected-tools" key="tools">
-        <h2 id="home-connected-tools">Tools</h2>
-        <WorkspaceToolList tools={tools} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />
-      </section>
-    ) : null,
+    tools: tools.any || brokenTools(tools, connections).length > 0
+      ? <HomeTools key="tools" tools={tools} connections={connections} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />
+      : null,
 
     actions: firstActions.length > 0 ? (
       <section aria-labelledby="home-ordinary-work" className="home-facelift-lead-section" key="actions">

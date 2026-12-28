@@ -30,7 +30,7 @@ type Props = {
 const quickPages: Array<{id:string;title:string;detail:string;href:string;permission?:string;keywords:string;icon?:Hit['icon']}> = [
   {id:'home',title:'Home',detail:'Daily overview',href:'/workspace',keywords:'home overview today dashboard'},
   {id:'ellie',title:'Ellie',detail:'Open your Ellie conversation',href:'/workspace/ellie',permission:'recommendation.read',keywords:'ellie assistant conversation chat'},
-  {id:'tools',title:'Tools',detail:'Open your connected apps',href:'/workspace/tools',keywords:'tools apps gmail sheets maps messages'},
+  {id:'tools',title:'Tools',detail:'Open your connected apps from Home',href:'/workspace',keywords:'tools apps gmail sheets maps messages'},
   {id:'customers',title:'Customers',detail:'Find a customer record',href:'/workspace/capabilities/CUSTOMER_MANAGEMENT',permission:'customer.read',keywords:'customer client lookup people contacts',icon:'customer'},
   {id:'sites-assets',title:'Sites and equipment',detail:'Business locations, map search and equipment',href:'/workspace/capabilities/SITE_MANAGEMENT',permission:'site.read',keywords:'sites assets equipment location map',icon:'site'},
   {id:'business-operations',title:'Work areas',detail:'Choose the work Enerlectra handles for you',href:'/workspace/settings/capabilities',keywords:'operations capabilities settings business'},

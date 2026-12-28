@@ -72,7 +72,7 @@ export default function WorkspaceMessages({ organizationId, userId, permissions,
         {canManage && (!sources.length || capabilityKey) && <Link to={settings}>Open Tools in Settings</Link>}
       </section>;
   return <div className="workspace-messages">
-    {selected || pendingGmail ? <><Link className="tap-link" to="/workspace/tools">Back to Tools</Link>
+    {selected || pendingGmail ? <><Link className="tap-link" to="/workspace">Back to Home</Link>
       <header className="page-title"><div><h1>{selected && !selected.resourceKeys.includes('gmail_messages') ? 'WhatsApp Business' : 'Gmail'}</h1></div></header></>
       : <header className="page-title"><div><h1>Messages</h1><p>Every customer conversation in one place. Reply right where the message is.</p></div></header>}
     {gmailWarning}

@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-test('primary workspace navigation contains Home, Ellie, Tools and More', async () => {
+test('primary workspace navigation contains Home, Ellie and More, with Ellie in the middle', async () => {
   const source = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
   const nav = source.match(/<nav className="side-nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || '';
   assert.match(nav, /nav\('overview'\)/);
   assert.match(nav, /<span>Home<\/span>/);
   assert.match(nav, /nav\('ellie'\)/);
-  assert.match(nav, /nav\('tools'\)/);
-  assert.match(nav, /<span>Tools<\/span>/);
+  assert.doesNotMatch(nav, /nav\('tools'\)/, 'Tools open from Home');
+  assert.deepEqual([...nav.matchAll(/<span>(\w+)<\/span>/g)].map(match => match[1]), ['Home', 'Ellie', 'More']);
   assert.match(nav, /nav\('more'\)/);
   assert.match(nav, /<span>More<\/span>/);
   assert.doesNotMatch(nav, /nav\('settings'\)/);
