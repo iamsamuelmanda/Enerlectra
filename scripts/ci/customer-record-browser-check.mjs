@@ -49,7 +49,7 @@ try {
   for (const [name, business] of Object.entries(businesses)) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
     try {
-      const writes = [], partySearches = [];
+      const writes = [], partySearches = [], partyGroups = [];
       await context.addInitScript(({ key, session, org }) => { localStorage.setItem(key, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org); }, { key, session, org });
       await context.route('**/*', async route => {
         const req = route.request(), url = new URL(req.url());
@@ -66,10 +66,10 @@ try {
         const record = overview(business);
         if (url.pathname === '/api/capability-operations/WARRANTY/records') return route.fulfill({ json: { ...empty, records: [{ id: 'r1', title: 'Inverter cuts out at night', status: 'OPEN', created_at: '2026-12-12T08:00:00Z', updated_at: '2026-12-12T08:00:00Z', customer_id: customerId, asset_id: 'a1' }], total: 1, page: 1, pageSize: 25 } });
         if (url.pathname === '/api/relationships/parties' || url.pathname.endsWith('/parties')) {
-          partySearches.push(url.searchParams.get('search') || '');
+          partySearches.push(url.searchParams.get('search') || ''); partyGroups.push(url.searchParams.get('group') || '');
           // A slow connection: the search must be remembered before its results arrive.
           if (url.searchParams.get('search')) await new Promise(resolve => setTimeout(resolve, 1200));
-          return route.fulfill({ json: { ...empty, parties: [{ id: 'p1', display_name: 'Mwansa Banda', party_kind: 'PERSON', customerId, relationships: [] }] } });
+          return route.fulfill({ json: { ...empty, groups: ['Priority'], parties: [{ id: 'p1', display_name: 'Mwansa Banda', party_kind: 'PERSON', customerId, relationships: [] }] } });
         }
         if (url.pathname === '/api/resources/customers') return route.fulfill({ json: { ...empty, customers: [{ ...record.customer, organization_id: org }], total: 1 } });
         if (url.pathname === '/api/resources/sites') return route.fulfill({ json: { ...empty, sites: record.sites.map(site => ({ ...site, organization_id: org, customer_id: customerId })), total: record.sites.length } });
@@ -119,6 +119,8 @@ try {
         const list = page.getByRole('search', { name: 'Customers and contacts' });
         await list.getByLabel('Find a customer or contact').fill('Mwansa');
         await list.getByRole('button', { name: 'Search', exact: true }).click();
+        await list.getByRole('combobox', { name: 'Group' }).selectOption('Priority');
+        await page.waitForURL(url => url.searchParams.get('group') === 'Priority');
         // Choosing the filter and opening the customer in the same moment, before the screen redraws.
         const show = await list.getByRole('combobox', { name: 'Show' }).elementHandle();
         const row = await page.getByRole('button', { name: /Mwansa Banda/ }).first().elementHandle();
@@ -126,7 +128,7 @@ try {
           select.value = 'CUSTOMER'; select.dispatchEvent(new Event('change', { bubbles: true })); button.click();
         }, [show, row]);
         await page.getByRole('heading', { name: 'Mwansa Banda', level: 1 }).waitFor();
-        partySearches.length = 0;
+        partySearches.length = 0; partyGroups.length = 0;
         const searchedAgain = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/parties'));
         await page.getByRole('button', { name: 'All customers' }).click();
         await searchedAgain;
@@ -134,6 +136,9 @@ try {
         assert.equal(await list.getByLabel('Find a customer or contact').inputValue(), 'Mwansa');
         assert.equal(await list.getByRole('combobox', { name: 'Show' }).inputValue(), 'CUSTOMER');
         assert.ok(partySearches.length > 0 && partySearches.every(value => value === 'Mwansa'), 'the list is searched again, not reset');
+        assert.equal(await list.getByRole('combobox', { name: 'Group' }).inputValue(), 'Priority');
+        assert.ok(partyGroups.every(value => value === 'Priority'), 'the group is kept too');
+        if (shots) await page.screenshot({ path: shots + '/customer-groups.png' });
         await list.getByRole('button', { name: 'Clear search' }).click();
         await page.waitForURL(url => !url.searchParams.has('q'));
       }
