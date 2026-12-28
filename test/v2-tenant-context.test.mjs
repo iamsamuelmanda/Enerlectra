@@ -252,3 +252,34 @@ test('settings can read disabled capability configuration from the same authorit
       manage && optIn ? { template: 'standard' } : undefined);
   }
 });
+
+test('a confirmed timeout reading monitoring capability recovers once without repeating other authority lookups', async () => {
+  const client = makeClient({ user:baseUser, actor:baseActor, memberships:[baseMembership],membershipRoles:[operatorRole], permissions:['monitoring.read'], capabilities:[{ capability_key:'MONITORING', status:'ENABLED',configuration:{} }] });
+  const original=client.from.bind(client), reads=[]; let pauses=0;
+  client.from=table=>{
+    reads.push(table);
+    if(table==='organization_capabilities' && reads.filter(x=>x===table).length===1) return chain(null,{code:'57014',message:'canceling statement due to statement timeout'});
+    return original(table);
+  };
+  const context=await createTenantContextResolver(client,async()=>{pauses++;}).resolve({accessToken:'valid-token',organizationId:'org-1',requestId:'r',correlationId:'c',source:'api'});
+  assert.deepEqual(context.operatingContext.capabilities,['MONITORING']);
+  assert.deepEqual(context.permissions,['monitoring.read']);
+  assert.equal(pauses,1);
+  assert.equal(reads.filter(x=>x==='organization_capabilities').length,2);
+  for(const table of ['actors','memberships','organizations','membership_roles','role_permissions','operating_model_profiles','organization_policies']) assert.equal(reads.filter(x=>x===table).length,1,table);
+});
+
+test('operating setting timeout recovery is bounded and never converts cancellation or denied access into a grant',async()=>{
+  for(const [error, expected] of [
+    [{code:'57014',message:'canceling statement due to statement timeout'},2],
+    [{code:'57014',message:'canceling statement due to user request'},1],
+    [{code:'42501',message:'permission denied'},1],
+    [{code:'',message:'fetch failed'},1],
+  ]){
+    const client=makeClient({user:baseUser,actor:baseActor,memberships:[baseMembership],membershipRoles:[operatorRole],permissions:['monitoring.read']});
+    const original=client.from.bind(client);let attempts=0,pauses=0;
+    client.from=table=>{if(table==='organization_capabilities'){attempts++;return chain(null,error);}return original(table);};
+    await assert.rejects(()=>createTenantContextResolver(client,async()=>{pauses++;}).resolve({accessToken:'valid-token',organizationId:'org-1',requestId:'r',correlationId:'c',source:'api'}),/Tenant capability lookup failed/);
+    assert.equal(attempts,expected);assert.equal(pauses,expected-1);
+  }
+});
