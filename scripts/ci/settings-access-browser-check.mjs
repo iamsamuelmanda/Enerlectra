@@ -135,7 +135,7 @@ try {
   await denied.waitFor();
   assert.equal(await people.count(), 0);
   await page.goto(settings('connections'), { waitUntil:'domcontentloaded' });
-  await page.getByText('Your membership does not grant permission to manage external connections.').waitFor();
+  await page.getByText('You don’t have access to manage tools. Ask your workspace administrator.').waitFor();
   assert.equal(await page.locator('.connections-center').count(), 0);
   assert.equal(wrongDeniedOrgReads, 0);
   await switcher.click();
@@ -147,7 +147,7 @@ try {
   await page.goto(settings('people'), { waitUntil:'domcontentloaded' });
   await people.waitFor();
   await page.goto(settings('connections'), { waitUntil:'domcontentloaded' });
-  await page.getByText('Your membership does not grant permission to manage external connections.').waitFor();
+  await page.getByText('You don’t have access to manage tools. Ask your workspace administrator.').waitFor();
   assert.deepEqual(pageErrors, []);
   console.log('PASS: Settings distinguishes waiting, recoverable failure and denial. Owner, Viewer and delegated People access remain scoped after organisation switches.');
 } finally {

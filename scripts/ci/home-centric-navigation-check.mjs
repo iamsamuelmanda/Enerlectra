@@ -586,7 +586,7 @@ async function run() {
     // Journey 3c — operational and administrative Connected tools share one canonical permission gate.
     {
       const memberPermissions = permissions.filter(item => item !== 'organization.manage' && item !== 'organization.members.manage');
-      const denial = 'Your membership does not grant permission to manage external connections.';
+      const denial = 'You don’t have access to manage tools. Ask your workspace administrator.';
       const { context, page, pageErrors } = await openWorkspace(browser, { canManage: false, permissions: memberPermissions });
       await page.goto(`${origin}/workspace/connections`, { waitUntil: 'networkidle' });
       await page.getByText(denial).first().waitFor({ timeout: 20_000 });
