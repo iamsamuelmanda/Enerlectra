@@ -255,7 +255,12 @@ export function createSalesRouter(db: SupabaseClient): Router {
 
   const enquiryContext=async(t:Tenant,messageId:string,customerId:string|null,prospectId:string|null)=>{
     if(!t.permissions.includes('communication.read'))return null;
-    return rpc('read_quote_enquiry',{p_org:t.organizationId,p_actor:t.actorId,p_message:messageId,p_customer:customerId,p_prospect:prospectId});
+    const enquiry=await rpc('read_quote_enquiry',{p_org:t.organizationId,p_actor:t.actorId,p_message:messageId,p_customer:customerId,p_prospect:prospectId});
+    if(!enquiry)return null;
+    // Which conversation it belongs to, so staff can answer from the quote itself.
+    const {data:source,error}=await db.from('communication_messages').select('connection_id,contact_id').eq('organization_id',t.organizationId).eq('id',messageId).maybeSingle();
+    if(error)throw error;
+    return {...(enquiry as Record<string,unknown>),connectionId:source?.connection_id??null,contactId:source?.contact_id??null};
   };
   router.get('/quote-enquiry/:messageId',async(req,res)=>{
     try{

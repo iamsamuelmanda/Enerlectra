@@ -112,7 +112,7 @@ try {
     await page.setViewportSize({width:1280,height:720});
     await page.getByRole('button', {name:'All settings', exact:false}).click();
   }
-  await page.locator('.settings-content').getByRole('button', {name:/^Tools/}).click();
+  await page.locator('.settings-content').getByRole('button', {name:/^Connections/}).click();
   await page.locator('.connections-center').waitFor();
   const switcher = page.getByRole('button', {name:'Switch organisation'});
   await switcher.click();

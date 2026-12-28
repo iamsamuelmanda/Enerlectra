@@ -259,8 +259,8 @@ function pathOf(page) {
 }
 
 const AUTH_SCREEN = /SECURE WORKSPACE ACCESS/;
-const ERROR_SCREEN = /Something went wrong|This situation is not in the current organization queue|Capability not found|Could not load this|Work could not be loaded|Tools could not be loaded/;
-const LOADING_TEXT = /Loading capability permissions|Loading work…|Checking work…|Loading related work…|Loading…|Synchronizing…/;
+const ERROR_SCREEN = /Something went wrong|This situation is not in the current organization queue|Page not found|Could not load this|Work could not be loaded|Tools could not be loaded/;
+const LOADING_TEXT = /Opening…|Loading capability permissions|Loading work…|Checking work…|Loading related work…|Loading…|Synchronizing…/;
 
 // A responsive check is only meaningful when the intended screen is actually on show: the URL must
 // match, the screen's own content must be visible, loading must have finished, and the page must not
@@ -685,7 +685,7 @@ async function run() {
         marker: page => page.getByText('ORGANISATION SETTINGS').first(),
         ready: page => page.waitForFunction(() =>
           document.querySelectorAll('.home-loader').length === 0
-          && !/Loading capability permissions/.test(document.body.innerText),
+          && !/Opening…|Loading capability permissions/.test(document.body.innerText),
         null, { timeout: 20_000 }),
       },
       {

@@ -737,7 +737,7 @@ export type Invoice = { id:string; invoice_number:string; customer_id:string; si
 export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
 export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number };
 export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean }>('/sales/summary'); }
-export type QuoteEnquiry = {id:string;channel:string;text:string|null;at:string};
+export type QuoteEnquiry = {id:string;channel:string;text:string|null;at:string;connectionId?:string|null;contactId?:string|null};
 export async function getQuoteEnquiry(messageId:string,recipient:{customerId?:string;prospectId?:string}) { return apiGet<{enquiry:QuoteEnquiry;organizationId:string}>('/sales/quote-enquiry/'+encodeURIComponent(messageId)+'?'+new URLSearchParams(recipient as Record<string,string>).toString()); }
 export async function getQuote(quoteId: string) { return apiGet<{ quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null }>('/sales/quotes/' + encodeURIComponent(quoteId)); }
 export async function getInvoice(invoiceId: string) { return apiGet<{ invoice: Invoice; lines: SalesLine[]; creditNotes?: CreditNote[] }>('/sales/invoices/' + encodeURIComponent(invoiceId)); }

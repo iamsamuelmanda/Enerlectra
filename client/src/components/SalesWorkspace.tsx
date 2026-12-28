@@ -1,6 +1,7 @@
 import SalesQuoteCustomerReview from './SalesQuoteCustomerReview';
 import SalesQuoteInstallation from './SalesQuoteInstallation';
 import ResourcePicker from './ResourcePicker';
+import QuoteConversation from './QuoteConversation';
 import SalesProjectFundingEvidence from './SalesProjectFundingEvidence';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -109,6 +110,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void reloadStock(); },[reloadStock]);
   const customerName = (id: string|null) => customers.find(customer => customer.id === id)?.name || 'Customer';
+  const quoteMessage = (openQuote:{quote:Quote;lines:SalesLine[]}) => `Hi ${quoteRecipientName(openQuote.quote)}, here is your solar quote ${openQuote.quote.quote_number} from ${organizationName}.\n\n${openQuote.lines.map(l => `• ${l.description} (${Number(l.quantity)}): ${money(Number(l.line_subtotal) + Number(l.line_tax), openQuote.quote.currency)}`).join('\n')}\n\nTotal (incl. VAT): ${money(openQuote.quote.total, openQuote.quote.currency)}${openQuote.quote.valid_until ? '\nValid until: ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}\n\nPlease reply to discuss or accept the quote.`;
   const quoteRecipientName = (quote:Quote) => quote.customer_id ? (quote.customerName || customerName(quote.customer_id)) : (quote.prospectName || 'Saved prospect');
   const startEditor = useCallback((kind: 'quote' | 'invoice', from?: { quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null }, prefill?: { customerId?: string; siteId?: string; prospect?:{id:string;name:string}; enquiry?:QuoteEnquiry|null }) => {
     setEditing({ kind, id: from?.quote.id ?? crypto.randomUUID() }); setOpenQuote(null); setOpenInvoice(null);
@@ -313,16 +315,16 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <div className="native-record-list">{openQuote.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openQuote.quote.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openQuote.quote.currency)}</small></div></article>)}</div>
       <p><strong>Total {money(openQuote.quote.total, openQuote.quote.currency)}</strong> <span className="muted">({money(openQuote.quote.subtotal, openQuote.quote.currency)} + VAT {money(openQuote.quote.tax_total, openQuote.quote.currency)}){openQuote.quote.valid_until ? ' · valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</span></p>
       {openQuote.quote.accepted_by_name && <p className="muted">Accepted by {openQuote.quote.accepted_by_name}{openQuote.quote.acceptance_reference ? ' · ' + openQuote.quote.acceptance_reference : ''}</p>}
-      {openQuote.enquiry&&<EnquiryContext enquiry={openQuote.enquiry}/>}
+      {openQuote.enquiry&&<><EnquiryContext enquiry={openQuote.enquiry}/><QuoteConversation key={openQuote.quote.id} enquiry={openQuote.enquiry} permissions={permissions} quoteText={quoteMessage(openQuote)}/></>}
       <EllieInlineHelper
-        title={openQuote.quote.status === 'DRAFT' ? 'Send this quote via WhatsApp' : openQuote.quote.status === 'SENT' ? 'Follow up to win this quote' : 'Quote summary'}
+        title={openQuote.quote.status === 'DRAFT' ? openQuote.enquiry?.channel === 'EMAIL' ? 'Send this quote' : 'Send this quote via WhatsApp' : openQuote.quote.status === 'SENT' ? 'Follow up to win this quote' : 'Quote summary'}
         summary={openQuote.quote.status === 'DRAFT'
           ? `Ready to share: ${money(openQuote.quote.total, openQuote.quote.currency)} including VAT. Copy this summary to send in seconds.`
           : openQuote.quote.status === 'SENT'
             ? `Worth ${money(openQuote.quote.total, openQuote.quote.currency)} waiting on ${quoteRecipientName(openQuote.quote)}. A quick follow-up message helps close it faster.`
             : `Quote total is ${money(openQuote.quote.total, openQuote.quote.currency)}.`}
         draftLabel="Customer message draft"
-        draftText={`Hi ${quoteRecipientName(openQuote.quote)}, here is your solar quote ${openQuote.quote.quote_number} from ${organizationName}.\n\n${openQuote.lines.map(l => `• ${l.description} (${Number(l.quantity)}): ${money(Number(l.line_subtotal) + Number(l.line_tax), openQuote.quote.currency)}`).join('\n')}\n\nTotal (incl. VAT): ${money(openQuote.quote.total, openQuote.quote.currency)}${openQuote.quote.valid_until ? '\nValid until: ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}\n\nPlease reply to discuss or accept the quote.`}
+        draftText={quoteMessage(openQuote)}
         actions={canWrite && openQuote.quote.status === 'DRAFT' ? [{ label: 'Mark quote as sent', onApply: () => void act(() => setQuoteStatus(openQuote.quote.id, { status: 'SENT' }), 'Marked as sent.', () => openQuoteDetail(openQuote.quote.id)) }] : []}
       />
       <div className="button-row">
@@ -394,8 +396,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
 }
 
 function EnquiryContext({enquiry}:{enquiry:QuoteEnquiry}) {
- return <aside className="notice" aria-label="Original enquiry"><strong>Original enquiry</strong>
-  <small className="muted block">{enquiry.channel==='WHATSAPP'?'WhatsApp':enquiry.channel} · {new Date(enquiry.at).toLocaleString()}</small>
+ return <aside className="notice quote-enquiry" aria-label="Original enquiry"><strong>Original enquiry</strong>
+  <small className="muted block">{enquiry.channel==='WHATSAPP'?'WhatsApp':enquiry.channel==='EMAIL'?'Email':enquiry.channel} · {new Date(enquiry.at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</small>
   <p className="whitespace-pre-wrap break-words">{enquiry.text||'The customer sent a non-text message. Check the conversation for details.'}</p>
   <small className="muted">For staff only. Not included in the quote shared with the customer.</small>
  </aside>;

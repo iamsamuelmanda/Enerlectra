@@ -246,7 +246,7 @@ async function run(mode) {
         await page.waitForURL('**/workspace/messages');
         await page.getByRole('link',{name:/WhatsApp Business/}).click();
         // WhatsApp Business opens the same chat screen, filtered to WhatsApp: list, chat, reply.
-        const list=page.getByRole('region',{name:'WhatsApp Business'});
+        const list=page.getByRole('region',{name:'Conversations'});
         if(mode==='retry'){
           await page.getByRole('alert').filter({hasText:'Could not load your conversations.'}).waitFor();
           state.fail=false;

@@ -112,10 +112,10 @@ function NativeCapabilityDirectory({capabilityKey,organizationName,activation,en
 // The site form keeps its own customer, so choosing one there doesn't fill the equipment form.
 const [siteCustomerId,setSiteCustomerId]=useState('');
   const [siteId,setSiteId]=useState('');
-  const [siteName,setSiteName]=useState('');
-  const [siteAddress,setSiteAddress]=useState('');
-  const [siteLatitude,setSiteLatitude]=useState('');
-  const [siteLongitude,setSiteLongitude]=useState('');
+  const [siteName,setSiteName]=useState(()=>capabilityKey==='SITE_MANAGEMENT'&&routeParams.get('add')==='1'?routeParams.get('name')??'':'');
+  const [siteAddress,setSiteAddress]=useState(()=>capabilityKey==='SITE_MANAGEMENT'&&routeParams.get('add')==='1'?routeParams.get('address')??'':'');
+  const [siteLatitude,setSiteLatitude]=useState(()=>capabilityKey==='SITE_MANAGEMENT'&&routeParams.get('add')==='1'?routeParams.get('lat')??'':'');
+  const [siteLongitude,setSiteLongitude]=useState(()=>capabilityKey==='SITE_MANAGEMENT'&&routeParams.get('add')==='1'?routeParams.get('lng')??'':'');
   const [editingPin,setEditingPin]=useState<{id:string;latitude:string;longitude:string}|null>(null);
   const [siteSearchInput,setSiteSearchInput]=useState('');
   const [siteSearch,setSiteSearch]=useState('');

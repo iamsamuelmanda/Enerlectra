@@ -152,6 +152,7 @@ test('only communication-authorized sales staff see the exact source enquiry; it
  const message='00000000-0000-4000-8000-000000000010';
  const allowed=database(['sales.read','sales.write','communication.read','customer.read']);
  allowed.rows.quotes[0].source_enquiry_message_id=message;
+ allowed.rows.communication_messages=[{id:message,organization_id:org,connection_id:'conn-1',contact_id:'contact-1'}];
  const original=allowed.rpc;
  allowed.rpc=async(name,args)=>{
    if(name==='read_quote_enquiry'){
@@ -162,6 +163,7 @@ test('only communication-authorized sales staff see the exact source enquiry; it
  };
  const detail=await call(allowed,'GET','/quotes/'+quote);
  assert.equal(detail.status,200);assert.equal(detail.data.enquiry.text,'Private budget discussion');
+ assert.equal(detail.data.enquiry.connectionId,'conn-1');assert.equal(detail.data.enquiry.contactId,'contact-1','staff can answer in the same conversation');
  assert.ok(!JSON.stringify(detail.data.quote).includes('Private budget discussion'));
  assert.ok(!('source_enquiry_message_id' in detail.data.quote));
  assert.deepEqual(allowed.calls[0],{name:'read_quote_enquiry',args:{p_org:org,p_actor:actor,p_message:message,p_customer:cust,p_prospect:null}});

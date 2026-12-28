@@ -1049,3 +1049,11 @@ section[aria-label="Import settlement statement"] :is(.field-wrap, input[type="f
   body:has(.sales-document-preview) .sales-document-preview { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: 100%; background: white; color: black; border: 0; box-shadow: none; }
   body:has(.sales-document-preview) .sales-print-hidden { display: none !important; }
 }
+.workspace-tools .home-work-group ul{display:block;margin:12px 0 0;padding:0;list-style:none}
+.workspace-tools .home-work-group li{border-bottom:1px solid var(--line)}
+.workspace-tools .home-work-group li>button{width:100%;min-height:56px;justify-content:space-between}
+.workspace-tools-broken{margin-top:18px}.workspace-tools-broken p{display:flex;justify-content:space-between;gap:12px}
+.workspace-tools-add{margin-top:20px}
+.quote-conversation{margin-top:12px}
+.quote-enquiry{display:block}.quote-enquiry>*+*{margin:4px 0 0}
+.communication-history>.communication-layout{margin-top:14px}

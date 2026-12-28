@@ -64,7 +64,7 @@ test('Settings uses a business setup sequence and progressive capability groups'
   assert.match(source, /Business profile/);
   assert.match(source, /'Work areas'/);
   assert.match(source, /'Team'/);
-  assert.match(source, /'Tools'/);
+  assert.match(source, /'Connections'/);
   assert.match(source, /settings-capability-group/);
   assert.equal((source.match(/Switch on the work your team does\./g) || []).length, 1);
 });

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 test('BYOT connection management is reachable from Settings, not the workspace navigation', async () => {
   const consoleSource = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
-  assert.match(consoleSource, /\['connections', 'Tools'/);
+  assert.match(consoleSource, /\['connections', 'Connections'/);
   assert.match(consoleSource, /settings-rail/);
   assert.match(consoleSource, /Back to all settings/);
   assert.match(consoleSource, /settings-back-row/);

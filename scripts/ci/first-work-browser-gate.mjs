@@ -46,6 +46,7 @@ try {
     'scripts/ci/send-from-phone-browser-check.mjs',
     'scripts/ci/connector-jobs-browser-check.mjs',
     'scripts/ci/connected-apps-browser-check.mjs',
+    'scripts/ci/tools-in-workspace-browser-check.mjs',
     'scripts/ci/business-phone-browser-check.mjs',
     'scripts/ci/inbox-browser-check.mjs',
     'scripts/ci/whatsapp-support-case-browser-check.mjs',

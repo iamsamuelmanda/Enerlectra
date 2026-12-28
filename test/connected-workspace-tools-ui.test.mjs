@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 test('connected provider tools render inside the authenticated Console shell', async () => {
  const page = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
  const ui = await readFile(new URL('../client/src/components/ConnectedWorkspaceTools.tsx', import.meta.url), 'utf8');
- const home = await readFile(new URL('../client/src/components/HomeExperience.tsx', import.meta.url), 'utf8');
+ const home = await readFile(new URL('../client/src/components/WorkspaceTools.tsx', import.meta.url), 'utf8');
  assert.match(page, /listWorkspaceCapabilities/);
  assert.match(page, /ConnectedWorkspaceTools/);
  assert.match(page, /workspace\/tools/);

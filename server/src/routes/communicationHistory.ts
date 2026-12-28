@@ -180,7 +180,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       if (error) throw error;
       const rows = messages ?? [];
       const ids = [...new Set(rows.map((row:any)=>row.contact_id).filter(Boolean))] as string[];
-      let contactLookup = db.from('communication_contacts').select('id,channel,external_contact_id,display_name,customer_id,verification_status')
+      let contactLookup = db.from('communication_contacts').select('id,channel,external_contact_id,display_name,customer_id,party_id,verification_status')
         .eq('organization_id',context.organizationId);
       if (requestedConnectionId) contactLookup = contactLookup.eq('connection_id',requestedConnectionId);
       const { data: contacts, error: contactError } = ids.length
@@ -199,7 +199,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       const result = rows.map((message:any)=> {
         const contact = message.contact_id ? contactById.get(String(message.contact_id)) : null;
         if (!contact) return { ...message, contact:null };
-        const { customer_id: linkedCustomerId, ...contactWithoutCustomerId } = contact;
+        const { customer_id: linkedCustomerId, party_id: partyId, ...contactWithoutCustomerId } = contact;
         const contactMetadata = contactWithoutCustomerId.metadata && typeof contactWithoutCustomerId.metadata === 'object'
           ? { ...contactWithoutCustomerId.metadata } : {};
         if (!canReadCustomer) {
@@ -209,6 +209,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
         return { ...message, contact: {
           ...contactWithoutCustomerId,
           metadata:contactMetadata,
+          ...(context.permissions.includes('relationship.read') && !linkedCustomerId ? { prospect_party_id:partyId ?? null } : {}),
           ...(canReadCustomer ? { customer_id:linkedCustomerId, customer:linkedCustomerId ? customerById.get(String(linkedCustomerId)) ?? null : null } : {}),
         } };
       });
