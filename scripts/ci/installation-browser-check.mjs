@@ -53,10 +53,11 @@ try{for(const width of [390,1280]){
  await details.getByText('Ada Phiri').waitFor();await details.getByText('15 Jan 2099').waitFor();
  await page.getByRole('button',{name:'Update status',exact:true}).click();
  await choice.selectOption('SCHEDULED');
- await page.getByLabel('What happened').fill('Date agreed');await page.getByLabel('Proof').fill('Call note');
+ // Scheduling is not a final outcome: the owner/date are still mandatory, but duplicate proof is not.
+ assert.equal(await page.getByLabel('What happened').count(),0);assert.equal(await page.getByLabel('Proof').count(),0);
  await page.getByRole('button',{name:'Save status'}).click();
  await page.getByText(/^Scheduled ·/).waitFor();
- assert.equal(edits.length,1);assert.equal(edits[0].ownerId,memberId);assert.deepEqual(moves.map(move=>move.status),['SCHEDULED']);
+ assert.equal(edits.length,1);assert.equal(edits[0].ownerId,memberId);assert.deepEqual(moves,[{status:'SCHEDULED',outcome:'',evidence:[]}]);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scrolling');
  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  await context.close();console.log('Installation details and scheduling checks passed at '+width+'px');

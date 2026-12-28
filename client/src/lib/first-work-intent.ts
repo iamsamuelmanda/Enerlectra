@@ -3,7 +3,7 @@ export const firstWorkJobs = {
   CUSTOMER_MANAGEMENT: {
     label: 'Bring in your customers',
     workArea: 'Customers',
-    description: 'From a notebook photo, voice note, phone contacts or spreadsheet',
+    description: 'Type one in, or bring a list from a notebook photo, voice note, contacts or spreadsheet',
     requiredRead: 'customer.read',
     requiredWrite: 'customer.write',
     startHint: 'Bring customers in from your phone, a handwritten notebook photo, a voice note or a spreadsheet.',

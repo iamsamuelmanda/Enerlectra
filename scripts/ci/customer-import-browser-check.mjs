@@ -28,7 +28,7 @@ try{for(const width of [390,1280]){
   if(path==='/api/resources/customers/import'){
    const body=req.postDataJSON();imports.push(body);
    if(failNext){failNext=false;return route.fulfill({status:500,json:{error:'Import paused.'}});}
-   const total=body.rows.length;return route.fulfill({json:{imported:total,skipped:0,invalid:0,savedEarlier:repeat?total:0,checkedEarlier:repeat?total:0,earlierRunAt:repeat?'2026-12-18T09:00:00Z':null}});
+   const total=body.rows.length;return route.fulfill({json:{imported:total,skipped:0,invalid:0,savedEarlier:repeat?total:0,checkedEarlier:repeat?total:0,earlierRunAt:repeat?'2026-12-18T09:00:00Z':null,results:body.rows.map((row,rowIndex)=>({rowIndex,status:'IMPORTED',customerId:'customer-fixture-'+rowIndex}))}});
   }
   assert.equal(req.method(),'GET');
   return route.fulfill({json:{organizationId:org,items:[],records:[],customers:[],parties:[],relationshipTypes:[],groups:[],total:0,page:1,pageSize:25,totalPages:1}});
@@ -49,7 +49,8 @@ try{for(const width of [390,1280]){
  await form.getByLabel('Name').fill('Fixed Name');
  await form.getByRole('button',{name:'Done'}).click();
  await page.getByText('Fixed Name',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Check for duplicates before saving'}).click();
+ // Save checks first; a possible name match stops it so the owner can decide.
+ await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
  // The same name with nothing else to compare is left out until someone decides.
  await page.getByText('A customer already has this name: Same Name (0977 000111)').waitFor();
  assert.deepEqual(previews[0].map(row=>row.name),['Kabwe-Farms Co-op','Fixed Name','Same Name']);
@@ -66,10 +67,15 @@ try{for(const width of [390,1280]){
  assert.equal(await page.getByRole('button',{name:/Continue saving|^Save \d+ customers?$/}).count(),0,'a finished import has nothing to continue');
  // The same list again reports that nothing new was saved.
  repeat=true;await page.getByRole('button',{name:'Add more customers'}).click();
- await paste('Ada 0977 123456');await page.getByRole('button',{name:'Check for duplicates before saving'}).click();
- await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
+ // With nothing to decide, one tap checks and saves.
+ await paste('Ada 0977 123456');await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
  await page.getByText('This list was already imported on 18 Dec 2026',{exact:true}).waitFor();
  await page.getByText('Nothing new was saved this time.',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('link',{name:'Open Ada'}).count(),0,'a repeated import is not a new customer');
+ repeat=false;await page.getByRole('button',{name:'Add more customers'}).click();
+ await paste('New Customer 0977 123457');await page.getByRole('button',{name:/^Save \d+ customers?$/}).click();
+ await page.getByRole('link',{name:'Open New Customer'}).waitFor();
+ assert.equal(await page.getByRole('link',{name:'Open New Customer'}).getAttribute('href'),'/workspace/customers/customer-fixture-0');
  assert.deepEqual(errors,[]);await context.close();
 }}finally{await browser.close();}
 console.log('PASS: customer import on phone and desktop: pasted table, one bad row fixed, one left out, name match, continue, and a repeated list.');

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   Camera,
@@ -37,6 +38,8 @@ type Receipt = {
   savedEarlier: number;
   allEarlier: boolean;
   earlierRunAt: string | null;
+  /** The one customer this save added, so the owner can go straight to their record. */
+  only?: { id: string; name: string } | null;
 };
 /** What to do with one row: leave it out, skip it as an existing customer, or save it as a new one. */
 type Decision = 'leave' | 'skip' | 'create';
@@ -437,17 +440,28 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
         else if (item.nameMatch) next[index] = contactOf(rows[index]) || rows[index].externalRef ? 'create' : 'leave';
         else delete next[index];
       }
+      if (Object.keys(checked).length !== included.length) throw new Error('Could not check every customer. Try again.');
       setMatches(checked);
       setDecisions(next);
+      return { checked, next };
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not check this list. Try again.');
+      return null;
     } finally {
       setBusy(false);
     }
   };
 
-  const importRows = async () => {
-    if (!matches || !included.length) return;
+  // One tap: check for existing customers, and save straight away when nothing matches.
+  // Only a possible match stops the save, so the owner decides about that customer alone.
+  const checkThenSave = async () => {
+    const found = await previewImport();
+    if (found && !Object.values(found.checked).some(item => item.duplicate || item.nameMatch)) await importRows(found.next);
+  };
+
+  const importRows = async (checkedDecisions?: Record<number, Decision>) => {
+    if ((!matches && !checkedDecisions) || !included.length) return;
+    const chosen = checkedDecisions ?? decisions;
     setBusy(true);
     setError('');
     setAttempted(true);
@@ -460,11 +474,12 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
         savedEarlier?: number;
         checkedEarlier?: number;
         earlierRunAt?: string | null;
+        results?: Array<{ rowIndex: number; status: string; customerId?: string }>;
       }>('/resources/customers/import', {
         batchId: await customerCsvBatchId(sent),
         rows: sent.map((row, position) => ({
           ...row,
-          duplicateMode: decisions[included[position]] === 'create' ? 'create' : 'skip',
+          duplicateMode: chosen[included[position]] === 'create' ? 'create' : 'skip',
         })),
       });
       const savedEarlier = result.savedEarlier ?? 0;
@@ -476,6 +491,10 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
         savedEarlier,
         allEarlier: (result.checkedEarlier ?? 0) === sent.length,
         earlierRunAt: result.earlierRunAt ?? null,
+        only: (() => {
+          const added = (result.results ?? []).filter(row => row.status === 'IMPORTED' && row.customerId);
+          return savedEarlier === 0 && added.length === 1 && sent.length === 1 ? { id: String(added[0].customerId), name: sent[0].name } : null;
+        })(),
       });
       onImported();
     } catch (reason) {
@@ -999,12 +1018,12 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
               )}
               {!matches ? (
                 <button
-                  className="button button-light min-h-[48px]"
+                  className="button button-dark min-h-[48px]"
                   type="button"
-                  onClick={() => void previewImport()}
+                  onClick={() => void checkThenSave()}
                   disabled={busy || !ready}
                 >
-                  {busy ? 'Checking records…' : 'Check for duplicates before saving'}
+                  {busy ? 'Saving customers…' : `Save ${count(included.length, 'customer', 'customers')}`}
                 </button>
               ) : (
                 <button
@@ -1052,6 +1071,11 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
                   ].filter(Boolean).join(' · ')}
             </small>
           </span>
+          {receipt.only && (
+            <Link className="button button-dark" to={'/workspace/customers/' + encodeURIComponent(receipt.only.id)}>
+              Open {receipt.only.name}
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => {

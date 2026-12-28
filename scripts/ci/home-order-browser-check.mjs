@@ -55,6 +55,10 @@ try {
     assert.equal((await payments.getByRole('button').first().textContent()).trim(), business.firstJob, business.name + ': first payment job');
     const start = page.locator('.home-facelift').getByRole('region', { name: 'Start work' });
     assert.equal((await start.locator('strong').first().textContent()).trim(), business.firstAction, business.name + ': first way to start work');
+    // One action per work area, and these businesses do after-sales work, so a support case is second.
+    const actions = (await start.locator('strong').allTextContents()).map(text => text.trim());
+    assert.equal(actions[1], 'Open a support case', business.name + ': support case right after the main job');
+    assert.ok(!(actions.includes('Add a customer') && actions.includes('Bring customers in')), business.name + ': one customer action');
     assert.equal(groups.length, new Set(groups).size, 'no group shows twice');
     assert.deepEqual(errors, []);
     await page.screenshot({ path: `${screenshotDir}/home-${business.name.replaceAll(' ', '-')}.png`, fullPage: true });

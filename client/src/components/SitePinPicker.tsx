@@ -12,9 +12,11 @@ type Props = {
   onPin: (latitude: string, longitude: string) => void;
   /** Optional callback invoked when the user picks a place from live search, allowing parent forms to pre-fill name & address. */
   onPlaceDetails?: (place: SelectedPlace) => void;
+  /** What the user types to look a place up, so the form can use it as the location's name instead of asking twice. */
+  onPlaceText?: (text: string) => void;
 };
 
-export default function SitePinPicker({ latitude, longitude, onLatitude, onLongitude, onPin, onPlaceDetails }: Props) {
+export default function SitePinPicker({ latitude, longitude, onLatitude, onLongitude, onPin, onPlaceDetails, onPlaceText }: Props) {
   const hint = useId();
   const searchHint = useId();
   const searchLink = useRef<HTMLAnchorElement>(null);
@@ -97,7 +99,10 @@ export default function SitePinPicker({ latitude, longitude, onLatitude, onLongi
           autoComplete="off"
           placeholder="e.g. a clinic in Kitwe"
           aria-describedby={searchHint}
-          onChange={event => setPlace(event.target.value)}
+          onChange={event => {
+            setPlace(event.target.value);
+            onPlaceText?.(event.target.value);
+          }}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               event.preventDefault();
