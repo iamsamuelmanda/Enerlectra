@@ -226,13 +226,13 @@ export default function PaygoWorkspace({
     return () => { active = false; };
   }, [canReadStock]);
 
-  const applyFilter = (nextFilter: string) => {
+  const applyFilter = (nextFilter: string, nextSearch = search) => {
     setFilter(nextFilter);
     const nextParams = new URLSearchParams(searchParams);
     if (nextFilter) nextParams.set('filter', nextFilter);
     else nextParams.delete('filter');
     setSearchParams(nextParams, { replace: true });
-    void load(nextFilter, search);
+    void load(nextFilter, nextSearch);
   };
 
   const searchAccounts = (query: string) => {
@@ -543,7 +543,7 @@ export default function PaygoWorkspace({
                 className="button button-light"
                 onClick={() => {
                   setSearch('');
-                  applyFilter('');
+                  applyFilter('', '');
                 }}
               >
                 Clear filters

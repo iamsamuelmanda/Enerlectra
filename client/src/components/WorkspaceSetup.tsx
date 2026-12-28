@@ -590,14 +590,10 @@ export default function WorkspaceSetup({
           </button>
         )}
         {step === 4 && (
-          <>
-            <button type="button" className="setup-skip" disabled={busy} onClick={() => go(5)}>
-              Skip for now
-            </button>
-            <button type="button" className="setup-next" disabled={busy} onClick={() => go(5)}>
-              Continue
-            </button>
-          </>
+          // Both buttons did the same thing, so one plain Continue: connecting tools here is optional.
+          <button type="button" className="setup-next" disabled={busy} onClick={() => go(5)}>
+            Continue
+          </button>
         )}
         {step === 5 && (
           <button

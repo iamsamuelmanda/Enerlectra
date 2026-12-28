@@ -106,7 +106,7 @@ test('a blank workspace imports a customer and an invited technician finishes th
     const alerts=await page.getByRole('alert').allTextContents();
     throw new Error('Saved setup did not advance: headings '+headings.join(' | ').slice(0,200)+'; alerts '+alerts.join(' | ').slice(0,200),{cause:error});
   });
-  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+  await page.getByRole('button',{name:'Continue',exact:true}).click();
   await page.getByRole('heading',{name:'Start your first real job'}).waitFor();
   await page.getByRole('button',{name:'Open my workspace Home',exact:true}).click();
   await page.getByRole('heading',{name:'Home',exact:true}).waitFor();
@@ -152,7 +152,8 @@ test('a blank workspace imports a customer and an invited technician finishes th
   await page.getByLabel('Choose a spreadsheet file').setInputFiles({name:'ci-customers.csv',mimeType:'text/csv',
     buffer:Buffer.from('name,email\nExample Solar Client,client@example.invalid\nRepeated client,CLIENT@example.invalid\n')});
   const [previewResponse] = await Promise.all([waitForPost('/api/resources/customers/import/preview'),
-    page.getByRole('button',{name:'Check for duplicates before saving',exact:true}).click()]);
+    // A possible duplicate stops the one-tap save, so nothing is saved until the owner decides.
+    page.getByRole('button',{name:'Save 2 customers',exact:true}).click()]);
   assert.equal(previewResponse.status(),200);
   assert.equal((await previewResponse.json()).duplicateCount,1);
   assert.equal(await count('customers'), 0);
