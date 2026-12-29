@@ -54,7 +54,7 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
       <ul>
         {gmail.map(item => {
           const name = gmail.length > 1 && item.connectionName ? 'Gmail · ' + item.connectionName : 'Gmail';
-          const note = item.savedOnly ? 'Saved messages available. Latest sync incomplete.' : item.readiness === 'PARTIAL' ? 'Waiting for messages to sync.' : '';
+          const note = item.signInNeeded ? (canManage ? '' : 'New email isn’t coming in. Ask the owner to sign in to Google again.') : item.savedOnly ? 'Saved messages available. Latest sync incomplete.' : item.readiness === 'PARTIAL' ? 'Waiting for messages to sync.' : '';
           const open = item.readiness === 'AVAILABLE' || item.savedOnly || canManage;
           const label = <span className="home-connected-tool-name"><GoogleToolIcon tool="gmail" /> {name}</span>;
           return <li key={item.key + ':' + item.connectionId}>
@@ -77,10 +77,10 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
           <span className="home-connected-tool-name"><GoogleToolIcon tool="calendar" /> {tools.calendars.length > 1 && item.connectionName ? 'Google Calendar · ' + item.connectionName : 'Google Calendar'}</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>)}
         {tools.canOpenMessages && <li><button type="button" onClick={onOpenMessages}>
-          <span><MessageSquare size={18} aria-hidden="true" /> Messages</span><ChevronRight size={16} aria-hidden="true" />
+          <span className="home-connected-tool-name"><MessageSquare size={20} aria-hidden="true" /> Messages</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
         {tools.canOpenMap && <li><button type="button" onClick={() => navigate(MAP_TOOL_PATH)}>
-          <span><MapPin size={18} aria-hidden="true" /> Google Maps</span><ChevronRight size={16} aria-hidden="true" />
+          <span className="home-connected-tool-name"><MapPin size={20} aria-hidden="true" /> Google Maps</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
         {others.map(item => <li key={item.key + ':' + item.connectionId}><button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
           <span aria-hidden="true" className="home-work-provider"><ProviderIcon providerKey={item.providerKey || item.key} /></span>
@@ -104,14 +104,14 @@ export function HomeTools({ tools, connections, onOpenMessages, onOpenCapability
     <h2 id="home-connected-tools">Tools</h2>
     {tools.any && <WorkspaceToolList tools={tools} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />}
     {broken.length > 0 && <div className="workspace-tools-broken" role="group" aria-label="Not opening">{broken.map(item =>
-      <div key={item.connectionId}><p><b>{item.displayName}</b> isn’t opening.</p>
-        <ConnectTool label="Fix it" provider={item.providerKey as ConnectProvider} /></div>)}</div>}
+      <div key={item.connectionId}><p>{item.signInNeeded ? <>Google needs you to sign in again. New email isn’t coming in.</> : <><b>{item.displayName}</b> isn’t opening.</>}</p>
+        <ConnectTool label={item.signInNeeded ? 'Sign in to Google again' : 'Fix it'} provider={item.providerKey as ConnectProvider} signIn={item.signInNeeded} /></div>)}</div>}
     {tools.canManage && <ConnectTool label="Connect a tool" />}
   </section>;
 }
 
 export const brokenTools = (tools: WorkspaceToolSet, connections: WorkspaceConnectionStatus[]) =>
-  tools.canManage ? connections.filter(item => item.readiness === 'NOT_AVAILABLE' && item.status !== 'DISABLED') : [];
+  tools.canManage ? connections.filter(item => item.signInNeeded || (item.readiness === 'NOT_AVAILABLE' && item.status !== 'DISABLED')) : [];
 
 /** Google Maps on its own: find a place, see your sites, get directions, or save a new site there. */
 export function MapTool({ permissions }: { permissions: string[] }) {

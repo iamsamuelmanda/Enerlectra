@@ -1,6 +1,7 @@
 import {googleSheetsEnabled,sheetsSelection} from './googleSheetsRange.js';
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { GOOGLE_SIGN_IN_AGAIN_CODES } from './googleSignIn.js';
 import { decryptConnectorCredentials, encryptConnectorCredentials } from './integrationCredentialVault.js';
 import { processPendingIntegrationIdentityJobs } from './integrationIdentityResolutionWorker.js';
 import type { ConnectorAdapter, ConnectorResource, NormalizedConnectorRecord } from './integrationConnectorContract.ts';
@@ -109,10 +110,22 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
   const adapter = adapters[row.provider_key];
   if (!adapter) throw new Error('INTEGRATION_ADAPTER_NOT_REGISTERED');
 
+  // No run exists yet, so a refused sign-in would leave no trace and the account would keep saying it works.
+  const refuse = async (code: string): Promise<never> => {
+    console.warn('[integrations] account could not be opened', { provider: row.provider_key, code });
+    if (GOOGLE_SIGN_IN_AGAIN_CODES.has(code)) {
+      const { error } = await db.from('integration_connections')
+        .update({ sync_status: 'ERROR', last_error_code: code, updated_at: new Date().toISOString() })
+        // Someone may have just signed in again; never mark their new permission as ended.
+        .eq('id', row.id).eq('organization_id', row.organization_id).eq('credential_ciphertext', row.credential_ciphertext);
+      if (error) console.warn('[integrations] account status was not saved', { provider: row.provider_key });
+    }
+    throw new Error(code);
+  };
   let health = await adapter.healthCheck(credentialRef);
   if (health.status === 'ERROR' && health.code === 'CREDENTIAL_EXPIRED' && adapter.refreshCredentials) {
     const refreshed = await adapter.refreshCredentials(credentialRef);
-    if (refreshed.status !== 'CONNECTED') throw new Error(refreshed.reasonCode || 'CREDENTIAL_REFRESH_FAILED');
+    if (refreshed.status !== 'CONNECTED') return refuse(refreshed.reasonCode || 'CREDENTIAL_REFRESH_FAILED');
     credentialRef = refreshed.credentialRef;
     const { error: credentialUpdateError } = await db.from('integration_connections')
       .update({ credential_ciphertext: encryptConnectorCredentials(JSON.parse(credentialRef)), updated_at: new Date().toISOString() })
@@ -120,8 +133,7 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
     if (credentialUpdateError) throw new Error('CREDENTIAL_REFERENCE_UPDATE_FAILED');
     health = await adapter.healthCheck(credentialRef);
   }
-  if (health.status === 'ERROR') throw new Error(health.code);
-  if (health.status === 'DEGRADED') throw new Error(health.code);
+  if (health.status === 'ERROR' || health.status === 'DEGRADED') return refuse(health.code);
   const sheetsOnly=options.resourceKey==='google_sheets';
   const gmailOnly=options.resourceKey==='gmail_messages';
   const sheetRange = sheetsSelection(row.configuration);

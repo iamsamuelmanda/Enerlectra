@@ -1,3 +1,4 @@
+import { GOOGLE_SIGN_IN_AGAIN_CODES } from './googleSignIn.js';
 import { createHash } from 'node:crypto';
 import { googleWorkspaceAdapter } from './googleWorkspaceAdapter.js';
 
@@ -35,7 +36,7 @@ export async function gmailAccessToken(ref:string){
   if(!String(c.scope??'').split(/\s+/).includes(GMAIL_SEND_SCOPE)) throw new Error('GMAIL_SEND_SCOPE_REQUIRED');
   if(c.expires_at && c.expires_at<=Date.now()+30000){
     const next=await googleWorkspaceAdapter.refreshCredentials(ref);
-    if(next.status!=='CONNECTED')throw new Error('GMAIL_SEND_AUTH_EXPIRED');
+    if(next.status!=='CONNECTED')throw new Error(GOOGLE_SIGN_IN_AGAIN_CODES.has(next.reasonCode)?'GMAIL_SEND_AUTH_EXPIRED':'GMAIL_UNAVAILABLE');
     return String(JSON.parse(next.credentialRef).access_token);
   }
   if(typeof c.access_token!=='string'||!c.access_token)throw new Error('GMAIL_SEND_AUTH_EXPIRED');

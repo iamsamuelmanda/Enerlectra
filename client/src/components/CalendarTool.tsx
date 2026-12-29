@@ -104,7 +104,7 @@ export default function CalendarTool({ scope, permissions }: { scope: ApiWriteSc
     <Link className="tap-link" to="/workspace">Back to Home</Link>
     <header className="page-title"><div><h1 id="calendar-title">Google Calendar</h1></div></header>
     {problem && <div className="notice" role="alert"><p>{problem.text}</p>
-      {problem.signIn ? permissions.includes('organization.manage') ? <ConnectTool label="Connect Google Calendar" provider="GOOGLE_WORKSPACE" className="button button-dark" /> : <p>Ask the workspace owner to connect it.</p>
+      {problem.signIn ? permissions.includes('organization.manage') ? <ConnectTool label="Connect Google Calendar" provider="GOOGLE_WORKSPACE" signIn className="button button-dark" /> : <p>Ask the workspace owner to connect it.</p>
         : <button type="button" className="button button-light" onClick={() => { setPhase('loading'); void load(new AbortController().signal); }}>Try again</button>}</div>}
     <div className="calendar-bar">
       <button type="button" className="button button-light" aria-label="Previous month" onClick={() => move(-1)}><ChevronLeft size={16} aria-hidden="true" /></button>

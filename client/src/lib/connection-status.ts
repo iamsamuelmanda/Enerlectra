@@ -11,6 +11,15 @@ export type ConnectionStatusInput = {
 const GMAIL_READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 const SHEETS_READ_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
 
+/** Google ended the saved permission. Only signing in again fixes it; trying to sync again does not. */
+export const GOOGLE_SIGN_IN_AGAIN_CODES: ReadonlySet<string> = new Set([
+  'CREDENTIAL_EXPIRED', 'CREDENTIAL_REVOKED', 'GOOGLE_REFRESH_FAILED', 'GOOGLE_REFRESH_TOKEN_MISSING',
+]);
+export function googleSignInNeeded(connection: ConnectionStatusInput): boolean {
+  return connection.provider_key === 'GOOGLE_WORKSPACE' && connection.status === 'ACTIVE' &&
+    connection.sync_status === 'ERROR' && GOOGLE_SIGN_IN_AGAIN_CODES.has(connection.last_error_code ?? '');
+}
+
 function hasOnlySheetsAccess(connection: ConnectionStatusInput): boolean {
   const scopes = connection.configuration?.granted_provider_scopes;
   return Array.isArray(scopes) && scopes.includes(SHEETS_READ_SCOPE) && !scopes.includes(GMAIL_READ_SCOPE);
@@ -53,6 +62,7 @@ export function connectionStatusLabel(connection: ConnectionStatusInput): string
   if (google && identity) {
     // Pending consent can retain an earlier sync error from the existing account.
     if (connection.sync_status === 'PENDING_AUTH') return 'Google sign-in not finished';
+    if (googleSignInNeeded(connection)) return 'Google access ended';
     if (error === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'Connected · Gmail needs setting up';
     if (error === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Connected · Gmail unavailable';
     if (error === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Connected · your Google administrator must approve this';
@@ -105,7 +115,7 @@ export function connectionStatusDetail(connection: ConnectionStatusInput): strin
   if (code === 'GOOGLE_DRIVE_API_NOT_ENABLED') return 'Google turned down access to Drive because of a setting on Enerlectra’s side, not yours. Email hello@enerlectra.com.';
   if (code === 'GOOGLE_SHEETS_API_NOT_ENABLED') return 'Google turned down access to Sheets because of a setting on Enerlectra’s side, not yours. Email hello@enerlectra.com.';
   if (code === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Your Workspace policy blocks Enerlectra. Ask your administrator to allow this app.';
-  if (code === 'CREDENTIAL_EXPIRED' || code === 'GOOGLE_REFRESH_FAILED') return 'Google sign-in has expired. Choose Review Google access to reconnect.';
+  if (GOOGLE_SIGN_IN_AGAIN_CODES.has(code)) return 'Google has ended Enerlectra’s access, so new email isn’t coming in. Email already here is safe.';
   if (connection.sync_status === 'PENDING_AUTH' && hasAccountIdentity(connection)) return 'Your Google account remains linked. A previous access update did not finish; try syncing with the existing access or review Google access again.';
   if (connection.sync_status === 'PENDING_AUTH') return 'Finish signing in with the account your organisation wants to connect.';
   if (connection.sync_status === 'HEALTHY') return 'This connection is working and its supported records have synchronized.';
@@ -128,7 +138,7 @@ export function connectionScopeLabel(scope: unknown): string {
     'https://www.googleapis.com/auth/drive.file': 'Files selected for Enerlectra',
     'https://www.googleapis.com/auth/calendar.events.owned': 'Your Google calendars · see and plan',
     'https://www.googleapis.com/auth/gmail.send': 'Gmail · send email',
-    'https://www.googleapis.com/auth/spreadsheets.readonly': 'Google Sheets contents · read only',
+    'https://www.googleapis.com/auth/spreadsheets.readonly': 'Google Sheets · read',
   };
   return known[scope] ?? `Other approved access: ${scope}`;
 }

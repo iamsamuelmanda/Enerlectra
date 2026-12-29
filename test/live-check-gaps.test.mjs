@@ -55,7 +55,7 @@ test('Home does not say all is clear while alerts or overdue payments are open',
   const base = { roleMode: 'OWNER_OPERATOR', outOfCreditCount: 0, awaitingDepositCount: 0, activePaygoCount: 0, openSituationsCount: 0, openWorkCount: 0,
     customerCount: 3, enabledCapabilityCount: 4, businessModels: ['SOLAR_INSTALLER'] };
   assert.match(buildMorningBriefSummary({ ...base, overduePaymentsCount: 2 }).headline, /2 payments are overdue/);
-  assert.match(buildMorningBriefSummary({ ...base, openWorkCount: 1 }).headline, /1 open job\b/);
+  assert.match(buildMorningBriefSummary({ ...base, openWorkCount: 1 }).headline, /1 job is open\b/);
 });
 
 test('saved notices are shown in plain words', () => {

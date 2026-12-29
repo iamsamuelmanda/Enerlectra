@@ -19,6 +19,7 @@ import {Router,type Request,type Response} from 'express';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {createTenantContextResolver,TenantContextError} from '../platform/tenant/resolver.js';
 import {listNativeResponsibilities,nativeResponsibilityAssignmentColumn} from '../services/nativeResponsibilities.js';
+import {loadMonitoringAttention} from '../services/monitoringAttention.js';
 import {monitoringAlertNextStep, MONITORING_NEXT_STEPS as monitoringNextStep, monitoringAlertOutcomeMeaning} from '../services/monitoringAlertGuidance.js';
 import {NATIVE_RECORD_DOMAINS as D} from '../services/nativeRecordDomains.js';
 import {ACCEPTED_QUOTE_DETAILS_KEY,normalizeAcceptedQuote,prepareAcceptedQuoteLink,readAcceptedQuoteHistory,type AcceptedQuote} from '../services/acceptedQuoteHandoff.js';
@@ -604,22 +605,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
  router.get('/monitoring/attention',async(req,res)=>{
   try{
    const t=await ctx(req);if(!gate(t,'MONITORING','read',res))return;
-   const alerts=()=>serviceDb.from('monitoring_alerts').select('id,title,status,severity,observed_at')
-    .eq('organization_id',t.organizationId).in('status',Object.keys(monitoringNextStep))
-    .order('observed_at',{ascending:false}).order('id').limit(6);
-   const canRoute=t.permissions.includes('work.assign')&&t.permissions.includes('work.execute');
-   const [mine,routing]=await Promise.all([
-    alerts().eq('owner_id',t.actorId),
-    canRoute?alerts().is('owner_id',null):Promise.resolve({data:[],error:null}),
-   ]);
-   if(mine.error||routing.error)throw mine.error??routing.error;
-   const project=(rows:NonNullable<typeof mine.data>,queue:boolean)=>rows.slice(0,5).map(row=>({
-    id:row.id,title:row.title,status:row.status,severity:row.severity,observedAt:row.observed_at,
-    nextStep:monitoringAlertNextStep(row.status,queue?null:t.actorId,t.permissions,t.actorId),
-    href:'/workspace/capabilities/MONITORING?recordId='+encodeURIComponent(row.id),
-   }));
-   return res.json({organizationId:t.organizationId,items:project(mine.data??[],false),more:(mine.data??[]).length>5,
-    ...(canRoute?{routing:{items:project(routing.data??[],true),more:(routing.data??[]).length>5}}:{})});
+   return res.json(await loadMonitoringAttention(serviceDb,t));
   }catch(e){
    if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);
    return err(res,503,'Monitoring alerts are temporarily unavailable','MONITORING_ATTENTION_UNAVAILABLE');

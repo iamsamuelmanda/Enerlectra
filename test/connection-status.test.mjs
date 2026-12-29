@@ -36,7 +36,7 @@ test('connected-tool statuses use the same account and sync language across prov
 test('approved Google scopes are summarized in plain language', () => {
   assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/gmail.readonly'), 'Gmail messages · read only');
   assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/userinfo.email'), 'Google account email address');
-  assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/spreadsheets.readonly'), 'Google Sheets contents · read only');
+  assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/spreadsheets.readonly'), 'Google Sheets · read');
 });
 
 test('missing provider credentials override an active row or stale ready label', () => {
