@@ -6,6 +6,7 @@ import './connection-catalogue.css';
 import { ArrowLeft, Plug, ShieldCheck, Play, Pause } from 'lucide-react';
 import LinkedRecordsReview from './LinkedRecordsReview';
 import GoogleSheetConnectionSetup from './GoogleSheetConnectionSetup';
+import EquipmentConnectionSetup from './EquipmentConnectionSetup';
 import PawapayConnectionPanel from './PawapayConnectionPanel';
 import { BusinessPhoneSetup, SmsConnectionSetup, WhatsAppTestNumberConnect } from './CustomerMessagingSettings';
 import ProviderIcon from '@/components/ProviderIcon';
@@ -28,8 +29,10 @@ const providerNames: Partial<Record<ProviderKey, string>> = {
   LENCO_MOBILE_MONEY: 'Lenco',
   CUSTOM_WEBHOOK: 'Signed webhook',
 };
+/** Equipment makers share one sign-in screen, which also shows their account and its equipment. */
+const isEquipmentMaker = (key: ProviderKey | null) => key === 'VICTRON_VRM' || key === 'DEYE_CLOUD';
 const canOpenProviderSetup = (app: ByocCatalogueItem) => app.availability !== 'COMING_SOON'
-  && (app.providerKey === 'GOOGLE_WORKSPACE' || app.providerKey === 'WHATSAPP_BUSINESS' || app.providerKey === 'AFRICAS_TALKING_SMS' || app.providerKey === 'PHONE_SMS_GATEWAY' || app.providerKey === 'PAWAPAY_MOBILE_MONEY' || app.providerKey === 'MCP_APP');
+  && (app.providerKey === 'GOOGLE_WORKSPACE' || app.providerKey === 'WHATSAPP_BUSINESS' || app.providerKey === 'AFRICAS_TALKING_SMS' || app.providerKey === 'PHONE_SMS_GATEWAY' || app.providerKey === 'PAWAPAY_MOBILE_MONEY' || app.providerKey === 'MCP_APP' || isEquipmentMaker(app.providerKey));
 
 let metaSdkLoadPromise: Promise<void> | null = null;
 function loadMetaSdk(): Promise<void> {
@@ -548,6 +551,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
         <button className="button button-dark" disabled={busy}>Continue WhatsApp connection</button>
       </form>}
     {activeProvider==='PHONE_SMS_GATEWAY' && !viewingExistingOnly && <BusinessPhoneSetup connections={providerItems} scope={{ userId, organizationId }} onChanged={async () => { await load(); }}/>}
+    {activeProvider && isEquipmentMaker(activeProvider) && !viewingExistingOnly && <EquipmentConnectionSetup key={activeProvider} providerKey={activeProvider} scope={{ userId, organizationId }} onChanged={async () => { await load(); }}/>}
     {activeProvider==='WHATSAPP_BUSINESS' && <WhatsAppTestNumberConnect onChanged={async () => { await load(); }}/>}
     {activeProvider==='MCP_APP' && <ConnectedAppsSettings key={organizationId}/>}
     {activeProvider==='AFRICAS_TALKING_SMS' && !viewingExistingOnly && <SmsConnectionSetup connections={providerItems} scope={{ userId, organizationId }} onChanged={async () => { await load(); }}/>}
@@ -557,7 +561,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
       else setNotice('No current Google attempt. Continue the connection to start again.');
     }}>Check connection status</button>}</div>}
     {selected&&credentialFields[selected.provider_key as ProviderKey]&&<div className="panel"><h2>{selected.display_name}</h2>{credentialFields[selected.provider_key as ProviderKey]!.map(f=><label className="field-wrap" key={f.key}><span>{f.label}</span><input className="field" type={f.secret?'password':'text'} value={credentials[f.key]||''} onChange={e=>setCredentials(x=>({...x,[f.key]:e.target.value}))}/></label>)}<button className="button button-dark" onClick={()=>void storeCredentials()}>Save connection securely</button></div>}
-    {activeProvider && visibleProviderItems.length > 0 && <div className="panel">
+    {activeProvider && !(isEquipmentMaker(activeProvider) && !viewingExistingOnly) && visibleProviderItems.length > 0 && <div className="panel">
       <div className="panel-head"><div><h2>Accounts</h2></div></div>
       {visibleProviderItems.map(item=>{
         const isGoogle = item.provider_key==='GOOGLE_WORKSPACE';
