@@ -649,7 +649,6 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
           typeof pending.expires_at !== 'number' || pending.expires_at < Date.now() || typeof pending.nonce !== 'string') {
         return res.status(409).json({ error: 'This connection attempt expired or belongs to another session. Continue the connection again.', code: 'GOOGLE_RETURN_NOT_CURRENT' });
       }
-      if(!object(pending.data_use_consent)||pending.data_use_consent.version!=='google-workspace-data-use-v1'||pending.data_use_consent.actor_id!==t.actorId)return res.status(409).json({error:'Review and agree to how Enerlectra uses Google data before restarting authorization.',code:'GOOGLE_DATA_USE_NOTICE_REQUIRED'});
       if(pending.calendar_requested===true&&!googleCalendarEnabled(t.organizationId))return res.status(409).json({error:'Google Calendar is no longer enabled for this workspace.',code:'GOOGLE_CALENDAR_NOT_ENABLED'});
       if (pending.gmail_send_requested===true && !gmailSendingEnabled(t.organizationId)) return res.status(409).json({error:'Gmail sending is no longer enabled.'});
       if (pending.sheets_requested === true && !googleSheetsEnabled(t.organizationId)) {
@@ -660,6 +659,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (pending.phase !== 'RETURNED' || typeof pending.authorization_code_ciphertext !== 'string') {
         return res.status(409).json({ error: 'Google authorization has not finished. Continue the connection.', code: 'GOOGLE_RETURN_NOT_CURRENT' });
       }
+      if(!object(pending.data_use_consent)||pending.data_use_consent.version!=='google-workspace-data-use-v1'||pending.data_use_consent.actor_id!==t.actorId)return res.status(409).json({error:'Review and agree to how Enerlectra uses Google data before restarting authorization.',code:'GOOGLE_DATA_USE_NOTICE_REQUIRED'});
       const { code } = decryptConnectorCredentials(pending.authorization_code_ciphertext);
       if (typeof code !== 'string') return res.status(409).json({ error: 'Authorization expired. Continue the connection again.' });
       const state: VerifiedOAuthState = { connectionId: connection.id, organizationId: t.organizationId,
