@@ -93,3 +93,27 @@ test('pawaPay says what is left to do in payment words, not sign-in or syncing w
   assert.equal(pawapay({ configuration: { account_verified: true, environment: 'sandbox' } }), 'Ready · test money only');
   assert.equal(pawapay({ configuration: { account_verified: true, environment: 'production' } }), 'Ready to request payments');
 });
+
+test('Google account status records linkage separately from Gmail or Calendar readiness', async () => {
+ const {googleAccountAccessLabel} = await import('../client/src/lib/connection-status.ts');
+ assert.equal(googleAccountAccessLabel(google({sync_status:'HEALTHY',last_error_code:null})), 'Account linked');
+ assert.equal(googleAccountAccessLabel(google()), 'Account linked · access update unfinished');
+ assert.equal(googleAccountAccessLabel(google({sync_status:'ERROR',last_error_code:'CREDENTIAL_EXPIRED'})), 'Google access ended');
+ assert.equal(googleAccountAccessLabel(google({authorization_required:true})), 'Sign-in not finished');
+ assert.equal(googleAccountAccessLabel(google({status:'REVOKED'})), 'Disconnected');
+});
+test('Google completion failures distinguish a pending check from missing access without exposing raw provider errors', async () => {
+ const {googleCompletionFailure} = await import('../client/src/lib/connection-status.ts');
+ assert.equal(googleCompletionFailure({code:'GOOGLE_RETURN_STILL_FINISHING'}).canCheck,true);
+ assert.equal(googleCompletionFailure({code:'GOOGLE_CALENDAR_CONSENT_MISMATCH'}).canCheck,false);
+ assert.match(googleCompletionFailure({code:'GOOGLE_CALENDAR_CONSENT_MISMATCH'}).message,/same account/);
+ assert.match(googleCompletionFailure({code:'GMAIL_SEND_CONSENT_MISMATCH'}).message,/sending access was not confirmed/);
+ assert.equal(googleCompletionFailure({code:'GOOGLE_RETURN_NOT_CURRENT'}).canCheck,false);
+ assert.doesNotMatch(googleCompletionFailure(new Error('private provider payload')).message,/private provider payload/);
+});
+test('consent summarizes retained known permissions without silently requesting unknown scope', async () => {
+ const {googleConsentCapabilities} = await import('../client/src/lib/connection-status.ts');
+ assert.deepEqual(googleConsentCapabilities(['gmail_read','calendar'],[
+  'https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.send','https://www.googleapis.com/auth/drive.readonly',
+ ]),['gmail_read','calendar','gmail_send']);
+});

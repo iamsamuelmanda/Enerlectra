@@ -361,6 +361,35 @@ async function run() {
       check('Catalogue journey produced no page errors at '+width,pageErrors.length === 0,pageErrors.join(' | '));
       await context.close();
     }
+
+    // The real Connections entry must keep one Google account and one action per application.
+    for (const width of [320, 1360]) {
+      const googleConnection = {id:'google-account-proof',provider_key:'GOOGLE_WORKSPACE',display_name:'Google account',
+        status:'ACTIVE',sync_status:'HEALTHY',last_error_code:null,authorization_required:false,access_scopes:{read:true},
+        configuration:{provider_identity:{email:'business@example.com'},granted_provider_scopes:['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/calendar.events.owned']}};
+      const catalogue={...catalogueFixture,integrations:catalogueFixture.integrations.map(entry=>entry.providerKey==='GOOGLE_WORKSPACE'?{...entry,capabilities:['gmail_read','gmail_send','sheets_picker','calendar'].map(key=>({key,availability:'AVAILABLE'}))}:entry)};
+      const {context,page,pageErrors}=await openWorkspace(browser,{viewport:{width,height:900},catalogue,connections:[googleConnection]});
+      await page.goto(origin+'/workspace/settings/connections',{waitUntil:'domcontentloaded'});
+      await page.getByRole('button',{name:'Connect Google'}).click();
+      const account=page.locator('.google-account');
+      await account.waitFor();
+      check('Google account has 3 distinct app rows at '+width,await account.getByText('business@example.com',{exact:true}).count()===1 && await account.locator('.google-app-row').count()===3);
+      check('Google apps show their actual access and one primary action at '+width,
+        await account.getByRole('region',{name:'Gmail',exact:true}).getByRole('button',{name:'Open Gmail',exact:true}).isVisible()
+        && await account.getByRole('region',{name:'Google Sheets',exact:true}).getByText('File-by-file access',{exact:true}).isVisible()
+        && await account.getByRole('link',{name:'Open Google Sheets',exact:true}).isVisible()
+        && await account.getByRole('link',{name:'Open Google Calendar',exact:true}).isVisible());
+      check('Google management and send permissions are disclosed only on request at '+width,
+        !await account.getByRole('button',{name:'Disconnect',exact:true}).isVisible()
+        && !await account.getByRole('button',{name:'Allow staff to send email',exact:true}).isVisible());
+      await account.getByText('Email permissions',{exact:true}).click();
+      check('Google send permission is still reachable at '+width,await account.getByRole('button',{name:'Allow staff to send email',exact:true}).isVisible());
+      await account.getByText('Manage connection',{exact:true}).click();
+      check('Google account management is still reachable at '+width,await account.getByRole('button',{name:'Disconnect',exact:true}).isVisible());
+      check('Google app rows fit and remain touchable at '+width,await account.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=window.innerWidth+1 && [...el.querySelectorAll('.google-app-row > .button')].every(button=>button.getBoundingClientRect().height>=44)));
+      check('Google account journey produces no page errors at '+width,pageErrors.length===0,pageErrors.join(' | '));
+      await context.close();
+    }
     // A frontend deployment can land before the backend has the category contract.
     {
       const {context, page} = await openWorkspace(browser, {catalogue: {
