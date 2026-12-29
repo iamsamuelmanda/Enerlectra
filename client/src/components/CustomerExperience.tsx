@@ -21,6 +21,7 @@ type CustomerOverview = {
   workAreas?: string[];
   businessModels?: string[];
   areas?: {
+    received?: Array<{ id: string; at: string; currency: string; amount: number; for: string; source: string; recordId: string }>;
     payments?: { open: Array<{ id: string; description: string; currency: string; left: number; dueAt: string | null; status: string }> };
     paygo?: { accounts: Array<{ id: string; accountNumber: string; status: string; paidUntil: string | null; lastPaymentAt: string | null; currency: string; amountPaid: number; fullPrice: number | null; lastToken: { at: string; deliveryStatus: string } | null }> };
     sales?: { quotes: Array<{ id: string; number: string; status: string; total: number; currency: string }>; invoices: Array<{ id: string; number: string; status: string; total: number; currency: string; dueDate: string | null }> };
@@ -69,12 +70,14 @@ export default function CustomerExperience({ customerId, onBack, permissions }: 
     return [
       ...(data.operations ?? []).map(item => ({ id: item.source+':'+item.id, at: item.occurredAt,
         kind: operationLabels[item.source] || 'Customer activity', title: item.title,
-        detail: item.status.replaceAll('_', ' ').toLowerCase(),
+        detail: statusWords(item.status),
         href:Object.prototype.hasOwnProperty.call(operationLabels,item.source)?'/workspace/capabilities/'+item.source+'?recordId='+encodeURIComponent(item.id):undefined })),
       // The workspace's own records already appear above and below as the work itself.
-      ...data.observations.filter(item => item.source !== 'enerlectra_workspace').map(item => ({ id: item.id, at: item.received_at, kind: 'Update received', title: item.observation_type.replaceAll('_', ' ').toLowerCase(), detail: item.source })),
-      ...data.situations.map(item => ({ id: item.id, at: item.opened_at, kind: 'Request', title: item.title, detail: item.status.replaceAll('_', ' ').toLowerCase() })),
-      ...data.work.map(item => ({ id: item.id, at: item.created_at, kind: 'Work', title: item.title || item.work_type.replaceAll('_', ' ').toLowerCase(), detail: item.status.replaceAll('_', ' ').toLowerCase() })),
+      ...data.observations.filter(item => item.source !== 'enerlectra_workspace').map(item => ({ id: item.id, at: item.received_at, kind: 'Update received', title: statusWords(item.observation_type), detail: item.source })),
+      ...(data.areas?.received ?? []).map(item => ({ id: item.id, at: item.at, kind: 'Payment received', title: money(item.currency, item.amount), detail: item.for,
+        href: '/workspace/capabilities/' + item.source + '?recordId=' + encodeURIComponent(item.recordId) })),
+      ...data.situations.map(item => ({ id: item.id, at: item.opened_at, kind: 'Request', title: item.title, detail: statusWords(item.status) })),
+      ...data.work.map(item => ({ id: item.id, at: item.created_at, kind: 'Work', title: item.title || statusWords(item.work_type), detail: statusWords(item.status) })),
     ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   }, [data]);
 
@@ -95,7 +98,7 @@ export default function CustomerExperience({ customerId, onBack, permissions }: 
   const sectionBody = (key: CustomerSectionKey) => {
     if (key === 'paygo') { const accounts = areas.paygo?.accounts ?? []; return <>{head(key, accounts.length)}
       {accounts.length ? accounts.map(account => <Link className="customer-asset-row" key={account.id} to={'/workspace/capabilities/PAYGO?recordId=' + encodeURIComponent(account.id)}><KeyRound size={16}/><span>
-        <b>Account {account.accountNumber} · {account.status.replaceAll('_', ' ').toLowerCase()}</b>
+        <b>Account {account.accountNumber} · {statusWords(account.status)}</b>
         <small>{account.paidUntil ? 'Paid until ' + day(account.paidUntil) : 'No paid days yet'}{account.lastPaymentAt ? ' · last payment ' + day(account.lastPaymentAt) : ''}</small>
         <small>{account.lastToken ? 'Last token ' + (tokenWords[account.lastToken.deliveryStatus] ?? 'recorded') + ' ' + day(account.lastToken.at) : 'No token recorded yet'}{account.fullPrice ? ' · ' + money(account.currency, account.amountPaid) + ' of ' + money(account.currency, account.fullPrice) + ' paid' : ''}</small>
       </span></Link>) : <div className="empty-state compact">No pay-as-you-go account for this customer.</div>}</>; }
@@ -105,7 +108,7 @@ export default function CustomerExperience({ customerId, onBack, permissions }: 
       {quotes.length + invoices.length ? <>{quotes.map(row => <Link className="customer-asset-row" key={row.id} to="/workspace/capabilities/SALES"><FileText size={16}/><span><b>Quote {row.number}</b><small>{row.status.toLowerCase()} · {money(row.currency, row.total)}</small></span></Link>)}
         {invoices.map(row => <Link className="customer-asset-row" key={row.id} to="/workspace/capabilities/SALES"><Receipt size={16}/><span><b>Invoice {row.number}</b><small>{money(row.currency, row.total)}{row.dueDate ? ' · due ' + day(row.dueDate) : ''}</small></span></Link>)}</> : <div className="empty-state compact">No open quotes or invoices.</div>}</>; }
     if (key === 'sites') return <>{head(key, data.sites.length)}
-      {data.sites.length ? data.sites.map(site => <Link className="customer-asset-row" to={'/workspace/capabilities/SITE_MANAGEMENT?siteId='+encodeURIComponent(site.id)} key={site.id}><MapPin size={16}/><span><b>{site.name}</b><small>{site.address || site.status.toLowerCase()}</small></span></Link>) : <div className="empty-state compact">No sites linked to this customer.</div>}</>;
+      {data.sites.length ? data.sites.map(site => <Link className="customer-asset-row" to={'/workspace/capabilities/SITE_MANAGEMENT?siteId='+encodeURIComponent(site.id)} key={site.id}><MapPin size={16}/><span><b>{site.name}</b><small>{site.address || statusWords(site.status)}</small></span></Link>) : <div className="empty-state compact">No sites linked to this customer.</div>}</>;
     if (key === 'equipment') return <>{head(key, data.assets.length)}
       {data.assets.length ? data.assets.map(asset => { const name = [asset.manufacturer,asset.model,asset.asset_type].filter(Boolean).join(' ');
         return <div className="customer-equipment" key={asset.id}>

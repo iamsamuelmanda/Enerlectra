@@ -11,7 +11,7 @@ const [org, visit, actor, first, cancelled, next, thread] = [1, 2, 3, 4, 5, 6, 7
 const user = { id: id(10), aud: 'authenticated', role: 'authenticated', email: 'fixture@example.test', app_metadata: {}, user_metadata: {} };
 const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user };
 const technician = ['organization.read', 'site.read', 'work.read', 'work.execute', 'recommendation.read'];
-const owner = [...technician, 'organization.manage', 'work.assign', 'recommendation.generate'];
+const owner = [...technician, 'organization.manage','payments.manage', 'work.assign', 'recommendation.generate'];
 const shot = async (page, name) => { if (process.env.JOBS_SHOT_DIR) await page.screenshot({ path: process.env.JOBS_SHOT_DIR + '/alerts-' + name + '.png' }); };
 const alert = (aid, change, title, body, extra = {}) => ({ id: aid, notification_type: 'VISIT_ASSIGNED', notificationSource: 'visit', visitChange: change, title, body, severity: 'INFO', created_at: new Date().toISOString(), readAt: null, evidence_ids: [],
   ...(change === 'CANCELLED' ? {} : { href: '/workspace/capabilities/FIELD_SERVICE?recordId=' + visit }), ...extra });

@@ -22,12 +22,12 @@ export default function OrganizationNotificationHistory({ feed, onRetryAccess }:
   return <section className="panel workspace-notification-history" aria-labelledby="notification-history-title">
     <div className="panel-head"><div>
       <h1 ref={heading} tabIndex={-1} id="notification-history-title">Notification history</h1>
-      <p className="muted">Recent workspace notifications. Marking one as read doesn’t acknowledge or complete its work.</p>
+      <p className="muted">What you were told about recently. Reading one doesn’t finish the work.</p>
     </div></div>
     <NotificationFeedStatus feed={feed} onRetryAccess={onRetryAccess}/>
     {feed.writeError && <p role="alert">{feed.writeError}</p>}
     {feed.phase === 'ready' && <>
-      <p role="status">{feed.unread.length} unread in recent notifications</p>
+      <p role="status">{feed.unread.length ? feed.unread.length + ' unread' : 'You’ve read everything.'}</p>
       {feed.items.map(item => {
         const link = notificationRecordLink(item);
         const saving = feed.writing?.has(item.id);

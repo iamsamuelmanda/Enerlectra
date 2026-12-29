@@ -24,8 +24,8 @@ const known = [
   ['SITE_MANAGEMENT','Sites & assets','site.read'],
   ['WARRANTY','Warranty','customer.read'],
   ['MONITORING','Monitoring','situation.read'],
-  ['CONTRACT_MANAGEMENT','Contracts','organization.manage'],
-  ['COLLECTIONS','Collections','organization.manage'],
+  ['CONTRACT_MANAGEMENT','Contracts','organization.manage','payments.manage'],
+  ['COLLECTIONS','Collections','organization.manage','payments.manage'],
   ['WAREHOUSE','Warehouse','organization.read'],
 ];
 
@@ -36,7 +36,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
   const operator = role === 'OPERATOR';
   const technician = role === 'TECHNICIAN';
   const viewer = role === 'VIEWER';
-  const fixturePermissions = [...base, ...(viewer?[]:['work.execute']), ...(operator?['communication.read','work.assign','action.authorize','organization.manage']:[])];
+  const fixturePermissions = [...base, ...(viewer?[]:['work.execute']), ...(operator?['communication.read','work.assign','action.authorize','organization.manage','payments.manage']:[])];
   const used = mode==='emptyAccess' ? [] : ['CUSTOMER_SUPPORT','FIELD_SERVICE','SITE_MANAGEMENT','WARRANTY','MONITORING','CONTRACT_MANAGEMENT','COLLECTIONS', ...(warehouse?['WAREHOUSE']:[])];
   const native = known.map(([key,label,requiredPermission])=>({key,label,requiredPermission,kind:'NATIVE',enabled:used.includes(key),authorized:fixturePermissions.includes(requiredPermission),readiness:'AVAILABLE'}));
   const message = { key:'whatsapp.inbox', label:'WhatsApp inbox',providerKey:'WHATSAPP_BUSINESS',connectionId,connectionName:'Service line',rendererKey:'connected-records',resourceKeys:['whatsapp_messages'],access:'READ',canReply:false,requiredPermission:'communication.read',lastSyncAt:new Date().toISOString() };

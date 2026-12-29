@@ -10,7 +10,7 @@ const id = n => 'bbbbbbbb-0000-4000-8000-' + String(n).padStart(12, '0');
 const [org, connection, newContact, party, enquiryId, knownContact, customer, knownMessage, whatsapp] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(id);
 const user = { id: id(10), aud: 'authenticated', role: 'authenticated', email: 'owner@example.test', app_metadata: {}, user_metadata: {} };
 const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user };
-const owner = ['organization.read', 'organization.manage', 'sales.read', 'sales.write', 'customer.read', 'customer.write', 'site.read', 'site.write', 'communication.read', 'communication.send', 'relationship.read', 'relationship.write', 'recommendation.read'];
+const owner = ['organization.read', 'organization.manage','payments.manage', 'sales.read', 'sales.write', 'customer.read', 'customer.write', 'site.read', 'site.write', 'communication.read', 'communication.send', 'relationship.read', 'relationship.write', 'recommendation.read'];
 const keys = ['SALES', 'CUSTOMER_MANAGEMENT', 'SITE_MANAGEMENT'];
 const at = new Date().toISOString();
 const shot = async (page, name) => { if (process.env.JOBS_SHOT_DIR) await page.screenshot({ path: process.env.JOBS_SHOT_DIR + '/tools-ws-' + name + '.png', fullPage: true }); };

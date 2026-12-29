@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Activity, ArrowDownLeft, ArrowUpRight, RefreshCw, Send, Link2, AlertCircle, CheckCircle2, Paperclip } from 'lucide-react';
 import { ApiRequestError, apiGet, apiPost, getActiveOrganizationId, type ApiWriteScope } from '@/lib/api';
+import { contactAddress, customerForContact } from '@/lib/contact-match';
 import { createPartyEngagement, listCustomers, listParties, listPartyEngagements, type Customer, type Party, type PartyEngagement, type WorkspaceCapability } from '@/lib/operational-api';
 
 type Message = {
@@ -270,15 +271,29 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     finally{setSaving(false);}
   }
 
+  // Someone who writes from an address or number already saved on a customer is offered as that customer.
+  const [matched,setMatched]=useState<Record<string,Customer>>({});
+  useEffect(()=>{
+    if(!canLinkCustomers||!contacts.length)return;
+    let live=true;
+    void Promise.all(contacts.slice(0,20).map(async contact=>{
+      const address=contactAddress(contact.external_contact_id);
+      const found=await listCustomers({search:address.includes('@')?address:address.replace(/\D/g,'').slice(-9),pageSize:5}).catch(()=>null);
+      const customer=customerForContact(contact.external_contact_id,found?.customers??[]);
+      return customer?[contact.id,customer] as const:null;
+    })).then(rows=>{if(live)setMatched(Object.fromEntries(rows.filter(row=>row!==null)));});
+    return()=>{live=false;};
+  },[canLinkCustomers,contacts]);
+
   async function linkContact(contact:Contact){
-    const customerId=linkCustomerIds[contact.id];
+    const customerId=linkCustomerIds[contact.id]??matched[contact.id]?.id;
     if(!customerId||!canLinkCustomers)return;
     setLinking(contact.id);setError('');setNotice('');
     try{
       await apiPost('/communications/contacts/'+encodeURIComponent(contact.id)+'/link',{customerId},scope);
-      setNotice('Contact identity confirmed and linked to the selected customer record.');
+      setNotice('Linked. Their messages now show on the customer’s page.');
       await Promise.all([loadMessages(),loadContacts(),loadCustomers()]);
-      setLinkCustomerIds(current=>({...current,[contact.id]:''}));
+      setLinkCustomerIds(({[contact.id]:_done,...rest})=>rest);
     }catch(e){setError(e instanceof Error?e.message:'Could not link contact');}
     finally{setLinking('');}
   }
@@ -386,7 +401,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
         {isWhatsAppInbox&&permissions.includes('customer.write')&&<div className="communication-contact-review"><div className="eyebrow">NEW CONTACTS</div><p>Link people who aren’t customers yet in <a href="/workspace/messages">Messages › New contacts</a>.</p></div>}
         {canLinkCustomers&&<div className="communication-contact-review">
           <h2>Not matched to a customer</h2><p>If one of these is your customer, choose them.</p>
-          {contacts.map(contact=><article key={contact.id}><div><strong>{contact.display_name||contact.external_contact_id}</strong><small>{channelWords(contact.channel)} · {contact.external_contact_id}</small></div><select className="field" value={linkCustomerIds[contact.id]??''} onChange={e=>setLinkCustomerIds(current=>({...current,[contact.id]:e.target.value}))}><option value="">Select customer</option>{customers.map(customer=><option key={customer.id} value={customer.id}>{customer.name}</option>)}</select><button className="button button-light" disabled={!linkCustomerIds[contact.id]||linking===contact.id} onClick={()=>void linkContact(contact)}><Link2 size={14}/> Link to customer</button></article>)}
+          {contacts.map(contact=><article key={contact.id}><div><strong>{contact.display_name||contactAddress(contact.external_contact_id)}</strong><small>{channelWords(contact.channel)} · {contactAddress(contact.external_contact_id)}</small>{matched[contact.id]&&<small>Same {contact.external_contact_id.includes('@')?'email':'number'} as {matched[contact.id].name}</small>}</div><select className="field" aria-label={'Customer for '+(contact.display_name||contactAddress(contact.external_contact_id))} value={linkCustomerIds[contact.id]??matched[contact.id]?.id??''} onChange={e=>setLinkCustomerIds(current=>({...current,[contact.id]:e.target.value}))}><option value="">Select customer</option>{[...(matched[contact.id]&&!customers.some(item=>item.id===matched[contact.id].id)?[matched[contact.id]]:[]),...customers].map(customer=><option key={customer.id} value={customer.id}>{customer.name}</option>)}</select><button className="button button-light" disabled={!(linkCustomerIds[contact.id]??matched[contact.id]?.id)||linking===contact.id} onClick={()=>void linkContact(contact)}><Link2 size={14}/> Link to customer</button></article>)}
           {contacts.length===0&&<small>Everyone is matched.</small>}
         </div>}
       </aside>

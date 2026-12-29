@@ -51,7 +51,7 @@ export default function ConnectedWorkspaceTools({ capabilities, capabilityKey, o
   const linkedGoogle = isGmailCapability ? connections.find(item => item.providerKey === 'GOOGLE_WORKSPACE' && item.status === 'ACTIVE' && item.grantedRead) : undefined;
   const setupRequired = !capability && Boolean(linkedGoogle && gmailSetupRequired(linkedGoogle));
   const connectionId = capability?.connectionId ?? linkedGoogle?.connectionId;
-  const connectionName = capability?.connectionName ?? linkedGoogle?.displayName ?? 'Google Workspace';
+  const connectionName = capability?.connectionName ?? linkedGoogle?.displayName ?? 'Google';
   const [records, setRecords] = useState<IntegrationSourceRecord[]>([]);
   const [busy, setBusy] = useState(true);
   const [loaded, setLoaded] = useState(false);

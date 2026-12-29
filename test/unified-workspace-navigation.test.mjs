@@ -112,7 +112,7 @@ test('returning to a workspace tab refreshes only the relevant read models', asy
 test('startup and Home provide targeted recovery rather than sending users to global refresh', async () => {
   const consolePage = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
   const home = await readFile(new URL('../client/src/components/HomeExperience.tsx', import.meta.url), 'utf8');
-  for (const phrase of ['Retry sign-in check', 'Retry organisation check', 'Retry situations']) assert.ok(consolePage.includes(phrase));
+  for (const phrase of ['Retry sign-in check', 'Try again', 'Retry situations']) assert.ok(consolePage.includes(phrase));
   assert.match(consolePage, /if \(requestId !== organizationDiscoveryRequest\.current\) return;/);
   assert.match(consolePage, /onRetryCapabilities=\{\(\) => void loadWorkspaceCapabilities\(\)\}/);
   assert.match(home, /Work and tools could not be loaded/);

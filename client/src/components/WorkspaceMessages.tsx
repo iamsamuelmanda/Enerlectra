@@ -66,8 +66,8 @@ export default function WorkspaceMessages({ organizationId, userId, permissions,
 
   const notReady = <section className="panel">
         <MessageSquare size={20} aria-hidden="true"/>
-        <h2>{capabilityKey ? 'This message source isn’t available here' : sources.length ? 'Choose a message source' : hasUnreadyMessaging ? 'Messages aren’t ready yet' : 'No message sources available'}</h2>
-        <p>{capabilityKey && sources.length ? 'Choose an available source above.' : sources.length ? 'Open a connected source above to view its messages.' : canManage ? 'Connect WhatsApp or Gmail and your messages open here.' : 'Ask a workspace administrator to check whether a message source is connected and available to your role.'}</p>
+        <h2>{capabilityKey ? (capabilityKey === 'google.gmail' ? 'Gmail' : capabilityKey === 'whatsapp.inbox' ? 'WhatsApp' : 'This inbox') + ' isn’t connected yet' : sources.length ? 'Choose an inbox' : hasUnreadyMessaging ? 'Messages aren’t ready yet' : 'No messages yet'}</h2>
+        <p>{capabilityKey && sources.length ? 'Choose an inbox above.' : sources.length ? 'Choose an inbox above to see its messages.' : canManage ? 'Connect ' + (capabilityKey === 'google.gmail' ? 'Gmail' : capabilityKey === 'whatsapp.inbox' ? 'WhatsApp' : 'WhatsApp or Gmail') + ' and your messages open here.' : 'Ask your workspace owner to connect WhatsApp or Gmail.'}</p>
         {canManage && (!sources.length || capabilityKey) && <ConnectTool label={capabilityKey === 'google.gmail' ? 'Connect Gmail' : capabilityKey === 'whatsapp.inbox' ? 'Connect WhatsApp' : 'Connect a tool'} provider={capabilityKey === 'google.gmail' ? 'GOOGLE_WORKSPACE' : capabilityKey === 'whatsapp.inbox' ? 'WHATSAPP_BUSINESS' : undefined}/>}
       </section>;
   return <div className="workspace-messages">

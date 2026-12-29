@@ -19,7 +19,7 @@ try {
       if (!sessionStorage.getItem('enerlectra.activeOrganizationId')) sessionStorage.setItem('enerlectra.activeOrganizationId',scope);
     },{key:storageKey,session,scope});
     const date='2026-12-12T00:00:00.000Z';
-    const providers=[['GOOGLE_WORKSPACE','Google Workspace'],['WHATSAPP_BUSINESS','WhatsApp Business']];
+    const providers=[['GOOGLE_WORKSPACE','Google'],['WHATSAPP_BUSINESS','WhatsApp Business']];
     const catalogue={categories:[{key:'MESSAGING',label:'Communications',description:''}],integrations:providers.map(([providerKey,name])=>({
       providerKey,name,category:'MESSAGING',connectionMethod:'fixture',availability:'AVAILABLE',capabilities:[],description:'',
     }))};
@@ -49,7 +49,7 @@ try {
         {id:scope,name:'QA manager',roles:['OWNER']},{id:'viewer-org',name:'QA viewer',roles:['VIEWER']},
       ]}});
       if (p==='/api/organization/context') return route.fulfill({json:{organizationId:org,canManage:org===scope,
-        permissions:org===scope?['organization.manage']:[],operatingContext:{capabilities:[]},capabilityActivation:[]}});
+        permissions:org===scope?['organization.manage','payments.manage']:[],operatingContext:{capabilities:[]},capabilityActivation:[]}});
       if (p==='/api/workspace/capabilities') return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[],connections:[]}}});
       if (p==='/api/resources/customers') return route.fulfill({json:{customers:[customer],organizationId:scope,canWrite:false,page:1,pageSize:20,total:1}});
       if (!p.startsWith('/api/integrations/connections')) return route.fulfill({json:{}});
@@ -98,7 +98,7 @@ try {
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(origin+'/workspace/settings/connections',{waitUntil:'domcontentloaded'});
-    await page.getByRole('button',{name:'Manage Google Workspace'}).click();
+    await page.getByRole('button',{name:'Manage Google'}).click();
     const googleRow=page.locator('article.connection-row').filter({hasText:'Field support Gmail'});
     await googleRow.getByRole('button',{name:'Open Gmail',exact:true}).waitFor();
     for(const name of ['Review Google access','Sync Gmail','Recent activity','Review linked records','Pause','Disconnect']){
@@ -122,7 +122,7 @@ try {
     failList=false;
     await page.getByRole('button',{name:'Try again',exact:true}).click();
     await page.getByRole('button',{name:'All tools',exact:true}).click();
-    await page.getByRole('button',{name:'Connect Google Workspace',exact:true}).click();
+    await page.getByRole('button',{name:'Connect Google',exact:true}).click();
     await page.getByRole('button',{name:/Connect Gmail|Connect Google again/}).click();
     await page.getByText('Fixture paused before external authorization',{exact:false}).waitFor();
     assert.deepEqual(paths,['create','/api/integrations/connections/fresh-google/google/oauth-url']);

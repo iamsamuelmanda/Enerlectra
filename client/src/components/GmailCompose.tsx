@@ -24,6 +24,8 @@ export default function GmailCompose({scope,connectionId,replyToId,onSent,starti
       const result=await apiPost<{message:{delivery_status:string}}>(path+'/send',{attemptId:attempt.current,to,subject,body,...(replyToId?{replyToId}:{})},scope);
       setFinished(true);
       setFeedback(result.message.delivery_status==='SENT'?'Email sent.':result.message.delivery_status==='FAILED'?'Gmail rejected the email. It was not sent.':'Gmail could not confirm sending. Check Sent before sending again.');
+      // A sent email closes the form; the message itself is now in the list.
+      if(result.message.delivery_status==='SENT')setOpen(false);
       await onSent();
     }catch(e){
       // Keep the same attempt key and contents: retrying only checks the recorded outcome.
@@ -31,7 +33,7 @@ export default function GmailCompose({scope,connectionId,replyToId,onSent,starti
       setFeedback((e instanceof Error?e.message:'Could not confirm the email.')+' Check Sent before composing the same email again.');
     }finally{inFlight.current=false;setBusy(false);}
   }
-  if(!open)return <div><button className="button button-light" type="button" onClick={()=>void begin()} disabled={busy}><MailPlus size={16}/>{busy?'Checking…':label??(replyToId?'Reply':'Write email')}</button>{feedback&&<p role="alert">{feedback}</p>}</div>;
+  if(!open)return <div><button className="button button-light" type="button" onClick={()=>void begin()} disabled={busy}><MailPlus size={16}/>{busy?'Checking…':label??(replyToId?'Reply':'Write email')}</button>{feedback&&<p role={finished?'status':'alert'}>{feedback}</p>}</div>;
   return <form className="form-stack" onSubmit={submit} aria-label={replyToId?'Reply to email':'Write email'}>
     <label className="field-wrap"><span className="field-label">To (email address)</span><input className="field" type="email" required value={to} readOnly={Boolean(replyToId)||finished||busy} onChange={e=>setTo(e.target.value)}/></label>
     <label className="field-wrap"><span className="field-label">Subject</span><input className="field" value={subject} maxLength={200} readOnly={Boolean(replyToId)||finished||busy} onChange={e=>setSubject(e.target.value)}/></label>

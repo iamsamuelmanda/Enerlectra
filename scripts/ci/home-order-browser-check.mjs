@@ -11,7 +11,7 @@ const storageKey = 'sb-' + new URL(supabase).hostname.split('.')[0] + '-auth-tok
 const organizationId = 'b3d2c3f1-4f0e-4d0a-9d55-1f1a2b3c4d5e';
 const user = { id: '0d0f4a52-6c1e-4b8e-a2c4-6f0e2b9d1a11', aud: 'authenticated', role: 'authenticated', email: 'fixture@example.com', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
 const session = { access_token: 'qa-fixture-token', token_type: 'bearer', expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'qa-fixture-refresh', user };
-const permissions = ['organization.read', 'organization.manage', 'site.read', 'customer.read', 'customer.write', 'situation.read', 'work.read', 'work.execute', 'paygo.read', 'sales.read'];
+const permissions = ['organization.read', 'organization.manage','payments.manage', 'site.read', 'customer.read', 'customer.write', 'situation.read', 'work.read', 'work.execute', 'paygo.read', 'sales.read'];
 const areas = ['CUSTOMER_MANAGEMENT', 'CUSTOMER_SUPPORT', 'SALES', 'PAYMENT_RECONCILIATION', 'COLLECTIONS', 'PAYGO', 'SITE_MANAGEMENT', 'STOCK', 'INSTALLATION', 'FIELD_SERVICE', 'MAINTENANCE'];
 
 const cases = [

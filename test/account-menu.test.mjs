@@ -21,7 +21,7 @@ test('Gmail reader is reachable before the first healthy sync and sync remains e
   assert.match(connections, /Open Gmail<\/button>/);
   assert.match(consolePage, /onOpenGoogleReader=\{id=>navigate\('\/workspace\/messages\/google\.gmail\?connection='\+encodeURIComponent\(id\)\)\}/);
   assert.match(reader, /connections\.find\(item => item\.providerKey === 'GOOGLE_WORKSPACE' && item\.status === 'ACTIVE' && item\.grantedRead\)/);
-  assert.match(reader, /No Gmail messages are available yet\. Choose Sync messages to start the read-only sync\./);
+  assert.match(reader, /No Gmail messages are available yet\. Choose Check for new messages\./);
   assert.match(reader, /const sync = isGmailCapability \? await runByocSync\(connectionId\) : null/);
   assert.doesNotMatch(reader, /if \(isGmailCapability && !lastSyncAt\) await runByocSync/);
 });

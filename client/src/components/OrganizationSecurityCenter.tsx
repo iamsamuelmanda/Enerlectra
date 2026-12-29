@@ -27,7 +27,7 @@ export default function OrganizationSecurityCenter({ onNavigate }: { onNavigate:
   return <section className="settings-single-column organization-security-center">
     <section className="panel">
       <div className="panel-head"><div><h2>{summary.organization.name}</h2><p className="muted">Who is in your workspace and what they can do.</p></div></div>
-      <div className="security-status-row"><span className={active ? 'status status-success' : 'status status-danger'}>{active ? 'Active' : 'Needs attention'}</span><span className="muted">{active ? 'Your workspace is active.' : 'Finish setting up your workspace to use everything.'}</span></div>
+      <div className="security-status-row"><span className={active ? 'status status-success' : 'status status-danger'}>{active ? 'Active' : 'Needs attention'}</span>{!active && <span className="muted">Finish setting up your workspace to use everything.</span>}</div>
     </section>
     <div className="settings-grid">
       <section className="panel security-summary-card"><div className="security-summary-icon"><Users size={18}/></div><h3>{summary.membership.canManage ? (summary.membership.active ?? 0) + (summary.membership.active===1?' active member':' active members') : 'Your team'}</h3>{summary.membership.canManage ? <p className="muted">{summary.membership.suspended ?? 0} suspended · {summary.membership.pendingInvitations ?? 0} pending invitations</p> : <p className="muted">Only an owner can manage the team.</p>}<button type="button" className="button button-light" onClick={() => onNavigate('people')} disabled={!summary.membership.canManage}>Manage people & roles <ArrowRight size={14}/></button></section>

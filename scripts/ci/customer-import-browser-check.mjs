@@ -19,7 +19,7 @@ try{for(const width of [390,1280]){
   if(url.origin!==origin)return route.abort();
   if(!path.startsWith('/api/'))return route.continue();
   if(path==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:org,name:'Fixture',roles:['OWNER']}]}});
-  if(path==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,permissions:['organization.read','organization.manage','customer.read','customer.write','relationship.read','relationship.write'],capabilityActivation:[{key:'CUSTOMER_MANAGEMENT',state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[]}],operatingContext:{capabilities:['CUSTOMER_MANAGEMENT'],capabilityConfiguration:{},capabilityStatuses:{CUSTOMER_MANAGEMENT:'ENABLED'},policies:{},profileConfiguration:{}}}});
+  if(path==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,permissions:['organization.read','organization.manage','payments.manage','customer.read','customer.write','relationship.read','relationship.write'],capabilityActivation:[{key:'CUSTOMER_MANAGEMENT',state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[]}],operatingContext:{capabilities:['CUSTOMER_MANAGEMENT'],capabilityConfiguration:{},capabilityStatuses:{CUSTOMER_MANAGEMENT:'ENABLED'},policies:{},profileConfiguration:{}}}});
   if(path==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[{kind:'NATIVE',key:'CUSTOMER_MANAGEMENT',label:'Customers',authorized:true,enabled:true,readiness:'AVAILABLE'}],connections:[]}}});
   if(path==='/api/resources/customers/import/preview'){
    const rows=req.postDataJSON().rows;previews.push(rows);

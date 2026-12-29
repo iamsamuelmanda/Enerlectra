@@ -36,7 +36,7 @@ try {
       const p = url.pathname;
       if (p === '/api/onboarding/organizations') return route.fulfill({ json: { organizations: [{ id: org, name: 'Sunrise Solar', roles: [admin ? 'OWNER' : 'OPERATOR'] }] } });
       if (p === '/api/organization/context') return route.fulfill({ json: { organizationId: org, canManage: admin,
-        permissions: ['organization.read', 'recommendation.generate', ...(admin ? ['organization.manage'] : [])],
+        permissions: ['organization.read', 'recommendation.generate', ...(admin ? ['organization.manage','payments.manage'] : [])],
         operatingContext: { capabilities: ['SALES'] }, capabilityActivation: [] } });
       if (p === '/api/workspace/capabilities') return route.fulfill({ json: { organizationId: org, capabilities: [], registry: { entries: [], connections: [] } } });
       if (p === '/api/integrations/connections/jobs') return route.fulfill({ json: { organizationId: org, jobs: [

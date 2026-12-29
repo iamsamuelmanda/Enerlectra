@@ -28,7 +28,7 @@ test('several business types: each section takes its best position across them',
 
 function fakeDb(rows) {
   const reads = [];
-  const query = table => { reads.push(table); const q = { select: () => q, eq: () => q, in: () => q, order: () => q, limit: () => Promise.resolve({ data: rows[table] ?? [], error: null }) }; return q; };
+  const query = table => { reads.push(table); const q = { select: () => q, eq: () => q, in: () => q, is: () => q, order: () => q, limit: () => Promise.resolve({ data: rows[table] ?? [], error: null }) }; return q; };
   return { reads, from: query };
 }
 
@@ -38,11 +38,14 @@ test('money sections are read only for work areas the business has switched on a
     paygo_accounts: [{ id: 'a1', account_number: 'PG-1', status: 'ACTIVE', paid_until: '2027-01-02', last_payment_at: '2026-12-01', currency: 'ZMW', amount_paid: 1200, full_price: 4800 }],
     paygo_tokens: [{ account_id: 'a1', created_at: '2026-12-01T10:00:00Z', delivery_status: 'SENT' }],
   };
+  rows.collection_allocations = [{ id: 'r1', amount: 200, currency: 'ZMW', confirmed_at: '2026-12-02T10:00:00Z', obligation_id: 'o1', collection_obligations: { description: 'Instalment 3', customer_id: 'c1' } }];
+  rows.paygo_payments = [{ id: 'p1', account_id: 'a1', amount: 70, currency: 'ZMW', received_at: '2026-12-01T09:00:00Z' }];
   const shop = fakeDb(rows);
-  const shopAreas = await customerAreaSummaries(shop, { organizationId: 'org', permissions: ['organization.manage', 'sales.read', 'paygo.read'], operatingContext: { capabilities: ['SALES', 'COLLECTIONS'] } }, 'c1');
+  const shopAreas = await customerAreaSummaries(shop, { organizationId: 'org', permissions: ['organization.manage','payments.manage', 'sales.read', 'paygo.read'], operatingContext: { capabilities: ['SALES', 'COLLECTIONS'] } }, 'c1');
   assert.equal(shopAreas.paygo, undefined, 'PAYGO is off for this business, so accounts are not read');
   assert.ok(!shop.reads.includes('paygo_accounts'));
   assert.equal(shopAreas.payments.open[0].left, 300);
+  assert.deepEqual(shopAreas.received, [{ id: 'r1', at: '2026-12-02T10:00:00Z', currency: 'ZMW', amount: 200, for: 'Instalment 3', source: 'COLLECTIONS', recordId: 'o1' }], 'a payment received shows in the customer history');
   const noPermission = fakeDb(rows);
   const limited = await customerAreaSummaries(noPermission, { organizationId: 'org', permissions: [], operatingContext: { capabilities: ['PAYGO', 'COLLECTIONS', 'SALES'] } }, 'c1');
   assert.deepEqual(limited, {}, 'without permission nothing is read');
@@ -50,4 +53,5 @@ test('money sections are read only for work areas the business has switched on a
   const paygo = fakeDb(rows);
   const paygoAreas = await customerAreaSummaries(paygo, { organizationId: 'org', permissions: ['paygo.read'], operatingContext: { capabilities: ['PAYGO'] } }, 'c1');
   assert.deepEqual(paygoAreas.paygo.accounts[0].lastToken, { at: '2026-12-01T10:00:00Z', deliveryStatus: 'SENT' });
+  assert.deepEqual(paygoAreas.received.map(row => [row.for, row.amount, row.recordId]), [['Account PG-1', 70, 'a1']]);
 });

@@ -9,7 +9,7 @@ const authOrigin=process.env.VITE_SUPABASE_URL,file=name=>fileURLToPath(new URL(
 const key='sb-'+new URL(authOrigin).hostname.split('.')[0]+'-auth-token',org='330b7a3b-7ff1-4df3-a26f-cf5237811089';
 const user={id:'5360a776-a1c4-4314-a479-96cd70dd6c58',email:'owner@example.invalid',aud:'authenticated'};
 const session={access_token:'fixture-only',refresh_token:'fixture-only',expires_at:Math.floor(Date.now()/1000)+3600,user};
-const permissions=['organization.read','organization.manage','customer.read','customer.write','relationship.read','stock.read','stock.write'];
+const permissions=['organization.read','organization.manage','payments.manage','customer.read','customer.write','relationship.read','stock.read','stock.write'];
 const area=(name,label)=>({kind:'NATIVE',key:name,label,authorized:true,enabled:true,readiness:'AVAILABLE'});
 const areas=['CUSTOMER_MANAGEMENT','STOCK'];
 const browser=await chromium.launch({args:['--no-sandbox']});

@@ -5,7 +5,7 @@ import {loadNativeOperationalEvidence,scopeNativeEvidence} from '../server/src/p
 import {buildCanonicalEllieContext} from '../server/src/platform/intelligence/ellie-context-builder.ts';
 import {validateInferenceAgainstContext} from '../server/src/routes/ellie.ts';
 const keys=[...Object.keys(NATIVE_RECORD_DOMAINS),'COLLECTIONS'];
-const permissions=['customer.read','site.read','asset.read','situation.read','work.read','organization.manage'];
+const permissions=['customer.read','site.read','asset.read','situation.read','work.read','organization.manage','payments.manage'];
 const org='organisation-a';
 function database(){
  const rows={};
@@ -86,7 +86,7 @@ test('contract payment terms use the shared evidence boundary and keep financial
  const db=database();db.rows.contract_payment_terms=[{id:'term-1',organization_id:org,contract_id:'contract-1',title:'Final instalment',amount_due:25.5,currency:'ZMW',status:'AGREED',collection_obligation_id:'debt-1'}];
  const full=await loadNativeOperationalEvidence(db,org,permissions,keys);const term=full.evidence.find(e=>e.metadata.sourceKey==='CONTRACT_PAYMENT_TERMS');assert.equal(term.metadata.amountDue,'25.5');assert.equal(term.metadata.collectionObligationId,'debt-1');assert.equal(term.provenance.notAnExecutionReceipt,true);
  assert.equal(scopeNativeEvidence([term],org,['customer.read'],['CONTRACT_MANAGEMENT']).length,0);
- const contractOnly=scopeNativeEvidence([term],org,['organization.manage'],['CONTRACT_MANAGEMENT']);assert.equal(contractOnly[0].metadata.collectionObligationId,undefined);
+ const contractOnly=scopeNativeEvidence([term],org,['organization.manage','payments.manage'],['CONTRACT_MANAGEMENT']);assert.equal(contractOnly[0].metadata.collectionObligationId,undefined);
  assert.equal(scopeNativeEvidence([term],org,permissions,[]).length,0);
 });
 

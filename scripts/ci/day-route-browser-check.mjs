@@ -26,7 +26,7 @@ try {
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     const context = await browser.newContext({ serviceWorkers: 'block', viewport });
     await context.addInitScript(({storageKey, session}) => { localStorage.setItem(storageKey, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', 'owner-org'); }, {storageKey, session});
-    const permissions = ['organization.manage', 'work.read', 'work.execute', 'site.read', 'site.write', 'customer.read', 'asset.read'];
+    const permissions = ['organization.manage','payments.manage', 'work.read', 'work.execute', 'site.read', 'site.write', 'customer.read', 'asset.read'];
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin === authOrigin && url.pathname === '/auth/v1/user') return route.fulfill({json:user});

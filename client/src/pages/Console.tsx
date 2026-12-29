@@ -855,8 +855,8 @@ export default function Console() {
 
   if (!session) return <Navigate to={visitResumeSignInPath(path,location.search)} replace />;
   // Same screen and message as the sign-in check, so opening Enerlectra reads as one step.
-  if (!organizationsReady) return <AppLoading message={startupSlow ? "Finding your workspace is taking longer than usual." : OPENING_MESSAGE}>{startupSlow && <button type="button" className={buttonClass} onClick={() => { setStartupSlow(false); setOrganizationCheck(value => value + 1); void loadOrganizations().catch(() => undefined); }}>Retry organisation check</button>}</AppLoading>;
-  if (organizationLoadError) return <main className="loading-screen"><span role="alert">{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Your Enerlectra identity is recognized, but its access is inactive.' : 'We could not load your organizations.'}</span><p>{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Do not create another account. Ask Enerlectra support to review your existing account access.' : organizationLoadError}</p><button className={buttonClass} onClick={() => void loadOrganizations().catch(() => undefined)}>Retry organization check</button></main>;
+  if (!organizationsReady) return <AppLoading message={startupSlow ? "Finding your workspace is taking longer than usual." : OPENING_MESSAGE}>{startupSlow && <button type="button" className={buttonClass} onClick={() => { setStartupSlow(false); setOrganizationCheck(value => value + 1); void loadOrganizations().catch(() => undefined); }}>Try again</button>}</AppLoading>;
+  if (organizationLoadError) return <main className="loading-screen"><span role="alert">{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Your access to Enerlectra is switched off.' : 'We couldn’t open your workspace.'}</span><p>{organizationLoadError.includes('ACTOR_INACTIVE') ? 'You don’t need a new account. Ask your workspace owner or Enerlectra to switch it back on.' : organizationLoadError}</p><button className={buttonClass} onClick={() => void loadOrganizations().catch(() => undefined)}>Try again</button></main>;
   if (path === '/onboarding' && organizations.length > 0 && !addingBusiness && !settingUpFirstFive) return <Navigate to="/workspace" replace />;
   if (path === '/onboarding' || organizations.length === 0 && path.startsWith('/workspace')) return <main className="workspace-setup cp-workspace cp-workspace-setup">
     <header className="setup-head">
@@ -1072,7 +1072,7 @@ export default function Console() {
       {settingsSection === 'security' ? <OrganizationSecurityCenter onNavigate={openSettingsSection}/> : null}
       {settingsSection === 'sessions' ? <SecuritySessionsSettings/> : null}
       {settingsSection === 'preferences' ? <PersonalPreferencesSettings/> : null}
-      {settingsSection === 'billing' ? permissions.includes('billing.read') || permissions.includes('billing.manage') ? <OrganizationBillingSettings/> : <section className="panel settings-single-column"><h2>Billing</h2><p className="muted">Your role can’t open billing. Ask your workspace owner if you need an invoice.</p></section> : null}
+      {settingsSection === 'billing' ? <OrganizationBillingSettings/> : null}
       {settingsUsesWorkspaceAccess && (settingsAccess === 'loading' ? <p role="status" className="muted">Checking your settings access…</p>
         : settingsAccess === 'error' ? <Panel><p role="alert">We couldn’t check your settings access.</p><button type="button" className={secondaryClass} onClick={() => { setPermissionLookup(undefined); void loadOperatingContext(); }}>Try again</button></Panel>
         : <>

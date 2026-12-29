@@ -11,7 +11,7 @@ const customerId = 'a3799ff0-49ee-4d0c-884f-0877a4d2bbc5';
 const date = '2026-12-11T15:00:00.000Z';
 const user = { id:'79386309-8b53-4718-a16d-56159c57d568', email:'fixture@example.com', aud:'authenticated', role:'authenticated', app_metadata:{}, user_metadata:{}, created_at:date };
 const session = { access_token:'fixture-token', refresh_token:'fixture-refresh', expires_at:Math.floor(Date.now()/1000)+3600, token_type:'bearer', user };
-const permissions = ['paygo.read','organization.read','site.read','site.write','asset.write','customer.read','situation.read','asset.read','relationship.read','organization.manage','work.read','work.execute','work.assign'];
+const permissions = ['paygo.read','organization.read','site.read','site.write','asset.write','customer.read','situation.read','asset.read','relationship.read','organization.manage','payments.manage','work.read','work.execute','work.assign'];
 const keys = ['PAYGO','CUSTOMER_SUPPORT','MONITORING','FIELD_SERVICE','INSTALLATION','SITE_MANAGEMENT','WARRANTY','CUSTOMER_MANAGEMENT','PAYMENT_RECONCILIATION','COMMISSIONING','COLLECTIONS'];
 const assetId = '33fa2c4b-826e-45f5-b137-7bfc07bcd3e8';
 const siteId = '23fa2c4b-826e-45f5-b137-7bfc07bcd3e8';
@@ -49,7 +49,7 @@ try {
       if(!path.startsWith('/api/'))return route.continue();
       if(path==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:orgId,name:'Sample solar team',roles:['OPERATOR']}]}});
       const record={id:caseId,title:'Existing inverter case',status:'OPEN',created_at:date,updated_at:date,customer_id:customerId,site_id:siteId,asset_id:assetId,details:{description:'Known inverter fault',internalFixture:'not user-facing'}};
-      if(path==='/api/organization/context')return route.fulfill({json:{organizationId:orgId,canManage:false,permissions:readOnly?permissions.filter(permission=>!['work.execute','work.assign','organization.manage'].includes(permission)):permissions,capabilityActivation:keys.map(key=>({key,state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[],explanation:'Fixture'})),operatingContext:{profileName:'Service',capabilities:keys,capabilityConfiguration:{},capabilityStatuses:Object.fromEntries(keys.map(key=>[key,'ENABLED'])),policies:{}}}});
+      if(path==='/api/organization/context')return route.fulfill({json:{organizationId:orgId,canManage:false,permissions:readOnly?permissions.filter(permission=>!['work.execute','work.assign','organization.manage','payments.manage'].includes(permission)):permissions,capabilityActivation:keys.map(key=>({key,state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[],explanation:'Fixture'})),operatingContext:{profileName:'Service',capabilities:keys,capabilityConfiguration:{},capabilityStatuses:Object.fromEntries(keys.map(key=>[key,'ENABLED'])),policies:{}}}});
       if(path==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:orgId,capabilities:[],registry:{entries:capabilities,connectionsVisible:true,connections:[]}}});
       if(path==='/api/capability-operations/assignable-members'){
         if(teamUnavailable)return route.fulfill({status:500,json:{error:'Could not load assignable team members',code:'ASSIGNABLE_MEMBERS_FAILED'}});

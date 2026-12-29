@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { loadHomeBriefCounts } from '../server/src/services/homeBriefCounts.ts';
 import { equipmentAlertNotice, overdueNotice } from '../server/src/services/plainNotice.ts';
 import { buildMorningBriefSummary } from '../client/src/lib/home-role-brief.ts';
+import { contactAddress, customerForContact } from '../client/src/lib/contact-match.ts';
 import { NATIVE_RECORD_DOMAINS } from '../server/src/services/nativeRecordDomains.ts';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -23,20 +24,22 @@ function database(totals) {
 }
 
 test('Home counts open cases, visits, alerts and overdue payments where the work is kept', async () => {
-  const db = database({ customer_support_cases: 2, field_service_orders: 3, monitoring_alerts: 1, collection_obligations: 4, customers: 9 });
+  const db = database({ customer_support_cases: 2, field_service_orders: 3, monitoring_alerts: 1, collection_obligations: 4, customers: 9, work_items: 2 });
   const counts = await loadHomeBriefCounts(db, caller(['CUSTOMER_SUPPORT', 'FIELD_SERVICE', 'MONITORING', 'COLLECTIONS'],
-    ['customer.read', 'site.read', 'situation.read', 'payments.manage', 'work.assign']), { openSituations: 1, independentWork: 2 });
+    ['customer.read', 'site.read', 'situation.read', 'payments.manage', 'work.assign', 'work.read']), { openSituations: 1 });
   assert.equal(counts.openWorkCount, 7);
   assert.equal(counts.openSituationsCount, 2);
   assert.equal(counts.overduePaymentsCount, 4);
   assert.equal(counts.customerCount, 9);
+  const other = db.asked.find(call => call.table === 'work_items');
+  assert.ok(other.filters.some(([name, value]) => name === 'or' && /^due_at\.is\.null,due_at\.lte\./.test(value)), 'work planned months ahead is not open work today');
   assert.ok(!('unmatchedPaymentsCount' in counts) && !('activePaygoCount' in counts), 'work areas that are off are left out, not shown as 0');
   for (const call of db.asked) assert.ok(call.filters.some(([name, column, value]) => name === 'eq' && column === 'organization_id' && value === 'org'), call.table);
 });
 
 test('a technician’s Home counts only their own visits and never the business’s money', async () => {
-  const db = database({ customer_support_cases: 5, field_service_orders: 1 });
-  const counts = await loadHomeBriefCounts(db, caller(['CUSTOMER_SUPPORT', 'FIELD_SERVICE', 'COLLECTIONS'], ['customer.read', 'site.read', 'work.execute']), { independentWork: 8 });
+  const db = database({ customer_support_cases: 5, field_service_orders: 1, work_items: 8 });
+  const counts = await loadHomeBriefCounts(db, caller(['CUSTOMER_SUPPORT', 'FIELD_SERVICE', 'COLLECTIONS'], ['customer.read', 'site.read', 'work.execute', 'work.read']));
   assert.equal(counts.openWorkCount, 1);
   assert.ok(!('overduePaymentsCount' in counts));
   const visits = db.asked.find(call => call.table === 'field_service_orders');
@@ -87,4 +90,16 @@ test('screens people use every day carry no system wording', () => {
     .concat(read('../client/src/features/automation/AutomationCenter.tsx')).join('\n');
   for (const phrase of ['Consequence class', 'consequence classes', 'effective permissions', 'lifecycle status', 'tenant-scoped', 'Capability unavailable', 'SOURCE RECORDS', 'Normalized event'])
     assert.ok(!screens.includes(phrase), phrase);
+});
+
+test('a message from a saved address or number suggests that customer, and a shared one suggests nobody', () => {
+  const banda = { id: 'b', name: 'Mrs Banda', email: 'Banda@example.test', phone: '0977000000' };
+  const farm = { id: 'f', name: 'Farm', email: null, phone: '+260 966 111 222' };
+  assert.equal(customerForContact('email:banda@example.test', [banda, farm])?.id, 'b');
+  assert.equal(customerForContact('wa:260966111222', [banda, farm])?.id, 'f');
+  assert.equal(customerForContact('wa:260977000000', [banda, farm])?.id, 'b');
+  assert.equal(customerForContact('email:banda@example.test', [banda, { ...banda, id: 'x' }]), undefined);
+  assert.equal(customerForContact('email:other@example.test', [banda, farm]), undefined);
+  assert.equal(contactAddress('email:banda@example.test'), 'banda@example.test');
+  assert.equal(contactAddress('wa:260966111222'), '+260966111222');
 });

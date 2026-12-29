@@ -354,9 +354,8 @@ export default function PeopleTeamsSettings({
               <article className="role-permission-card" key={role.key}>
                 <h4>{blueprint?.label ?? role.name}</h4>
                 <p className="muted">{blueprint?.summary ?? role.description ?? role.key}</p>
-                <span className="muted">{role.permissions.length} {role.permissions.length === 1 ? 'permission' : 'permissions'}</span>
                 <details>
-                  <summary>View permissions</summary>
+                  <summary>See what this role can do</summary>
                   <ul>
                     {role.permissions.map(permission => (
                       <li key={permission.key}>{permission.description || permission.key.replaceAll('.', ' ').replaceAll('_', ' ')}</li>
@@ -391,7 +390,7 @@ export default function PeopleTeamsSettings({
                   <b>{member.name || member.email || 'Organization member'}</b>
                   <p className="muted">
                     {member.email || 'No email recorded'} ·{' '}
-                    {member.roles.map(role => roleLabel(role.key, role.name)).join(', ') || 'No role'} · {member.membershipStatus}
+                    {member.roles.map(role => roleLabel(role.key, role.name)).join(', ') || 'No role'} · {({ ACTIVE: 'Active', SUSPENDED: 'Paused', REVOKED: 'Removed' } as Record<string, string>)[member.membershipStatus] ?? member.membershipStatus}
                   </p>
                 </div>
                 {!owner && member.membershipStatus === 'ACTIVE' && (
@@ -421,7 +420,8 @@ export default function PeopleTeamsSettings({
                     Reactivate membership
                   </button>
                 )}
-                {owner && <span className="muted">{roleLabel('OWNER', 'Owner')} · transfer separately</span>}
+                
+                {owner && <span className="muted">Contact Enerlectra to change the owner</span>}
               </article>
             );
           })}

@@ -17,7 +17,7 @@ test('configured setup is not green enabled selection; explicit selection enable
 
 test('every Home entry uses the owning operation read permission without granting write permission',()=>{
   for(const key of ORGANIZATION_CAPABILITY_KEYS){
-    const read=key==='COLLECTIONS'?'organization.manage':key==='STOCK'?'stock.read':key==='PAYGO'?'paygo.read':key==='SALES'?'sales.read':NATIVE_RECORD_DOMAINS[key].read;
+    const read=key==='COLLECTIONS'?'payments.manage':key==='STOCK'?'stock.read':key==='PAYGO'?'paygo.read':key==='SALES'?'sales.read':NATIVE_RECORD_DOMAINS[key].read;
     const enabled=discoverWorkspaceCapabilityRegistry([key],[],[read]).nativeCapabilities.find(row=>row.key===key);
     assert.equal(enabled.enabled,true,key);assert.equal(enabled.authorized,true,key);
     assert.equal(enabled.requiredPermission,read,key);

@@ -1038,9 +1038,7 @@ export function createEllieRouter(
           || new Date(a.dueAt ?? a.updatedAt ?? 0).getTime() - new Date(b.dueAt ?? b.updatedAt ?? 0).getTime()
         ).slice(0, 20);
       const attentionItems = situations.slice(0, 10);
-      const counts = await loadHomeBriefCounts(db, tenant, {
-        openSituations: snapshot.openSituationCount, independentWork: routineSummary?.open ?? null,
-      });
+      const counts = await loadHomeBriefCounts(db, tenant, { openSituations: snapshot.openSituationCount });
       return res.json({
         organizationId: tenant.organizationId,
         summary: {

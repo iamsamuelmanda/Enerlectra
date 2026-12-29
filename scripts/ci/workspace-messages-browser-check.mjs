@@ -25,7 +25,7 @@ async function run(mode) {
   const gmailAdmin=mode==='gmail-admin'||gmailPartial;
   const gmailSaved=mode==='gmail-saved';
   const gmail=mode==='gmail'||gmailAdmin||gmailSaved;
-  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply' ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage']:[])];
+  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply' ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage','payments.manage']:[])];
   const contact = { id: contactId, connection_id: connectionId, external_contact_id: 'wa:11111111111', display_name: 'Sample Customer', verification_status: 'VERIFIED' };
   const unused = {...contact, id:otherId, display_name: 'Other Customer'};
   const available = !['denied','unready'].includes(mode);

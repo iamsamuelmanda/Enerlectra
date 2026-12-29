@@ -23,7 +23,7 @@ try{for(const width of [390,1280]){
   if(url.origin!==origin)return route.abort();
   if(!path.startsWith('/api/'))return route.continue();
   if(path==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:org,name:'Fixture',roles:['OWNER']}]}});
-  if(path==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,permissions:['organization.read','organization.manage','site.read','site.write','asset.read','asset.write','work.execute'],capabilityActivation:[{key:'COMMISSIONING',enabled:true,available:true,explanation:'',missingWorkflows:[],missingDependencies:[]}],operatingContext:{profileName:'Fixture',profileConfiguration:{},capabilities:['COMMISSIONING'],policies:{}}}});
+  if(path==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,permissions:['organization.read','organization.manage','payments.manage','site.read','site.write','asset.read','asset.write','work.execute'],capabilityActivation:[{key:'COMMISSIONING',enabled:true,available:true,explanation:'',missingWorkflows:[],missingDependencies:[]}],operatingContext:{profileName:'Fixture',profileConfiguration:{},capabilities:['COMMISSIONING'],policies:{}}}});
   if(path==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[{kind:'NATIVE',key:'COMMISSIONING',label:'Commissioning',authorized:true,enabled:true,readiness:'AVAILABLE'}],connections:[]}}});
   const base='/api/capability-operations/';
   if(path===base+'COMMISSIONING/records/'+runId+'/outcome'){const body=req.postDataJSON();moves.push(body);status=body.status;version++;return route.fulfill({json:{record:run()}});}

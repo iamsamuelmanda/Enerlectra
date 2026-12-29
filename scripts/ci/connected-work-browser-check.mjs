@@ -10,7 +10,7 @@ const id = n => 'cccccccc-0000-4000-8000-' + String(n).padStart(12, '0');
 const [org, connection, customer, site, visit, emailId, waContact, actor] = [1, 2, 3, 4, 5, 6, 7, 8].map(id);
 const user = { id: id(10), aud: 'authenticated', role: 'authenticated', email: 'owner@example.test', app_metadata: {}, user_metadata: {} };
 const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user };
-const owner = ['organization.read', 'organization.manage', 'customer.read', 'customer.write', 'site.read', 'site.write', 'asset.read', 'work.read', 'work.assign', 'work.execute', 'communication.read', 'communication.send', 'recommendation.read'];
+const owner = ['organization.read', 'organization.manage','payments.manage', 'customer.read', 'customer.write', 'site.read', 'site.write', 'asset.read', 'work.read', 'work.assign', 'work.execute', 'communication.read', 'communication.send', 'recommendation.read'];
 const technician = ['organization.read', 'customer.read', 'site.read', 'asset.read', 'work.read', 'work.execute', 'communication.read', 'recommendation.read'];
 const keys = ['FIELD_SERVICE', 'CUSTOMER_MANAGEMENT', 'SITE_MANAGEMENT'];
 const at = '2027-01-12T08:00:00.000Z', stamp = '2027-01-10T08:00:00.000Z';

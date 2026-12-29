@@ -48,11 +48,11 @@ async function run(mode) {
   let enabled = new Set(connected?['CUSTOMER_SUPPORT']:field?['FIELD_SERVICE']:[]);
   const authPermissions = [
     'organization.read','customer.read','site.read','communication.read',
-    ...(returning||lostAccess?[]:customer?['organization.manage', ...(customerDenied?[]:['customer.write'])]:['work.execute','organization.manage']),
+    ...(returning||lostAccess?[]:customer?['organization.manage','payments.manage', ...(customerDenied?[]:['customer.write'])]:['work.execute','organization.manage','payments.manage']),
   ];
   const role=returning?'VIEWER':'OWNER';
   const workAreas = [
-    ['CUSTOMER_SUPPORT','Customer support','customer.read'],['FIELD_SERVICE','Field service','site.read'],['CUSTOMER_MANAGEMENT','Customer management','customer.read'],['WAREHOUSE','Warehouse','organization.manage'],
+    ['CUSTOMER_SUPPORT','Customer support','customer.read'],['FIELD_SERVICE','Field service','site.read'],['CUSTOMER_MANAGEMENT','Customer management','customer.read'],['WAREHOUSE','Warehouse','organization.manage','payments.manage'],
   ];
   const source = {
     key:'whatsapp.inbox',label:'WhatsApp inbox',providerKey:'WHATSAPP_BUSINESS',connectionId:differentOrg,
@@ -164,7 +164,7 @@ async function run(mode) {
         await page.getByText('Opening Enerlectra…',{exact:true}).waitFor();
         await page.getByText('Your workspace took too long to load. Check your connection and try again.',{exact:true}).waitFor({timeout:30000});
         assert.equal(await page.getByRole('heading',{name:'You and your business'}).count(),0);
-        await page.getByRole('button',{name:'Retry organization check',exact:true}).click();
+        await page.getByRole('button',{name:'Try again',exact:true}).click();
         await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
         releaseDiscovery();
         assert.equal(discoveryReads,2);

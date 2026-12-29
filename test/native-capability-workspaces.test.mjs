@@ -107,7 +107,7 @@ test('manual communication recording lives with WhatsApp activity, not in Settin
   const settings = await read('client/src/components/ConnectionsCenter.tsx');
   const activity = await read('client/src/components/CommunicationHistory.tsx');
   assert.doesNotMatch(settings, /RECORD A WHATSAPP INTERACTION/);
-  assert.match(activity, /Record an interaction/);
+  assert.match(activity, /Add a note/);
   assert.match(activity, /communication\.read/);
   assert.match(activity, /createPartyEngagement/);
   assert.match(activity, /listPartyEngagements/);

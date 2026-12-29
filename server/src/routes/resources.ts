@@ -843,10 +843,12 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
   const on = (key: string, permission: string) => t.operatingContext.capabilities.includes(key) && t.permissions.includes(permission);
   const org = t.organizationId;
   const areas: {
+    received?: Array<{ id: string; at: string; currency: string; amount: number; for: string; source: 'COLLECTIONS' | 'PAYGO'; recordId: string }>;
     payments?: { open: Array<{ id: string; description: string; currency: string; left: number; dueAt: string | null; status: string }> };
     paygo?: { accounts: Array<{ id: string; accountNumber: string; status: string; paidUntil: string | null; lastPaymentAt: string | null; currency: string; amountPaid: number; fullPrice: number | null; lastToken: { at: string; deliveryStatus: string } | null }> };
     sales?: { quotes: Array<{ id: string; number: string; status: string; total: number; currency: string }>; invoices: Array<{ id: string; number: string; status: string; total: number; currency: string; dueDate: string | null }> };
   } = {};
+  const received: NonNullable<typeof areas.received> = [];
   const jobs: Promise<void>[] = [];
   if (on('COLLECTIONS', 'payments.manage')) jobs.push((async () => {
     const { data, error } = await db.from('collection_obligations').select('id,description,currency,amount_due,amount_allocated,due_at,status')
@@ -855,6 +857,16 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
     if (error) throw error;
     areas.payments = { open: (data ?? []).map(row => ({ id: row.id, description: row.description, currency: row.currency,
       left: Math.max(0, Number(row.amount_due) - Number(row.amount_allocated)), dueAt: row.due_at ?? null, status: row.status })) };
+  })());
+  // Money that came in, whether the balance is now settled or not, so the customer's history is complete.
+  if (on('COLLECTIONS', 'payments.manage')) jobs.push((async () => {
+    const { data, error } = await db.from('collection_allocations')
+      .select('id,amount,currency,confirmed_at,obligation_id,collection_obligations!inner(description,customer_id)')
+      .eq('organization_id', org).eq('collection_obligations.customer_id', customerId).is('reversed_at', null)
+      .order('confirmed_at', { ascending: false }).limit(20);
+    if (error) throw error;
+    received.push(...(data ?? []).map((row: any) => ({ id: row.id, at: row.confirmed_at, currency: row.currency, amount: Number(row.amount),
+      for: row.collection_obligations.description, source: 'COLLECTIONS' as const, recordId: row.obligation_id })));
   })());
   if (on('PAYGO', 'paygo.read')) jobs.push((async () => {
     const { data, error } = await db.from('paygo_accounts').select('id,account_number,status,paid_until,last_payment_at,currency,amount_paid,full_price')
@@ -865,6 +877,13 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
     const tokens = ids.length ? await db.from('paygo_tokens').select('account_id,created_at,delivery_status')
       .eq('organization_id', org).in('account_id', ids).order('created_at', { ascending: false }).limit(50) : { data: [], error: null };
     if (tokens.error) throw tokens.error;
+    if (ids.length) {
+      const paid = await db.from('paygo_payments').select('id,account_id,amount,currency,received_at')
+        .eq('organization_id', org).in('account_id', ids).order('received_at', { ascending: false }).limit(20);
+      if (paid.error) throw paid.error;
+      received.push(...(paid.data ?? []).map(row => ({ id: row.id, at: row.received_at, currency: row.currency, amount: Number(row.amount),
+        for: 'Account ' + (accounts.find(account => account.id === row.account_id)?.account_number ?? ''), source: 'PAYGO' as const, recordId: row.account_id })));
+    }
     areas.paygo = { accounts: accounts.map(row => {
       const last = (tokens.data ?? []).find(token => token.account_id === row.id);
       return { id: row.id, accountNumber: row.account_number, status: row.status, paidUntil: row.paid_until ?? null, lastPaymentAt: row.last_payment_at ?? null,
@@ -887,5 +906,6 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
     };
   })());
   await Promise.all(jobs);
+  if (received.length) areas.received = received;
   return areas;
 }

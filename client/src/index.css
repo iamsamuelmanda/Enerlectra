@@ -1061,8 +1061,13 @@ section[aria-label="Import settlement statement"] :is(.field-wrap, input[type="f
 .native-record-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px}
 .native-record-filters>:is(.field-wrap:first-child,small,.button-row){grid-column:1/-1}
 .native-record-filters>.field-wrap:nth-last-child(2):nth-child(even){grid-column:1/-1}
-.site-row>.site-row-actions>*{flex:1 1 130px;justify-content:center}
+.site-row>.site-row-actions .button-row{display:contents}
+.site-row>.site-row-actions .button{flex:1 1 130px;justify-content:center}
 }
 .customer-profile .customer-asset-row:is(a){color:inherit;text-decoration:none}
 .customer-profile .customer-asset-row:is(a):hover b{text-decoration:underline}
 #notification-history-title:focus{outline:none}
+.customer-profile .empty-state.compact{min-height:0;padding:6px 0;justify-content:start;text-align:left;place-items:start;align-items:start}
+.security-status-row{gap:8px}
+.workspace-messages .panel>p+:is(.button,div){margin-top:12px}
+.workspace-notification-history .tap-link{text-decoration:underline;text-underline-offset:3px}

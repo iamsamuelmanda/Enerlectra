@@ -46,7 +46,7 @@ try {
         if (org === 'owner-org' && holdProfile) { profileStarted(); await profileWait; }
         if (org === 'owner-org' && fail) return route.fulfill({status:503,json:{error:'Temporary outage'}});
         const canManage = org === 'owner-org';
-        const permissions = canManage ? ['organization.manage', 'recommendation.read', 'audit.read', 'action.authorize']
+        const permissions = canManage ? ['organization.manage','payments.manage', 'recommendation.read', 'audit.read', 'action.authorize']
           : org === 'people-org' ? ['organization.members.manage'] : [];
         return route.fulfill({json:{organizationId:org, canManage, permissions, canReadNotifications:canManage,
           operatingContext:{profileName:'Sample operating profile', capabilities:[], profileConfiguration:{}}, capabilityActivation:[]}});

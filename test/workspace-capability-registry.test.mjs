@@ -201,13 +201,13 @@ test('native capability registry points to the capability environment, never a g
 });
 
 
-test('native financial work areas use the existing organisation management access rule',()=>{
-  for(const permissions of [['organization.manage'],['organization.read','work.read']]){
+test('money work areas open for the owner and the finance role only',()=>{
+  for(const permissions of [['payments.manage'],['organization.read','work.read']]){
     const registry=discoverWorkspaceCapabilityRegistry(['PAYMENT_RECONCILIATION','COLLECTIONS'],[],permissions);
     for(const key of ['PAYMENT_RECONCILIATION','COLLECTIONS']){
       const entry=registry.nativeCapabilities.find(item=>item.key===key);
-      assert.equal(entry.requiredPermission,'organization.manage');
-      assert.equal(entry.authorized,permissions.includes('organization.manage'));
+      assert.equal(entry.requiredPermission,'payments.manage');
+      assert.equal(entry.authorized,permissions.includes('payments.manage'));
     }
   }
 });

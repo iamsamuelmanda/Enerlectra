@@ -9,7 +9,7 @@ const STATE: Record<ConnectorJobTool['state'], string> = {
   CONNECTED: 'Connected, not used yet', WORKING: 'Working', NEEDS_ATTENTION: 'Needs attention',
 };
 const NAMES: Record<string, string> = {
-  GOOGLE_WORKSPACE: 'Google Workspace', WHATSAPP_BUSINESS: 'WhatsApp Business',
+  GOOGLE_WORKSPACE: 'Google', WHATSAPP_BUSINESS: 'WhatsApp Business',
   PAWAPAY_MOBILE_MONEY: 'pawaPay', AFRICAS_TALKING_SMS: 'Africa’s Talking SMS',
   PHONE_SMS_GATEWAY: 'Your business phone (SMS)', MCP_APP: 'Connected apps',
 };

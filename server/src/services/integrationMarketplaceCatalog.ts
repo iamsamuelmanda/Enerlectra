@@ -53,7 +53,7 @@ export type MarketplaceProvider = {
 const providerCatalog: readonly MarketplaceProvider[] = [
   {
     providerKey: 'GOOGLE_WORKSPACE',
-    name: 'Google Workspace',
+    name: 'Google',
     category: 'MESSAGING',
     workAreas: [workArea.relationships, workArea.support],
     connectionMethod: 'ONE_GOOGLE_ACCOUNT_OAUTH',

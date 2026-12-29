@@ -23,7 +23,7 @@ try {
     let enabled = ['MONITORING'];
     let profileConfiguration = { operating_model_description: 'We sell solar kits in Lusaka' };
     const puts = [];
-    const contextData = () => ({ organizationId: 'owner-org', canManage: true, permissions: ['organization.manage'], canReadNotifications: true,
+    const contextData = () => ({ organizationId: 'owner-org', canManage: true, permissions: ['organization.manage','payments.manage'], canReadNotifications: true,
       capabilityActivation: [], operatingContext: { profileName: 'Sample profile', profileConfiguration, capabilities: [...enabled],
         capabilityConfiguration: {}, capabilityStatuses: Object.fromEntries(enabled.map(key => [key, 'ENABLED'])), policies: {} } });
     await context.route('**/*', async route => {

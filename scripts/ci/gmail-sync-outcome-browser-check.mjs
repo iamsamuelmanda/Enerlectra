@@ -33,7 +33,7 @@ try {
       if(!p.startsWith('/api/'))return route.continue();
       if(p==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:scope,name:'QA Gmail',roles:['OWNER']}]}});
       if(p==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,
-        permissions:['organization.manage','communication.read','communication.send'],operatingContext:{capabilities:[]},capabilityActivation:[]}});
+        permissions:['organization.manage','payments.manage','communication.read','communication.send'],operatingContext:{capabilities:[]},capabilityActivation:[]}});
       if(p==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[capability],
         registry:{entries:[],connections:[],connectedCapabilities:[capability]}}});
       if(p==='/api/communications/messages')return route.fulfill({json:{messages:mode==='empty'?[]:[original],nextBefore:null}});
