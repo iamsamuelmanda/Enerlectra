@@ -165,3 +165,5 @@
  .google-app-row{grid-template-columns:24px minmax(0,1fr);gap:4px 10px}
  .google-app-row>.button{grid-column:2;justify-self:start;max-width:100%}
 }
+.google-account-history{border-top:1px solid var(--line,#dfe3da);margin-top:10px}
+.google-account-history>summary{cursor:pointer;min-height:44px;padding:12px 0;font-size:.875rem;overflow-wrap:anywhere}
