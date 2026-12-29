@@ -41,6 +41,7 @@ import { createAgreementRelationshipsRouter } from './routes/agreementRelationsh
 import { createPartyRelationshipsRouter } from './routes/partyRelationships.js';
 import { createEllieRouter } from './routes/ellie.js';
 import { createEllieTranscriptionRouter } from './routes/ellieTranscription.js';
+import { phoneAlertsAfterSaving } from './services/visitAlerts.js';
 import { createEllieNotificationsRouter } from './routes/ellieNotifications.js';
 import { startEllieOperationalLearning } from './services/ellieOperationalLearning.js';
 import { startEllieModelProbe } from './services/ellieModelProbe.js';
@@ -467,6 +468,7 @@ app.use('/api/agent-event-triggers', createAgentEventTriggersRouter(supabase, su
 // Follow Enerlectra Market by email (migration 263); the deal routes above are mounted at /api/public/market.
 app.use('/api/public/market/follow', createPublicMarketFollowRouter(supabase));
 app.use('/api/agent-schedules', createAgentScheduleTriggersRouter(supabase, supabase));
+app.use('/api', phoneAlertsAfterSaving(supabase));
 app.use('/api/operations', createOperationsRouter(supabase));
 app.use('/api/organization/context', createOrganizationContextRouter(supabase));
 app.use('/api/organization/members', createOrganizationMembersRouter(supabase, supabase));

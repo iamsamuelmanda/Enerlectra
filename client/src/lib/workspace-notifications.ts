@@ -6,7 +6,7 @@ export const NOTIFICATION_HISTORY = '/workspace/notifications';
 export type WorkspaceNotification = {
   id: string; notification_type: string; title: string; body: string;
   active?: boolean; href?: string; created_at: string; readAt: string | null;
-  notificationSource?: 'legacy' | 'verified_outcome' | 'native_contract';
+  notificationSource?: string;
 };
 
 type Phase = 'loading' | 'ready' | 'denied' | 'access-error' | 'offline' | 'error';
@@ -16,14 +16,20 @@ export function isUnreadNotification(item: WorkspaceNotification) {
   return item.readAt === null && item.active !== false;
 }
 
-// Use the record link supplied by the canonical feed only for the known provider
-// shape. Generic notices do not imply a route, severity or operational action.
-export function notificationRecordPath(item: WorkspaceNotification): string | null {
-  const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-  return item.active !== false && item.notificationSource === 'native_contract' && item.notification_type === 'CONTRACT_ACTION_DUE'
-    && typeof item.href === 'string'
-    && new RegExp('^/workspace/capabilities/CONTRACT_MANAGEMENT\\?recordId='+uuid+'&actionId='+uuid+'$', 'i').test(item.href)
-    ? item.href : null;
+// Follow a record link from the server only when it is one of our own record pages.
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const recordPage = (areas: string, key: string) => new RegExp('^/workspace/capabilities/(?:' + areas + ')\\?' + key + '=' + uuid + '$', 'i');
+const LINKS: Record<string, [RegExp, string]> = {
+  CONTRACT_ACTION_DUE: [new RegExp('^/workspace/capabilities/CONTRACT_MANAGEMENT\\?recordId=' + uuid + '&actionId=' + uuid + '$', 'i'), 'Open contract action'],
+  WARRANTY_EXPIRY: [recordPage('WARRANTY', 'coverageId'), 'Open warranty'],
+  EQUIPMENT_ALERT: [recordPage('MONITORING', 'recordId'), 'Open alert'],
+  PORTFOLIO_REPORT_DELIVERED: [recordPage('PORTFOLIO_REPORTING', 'recordId'), 'Open report'],
+  COLLECTIONS_OVERDUE: [recordPage('COLLECTIONS', 'recordId'), 'Open payment'],
+  VISIT_ASSIGNED: [recordPage('FIELD_SERVICE', 'recordId'), 'Open visit'],
+};
+export function notificationRecordLink(item: WorkspaceNotification): { to: string; label: string } | null {
+  const link = LINKS[item.notification_type];
+  return link && item.active !== false && typeof item.href === 'string' && link[0].test(item.href) ? { to: item.href, label: link[1] } : null;
 }
 
 const emptyItems: WorkspaceNotification[] = [];

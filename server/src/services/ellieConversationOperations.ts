@@ -89,8 +89,10 @@ export type ConnectedReadTool={appName:string;toolName:string;description:string
 export function createEllieConversationOperationRegistry(
  tenant:TenantContext,loadCurrentTenant:()=>Promise<TenantContext>,writeProposal:ProposalWriter,
  connectedTools:readonly ConnectedReadTool[]=[],
+ options:{readOnly?:boolean}={},
 ){
- const definitions=listRegisteredCapabilityInvocations().filter(d=>d.description&&d.inputSchema&&allowed(d,tenant));
+ // Ordinary conversation reads only: it is never offered an operation that could become a change.
+ const definitions=options.readOnly?[]:listRegisteredCapabilityInvocations().filter(d=>d.description&&d.inputSchema&&allowed(d,tenant));
  const byTool=new Map(definitions.map(d=>[d.adapterKey.toLowerCase(),d]));
  if(byTool.size!==definitions.length)throw new Error('ELLIE_OPERATION_TOOL_COLLISION');
  // Tools from connected apps only read; they run straight away, and only for people who can ask Ellie.

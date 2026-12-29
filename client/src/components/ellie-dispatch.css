@@ -259,3 +259,9 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* On a phone the message box and Send sit clear of the menu at the bottom. */
+@media (max-width: 760px) {
+  .ellie-dispatch.ellie-page .ellie-dialog {height: calc(100dvh - 168px - env(safe-area-inset-bottom, 0px)); min-height: 20rem;}
+}
+.ellie-dispatch .ellie-open-tools {margin-block: 12px 10px;}

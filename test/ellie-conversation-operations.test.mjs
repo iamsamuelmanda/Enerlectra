@@ -109,3 +109,13 @@ test('with rollout unset, ordinary conversation exposes no unlaunchable write to
  const t=tenant(), registry=createEllieConversationOperationRegistry(t,async()=>{throw Error('Do not reload authority when disabled');},async()=>{throw Error('Do not write when disabled');});
  assert.deepEqual(registry.toolDefinitions(context(t)),[]);
 });
+
+test('ordinary conversation may ask a connected app to read, and is never offered a change',async()=>{
+ const t=tenant();t.permissions=[...new Set([...t.permissions,'recommendation.generate'])];let reads=0;
+ const registry=createEllieConversationOperationRegistry(t,async()=>t,async()=>{throw Error('Nothing may be proposed');},
+  [{appName:'Site notes',toolName:'find_note',description:'Find a note.',inputSchema:{type:'object'},run:async()=>{reads++;return {text:'Gate code changed'};}}],{readOnly:true});
+ const offered=registry.toolDefinitions(context(t)).map(tool=>tool.function.name);
+ assert.equal(offered.length,1);assert.match(offered[0],/find_note/);
+ assert.equal((await registry.invoke(offered[0],{},context(t))).status,'SUCCEEDED');assert.equal(reads,1);
+ assert.equal((await registry.invoke('create_customer',{name:'Acme'},context(t))).status,'DENIED');
+});

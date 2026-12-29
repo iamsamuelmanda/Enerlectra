@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
+import { markVisitAlertRead, phoneAlertKeys, pushEndpoint, readVisitAlerts } from '../services/visitAlerts.js';
 import { PORTFOLIO_DELIVERY_NOTICE } from '../services/portfolioDeliveryNotice.js';
 
 type RouteRequest = Request & { requestId?: string };
@@ -9,7 +10,7 @@ export const NOTIFICATION_PREFERENCE_TYPES = [
   'TRUSTED_EVENT_REVIEW_STARTED','SCHEDULED_OPERATIONAL_REVIEW_STARTED',
   'ELLIE_APPROVAL_REQUIRED','ELLIE_REVIEW_COMPLETED','ELLIE_REVIEW_FAILED',
   'ELLIE_REVIEW_RECOVERY_REQUIRED','VERIFIED_OPERATIONAL_OUTCOME','CONTRACT_ACTION_DUE',
-  'WARRANTY_EXPIRY','EQUIPMENT_ALERT','PORTFOLIO_REPORT_DELIVERED','COLLECTIONS_OVERDUE',
+  'WARRANTY_EXPIRY','EQUIPMENT_ALERT','PORTFOLIO_REPORT_DELIVERED','COLLECTIONS_OVERDUE','VISIT_ASSIGNED',
 ] as const;
 export const REQUIRED_NOTIFICATION_PREFERENCE_TYPES = new Set<string>([
   'ELLIE_APPROVAL_REQUIRED','ELLIE_REVIEW_FAILED','ELLIE_REVIEW_RECOVERY_REQUIRED',
@@ -57,12 +58,17 @@ export function canReadCollectionOverdue(context: NotificationContext): boolean 
   return process.env.COLLECTIONS_OVERDUE_NOTIFICATIONS_ENABLED === 'true'
     && context.permissions.includes('organization.manage') && context.operatingContext.capabilities.includes('COLLECTIONS');
 }
+/** Whoever carries out visits is told about their own. */
+export function canReadVisitAlerts(context: NotificationContext): boolean {
+  return context.permissions.includes('site.read') && context.permissions.includes('work.execute') && context.operatingContext.capabilities.includes('FIELD_SERVICE');
+}
 function notificationTypeAllowed(context: NotificationContext, type: string): boolean {
   if (type === 'CONTRACT_ACTION_DUE') return canReadContractReminders(context);
   if (type === 'WARRANTY_EXPIRY') return canReadWarrantyReminders(context);
   if (type === 'EQUIPMENT_ALERT') return canReadMonitoringAlerts(context);
   if (type === 'PORTFOLIO_REPORT_DELIVERED') return canReadPortfolioDeliveries(context);
   if (type === 'COLLECTIONS_OVERDUE') return canReadCollectionOverdue(context);
+  if (type === 'VISIT_ASSIGNED') return canReadVisitAlerts(context);
   return context.permissions.includes('recommendation.read');
 }
 
@@ -181,6 +187,36 @@ export function createEllieNotificationsRouter(authDb: SupabaseClient, serviceDb
     } catch (error) { return handleError(error, res); }
   });
 
+  // Alerts on this phone while Enerlectra is closed. A phone belongs to whoever turned it on last.
+  router.get('/phone', async (req: RouteRequest, res: Response) => {
+    try {
+      const context = await tenant(req);
+      return res.json({ publicKey: canReadVisitAlerts(context) ? phoneAlertKeys()?.publicKey ?? null : null });
+    } catch (error) { return handleError(error, res); }
+  });
+  router.put('/phone', async (req: RouteRequest, res: Response) => {
+    try {
+      const context = await tenant(req);
+      if (!canReadVisitAlerts(context) || !phoneAlertKeys()) return res.status(403).json({ error: 'Phone alerts aren’t available for your role here.', code: 'PHONE_ALERTS_UNAVAILABLE' });
+      const endpoint = pushEndpoint(req.body?.endpoint);
+      if (!endpoint) return res.status(400).json({ error: 'This browser can’t receive alerts.', code: 'PHONE_ALERTS_UNSUPPORTED' });
+      const { error } = await serviceDb.from('actor_push_devices').upsert({ actor_id: context.actorId, endpoint }, { onConflict: 'endpoint' });
+      if (error) throw error;
+      return res.json({ on: true });
+    } catch (error) { return handleError(error, res); }
+  });
+  router.post('/phone/off', async (req: RouteRequest, res: Response) => {
+    try {
+      const context = await tenant(req);
+      const endpoint = pushEndpoint(req.body?.endpoint);
+      if (endpoint) {
+        const { error } = await serviceDb.from('actor_push_devices').delete().eq('actor_id', context.actorId).eq('endpoint', endpoint);
+        if (error) throw error;
+      }
+      return res.json({ on: false });
+    } catch (error) { return handleError(error, res); }
+  });
+
   router.get('/', async (req: RouteRequest, res: Response) => {
     try {
       const context = await requireRead(req, res);
@@ -265,6 +301,8 @@ export function createEllieNotificationsRouter(authDb: SupabaseClient, serviceDb
         overdueRows = Array.isArray(result.data) ? result.data : [];
       }
 
+      const visitRows = canReadVisitAlerts(context) ? await readVisitAlerts(serviceDb, context.organizationId, context.actorId) : [];
+
       const { data: preferenceRows, error: preferenceError } = await serviceDb.from('actor_notification_preferences')
         .select('notification_type,enabled').eq('organization_id', context.organizationId).eq('actor_id', context.actorId);
       if (preferenceError) throw preferenceError;
@@ -283,7 +321,8 @@ export function createEllieNotificationsRouter(authDb: SupabaseClient, serviceDb
         .map((item:any) => ({...item,...PORTFOLIO_DELIVERY_NOTICE,notificationSource:'portfolio_delivery' as const,href:'/workspace/capabilities/PORTFOLIO_REPORTING?recordId='+encodeURIComponent(item.report_id)}));
       const overdue = overdueRows.filter((item:any) => notificationVisible(item.notification_type, disabledTypes))
         .map((item:any) => ({...item,body:typeof item.body==='string'&&item.body.startsWith('Outstanding when this reminder was created: ')?item.body:'Open Collections to see the current outstanding balance and review the follow-up.',notificationSource:'collections_overdue' as const,href:'/workspace/capabilities/COLLECTIONS?recordId='+encodeURIComponent(item.obligation_id)}));
-      const notifications = [...legacy, ...verified, ...native, ...warranty, ...alerts, ...deliveries, ...overdue]
+      const notifications = [...legacy, ...verified, ...native, ...warranty, ...alerts, ...deliveries, ...overdue,
+        ...visitRows.filter(item => notificationVisible(item.notification_type, disabledTypes))]
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
         .slice(0, 50);
 
@@ -314,7 +353,7 @@ export function createEllieNotificationsRouter(authDb: SupabaseClient, serviceDb
           deliveryChannel: 'IN_APP',
           deliveryStatus: 'AVAILABLE_IN_APP',
           readAt: item.notificationSource === 'warranty_expiry' || item.notificationSource === 'monitoring_alert'
-            || item.notificationSource === 'portfolio_delivery' || item.notificationSource === 'collections_overdue'
+            || item.notificationSource === 'portfolio_delivery' || item.notificationSource === 'collections_overdue' || item.notificationSource === 'visit'
             ? item.read_at ?? null
             : readById.get(item.id) ?? null,
         })),
@@ -453,6 +492,11 @@ export function createEllieNotificationsRouter(authDb: SupabaseClient, serviceDb
           if (error) throw error;
           return res.json({ success: true, notificationId: data.id, readAt: data.read_at });
         }
+      }
+
+      if (canReadVisitAlerts(context)) {
+        const read = await markVisitAlertRead(serviceDb, context.organizationId, context.actorId, notificationId);
+        if (read) return res.json({ success: true, notificationId: read.id, readAt: read.read_at });
       }
 
       if (!context.permissions.includes('recommendation.read') || process.env.ELLIE_VERIFIED_OUTCOME_NOTIFICATIONS_ENABLED !== 'true') {

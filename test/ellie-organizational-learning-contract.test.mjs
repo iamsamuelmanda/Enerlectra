@@ -14,7 +14,7 @@ test('Ellie conversation is conditioned on tenant-scoped organisational memory',
   assert.match(route, /resourceIds: \[\.\.\.new Set\(resourceIds\)\]/);
   assert.match(route, /buildCanonicalEllieContext\(\s*tenant,\s*queue,\s*memories/);
   // Ordinary conversation stays on the injectable, tool-free inference call.
-  assert.match(route, /infer\(promptWithHistory,\s*JSON\.stringify\(\{\s*\.\.\.context,\s*connectedToolGuidance,\s*businessPulse,\s*ellieProposals,?\s*\}\),\s*undefined,\s*await ellieInferenceOptions\(db\)\)/);
+  assert.match(route, /conversationContext = JSON\.stringify\(\{\s*\.\.\.context,\s*workspaceTools: tools\.workspaceTools,\s*connectedToolGuidance,\s*businessPulse,\s*ellieProposals,?\s*\}\)[\s\S]*?infer\(promptWithHistory, conversationContext, undefined, inferenceOptions\)/);
   // The explicit action flow is the only route that may expose a model-facing operation.
   assert.match(route, /askEllieStructured\(promptWithHistory, JSON\.stringify\(context\),/);
   assert.match(route, /Previous messages in this same conversation/);
@@ -184,7 +184,7 @@ test('Ellie persists user and assistant turns and reuses bounded conversation co
   assert.match(route, /boundedHistory\.reverse\(\)/);
   assert.match(route, /Previous messages in this same conversation/);
   assert.match(route, /Current user message/);
-  assert.match(route, /infer\(promptWithHistory,\s*JSON\.stringify\(\{\s*\.\.\.context,\s*connectedToolGuidance,\s*businessPulse,\s*ellieProposals,?\s*\}\),\s*undefined,\s*await ellieInferenceOptions\(db\)\)/);
+  assert.match(route, /conversationContext = JSON\.stringify\(\{\s*\.\.\.context,\s*workspaceTools: tools\.workspaceTools,\s*connectedToolGuidance,\s*businessPulse,\s*ellieProposals,?\s*\}\)[\s\S]*?infer\(promptWithHistory, conversationContext, undefined, inferenceOptions\)/);
 });
 
 test('Ellie workspace can switch saved conversations without racing initial restore', () => {

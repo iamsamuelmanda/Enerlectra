@@ -31,6 +31,22 @@ export async function withSites(db: SupabaseClient, organizationId: string, rows
   const sites = new Map((data ?? []).map((site: any) => [site.id, site]));
   return rows.map(row => ({ ...row, site_name: sites.get(row.site_id)?.name, site_address: sites.get(row.site_id)?.address }));
 }
+/** Planned jobs this person may see, between two moments. `only` limits visits to one technician. */
+export async function jobsBetween(db: SupabaseClient, tenant: { organizationId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } },
+  from: string, to: string, timeZone: string, only: string | null): Promise<Job[]> {
+  const keys = (Object.keys(PLANNED) as PlannedKey[]).filter(key => jobsVisible(tenant, key));
+  const found = await Promise.all(keys.map(async key => {
+    const at = PLANNED[key].timed ? 'scheduled_start' : 'due_at';
+    let query: any = db.from(PLANNED[key].table).select(plannedColumns(key)).eq('organization_id', tenant.organizationId);
+    if (only && key === 'FIELD_SERVICE') query = query.eq('assigned_to', only);
+    const { data, error } = await query.gte(at, from).lt(at, to).not('status', 'in', '(' + OFF_CALENDAR.join(',') + ')').order(at).limit(500);
+    if (error) throw new CalendarError('CALENDAR_UNAVAILABLE', 503);
+    return (await withSites(db, tenant.organizationId, data ?? [])).map(row => toJob(key, row, timeZone));
+  }));
+  return found.flat().filter((job): job is Job => Boolean(job)).sort((a, b) => a.start.localeCompare(b.start));
+}
+export const jobsVisible = (tenant: { permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } }, key: PlannedKey) =>
+  tenant.permissions.includes('site.read') && tenant.operatingContext.capabilities.includes(key);
 export const jobEvent = (job: Job): EventInput => ({ title: (job.label + ': ' + job.title).slice(0, 250), start: job.start, end: job.end, allDay: job.allDay,
   location: (job.address || job.site).slice(0, 500), notes: 'From Enerlectra' + (job.site ? '\nSite: ' + job.site : '') });
 

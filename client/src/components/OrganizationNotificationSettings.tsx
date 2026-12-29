@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Lock, RefreshCw } from 'lucide-react';
 import { apiGet, apiPut } from '@/lib/api';
+import PhoneAlerts from './PhoneAlerts';
 type Preference = { notificationType: string; enabled: boolean; mandatory: boolean };
 const LABELS: Record<string,{title:string;description:string}> = {
   TRUSTED_EVENT_REVIEW_STARTED:{title:'Ellie is looking into something',description:'When Ellie starts looking at something that happened, like a payment or an alert.'},
@@ -14,6 +15,7 @@ const LABELS: Record<string,{title:string;description:string}> = {
   EQUIPMENT_ALERT:{title:'Equipment alerts',description:'When monitoring reports a problem with equipment you can see.'},
   PORTFOLIO_REPORT_DELIVERED:{title:'Report reminders',description:'When it is time to run a saved report.'},
   COLLECTIONS_OVERDUE:{title:'Overdue payments',description:'When a customer’s payment is late, and again after 7 and 30 days.'},
+  VISIT_ASSIGNED:{title:'Your visits',description:'When a visit is given to you, moved, cancelled or given to someone else.'},
   VERIFIED_OPERATIONAL_OUTCOME:{title:'Work confirmed done',description:'When finished work has been checked and confirmed.'},
 };
 export default function OrganizationNotificationSettings(){
@@ -39,6 +41,7 @@ export default function OrganizationNotificationSettings(){
   return <section className="panel settings-single-column">
     <p className="muted">Choose what you’re told about. This only changes your own feed.</p>
     <div className="notice"><Lock size={15}/> Approvals, checks Ellie couldn’t finish and things that need fixing always stay on, so nothing important is missed.</div>
+    <PhoneAlerts/>
     {loading?<p className="muted">Loading notification preferences…</p>:<>
       {error?<div className="notice" role="alert">{/^[A-Z_]+$/.test(error)?'Your notification choices could not be loaded.':error}</div>:null}{success?<div className="notice">{success}</div>:null}
       <div className="settings-list">{preferences.map(item=><label className="settings-row" key={item.notificationType}>

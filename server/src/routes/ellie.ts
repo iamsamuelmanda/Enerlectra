@@ -26,6 +26,7 @@ import {CapabilityInvocationError} from '../services/capabilityInvocationRegistr
 import { ellieProviderErrorResponse } from '../services/ellieProviderErrors.js';
 import {createRequestScopedSupabaseClient} from '../platform/supabase/request-client.js';
 import { loadEllieConnectedAppTools } from './connectedApps.js';
+import { loadEllieToolContext } from '../services/ellieToolContext.js';
 import {createConversationActionProposalWriter,createEllieConversationOperationRegistry,
  readConversationActionReferences} from '../services/ellieConversationOperations.js';
 // Ellie's platform model choice (migration 248); empty means the environment decides.
@@ -118,7 +119,7 @@ async function loadQueue(
 }
 
 // The latest authorized connected records feed Ellie’s cross-provider context.
-// Selected Sheets cells have their own guarded, revision-bound tool reader.
+// Spreadsheet cells and calendar events are read live, for the question asked (ellieToolContext).
 export function readEllieConnectedSourceRecords(db: SupabaseClient, organizationId: string, connectionIds: string[]) {
   return db.from('integration_source_records')
     .select('id,connection_id,resource_key,external_record_id,entity_type,source_uri,current_normalized,last_seen_at')
@@ -265,7 +266,7 @@ async function loadOperationalDigest(
   const communicationContactIds = [...new Set((communicationMessages ?? []).map((message:any)=>message.contact_id).filter(Boolean))] as string[];
   const { data: communicationContacts, error: communicationContactsError } = communicationContactIds.length
     ? await db.from('communication_contacts')
-        .select('id,customer_id,verification_status')
+        .select('id,customer_id,verification_status,display_name,external_contact_id')
         .eq('organization_id',organizationId).in('id',communicationContactIds)
     : { data:[], error:null };
   if (communicationContactsError) throw communicationContactsError;
@@ -275,7 +276,7 @@ async function loadOperationalDigest(
       provider_message_id:string|null; message_type:string; text_body:string|null; content:Record<string,unknown>|null;
       delivery_status:string; occurred_at:string; provenance:Record<string,unknown>|null;
     }>,
-    (communicationContacts ?? []) as Array<{id:string;customer_id:string|null;verification_status:string}>,
+    (communicationContacts ?? []) as Array<{id:string;customer_id:string|null;verification_status:string;display_name?:string|null;external_contact_id?:string|null}>,
     permissions,
   );
   const connectedEvidence = [...connectedSourceEvidence,...communicationEvidence];
@@ -1300,12 +1301,15 @@ export function createEllieRouter(
       }
 
       let connectionEvidenceUnavailable = false;
-      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance] = await Promise.all([
+      const previousQuestion = conversationHistory.filter(item => item.role === 'USER').at(-1)?.content ?? '';
+      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance, tools, connectedAppTools] = await Promise.all([
         loadQueue(db, tenant.organizationId, tenant.permissions),
         loadOrganizationSnapshot(db, tenant.organizationId, tenant.permissions),
         loadOperationalDigest(db, tenant.organizationId, tenant.permissions, tenant.operatingContext.capabilities, tenant.actorId,
           () => { connectionEvidenceUnavailable = true; }),
         loadConversationToolGuidance(db, tenant.organizationId, tenant.operatingContext.capabilities, tenant.permissions),
+        loadEllieToolContext(db, tenant, message, previousQuestion),
+        loadEllieConnectedAppTools(db, tenant.organizationId, tenant.actorId).catch(() => []),
       ]);
       const connectedToolGuidance = connectionEvidenceUnavailable
         ? { rule: checkedToolGuidance.rule, status: 'UNAVAILABLE' as const, workAreas: [],
@@ -1360,12 +1364,23 @@ export function createEllieRouter(
       // This endpoint is conversation-only. Keep model inference separate from
       // governed proposal/execution routes: a grounded target is a reference,
       // not consent to publish a recommendation or create operational work.
-      const rawInference = await infer(promptWithHistory, JSON.stringify({
+      const conversationContext = JSON.stringify({
         ...context,
+        workspaceTools: tools.workspaceTools,
         connectedToolGuidance,
         businessPulse,
         ellieProposals,
-      }), undefined, await ellieInferenceOptions(db));
+      });
+      const inferenceOptions = await ellieInferenceOptions(db);
+      const answer = () => infer(promptWithHistory, conversationContext, undefined, inferenceOptions);
+      // Apps the business added itself are asked while Ellie answers, and only to read.
+      // If that doesn't work out she still answers from everything else.
+      const rawInference = connectedAppTools.length ? await infer(promptWithHistory, conversationContext, {
+        registry: createEllieConversationOperationRegistry(tenant, () => resolver.resolve({
+          accessToken: bearer(req), organizationId: tenant.organizationId, correlationId: tenant.correlationId, requestId: tenant.requestId, source: 'api',
+        }), async () => { throw new Error('ELLIE_CONVERSATION_READ_ONLY'); }, connectedAppTools, { readOnly: true }),
+        context: { organizationId: tenant.organizationId, actorId: tenant.actorId, permissions: new Set(tenant.permissions) },
+      }, inferenceOptions).catch(answer) : await answer();
       const inference = normalizeInferenceForConversation(rawInference);
       dropUnknownInferenceReferences(inference, context);
       validateInferenceAgainstContext(inference, context);
@@ -1382,6 +1397,7 @@ export function createEllieRouter(
             evidenceUsed: inference.evidenceUsed,
             memoryCount: memories.length,
             targetSituationId: inference.targetSituationId ?? null,
+            openTools: tools.openTools,
           },
         });
         if (saveAssistantError) throw saveAssistantError;
@@ -1392,6 +1408,7 @@ export function createEllieRouter(
       return res.json({
         recommendation: null,
         inference,
+        openTools: tools.openTools,
         memoryCount: memories.length,
         organizationId: tenant.organizationId,
         conversationId,

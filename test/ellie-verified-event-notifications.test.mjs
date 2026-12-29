@@ -38,7 +38,8 @@ test('notification reads are isolated by authenticated tenant and actor and rema
   assert.match(route, /onConflict: 'organization_id,notification_id,actor_id'/);
   assert.match(route, /router\.post\('\/:notificationId\/read'/);
   assert.match(route, /router\.put\('\/preferences'/);
-  assert.equal((route.match(/router\.put\(/g) || []).length, 1);
+  // Preferences, and turning alerts on for the person's own phone.
+  assert.deepEqual([...route.matchAll(/router\.put\('([^']+)'/g)].map(match => match[1]).sort(), ['/phone', '/preferences']);
   assert.doesNotMatch(route, /router\.(patch|delete)\(/);
 });
 

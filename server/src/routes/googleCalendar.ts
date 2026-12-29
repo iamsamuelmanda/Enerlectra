@@ -3,7 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { CalendarError, calendarEventId, openCalendar, parseEventInput } from '../services/googleCalendar.js';
-import { calendarConnections, DEFAULT_ZONE, isPlanned, jobEvent, OFF_CALENDAR, PLANNED, plannedColumns, toJob, withSites, type Job, type PlannedKey } from '../services/calendarJobs.js';
+import { calendarConnections, DEFAULT_ZONE, isPlanned, jobEvent, jobsBetween, jobsVisible, OFF_CALENDAR, PLANNED, plannedColumns, toJob, withSites, type PlannedKey } from '../services/calendarJobs.js';
 import { fieldVisitAssigneeScope } from '../services/fieldVisitAccess.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -34,24 +34,11 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
     return openCalendar(row.credential_ciphertext as string);
   }
 
-  function visible(tenant: Tenant, key: PlannedKey) {
-    return tenant.permissions.includes('site.read') && tenant.operatingContext.capabilities.includes(key);
-  }
   function jobQuery(tenant: Tenant, key: PlannedKey) {
     let query: any = db.from(PLANNED[key].table).select(plannedColumns(key)).eq('organization_id', tenant.organizationId);
     const only = key === 'FIELD_SERVICE' ? fieldVisitAssigneeScope(tenant) : null;
     if (only) query = query.eq('assigned_to', only);
     return query;
-  }
-  async function jobsBetween(tenant: Tenant, from: string, to: string, timeZone: string): Promise<Job[]> {
-    const keys = (Object.keys(PLANNED) as PlannedKey[]).filter(key => visible(tenant, key));
-    const found = await Promise.all(keys.map(async key => {
-      const at = PLANNED[key].timed ? 'scheduled_start' : 'due_at';
-      const { data, error } = await jobQuery(tenant, key).gte(at, from).lt(at, to).not('status', 'in', '(' + OFF_CALENDAR.join(',') + ')').order(at).limit(500);
-      if (error) throw new CalendarError('CALENDAR_UNAVAILABLE', 503);
-      return (await withSites(db, tenant.organizationId, data ?? [])).map(row => toJob(key, row, timeZone));
-    }));
-    return found.flat().filter((job): job is Job => Boolean(job)).sort((a, b) => a.start.localeCompare(b.start));
   }
   const zone = (value: unknown) => {
     const wanted = typeof value === 'string' && value.length <= 64 ? value : DEFAULT_ZONE;
@@ -77,7 +64,7 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
     if (Number.isNaN(from) || Number.isNaN(to) || to <= from || to - from > MAX_DAYS * 86400000) return res.status(400).json({ error: 'Choose a shorter range of days.', code: 'CALENDAR_RANGE_INVALID' });
     const [start, end] = [new Date(from).toISOString(), new Date(to).toISOString()];
     const google = await calendar(tenant, req.query.connection);
-    const [{ events, incomplete }, jobs] = await Promise.all([google.list(start, end), jobsBetween(tenant, start, end, zone(req.query.timeZone))]);
+    const [{ events, incomplete }, jobs] = await Promise.all([google.list(start, end), jobsBetween(db, tenant, start, end, zone(req.query.timeZone), fieldVisitAssigneeScope(tenant))]);
     const byId = new Map(events.map(event => [event.id, event]));
     const shown = jobs.map(job => {
       const event = byId.get(calendarEventId('job', job.id));
@@ -107,7 +94,7 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
   }));
   router.post('/jobs/:capability/:id', run(async (req, res, tenant) => {
     const key = String(req.params.capability) as PlannedKey, id = String(req.params.id);
-    if (!isPlanned(key) || !UUID.test(id) || !visible(tenant, key)) return res.status(404).json({ error: 'That job can’t be found.', code: 'CALENDAR_JOB_NOT_FOUND' });
+    if (!isPlanned(key) || !UUID.test(id) || !jobsVisible(tenant, key)) return res.status(404).json({ error: 'That job can’t be found.', code: 'CALENDAR_JOB_NOT_FOUND' });
     const { data, error } = await jobQuery(tenant, key).eq('id', id).maybeSingle();
     if (error) throw new CalendarError('CALENDAR_UNAVAILABLE', 503);
     if (!data) return res.status(404).json({ error: 'That job can’t be found.', code: 'CALENDAR_JOB_NOT_FOUND' });

@@ -22,6 +22,7 @@ import { firstWorkHref, firstWorkIntent, firstWorkJobs, isFirstWorkJob, mayStart
 import { INVITATION_PATH } from '@/lib/invitation-recovery';
 import WorkspaceSearch from '@/components/WorkspaceSearch';
 import WorkspaceNotificationBell from '@/components/WorkspaceNotificationBell';
+import { turnOffPhoneAlerts } from '@/lib/phone-alerts';
 import { NOTIFICATION_HISTORY, useWorkspaceNotifications, type NotificationAccess } from '@/lib/workspace-notifications';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Activity, ArrowLeft, ArrowRight, Bell, Building2, Check, ChevronDown, ClipboardCheck, CreditCard, History, Home, HousePlug, LayoutGrid, LogOut, MessageCircle, Plug, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, Zap } from 'lucide-react';
@@ -659,6 +660,7 @@ export default function Console() {
   };
 
   const signOut = async () => {
+    await Promise.race([turnOffPhoneAlerts().catch(() => undefined), new Promise(done => window.setTimeout(done, 3000))]);
     pruneVisitRecovery(null);
     firstWorkIntent().clearAll();
     setWorkspaceFirstChoice(undefined);
@@ -1086,7 +1088,7 @@ export default function Console() {
       {settingsSection === 'approvals' && !permissions.includes('action.authorize') ? <Panel><div className="notice"><ShieldCheck size={18}/> Your membership does not grant permission to review or decide approvals.</div></Panel> : null}
       {settingsSection === 'ellie' && <>{permissions.includes('recommendation.read') && <EllieVoiceSettings/>}{canManage && <EllieGovernanceSettings/>}</>}
       {settingsSection === 'notifications' && !canReadNotificationFeed ? <Panel><div className="notice"><ShieldCheck size={18}/> Your membership does not grant permission to read organisation notifications.</div></Panel> : null}
-      {settingsSection === 'notifications' && canReadNotificationFeed ? <><OrganizationNotificationSettings key={session.user.id + ':' + organizationId}/><Link className={secondaryClass} to={NOTIFICATION_HISTORY}>View notification history</Link></> : null}
+      {settingsSection === 'notifications' && canReadNotificationFeed ? <><OrganizationNotificationSettings key={session.user.id + ':' + organizationId}/><div className="button-row" style={{ marginTop: 16 }}><Link className={secondaryClass} to={NOTIFICATION_HISTORY}>View notification history</Link></div></> : null}
       {settingsSection === 'connections' && searchParams.get('firstWork') === '1' && visibleFirstWork === 'CUSTOMER_SUPPORT' && canManage && <p className="muted">Connecting WhatsApp or Gmail is optional for support work. <Link to="/workspace" replace>Back to your first job</Link></p>}
       {settingsSection === 'connections' ? <ConnectionsCenter key={permissionScope} userId={session.user.id} organizationId={organizationId} canManage={canManage} onConnectionsChanged={loadWorkspaceCapabilities} onOpenWhatsApp={id=>navigate('/workspace/messages/whatsapp.inbox?connection='+encodeURIComponent(id))} onOpenGoogleReader={id=>navigate('/workspace/messages/google.gmail?connection='+encodeURIComponent(id))}/> : null}
       {settingsSection === 'people' && (canManage || permissions.includes('organization.members.manage')) ? <PeopleTeamsSettings key={permissionScope} organizationId={organizationId} userId={session.user.id} businessModels={businessModels} teamStructure={teamStructure} plannedRoles={plannedRoles}/> : null}
