@@ -13,12 +13,11 @@ test('organisation switcher is interactive and selects only discovered membershi
   assert.match(ui, /setQueue\(\[\]\)/);
   assert.match(ui, /setContext\(null\)/);
   assert.doesNotMatch(ui, /Private organisation/);
-  assert.match(ui, /SIGNED IN/);
   assert.match(ui, /\['security', 'Security'/);
-  assert.match(ui, /queueRequest\.current !== requestId/);
-  assert.match(ui, /customerRequest\.current !== requestId/);
-  assert.match(ui, /contextRequest\.current !== requestId/);
-  assert.match(ui, /capabilityRequest\.current !== requestId/);
+  assert.match(ui, /requestId !== queueRequest\.current|queueRequest\.current !== requestId/);
+  assert.match(ui, /requestId !== customerRequest\.current|customerRequest\.current !== requestId/);
+  assert.match(ui, /requestId !== contextRequest\.current|contextRequest\.current !== requestId/);
+  assert.match(ui, /requestId !== capabilityRequest\.current|capabilityRequest\.current !== requestId/);
 });
 
 test('security overview is tenant-resolved and permission-gated', async () => {

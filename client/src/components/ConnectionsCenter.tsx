@@ -66,7 +66,7 @@ function loadMetaSdk(): Promise<void> {
   return metaSdkLoadPromise;
 }
 function connectionStatusLabel(item: IntegrationConnection): string {
-  if (item.status === 'ACTIVE' && item.authorization_required && !item.configuration?.provider_identity) return 'Not connected · Continue connection';
+  if (item.status === 'ACTIVE' && item.authorization_required && !item.configuration?.provider_identity) return 'Sign-in not finished';
   return describeConnectionStatus(item);
 }
 
@@ -200,7 +200,7 @@ export default function ConnectionsCenter({ provider, returnTo, onConnected, can
       const google = getConnectionAttempt(window.sessionStorage, 'GOOGLE_WORKSPACE');
       if ((!focus || focus === 'GOOGLE_WORKSPACE') && google?.userId === userId && google.organizationId === organizationId && google.expiresAt > Date.now()) {
         setActiveProvider('GOOGLE_WORKSPACE');
-        setNotice('A Google connection was started in this workspace. Check its status or continue authorization.');
+        setNotice('Google sign-in was started but not finished. Finish it below.');
       }
       if (focus === 'WHATSAPP_BUSINESS') {
         const inProgress = getConnectionAttempt(window.sessionStorage, focus);

@@ -47,15 +47,15 @@ export function connectionStatusLabel(connection: ConnectionStatusInput): string
 
   if (google && identity) {
     // Pending consent can retain an earlier sync error from the existing account.
-    if (connection.sync_status === 'PENDING_AUTH') return 'Google account linked · access update unfinished';
-    if (error === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'Google account linked · Gmail setup needed';
-    if (error === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Google account linked · Gmail unavailable';
-    if (error === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Google account linked · admin approval needed';
-    if (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? '')) return 'Google account linked · sync needs attention';
-    if (hasOnlySheetsAccess(connection)) return 'Google account linked · Sheets access approved';
-    if (connection.sync_status === 'HEALTHY') return 'Google account linked · Gmail ready';
-    if (connection.sync_status === 'CONNECTED') return 'Google account linked · first sync needed';
-    return 'Google account linked';
+    if (connection.sync_status === 'PENDING_AUTH') return 'Google sign-in not finished';
+    if (error === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'Connected · Gmail needs setting up';
+    if (error === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Connected · Gmail unavailable';
+    if (error === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Connected · your Google administrator must approve this';
+    if (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? '')) return 'Connected · needs attention';
+    if (hasOnlySheetsAccess(connection)) return 'Connected · Google Sheets ready';
+    if (connection.sync_status === 'HEALTHY') return 'Connected · Gmail ready';
+    if (connection.sync_status === 'CONNECTED') return 'Connected · getting your messages';
+    return 'Connected';
   }
 
   if (identity && (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? ''))) return 'Account connected · sync needs attention';

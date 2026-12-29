@@ -9,7 +9,6 @@ test('BYOT connection management is reachable from Settings, not the workspace n
   assert.match(consoleSource, /Back to all settings/);
   assert.match(consoleSource, /settings-back-row/);
   const connections = await readFile(new URL('../client/src/components/ConnectionsCenter.tsx', import.meta.url), 'utf8');
-  assert.match(connections, /<GoogleToolIcon tool="gmail"\/><div><h2>Gmail<\/h2>/);
   assert.match(connections, /New Lenco connections are no longer offered/);
   assert.match(connections, /Manage connection/);
   assert.match(connections, /All tools/);

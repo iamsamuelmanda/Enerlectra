@@ -67,6 +67,7 @@ test('the primary categories are ordered and every public tool has exactly one v
   assert.deepEqual(Object.fromEntries(integrations.map(p => [p.providerKey, p.category])), {
     GOOGLE_WORKSPACE: 'MESSAGING', PAYGOPS: 'PAYGO_CREDIT_OPERATIONS', WHATSAPP_BUSINESS: 'MESSAGING',
     FLUTTERWAVE: 'MOBILE_MONEY', ODOO: 'ACCOUNTING_ERP', SOLARMAN: 'ASSET_MONITORING', OPENSOLAR: 'SOLAR_DESIGN', MCP_APP: 'OTHER_APPS',
+    AFRICAS_TALKING_SMS: 'MESSAGING', PHONE_SMS_GATEWAY: 'MESSAGING', PAWAPAY_MOBILE_MONEY: 'MOBILE_MONEY',
   });
   assert.equal(new Set(integrations.map(p=>p.providerKey)).size, integrations.length);
   for (const provider of integrations) {
