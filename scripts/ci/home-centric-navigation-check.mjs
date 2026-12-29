@@ -397,8 +397,11 @@ async function run() {
           .map(item => ({...item, category:'PRODUCTIVITY'})),
       }});
       await page.goto(origin + '/workspace/settings/connections', {waitUntil:'domcontentloaded'});
-      await page.getByRole('button',{name:'Set up Google'}).waitFor();
-      check('Old catalogue response preserves Google setup under Communications', await page.getByRole('region',{name:'Communications',exact:true}).getByText('Google',{exact:true}).isVisible());
+      const googleEntry=page.getByRole('region',{name:'Connections',exact:true}).getByRole('article',{name:'Google',exact:true});
+      await googleEntry.getByRole('button',{name:'Connect Google',exact:true}).waitFor();
+      check('Old catalogue response keeps Google setup reachable in the current connections directory',await googleEntry.getByText('Google',{exact:true}).isVisible());
+      await googleEntry.getByRole('button',{name:'Connect Google',exact:true}).click();
+      check('Old catalogue response still reaches the Google consent entry',await page.getByRole('button',{name:'Connect Gmail',exact:true}).isVisible());
       await context.close();
     }
     for (const width of [320, 1360]) {
