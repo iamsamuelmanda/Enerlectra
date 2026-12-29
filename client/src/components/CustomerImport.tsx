@@ -245,6 +245,7 @@ export default function CustomerImport({ onImported }: { onImported: () => void 
       }
       stageIntakeRows(extracted, `Photo (${file.name})`);
     } catch (reason) {
+      setPhotoName('');
       setError(reason instanceof Error ? reason.message : 'Could not read this photo. Try again in clearer light.');
     } finally {
       setPhotoBusy(false);

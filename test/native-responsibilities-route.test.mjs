@@ -159,3 +159,23 @@ test('an unavailable source does not falsely say nothing is assigned; more than 
   service.fail='warranty_claims';
   assert.equal((await invoke(router)).statusCode,503);
 });
+
+test('a customer answer to a quote reaches everyone who writes quotes, once, for the version they saw', async () => {
+  const { router, tables } = fixture();
+  tables.organization_capabilities.push({ organization_id: org, capability_key: 'SALES', status: 'ENABLED', configuration: {} });
+  const quote = (id, extra = {}) => ({ id, quote_number: id.toUpperCase(), status: 'SENT', updated_at: time, organization_id: org, ...extra });
+  const link = (quote_id, decision, extra = {}) => ({ organization_id: org, quote_id, quote_version: time, decision, decided_at: time, revoked_at: null, ...extra });
+  tables.quotes = [quote('q-1'), quote('q-2'), quote('q-3'), quote('q-4', { status: 'ACCEPTED' }), quote('q-5')];
+  tables.quote_customer_review_links = [link('q-1', 'APPROVED', { decided_by_name: 'Private Name' }), link('q-2', 'DECLINED'),
+    link('q-3', 'APPROVED', { quote_version: '2026-12-01T00:00:00Z' }), link('q-4', 'APPROVED'), link('q-5', null)];
+  const sales = async token => (await invoke(router, { token })).body.items.filter(item => item.capability === 'SALES');
+  assert.deepEqual(await sales('user-a'), [], 'only people who can write quotes are told');
+  tables.role_permissions.push(...['sales.read', 'sales.write'].map(key => ({ role_id: 'service', permissions: { key } })));
+  for (const token of ['user-a', 'user-b']) assert.deepEqual((await sales(token)).map(item => [item.title, item.nextStep, item.href]), [
+    ['Customer approved quote Q-1', 'Raise the invoice.', '/workspace/capabilities/SALES?quoteId=q-1'],
+    ['Customer declined quote Q-2', 'Call them, or close the quote.', '/workspace/capabilities/SALES?quoteId=q-2'],
+  ]);
+  const all = (await invoke(router)).body.items;
+  assert.equal(all[0].capability, 'SALES');
+  assert.doesNotMatch(JSON.stringify(all), /Private Name/);
+});

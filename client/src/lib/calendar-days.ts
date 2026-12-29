@@ -17,3 +17,6 @@ export function onDay(item: { start: string; end: string; allDay: boolean }, key
 }
 /** 2026-12-29 as people write it: 29 Dec 2026. */
 export const plainDay = (key: string) => /^\d{4}-\d{2}-\d{2}/.test(key) ? dayFrom(key.slice(0, 10)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : key;
+/** 5 Jan 2027, 14:30 */
+export const plainTime = (value: string | number | Date) => new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+export const plainMoney = (value: number) => value.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

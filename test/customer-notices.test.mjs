@@ -13,8 +13,8 @@ test('payment reminders state the outstanding amount and never chase settled obl
     customerName: 'Mwila Banda', organizationName: 'Sunrise Solar', description: 'December instalment',
     amountDue: 1500, amountAllocated: 250, currency: 'ZMW', dueAt: '2026-12-20T00:00:00Z', status: 'PARTIALLY_PAID',
   }, now);
-  assert.equal(notice.text, 'Hello Mwila, this is Sunrise Solar. Your payment of ZMW 1,250.00 for December instalment is due on 20 Dec 2026. If you have already paid, thank you and please ignore this message.');
-  assert.deepEqual(notice.templateParameters, ['Mwila', 'Sunrise Solar', 'ZMW 1,250.00', 'December instalment', '20 Dec 2026']);
+  assert.equal(notice.text, 'Hello Mwila Banda, this is Sunrise Solar. Your payment of ZMW 1,250.00 for December instalment is due on 20 Dec 2026. If you have already paid, thank you and please ignore this message.');
+  assert.deepEqual(notice.templateParameters, ['Mwila Banda', 'Sunrise Solar', 'ZMW 1,250.00', 'December instalment', '20 Dec 2026']);
   const overdue = composeCollectionReminder({
     customerName: 'Mwila Banda', organizationName: 'Sunrise Solar', description: 'November instalment',
     amountDue: 500, amountAllocated: 0, currency: 'ZMW', dueAt: '2026-11-30T00:00:00Z', status: 'OPEN',
@@ -73,4 +73,11 @@ test('lifecycle updates distinguish installation, commissioning acceptance and c
  assert.match(composeLifecycleUpdate({...base,purpose:'SERVICE_VISIT_STATUS_UPDATE',status:'COMPLETED'}).text,/problem remains/);
  assert.throws(()=>composeLifecycleUpdate({...base,purpose:'SERVICE_VISIT_STATUS_UPDATE',status:'UNKNOWN'}),/STATUS_UNKNOWN/);
  assert.equal(whatsappTemplateFor('PAYGO_PAYMENT_RECEIVED',{message_templates:{PAYGO_PAYMENT_RECEIVED:{name:'enerlectra_payment_received',language:'en'}}}),null);
+});
+
+test('customers are greeted by the name on their record, never by a title or half a business name', () => {
+  const greeting = customerName => composeWarrantyClaimUpdate({ customerName, organizationName: 'Sunrise Solar', title: 'Battery', status: 'OPEN' }).text.split(',')[0];
+  assert.equal(greeting('Mrs Banda'), 'Hello Mrs Banda');
+  assert.equal(greeting('Kabwe  Clinic '), 'Hello Kabwe Clinic');
+  assert.equal(greeting(''), 'Hello there');
 });

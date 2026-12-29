@@ -7,6 +7,8 @@ import { recordAudit } from '../services/audit.js';
 // Quotes and invoices (migration 240). Every invoice is collected through Collections.
 type Tenant = Awaited<ReturnType<ReturnType<typeof createTenantContextResolver>['resolve']>>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { quoteCustomerReplies } from '../services/quoteCustomerReplies.js';
+
 const QUOTE_COLUMNS = 'id,quote_number,customer_id,prospect_party_id,site_id,status,valid_until,currency,notes,subtotal,tax_total,total,sent_at,accepted_at,accepted_by_name,acceptance_reference,closed_reason,created_at,updated_at';
 const CREDIT_COLUMNS = 'id,credit_number,invoice_id,customer_id,reason,subtotal,tax_total,total,reduced_balance,refund_due,refund_status,refund_reference,refunded_at,created_at';
 const INVOICE_COLUMNS = 'id,invoice_number,customer_id,site_id,quote_id,status,issue_date,due_date,currency,notes,subtotal,tax_total,total,collection_obligation_id,void_reason,created_at,updated_at';
@@ -140,9 +142,9 @@ export function createSalesRouter(db: SupabaseClient): Router {
       if (invoices.error) throw invoices.error;
       const names = await customerNames(t, [...new Set([...(quotes.data ?? []), ...(invoices.data ?? [])].map((d: any) => d.customer_id).filter((id:any)=>typeof id==='string'&&UUID.test(id)))]);
       const prospects=await prospectNames(t,[...new Set((quotes.data??[]).map((q:any)=>q.prospect_party_id).filter((id:any)=>typeof id==='string'&&UUID.test(id)))]);
-      const invoiceRows = await withPayment(t, invoices.data ?? []);
+      const [invoiceRows, replies] = await Promise.all([withPayment(t, invoices.data ?? []), quoteCustomerReplies(db, t.organizationId, quotes.data ?? [])]);
       return res.json({
-        quotes: (quotes.data ?? []).map((q: any) => ({ ...q, customerName: names.get(q.customer_id) ?? null, prospectName: prospects.get(q.prospect_party_id) ?? null })),
+        quotes: (quotes.data ?? []).map((q: any) => ({ ...q, customerReply: replies.get(q.id)?.decision ?? null, customerName: names.get(q.customer_id) ?? null, prospectName: prospects.get(q.prospect_party_id) ?? null })),
         invoices: invoiceRows.map((i: any) => ({ ...i, customerName: names.get(i.customer_id) ?? null })),
         outstanding: invoiceRows.reduce((sum: number, i: any) => sum + i.outstanding, 0),
         refundsDue: await (async () => { const r = await db.from('credit_notes').select('id,credit_number,invoice_id,customer_id,refund_due').eq('organization_id', t.organizationId).eq('refund_status', 'DUE'); if (r.error) throw r.error; return r.data ?? []; })(),

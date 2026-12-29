@@ -58,7 +58,7 @@ const WORKSPACE_BINDINGS = [
 
 // ACTIVE is a lifecycle state, not evidence that provider sign-in completed.
 export function providerAuthorizationMissing(connection: { provider_key: string; credential_ciphertext?: string | null }): boolean {
-  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY'].includes(connection.provider_key) &&
+  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'PAWAPAY_MOBILE_MONEY'].includes(connection.provider_key) &&
     (typeof connection.credential_ciphertext !== 'string' || connection.credential_ciphertext.trim() === '');
 }
 

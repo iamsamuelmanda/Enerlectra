@@ -1,3 +1,4 @@
+import { plainTime } from '@/lib/calendar-days';
 import {useCallback,useEffect,useRef,useState} from 'react';
 
 type CurrentStatus={title:string;status:string;detail:string|null;checkedAt:string;expiresAt:string};
@@ -28,7 +29,7 @@ export default function CustomerStatusCheck(){
    <section className="panel form-stack">
      {busy?<p role="status">Checking the latest status…</p>:error?<p role="alert">{error}</p>:record&&<>
        <h1>{record.title}</h1><p className="text-lg font-semibold">{record.status}</p>{record.detail&&<p>{record.detail}</p>}
-       <small className="muted">Checked {new Date(record.checkedAt).toLocaleString('en-GB')}. This link expires {new Date(record.expiresAt).toLocaleString('en-GB')}.</small>
+       <small className="muted">Checked {plainTime(record.checkedAt)}. This link expires {plainTime(record.expiresAt)}.</small>
        <button type="button" className="button button-light" onClick={()=>void check()}>Check latest status</button>
        <p className="muted text-sm">This is a read-only record update. It does not take a payment, issue a token or confirm that equipment is working.</p>
      </>}

@@ -85,3 +85,11 @@ test('Gmail actions require a linked active Google account and approved access',
   assert.equal(connectionStatusLabel(sheetsOnly), 'Connected · Google Sheets ready');
   assert.equal(canOpenGmailReader(healthy), true, 'older records can use stored provider authorization');
 });
+
+test('pawaPay says what is left to do in payment words, not sign-in or syncing words', () => {
+  const pawapay = extra => connectionStatusLabel({ provider_key: 'PAWAPAY_MOBILE_MONEY', status: 'ACTIVE', sync_status: 'CONNECTED', ...extra });
+  assert.equal(pawapay({ authorization_required: true }), 'Add your API token');
+  assert.equal(pawapay({ configuration: { account_verified: false } }), 'Token not checked yet');
+  assert.equal(pawapay({ configuration: { account_verified: true, environment: 'sandbox' } }), 'Ready · test money only');
+  assert.equal(pawapay({ configuration: { account_verified: true, environment: 'production' } }), 'Ready to request payments');
+});

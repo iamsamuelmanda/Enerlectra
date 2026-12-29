@@ -11,7 +11,7 @@ const monitoringPath = '/workspace/capabilities/MONITORING';
 
 export const responsibilityWritePermissions: Readonly<Record<string, string>> = {
   CUSTOMER_SUPPORT: 'work.execute', FIELD_SERVICE: 'work.execute',
-  PAYMENT_RECONCILIATION: 'payments.manage', WARRANTY: 'work.execute',
+  PAYMENT_RECONCILIATION: 'payments.manage', WARRANTY: 'work.execute', SALES: 'sales.write',
 };
 
 type More = { key: string; label: string; href: string };
@@ -102,7 +102,7 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
   if (signal?.kind === 'approval') rows.push({ key: 'approvals', href: signal.href, kind: 'approval', title: 'Approval required', description: 'Review the pending action before it runs.' });
   if (native.state === 'ready') {
     rows.push(...native.value.items.filter(item => assignmentCapabilities.includes(item.capability)).map(item => ({ key: item.capability+':'+item.id, href: item.href, kind: 'assignment' as const, title: item.title,
-      description: [item.capabilityLabel, dueText(item.dueAt) || 'Assigned to you', item.nextStep].filter(Boolean).join(' · ') })));
+      description: [item.capabilityLabel, dueText(item.dueAt) || (item.capability === 'SALES' ? '' : 'Assigned to you'), item.nextStep].filter(Boolean).join(' · ') })));
     more.push(...native.value.more.filter(source => assignmentCapabilities.includes(source.key)));
   }
   const priority = (row: AttentionRow) => row.urgent ? 0 : row.kind === 'approval' ? 1 : row.kind === 'assignment' ? 2 : 3;

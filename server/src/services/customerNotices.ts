@@ -45,8 +45,9 @@ export function formatNoticeDate(value: string | null | undefined): string | nul
 export function formatNoticeAmount(amount: number, currency: string): string {
   return currency + ' ' + new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
 }
-function firstName(name: string): string {
-  return clean(name.split(' ')[0] || name, 40) || 'there';
+// The whole name: the first word alone turns "Mrs Banda" into "Mrs" and "Kabwe Clinic" into "Kabwe".
+function greetingName(name: string): string {
+  return clean(name, 60) || 'there';
 }
 
 /** Messages to customers go out between 07:00 and 20:00 Lusaka time. */
@@ -62,7 +63,7 @@ export function composeCollectionReminder(input: {
   if (!['OPEN', 'PARTIALLY_PAID'].includes(input.status)) throw new CustomerNoticeError('CUSTOMER_NOTICE_OBLIGATION_NOT_DUE');
   const outstanding = Number((input.amountDue - input.amountAllocated).toFixed(2));
   if (!(outstanding > 0)) throw new CustomerNoticeError('CUSTOMER_NOTICE_OBLIGATION_NOT_DUE');
-  const name = firstName(input.customerName);
+  const name = greetingName(input.customerName);
   const organization = clean(input.organizationName, 60);
   const amount = formatNoticeAmount(outstanding, input.currency);
   const description = clean(input.description, 80);
@@ -85,7 +86,7 @@ export function composeWarrantyClaimUpdate(input: {
 }): ComposedNotice {
   const words = CLAIM_STATUS_WORDS[input.status];
   if (!words) throw new CustomerNoticeError('CUSTOMER_NOTICE_CLAIM_STATUS_UNKNOWN');
-  const name = firstName(input.customerName);
+  const name = greetingName(input.customerName);
   const organization = clean(input.organizationName, 60);
   const title = clean(input.title, 80);
   return {
@@ -101,7 +102,7 @@ export function composeWarrantyCoverageExpiry(input: {
   if (input.status === 'VOID') throw new CustomerNoticeError('CUSTOMER_NOTICE_COVERAGE_VOID');
   const ends = formatNoticeDate(input.endsOn);
   if (!ends) throw new CustomerNoticeError('CUSTOMER_NOTICE_COVERAGE_INVALID');
-  const name = firstName(input.customerName);
+  const name = greetingName(input.customerName);
   const organization = clean(input.organizationName, 60);
   const coverage = clean(input.coverageType, 40) || 'equipment';
   const equipment = clean(input.equipment, 80) || 'equipment';
@@ -133,7 +134,7 @@ export function composePaygoPaymentReceived(input: {
   customerName: string; organizationName: string; amount: number; currency: string; tokenSent: boolean;
 }): ComposedNotice {
   if (input.tokenSent) throw new CustomerNoticeError('CUSTOMER_NOTICE_TOKEN_ALREADY_SENT');
-  const name = firstName(input.customerName);
+  const name = greetingName(input.customerName);
   const organization = clean(input.organizationName, 60);
   const amount = formatNoticeAmount(input.amount, input.currency);
   return {
@@ -155,7 +156,7 @@ export function composeLifecycleUpdate(input:{purpose:StatusPurpose;customerName
  if(!words)throw new CustomerNoticeError('CUSTOMER_NOTICE_STATUS_UNKNOWN');
  if(input.purpose==='INSTALLATION_STATUS_UPDATE'&&input.equipmentRecorded&&!['INSTALLED','CANCELLED'].includes(input.status))
    words='The quoted equipment has been recorded as installed at your site. The installation handover is not yet recorded.';
- const name=firstName(input.customerName),organization=clean(input.organizationName,60);
+ const name=greetingName(input.customerName),organization=clean(input.organizationName,60);
  const schedule=input.purpose==='SERVICE_VISIT_STATUS_UPDATE'&&['OPEN','DISPATCHED','ACCEPTED'].includes(input.status)?formatNoticeDate(input.scheduledStart):null;
  const date=schedule?' The recorded visit date is '+schedule+'.':'';
  return {purpose:input.purpose,text:'Hello '+name+', this is '+organization+'. '+words+date,templateParameters:[]};

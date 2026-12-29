@@ -39,6 +39,11 @@ export function connectionStatusLabel(connection: ConnectionStatusInput): string
     }
     return 'Setup in progress';
   }
+  if (connection.provider_key === 'PAWAPAY_MOBILE_MONEY') {
+    if (connection.authorization_required) return 'Add your API token';
+    if (connection.configuration?.account_verified !== true) return 'Token not checked yet';
+    return connection.configuration?.environment === 'production' ? 'Ready to request payments' : 'Ready · test money only';
+  }
   if (connection.authorization_required) return 'Finish sign-in';
 
   const google = connection.provider_key === 'GOOGLE_WORKSPACE';
@@ -79,6 +84,13 @@ export function connectionStatusDetail(connection: ConnectionStatusInput): strin
     return connection.configuration?.environment === 'live'
       ? 'Payment reminders and warranty notices go to customers by SMS from your Africa’s Talking account.'
       : 'Messages go to the Africa’s Talking test sandbox only. Switch to live once your sender ID is approved.';
+  }
+  if (connection.provider_key === 'PAWAPAY_MOBILE_MONEY') {
+    if (connection.authorization_required) return 'Add the API token from your pawaPay account to start requesting payments.';
+    if (connection.configuration?.account_verified !== true) return 'pawaPay has not confirmed the saved token yet. Check it before requesting payments.';
+    return connection.configuration?.environment === 'production'
+      ? 'Customers can pay you by mobile money through your own pawaPay account.'
+      : 'This is a pawaPay test account. No real money moves until you add a live token.';
   }
   if (connection.authorization_required) return 'Finish signing in before this tool can read records.';
   if (connection.provider_key === 'GOOGLE_WORKSPACE' && connection.sync_status === 'PENDING_AUTH') {

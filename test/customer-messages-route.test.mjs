@@ -147,7 +147,7 @@ test('payment reminder options show the composed text, a masked number and which
     const response = await fetch(base + '/options?purpose=COLLECTION_PAYMENT_REMINDER&sourceId=' + ids.obligation, { headers });
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.match(body.text, /^Hello Mwila, this is Sunrise Solar\. Your payment of ZMW 1,250\.00/);
+    assert.match(body.text, /^Hello Mwila Banda, this is Sunrise Solar\. Your payment of ZMW 1,250\.00/);
     assert.equal(body.customer.phone, '+26097••• 4567');
     assert.equal(body.customer.operator, 'AIRTEL');
     assert.deepEqual(body.channels.find((item) => item.channel === 'SMS'), { channel: 'SMS', available: true, reason: null, mode: 'SMS', environment: 'sandbox' });
@@ -240,7 +240,7 @@ test('WhatsApp warranty notices use the mapped approved template outside the 24-
   const body = JSON.parse(provider.calls[0].init.body);
   assert.equal(body.to, '260971234567');
   assert.equal(body.template.name, 'enerlectra_warranty_claim_update');
-  assert.deepEqual(body.template.components[0].parameters.map((item) => item.text), ['Mwila', 'Sunrise Solar', 'Inverter fault', 'has been approved']);
+  assert.deepEqual(body.template.components[0].parameters.map((item) => item.text), ['Mwila Banda', 'Sunrise Solar', 'Inverter fault', 'has been approved']);
   assert.equal(serviceDb.tables.communication_contacts[0].external_contact_id, 'wa:260971234567');
 });
 
@@ -502,7 +502,7 @@ test('a PAYGo customer waiting for a token can be told their payment arrived, fr
     const response = await fetch(base + '/options?purpose=PAYGO_PAYMENT_RECEIVED&sourceId=' + ids.claim, { headers });
     assert.equal(response.status, 200);
     const options = await response.json();
-    assert.equal(options.text, 'Hello Mwila, this is Sunrise Solar. We have recorded your payment of ZMW 100.00. Token delivery has not been confirmed. Please reply if you need help.');
+    assert.equal(options.text, 'Hello Mwila Banda, this is Sunrise Solar. We have recorded your payment of ZMW 100.00. Token delivery has not been confirmed. Please reply if you need help.');
     assert.equal(options.fromPhone.available, true);
     const saved = await post(base + '/sent-from-phone', { purpose: 'PAYGO_PAYMENT_RECEIVED', sourceId: ids.claim, channel: 'SMS', idempotencyKey: 'paid-1' });
     assert.equal(saved.status, 201);
