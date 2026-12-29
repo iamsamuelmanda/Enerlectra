@@ -123,8 +123,8 @@ async function calendarToVisit(width) {
   await page.getByRole('region', { name: 'Tuesday 12 January' }).waitFor();
   await page.getByRole('link', { name: 'Book a visit' }).click();
   const booking = page.locator('#native-create-record');
-  await booking.getByLabel('Scheduled start').waitFor(); await shot(page, 'book-' + width);
-  assert.equal(await booking.getByLabel('Scheduled start').inputValue(), '2027-01-12T09:00', 'The chosen day is already filled in');
+  await booking.getByLabel('Job starts').waitFor(); await shot(page, 'book-' + width);
+  assert.equal(await booking.getByLabel('Job starts').inputValue(), '2027-01-12T09:00', 'The chosen day is already filled in');
   assert.deepEqual(errors, []); await context.close();
 }
 async function connectInPlace(width) {

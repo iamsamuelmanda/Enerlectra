@@ -55,9 +55,11 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
     }
   };
 
-  router.get('/status', run(async (_req, res, tenant) => {
-    const rows = await connections(tenant);
-    return res.json({ organizationId: tenant.organizationId, connected: rows.length > 0 });
+  router.get('/status', run(async (req, res, tenant) => {
+    const rows = await connections(tenant), job = String(req.query.job ?? '');
+    // A job someone already added says so when it is opened again, instead of offering to add it twice.
+    const added = rows.length > 0 && UUID.test(job) && await (await calendar(tenant, null)).has(calendarEventId('job', job)).catch(() => false);
+    return res.json({ organizationId: tenant.organizationId, connected: rows.length > 0, added });
   }));
   router.get('/', run(async (req, res, tenant) => {
     const from = Date.parse(String(req.query.from ?? '')), to = Date.parse(String(req.query.to ?? ''));

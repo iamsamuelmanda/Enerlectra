@@ -181,7 +181,7 @@ export default function PeopleTeamsSettings({
 
   const confirmations: Record<string, string> = {
     REVOKE: 'Remove this person from the workspace? They lose access straight away.',
-    SUSPEND: 'Suspend this person? They can’t open the workspace until you reactivate them.',
+    SUSPEND: 'Pause this person’s access? They can’t open the workspace until you give it back.',
     REACTIVATE: 'Give this person access to the workspace again?',
   };
   const update = async (member: Member, operation: string, nextRole?: string) => {
@@ -191,7 +191,7 @@ export default function PeopleTeamsSettings({
         method: 'PATCH',
         body: JSON.stringify({ operation, ...(nextRole ? { roleKey: nextRole } : {}) }),
       });
-      toast.success('Membership updated.');
+      toast.success('Saved.');
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not update membership');
@@ -408,16 +408,16 @@ export default function PeopleTeamsSettings({
                       ))}
                     </select>
                     <button type="button" className="button button-light" onClick={() => void update(member, 'SUSPEND')}>
-                      Suspend
+                      Pause access
                     </button>
                     <button type="button" className="button button-light" onClick={() => void update(member, 'REVOKE')}>
-                      Revoke
+                      Remove
                     </button>
                   </div>
                 )}
                 {!owner && ['SUSPENDED', 'REVOKED'].includes(member.membershipStatus) && (
                   <button type="button" className="button button-light" onClick={() => void update(member, 'REACTIVATE')}>
-                    Reactivate membership
+                    Give access back
                   </button>
                 )}
                 

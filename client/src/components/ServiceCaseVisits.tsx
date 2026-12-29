@@ -1,3 +1,4 @@
+import { endAfterMove } from '@/lib/calendar-days';
 import {AgreementCaseContact} from './AgreementOperatingRelationships';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import toast from 'react-hot-toast';
@@ -84,8 +85,9 @@ export default function ServiceCaseVisits({capability,source,sites,assets,custom
  };
  const change=(field:keyof VisitForm,value:string)=>{
   const setters={purpose:setPurpose,siteId:setSiteId,assignedTo:setAssignedTo,start:setStart,end:setEnd};
-  setters[field](value);setFieldErrors(old=>({...old,[field]:undefined,...(field==='start'?{end:undefined}:{})}));
-  setStored(persist({...form,[field]:value}));
+  const moved=field==='start'?{end:endAfterMove(form.start,value,form.end)}:{};
+  setters[field](value);if(moved.end)setEnd(moved.end);setFieldErrors(old=>({...old,[field]:undefined,...(field==='start'?{end:undefined}:{})}));
+  setStored(persist({...form,[field]:value,...moved}));
  };
  const openVisit=(id:string)=>{dialog.current?.close();navigate('/workspace/capabilities/FIELD_SERVICE?recordId='+encodeURIComponent(id));};
  const openForm=()=>{

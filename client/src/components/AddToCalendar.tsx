@@ -14,9 +14,13 @@ export default function AddToCalendar({ capability, id, at }: { capability: stri
   const [problem, setProblem] = useState('');
   useEffect(() => {
     let live = true;
-    void conversationScope().then(async next => { if (next && (await calendarStatus(next)).connected && live) setScope(next); }).catch(() => undefined);
+    void conversationScope().then(async next => { 
+      if (!next) return;
+      const status = await calendarStatus(next, id);
+      if (live && status.connected) { if (status.added) setState('done'); setScope(next); }
+    }).catch(() => undefined);
     return () => { live = false; };
-  }, []);
+  }, [id]);
   if (!scope) return null;
   async function add() {
     if (!scope || state === 'busy') return;

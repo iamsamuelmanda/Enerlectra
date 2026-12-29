@@ -1,3 +1,4 @@
+import { endAfterMove } from '../client/src/lib/calendar-days.ts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
@@ -126,6 +127,8 @@ test('a visit goes on the calendar once and then follows the visit: moved, renam
     for (let i = 0; i < 2; i += 1) assert.equal((await call('POST', '/calendar/jobs/FIELD_SERVICE/' + VISIT, {})).status, 200);
     assert.deepEqual(Object.keys(events), [eventId]);
     assert.deepEqual([events[eventId].summary, events[eventId].location], ['Site visit: Check inverter', 'Plot 4, Kabwe']);
+    assert.equal((await call('GET', '/calendar/status?job=' + VISIT)).body.added, true, 'Opened again, the visit still says it is on the calendar');
+    assert.equal((await call('GET', '/calendar/status?job=' + id(99))).body.added, false);
     for (const wrong of [FOREIGN, id(99)]) assert.equal((await call('POST', '/calendar/jobs/FIELD_SERVICE/' + wrong, {})).status, 404);
     assert.equal((await call('POST', '/calendar/jobs/MAINTENANCE/' + VISIT, {})).status, 404, 'Work areas that are off stay off');
     // Saving the visit itself is what moves the event.
@@ -172,4 +175,11 @@ test('the calendar is off unless switched on, for everyone or for one trial comp
   assert.deepEqual([googleCalendarEnabled(ORG), googleCalendarEnabled(OTHER)], [true, false]);
   names.forEach((name, i) => prior[i] === undefined ? delete process.env[name] : process.env[name] = prior[i]);
   assert.equal(parseEventInput({ title: 'x', allDay: true, start: '2027-02-30', end: '2027-03-01' }), null, 'No such day');
+});
+
+test('moving the start of a visit keeps its length', () => {
+  assert.equal(endAfterMove('2026-12-31T10:00', '2026-12-31T14:00', '2026-12-31T11:30'), '2026-12-31T15:30');
+  assert.equal(endAfterMove('2026-12-31T10:00', '2027-01-02T09:00', '2026-12-31T11:00'), '2027-01-02T10:00');
+  assert.equal(endAfterMove('', '2026-12-31T14:00', ''), '');
+  assert.equal(endAfterMove('2026-12-31T10:00', '', '2026-12-31T11:00'), '2026-12-31T11:00');
 });

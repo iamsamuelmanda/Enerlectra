@@ -346,9 +346,9 @@ try {
     assert.equal(await page.getByText('Stale unfiltered job',{exact:true}).count(),0);
     await page.getByText('Current filtered job',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Refresh',exact:true}).count(),0);
-    assert.equal(await page.getByRole('textbox',{name:'Record title'}).count(),0);
+    assert.equal(await page.getByRole('textbox',{name:'Title',exact:true}).count(),0);
     await page.getByRole('button',{name:'Plan an installation'}).click();
-    const draft=page.getByRole('textbox',{name:'Record title'});
+    const draft=page.getByRole('textbox',{name:'Title',exact:true});
     await draft.fill('Keep this draft');
     const beforeDraft=installReads;
     await foreground();

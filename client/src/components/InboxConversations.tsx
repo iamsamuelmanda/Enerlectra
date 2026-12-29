@@ -154,7 +154,7 @@ export default function InboxConversations({ scope, permissions, emptyFallback, 
         <button type="button" className="chat-topic" aria-pressed={!topicFilter} onClick={() => setTopicFilter(null)}>All</button>
         {usedTopics.map(([topic, label]) => <button type="button" key={topic} className="chat-topic" aria-pressed={topicFilter === topic} onClick={() => setTopicFilter(topicFilter === topic ? null : topic)}>{label}</button>)}
       </div>}
-      {data.conversations.length === 0 ? <p className="muted">No messages yet. When customers message you{channel ? ' on ' + CHANNEL[channel] : ''}, they appear here.</p> :
+      {data.conversations.length === 0 ? <p className="muted">No {channel ? CHANNEL[channel] : 'WhatsApp or SMS'} chats yet. They appear here when customers message you.</p> :
         shown.length === 0 ? <p className="muted">No conversations tagged {TOPIC_LABEL[topicFilter!]}.</p> :
         <ul className="inbox-list">{shown.map((item) => <li key={item.key}>
           <button type="button" className={'inbox-row' + (item.key === open?.key ? ' is-open' : '')} aria-current={item.key === open?.key ? 'true' : undefined} onClick={() => openChat(item)}>

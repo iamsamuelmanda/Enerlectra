@@ -3,6 +3,11 @@ export const dayKey = (date: Date) => date.getFullYear() + '-' + two(date.getMon
 export const dayFrom = (key: string) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
 /** The value a date-and-time field takes, in this person's own time. */
 export const localInput = (value: string | Date) => { const date = new Date(value); return dayKey(date) + 'T' + two(date.getHours()) + ':' + two(date.getMinutes()); };
+/** Moving the start of a visit moves its end too, so it keeps its length and never ends before it starts. */
+export function endAfterMove(oldStart: string, newStart: string, end: string): string {
+  const [from, to, until] = [oldStart, newStart, end].map(Date.parse);
+  return [from, to, until].some(Number.isNaN) || until <= from ? end : localInput(new Date(until + to - from));
+}
 /** Six Monday-first weeks at most, always covering the whole month. */
 export function monthDays(month: Date): Date[] {
   const first = new Date(month.getFullYear(), month.getMonth(), 1);

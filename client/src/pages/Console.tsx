@@ -177,6 +177,7 @@ export default function Console() {
   const [onboardingCurrency, setOnboardingCurrency] = useState('ZMW');
   const [workspaceFirstChoice, setWorkspaceFirstChoice] = useState<{ scope: string; job: WorkspaceFirstWork }>();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [withoutAccess, setWithoutAccess] = useState<Array<{ name: string; access: 'PAUSED' | 'ENDED' }>>([]);
   const [organizationsReady, setOrganizationsReady] = useState(false);
   const [organizationLoadError, setOrganizationLoadError] = useState('');
   const [organizationId, setOrganizationId] = useState(getActiveOrganizationId() || '');
@@ -298,7 +299,7 @@ export default function Console() {
     setOrganizationLoadError('');
     try {
       const result = await Promise.race([
-        apiGet<{ organizations: Organization[] }>('/onboarding/organizations', undefined, controller.signal),
+        apiGet<{ organizations: Organization[]; withoutAccess?: Array<{ name: string; access: 'PAUSED' | 'ENDED' }> }>('/onboarding/organizations', undefined, controller.signal),
         new Promise<never>((_, reject) => {
           timeout = window.setTimeout(() => {
             reject(new Error('Your workspace took too long to load. Check your connection and try again.'));
@@ -308,6 +309,7 @@ export default function Console() {
       ]);
       if (requestId !== organizationDiscoveryRequest.current) return;
       setOrganizations(result.organizations || []);
+      setWithoutAccess(result.withoutAccess || []);
       const saved = getActiveOrganizationId() || '';
       const valid = (result.organizations || []).some(item => item.id === saved);
       if (valid) setOrganizationId(saved);
@@ -857,6 +859,14 @@ export default function Console() {
   // Same screen and message as the sign-in check, so opening Enerlectra reads as one step.
   if (!organizationsReady) return <AppLoading message={startupSlow ? "Finding your workspace is taking longer than usual." : OPENING_MESSAGE}>{startupSlow && <button type="button" className={buttonClass} onClick={() => { setStartupSlow(false); setOrganizationCheck(value => value + 1); void loadOrganizations().catch(() => undefined); }}>Try again</button>}</AppLoading>;
   if (organizationLoadError) return <main className="loading-screen"><span role="alert">{organizationLoadError.includes('ACTOR_INACTIVE') ? 'Your access to Enerlectra is switched off.' : 'We couldn’t open your workspace.'}</span><p>{organizationLoadError.includes('ACTOR_INACTIVE') ? 'You don’t need a new account. Ask your workspace owner or Enerlectra to switch it back on.' : organizationLoadError}</p><button className={buttonClass} onClick={() => void loadOrganizations().catch(() => undefined)}>Try again</button></main>;
+  const paused = withoutAccess.find(item => item.access === 'PAUSED');
+  if (paused && !organizations.length && !addingBusiness && (path === '/onboarding' || path.startsWith('/workspace'))) return <main className="loading-screen">
+    <h1 style={{ margin: 0, fontSize: 22, color: 'var(--ink)', textAlign: 'center' }}>Your access to {paused.name} is paused</h1>
+    <p style={{ margin: 0, fontSize: 14, textAlign: 'center' }}>Ask the owner to turn it back on. Your work there is kept.</p>
+    <button type="button" className={buttonClass} onClick={() => void loadOrganizations().catch(() => undefined)}>Check again</button>
+    <Link to="/onboarding?add=business" className="text-link">Set up a different business</Link>
+    <button type="button" className="text-link" onClick={signOut}>Sign out</button>
+  </main>;
   if (path === '/onboarding' && organizations.length > 0 && !addingBusiness && !settingUpFirstFive) return <Navigate to="/workspace" replace />;
   if (path === '/onboarding' || organizations.length === 0 && path.startsWith('/workspace')) return <main className="workspace-setup cp-workspace cp-workspace-setup">
     <header className="setup-head">
@@ -881,6 +891,7 @@ export default function Console() {
         </label>
         <button disabled={organizationBusy} className={buttonClass}>{organizationBusy ? 'Getting things ready…' : 'Continue'} <ArrowRight size={16} aria-hidden="true"/></button>
       </form>
+      {!addingBusiness && withoutAccess[0] && <p className="setup-aside-link" role="status">You no longer have access to {withoutAccess[0].name}. If that is a mistake, ask the owner to invite you again.</p>}
       {!addingBusiness && <p className="setup-aside-link"><Link to={INVITATION_PATH} className="first-work-invite">Already invited? Enter your invitation code</Link></p>}
     </section>
   </main>;
