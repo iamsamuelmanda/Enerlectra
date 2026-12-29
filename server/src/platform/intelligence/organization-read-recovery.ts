@@ -12,6 +12,8 @@ const temporarilyUnavailable = new Set([
   'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
 ]);
 
+const TIMED_OUT = 'READ_TIMED_OUT';
+
 function errorCategory(error: unknown) {
   if (!error || typeof error !== 'object') return { code: 'UNCLASSIFIED', retryable: false };
   const value = error as { code?: unknown; message?: unknown; cause?: { code?: unknown } };
@@ -27,6 +29,10 @@ function errorCategory(error: unknown) {
   // empty code and this fixed message prefix. Never log the raw message.
   if (typeof value.message === 'string' && /^(?:TypeError: )?fetch failed$/i.test(value.message)) {
     return { code: 'FETCH_FAILED', retryable: true };
+  }
+  // Our own time limit (bounded-fetch.ts) already asked twice before giving up.
+  if (typeof value.message === 'string' && /^AbortError: /.test(value.message)) {
+    return { code: TIMED_OUT, retryable: true };
   }
   return { code: 'UNCLASSIFIED', retryable: false };
 }
@@ -54,7 +60,7 @@ export async function readOrganizationData<T>(
     return await read();
   } catch (cause) {
     const first = new OrganizationReadError(stage, cause);
-    if (!first.retryable) throw first;
+    if (!first.retryable || first.diagnosticCode === TIMED_OUT) throw first;
     await pause();
     try {
       return await read();

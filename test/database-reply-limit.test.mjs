@@ -53,3 +53,14 @@ test('an unanswered sign-in check is not reported as signed out', () => withServ
     return true;
   });
 }));
+
+test('Ellie calls a read that ran out of time temporary, and does not start it all over again', () => withServer(() => {}, async (url, seen) => {
+  const { readOrganizationData } = await import('../server/src/platform/intelligence/organization-read-recovery.ts');
+  const db = createClient(url, 'key', { global: { fetch: createBoundedFetch(fetch, limits) } });
+  await assert.rejects(readOrganizationData('snapshot', async () => {
+    const { data, error } = await db.from('customers').select('id');
+    if (error) throw error;
+    return data;
+  }, async () => { assert.fail('the read was already asked twice'); }), { diagnosticCode: 'READ_TIMED_OUT', retryable: true });
+  assert.deepEqual(seen, ['GET', 'GET']);
+}));
