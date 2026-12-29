@@ -1302,14 +1302,13 @@ export function createEllieRouter(
 
       let connectionEvidenceUnavailable = false;
       const previousQuestion = conversationHistory.filter(item => item.role === 'USER').at(-1)?.content ?? '';
-      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance, tools, connectedAppTools] = await Promise.all([
+      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance, tools] = await Promise.all([
         loadQueue(db, tenant.organizationId, tenant.permissions),
         loadOrganizationSnapshot(db, tenant.organizationId, tenant.permissions),
         loadOperationalDigest(db, tenant.organizationId, tenant.permissions, tenant.operatingContext.capabilities, tenant.actorId,
           () => { connectionEvidenceUnavailable = true; }),
         loadConversationToolGuidance(db, tenant.organizationId, tenant.operatingContext.capabilities, tenant.permissions),
         loadEllieToolContext(db, tenant, message, previousQuestion),
-        loadEllieConnectedAppTools(db, tenant.organizationId, tenant.actorId).catch(() => []),
       ]);
       const connectedToolGuidance = connectionEvidenceUnavailable
         ? { rule: checkedToolGuidance.rule, status: 'UNAVAILABLE' as const, workAreas: [],
@@ -1364,23 +1363,13 @@ export function createEllieRouter(
       // This endpoint is conversation-only. Keep model inference separate from
       // governed proposal/execution routes: a grounded target is a reference,
       // not consent to publish a recommendation or create operational work.
-      const conversationContext = JSON.stringify({
+      const rawInference = await infer(promptWithHistory, JSON.stringify({
         ...context,
         workspaceTools: tools.workspaceTools,
         connectedToolGuidance,
         businessPulse,
         ellieProposals,
-      });
-      const inferenceOptions = await ellieInferenceOptions(db);
-      const answer = () => infer(promptWithHistory, conversationContext, undefined, inferenceOptions);
-      // Apps the business added itself are asked while Ellie answers, and only to read.
-      // If that doesn't work out she still answers from everything else.
-      const rawInference = connectedAppTools.length ? await infer(promptWithHistory, conversationContext, {
-        registry: createEllieConversationOperationRegistry(tenant, () => resolver.resolve({
-          accessToken: bearer(req), organizationId: tenant.organizationId, correlationId: tenant.correlationId, requestId: tenant.requestId, source: 'api',
-        }), async () => { throw new Error('ELLIE_CONVERSATION_READ_ONLY'); }, connectedAppTools, { readOnly: true }),
-        context: { organizationId: tenant.organizationId, actorId: tenant.actorId, permissions: new Set(tenant.permissions) },
-      }, inferenceOptions).catch(answer) : await answer();
+      }), undefined, await ellieInferenceOptions(db));
       const inference = normalizeInferenceForConversation(rawInference);
       dropUnknownInferenceReferences(inference, context);
       validateInferenceAgainstContext(inference, context);
