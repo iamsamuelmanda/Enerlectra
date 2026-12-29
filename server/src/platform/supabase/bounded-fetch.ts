@@ -6,7 +6,7 @@ const LIMITS: Limits = { firstRead: 10_000, secondRead: 30_000, write: 90_000, b
  * A read is asked again once, because asking twice changes nothing. A change is never sent twice:
  * it may already have been saved, so it fails and the caller decides.
  */
-export function createBoundedFetch(send: typeof fetch = globalThis.fetch, limits: Limits = LIMITS): typeof fetch {
+export function createBoundedFetch(send: typeof fetch = (input, init) => fetch(input, init), limits: Limits = LIMITS): typeof fetch {
   return async (input: Parameters<typeof fetch>[0], init: RequestInit = {}) => {
     const caller = init.signal ?? (input instanceof Request ? input.signal : null);
     const method = (init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
