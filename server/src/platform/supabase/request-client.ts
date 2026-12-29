@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { boundedFetch } from './bounded-fetch.js';
 
 function canonicalSupabaseConfig() {
   const url = process.env.SUPABASE_URL;
@@ -23,6 +24,6 @@ export function createRequestScopedSupabaseClient(accessToken: string): Supabase
   const { url, anonKey } = canonicalSupabaseConfig();
   return createClient(url, anonKey, {
     auth: { autoRefreshToken: false, persistSession: false },
-    global: { headers: { Authorization: `Bearer ${accessToken}` } },
+    global: { fetch: boundedFetch, headers: { Authorization: `Bearer ${accessToken}` } },
   });
 }
