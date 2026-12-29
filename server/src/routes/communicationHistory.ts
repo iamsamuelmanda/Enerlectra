@@ -83,7 +83,9 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       if(existing)return respond(existing);
       let token:string;
       try{token=await gmailAccessToken(JSON.stringify(decryptConnectorCredentials(connection.credential_ciphertext)));}
-      catch{return res.status(409).json({error:'Reconnect Gmail before sending. No email was sent.'});}
+      catch(e){return e instanceof Error&&e.message==='GMAIL_UNAVAILABLE'
+        ?res.status(503).json({error:'Google didn’t answer. No email was sent. Try again in a moment.'})
+        :res.status(409).json({error:'Google needs you to sign in again before sending. No email was sent.'});}
       let reply:any;
       if(input.replyToId){
         try{reply=await loadGmailReply(context,connection.id,input.replyToId,token);}

@@ -13,6 +13,12 @@
 .workspace-messages > section,
 .workspace-messages > .communication-history,
 .workspace-messages > nav { margin-block: 1rem; }
+/* Inside an inbox the other inboxes are a small switch, so the messages stay at the top. */
+.workspace-messages > nav.is-switch { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+.workspace-messages > nav.is-switch .home-tool-card { display: inline-flex; width: auto; min-height: 44px; padding: .35rem .75rem; gap: .5rem; border-radius: 10px; }
+.workspace-messages > nav.is-switch .home-tool-card .provider-mark, .workspace-messages > nav.is-switch .home-tool-card .provider-mark svg { width: 20px; height: 20px; }
+.workspace-messages > nav.is-switch .home-tool-card small, .workspace-messages > nav.is-switch .home-tool-card > svg { display: none; }
+.workspace-messages > nav.is-switch .home-tool-card[aria-current=page] { border-color: #507149; background: #f1f6ec; }
 .workspace-messages .communication-layout {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -93,3 +99,8 @@
 .chat-reply .chat-suggest { justify-self: start; }
 .customer-message-link { margin-block-end: 1rem; }
 .chat-reply .chat-suggested { flex-basis: 100%; }
+
+/* Google ended the sign-in: one message, one button. */
+.google-sign-in-again { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: .75rem .9rem; margin-block: .75rem; border: 1px solid #ecc9c4; border-radius: 10px; background: #fff5f3; color: #7c2720; }
+.google-sign-in-again p { display: flex; align-items: center; gap: .6rem; margin: 0; flex: 1 1 18rem; }
+.google-sign-in-again p svg { flex: none; }

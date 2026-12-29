@@ -19,8 +19,16 @@ function parse(ref: string): GoogleCredentials {
   } catch { throw new Error('GOOGLE_CREDENTIAL_REFERENCE_INVALID'); }
 }
 async function tokenRequest(body: URLSearchParams): Promise<Record<string, unknown>> {
-  const response = await fetch(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(response.status === 429 ? 'RATE_LIMITED' : 'GOOGLE_TOKEN_EXCHANGE_FAILED');
+  let response: Response;
+  try {
+    response = await fetch(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
+  } catch { throw new Error('PROVIDER_UNAVAILABLE'); }
+  if (!response.ok) {
+    if (response.status === 429) throw new Error('RATE_LIMITED');
+    if (response.status >= 500) throw new Error('PROVIDER_UNAVAILABLE');
+    const refused = await response.json().catch(() => null) as { error?: unknown } | null;
+    throw new Error(refused?.error === 'invalid_grant' ? 'GOOGLE_PERMISSION_ENDED' : 'GOOGLE_TOKEN_EXCHANGE_FAILED');
+  }
   return await response.json() as Record<string, unknown>;
 }
 async function googleGet(url: string, token: string, maxBytes?: number): Promise<Record<string, unknown>> {
@@ -147,7 +155,12 @@ export const googleWorkspaceAdapter: ConnectorAdapter<Record<string, unknown>> =
       if (typeof token.access_token !== 'string') return { status: 'REVOKED', reasonCode: 'GOOGLE_REFRESH_RESPONSE_INVALID' };
       const next = { ...current, access_token: token.access_token, expires_at: Date.now() + Number(token.expires_in ?? 3600) * 1000 };
       return { status: 'CONNECTED', credentialRef: JSON.stringify(next), grantedScopes: (next.scope ?? '').split(' '), expiresAt: new Date(next.expires_at!).toISOString() };
-    } catch { return { status: 'EXPIRED', reasonCode: 'GOOGLE_REFRESH_FAILED' }; }
+    } catch (error) {
+      // Only Google saying the permission has ended needs a person to sign in again. Anything else can be retried.
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'GOOGLE_PERMISSION_ENDED') return { status: 'EXPIRED', reasonCode: 'GOOGLE_REFRESH_FAILED' };
+      return { status: 'EXPIRED', reasonCode: ['RATE_LIMITED', 'GOOGLE_TOKEN_EXCHANGE_FAILED'].includes(code) ? code : 'PROVIDER_UNAVAILABLE' };
+    }
   },
   async discover(credentialRef, context) { const c = parse(credentialRef); const scopes = scopesOf(c); const resources: ConnectorResource[] = []; if (scopes.includes(GOOGLE_SCOPES.gmailRead)) resources.push({ key: 'gmail_messages', entityType: 'ACTIVITY', supportsIncrementalRead: true }); if (scopes.includes(GOOGLE_SCOPES.driveMetadata) || scopes.includes('https://www.googleapis.com/auth/drive') || scopes.includes('https://www.googleapis.com/auth/drive.readonly')) resources.push({ key: 'google_drive_files', entityType: 'UNKNOWN', supportsIncrementalRead: true }); if (googleSheetsEnabled(context?.organizationId) && scopes.includes(GOOGLE_SCOPES.sheetsRead)) resources.push({ key: 'google_sheets', entityType: 'UNKNOWN', supportsIncrementalRead: false }); return resources; },
   async healthCheck(credentialRef): Promise<ConnectorHealth> {

@@ -58,7 +58,8 @@ try {
             {id:wrongMessageId,role:'ASSISTANT',content:'A technician and appointment.'},
             ...(sends >= 3 ? [{id:errorMessageId,role:'USER',content:'What happens next?',
               metadata:{deliveryStatus:sends===4?'COMPLETED':'PENDING',retryStalled:stalled}}] : []),
-            ...(sends===4 ? [{id:unlinkedMessageId,role:'ASSISTANT',content:'The technician accepts.'}] : [])
+            ...(sends===4 ? [{id:unlinkedMessageId,role:'ASSISTANT',content:'The technician accepts.',metadata:{attentionList:true},
+              sources:[{id:caseId,kind:'record',title:'Attention case',status:'OPEN',updatedAt:null,href:'/workspace/capabilities/CUSTOMER_SUPPORT?recordId='+caseId}]}] : [])
           ] : []}});
         if (p === '/api/intelligence/ellie/conversations') return route.fulfill({json:{conversations:[]}});
         const id = p.match(/^\/api\/communications\/messages\/([^/]+)\/support-links$/)?.[1];
@@ -132,6 +133,7 @@ try {
       await page.getByRole('button',{name:'Check for reply'}).click();
       await page.getByRole('button',{name:'Retry question'}).click();
       await thread.getByText('The technician accepts.',{exact:true}).waitFor();
+      assert.equal(await thread.getByRole('link',{name:'Attention case'}).getAttribute('href'),'/workspace/capabilities/CUSTOMER_SUPPORT?recordId='+caseId);
       assert.equal(sends,4);
       assert.equal(await thread.getByText(next,{exact:true}).count(),1);
       assert.equal(await page.getByRole('button',{name:'Retry question'}).count(),0);

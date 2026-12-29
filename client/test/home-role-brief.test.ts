@@ -123,6 +123,6 @@ test('selectUniqueSituationalCues prioritizes anomalies and missing setup over r
 
   const prompts = smartPromptsForModel(['PAYGO_PROVIDER', 'DISTRIBUTOR'], cues);
   assert.equal(prompts.length, 3);
-  assert.ok(prompts[0]?.includes('missing'));
+  assert.ok(prompts[0]?.includes('needs my attention'));
   assert.ok(prompts[1]?.includes('out of place'));
 });

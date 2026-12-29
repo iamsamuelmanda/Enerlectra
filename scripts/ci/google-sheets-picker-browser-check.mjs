@@ -124,6 +124,9 @@ try{for(const width of [390,1360]){
   await create.getByRole('button',{name:'Create spreadsheet'}).click();
   await page.getByRole('status').filter({hasText:'Spreadsheet created'}).waitFor();
   await files.getByRole('button',{name:'Daily operations'}).waitFor();
+  await page.getByRole('status').filter({hasText:'No rows yet. Add the first one below.'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Show more rows'}).count(),0,'Nothing more to show in a new sheet');
+  if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/sheet-empty-'+width+'.png'});
   await page.getByRole('button',{name:'Add a row'}).click();
   const row=page.getByRole('form',{name:'New row'});await row.getByLabel('Customer').fill('Fixture customer');await row.getByLabel('Status').fill('Waiting');await row.getByRole('button',{name:'Save row'}).click();
   await page.getByRole('button',{name:'Customer, row 2: Fixture customer'}).waitFor();

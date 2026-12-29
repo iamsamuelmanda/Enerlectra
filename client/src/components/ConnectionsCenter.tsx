@@ -13,11 +13,11 @@ import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { subscribeToVisibleRecordReads } from '@/lib/visible-record-revalidation';
 import { getActiveOrganizationId } from '@/lib/api';
 import { connectionSetupFocus, dropConnectionAttempt, getConnectionAttempt, resolveConnectionReturn, saveConnectionAttempt, setConnectionSetupFocus } from '@/lib/connection-return';
-import { canOpenGmailReader, canOpenWhatsAppHistory, connectionStatusLabel as describeConnectionStatus, connectionStatusDetail as describeConnectionStatusDetail, connectionScopeLabel } from '@/lib/connection-status';
+import { canOpenGmailReader, canOpenWhatsAppHistory, googleSignInNeeded, connectionStatusLabel as describeConnectionStatus, connectionStatusDetail as describeConnectionStatusDetail, connectionScopeLabel } from '@/lib/connection-status';
 import { Link } from 'react-router-dom';
 import {
   getByocCatalogue, listIntegrationConnections, createByocConnection, saveByocCredentials,
-  startGoogleOAuth, completeGoogleConnection, startWhatsAppEmbeddedSignup, completeWhatsAppEmbeddedSignup, runByocSync, setIntegrationConnectionStatus,
+  startGoogleOAuth, completeGoogleConnection, startWhatsAppEmbeddedSignup, completeWhatsAppEmbeddedSignup, setIntegrationConnectionStatus,
   listIntegrationEvents, listIntegrationSourceRecords, type ByocCatalogueItem,
   type IntegrationConnection, type IntegrationEventRecord, getIntegrationReconciliation, decideIntegrationIdentityLink,
   resolveIntegrationReconciliationCase, type IntegrationIdentityLink, type IntegrationReconciliationCase,
@@ -82,7 +82,7 @@ const credentialFields: Partial<Record<ProviderKey, Array<{key:string;label:stri
   LENCO_MOBILE_MONEY: [],
 };
 
-export default function ConnectionsCenter({ provider, returnTo, onConnected, canManage, userId, organizationId, onOpenWhatsApp, onOpenGoogleReader, onConnectionsChanged }: { /** Open straight on one service. */ provider?: ProviderKey; /** Set when shown inside another screen: where to come back to after signing in. */ returnTo?: string; onConnected?: (name: string) => void; canManage: boolean; userId: string; organizationId: string; onOpenWhatsApp?: (connectionId: string) => void; onOpenGoogleReader?: (connectionId: string) => void; onConnectionsChanged?: () => void }) {
+export default function ConnectionsCenter({ provider, returnTo, signIn = false, onConnected, canManage, userId, organizationId, onOpenWhatsApp, onOpenGoogleReader, onConnectionsChanged }: { /** Open straight on one service. */ provider?: ProviderKey; /** Set when shown inside another screen: where to come back to after signing in. */ returnTo?: string; /** The person already pressed "Sign in to Google again": go straight there. */ signIn?: boolean; onConnected?: (name: string) => void; canManage: boolean; userId: string; organizationId: string; onOpenWhatsApp?: (connectionId: string) => void; onOpenGoogleReader?: (connectionId: string) => void; onConnectionsChanged?: () => void }) {
   const [catalogue,setCatalogue]=useState<ByocCatalogueItem[]>([]);
   const [items,setItems]=useState<IntegrationConnection[]>([]);
   const [busy,setBusy]=useState(false);
@@ -92,6 +92,7 @@ export default function ConnectionsCenter({ provider, returnTo, onConnected, can
   const foregroundRead = useRef<number | null>(null);
   const pickerOffered=catalogue.some(entry=>entry.providerKey==='GOOGLE_WORKSPACE' && entry.capabilities.some(capability=>typeof capability!=='string' && capability.key==='sheets_picker' && capability.availability==='AVAILABLE'));
   const gmailSendOffered=catalogue.some(entry=>entry.providerKey==='GOOGLE_WORKSPACE' && entry.capabilities.some(capability=>typeof capability!=='string' && capability.key==='gmail_send' && capability.availability==='AVAILABLE'));
+  const sheetsReadOffered=catalogue.some(entry=>entry.providerKey==='GOOGLE_WORKSPACE' && entry.capabilities.some(capability=>typeof capability!=='string' && capability.key==='sheets_read' && capability.availability==='AVAILABLE'));
   const calendarOffered=catalogue.some(entry=>entry.providerKey==='GOOGLE_WORKSPACE' && entry.capabilities.some(capability=>typeof capability!=='string' && capability.key==='calendar' && capability.availability==='AVAILABLE'));
   // One sign-in covers everything this workspace can use. Google lets the person untick what they don't want.
   const googleAccess:Array<'gmail_read'|'gmail_send'|'calendar'>=['gmail_read',...(gmailSendOffered?['gmail_send' as const]:[]),...(calendarOffered?['calendar' as const]:[])];
@@ -389,10 +390,18 @@ export default function ConnectionsCenter({ provider, returnTo, onConnected, can
     try{await beginGoogleAuthorization(item.id,capabilities);}
     catch(e){toast.error(e instanceof Error?e.message:'Couldn’t open Google sign-in. Try again.');}
   };
-  const sync=async(item:IntegrationConnection)=>{
-    try{const r=await runByocSync(item.id);toast.success(r.recordsSeen ? 'Up to date. '+r.recordsSeen+(r.recordsSeen===1?' message':' messages')+' checked.' : 'Up to date. No new messages.');await load();}
-    catch(e){toast.error(e instanceof Error?e.message:'Sync failed');}
-  };
+  // Ask for what this account already allowed, so signing in again brings everything back in one go.
+  const signInAgain=(item:IntegrationConnection)=>google(item,['gmail_read',
+    ...(gmailSendOffered&&allows(item,'gmail.send')?['gmail_send' as const]:[]),
+    ...(calendarOffered&&allows(item,'calendar.events.owned')?['calendar' as const]:[]),
+    ...(sheetsReadOffered&&allows(item,'spreadsheets.readonly')?['sheets_read' as const]:[])]);
+  const signInStarted = useRef(false);
+  const toSignIn = signIn && loaded ? items.filter(googleSignInNeeded) : [];
+  useEffect(() => {
+    if (toSignIn.length !== 1 || signInStarted.current) return;
+    signInStarted.current = true;
+    void signInAgain(toSignIn[0]);
+  });
   const currentScope = () => scopeActive.current && getActiveOrganizationId() === organizationId;
   const describeStatusCheck = (items: IntegrationConnection[] | undefined, id: string) => {
     const connection = items?.find(row => row.id === id);
@@ -565,27 +574,29 @@ export default function ConnectionsCenter({ provider, returnTo, onConnected, can
             {active && (item.last_error_code || item.sync_status==='DEGRADED' || item.sync_status==='ERROR') && <p className="muted">{connectionStatusDetail(item)}</p>}
           </div>
           <div className="connection-actions">
-            {active && canOpenGmail && <button className="button button-dark" onClick={()=>onOpenGoogleReader?onOpenGoogleReader(item.id):void openTool(item)} disabled={blocked}>Open Gmail</button>}
+            {googleSignInNeeded(item) && <button className="button button-dark" disabled={blocked} onClick={()=>void signInAgain(item)}>Sign in to Google again</button>}
+            {active && canOpenGmail && <button className={'button '+(googleSignInNeeded(item)?'button-light':'button-dark')} onClick={()=>onOpenGoogleReader?onOpenGoogleReader(item.id):void openTool(item)} disabled={blocked}>Open Gmail</button>}
             {active && canOpenWhatsApp && <button className="button button-dark" onClick={()=>onOpenWhatsApp?onOpenWhatsApp(item.id):void openTool(item)} disabled={blocked}>Open WhatsApp messages</button>}
             {active && isGoogle && !item.configuration?.provider_identity && <button className="button button-dark" onClick={()=>void google(item,googleAccess)} disabled={blocked}>Continue Google connection</button>}
-            {active && isGoogle && calendarOffered && Boolean(item.configuration?.provider_identity) && (allows(item,'calendar.events.owned')
+            {active && isGoogle && !googleSignInNeeded(item) && calendarOffered && Boolean(item.configuration?.provider_identity) && (allows(item,'calendar.events.owned')
               ? <Link className="button button-dark" to={'/workspace/tools/google.calendar?connection='+encodeURIComponent(item.id)}>Open Google Calendar</Link>
               : <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read','calendar'])}>Add Google Calendar</button>)}
-            {active && isGoogle && gmailSendOffered && Boolean(item.configuration?.provider_identity) && !allows(item,'gmail.send') && <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read','gmail_send'])}>Allow staff to send email</button>}
+            {active && isGoogle && !googleSignInNeeded(item) && gmailSendOffered && Boolean(item.configuration?.provider_identity) && !allows(item,'gmail.send') && <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read','gmail_send'])}>Allow staff to send email</button>}
             {item.status==='SUSPENDED' && !viewingExistingOnly && <button className="button button-dark" disabled={blocked} onClick={()=>void updateStatus(item,'ACTIVE')}><Play size={14}/> Resume</button>}
             <details className="connection-diagnostics connection-account-options">
               <summary>Manage connection</summary>
               <div className="connection-actions">
                 {active && isGoogle && Boolean(item.configuration?.provider_identity) && <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read'])}>Review Google access</button>}
-                {active && canOpenGmail && <button className="button button-light" disabled={blocked} onClick={()=>void sync(item)}>Sync Gmail</button>}
                 <button className="button button-light" onClick={()=>void historyFor(item)}>Recent activity</button>
                 <button className="button button-light" onClick={()=>void reviewFor(item)} disabled={reviewBusy===item.id}>{reviewBusy===item.id?'Loading review…':'Review linked records'}</button>
+              </div>
+              <div className="connection-actions">
                 {active && <button className="button button-light" disabled={blocked} onClick={()=>void updateStatus(item,'SUSPENDED')}><Pause size={14}/> Pause</button>}
                 {item.status!=='REVOKED' && confirmDisconnect!==item.id && <button type="button" className="button button-light" disabled={blocked} onClick={()=>setConfirmDisconnect(item.id)}>Disconnect</button>}
               </div>
               {item.status!=='REVOKED' && Array.isArray(item.configuration?.granted_provider_scopes) && item.configuration!.granted_provider_scopes.length>0 &&
-                <p className="muted">Approved access: {(item.configuration!.granted_provider_scopes as unknown[]).map(connectionScopeLabel).join(' · ')}</p>}
-              <small>Last checked: {item.last_sync_at?new Date(item.last_sync_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'Not yet synchronised'} · Last activity: {item.last_event_at?new Date(item.last_event_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'None recorded'}</small>
+                <p className="muted">Approved access: {(item.configuration!.granted_provider_scopes as unknown[]).map(scope=>pickerOffered&&scope==='https://www.googleapis.com/auth/spreadsheets.readonly'?'Google Sheets · change only the spreadsheets you choose':connectionScopeLabel(scope)).join(', ')}</p>}
+              <small>Last checked: {item.last_sync_at?new Date(item.last_sync_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'Not yet'}{item.last_event_at?' · Last activity: '+new Date(item.last_event_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):''}</small>
             </details>
           </div>
 {confirmDisconnect===item.id&&item.status!=='REVOKED'&&<div className="connection-history" role="group" aria-label={'Disconnect '+item.display_name}>

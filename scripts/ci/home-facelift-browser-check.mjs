@@ -168,7 +168,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       assert.equal(await needs.getByRole('link',{name:/Inverter restart/}).getAttribute('href'),supportHref);
       assert.equal(await needs.locator('ul.home-facelift-list').count(),1);
       assert.equal(await needs.getByRole('link',{name:/Inspect a returned inverter/}).count(),0);
-      await needs.getByRole('button',{name:'Show more'}).click();
+      await needs.getByRole('button',{name:/^Show all /}).click();
       await needs.getByRole('link',{name:/Inspect a returned inverter/}).waitFor();
       await needs.getByRole('button',{name:'Show fewer'}).click();
     } else if(mode==='emptyAccess') {
@@ -177,8 +177,8 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
         'rgb(244, 246, 241)', 'Unchecked areas must not look like a confirmed success');
     }
     else if(mode!=='fail') await needs.getByText('Nothing is waiting on you right now.').waitFor();
-    if(operator) await needs.getByText(/More deadlines live inside Work areas below./).waitFor();
-    else assert.equal(await needs.getByText(/More deadlines live inside Work areas below./).count(),0,'Do not name inaccessible work areas');
+    if(operator) await needs.getByText(/This list doesn’t include deadlines in /).waitFor();
+    else assert.equal(await needs.getByText(/This list doesn’t include deadlines in /).count(),0,'Do not name inaccessible work areas');
 
     const connectedTools = home.getByRole('region', { name: 'Tools', exact:true });
     const messages = connectedTools.getByRole('button', { name: 'Messages', exact: true });

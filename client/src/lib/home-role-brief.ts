@@ -226,7 +226,7 @@ export function buildMorningBriefSummary(input: BriefHeadlineInput): {
     urgentParts.push(`${input.openSituationsCount} open alert${input.openSituationsCount === 1 ? '' : 's'}`);
   }
   if (input.openWorkCount > 0 && ['FIELD_TECH', 'OWNER_OPERATOR', 'OPS_LEAD'].includes(input.roleMode)) {
-    urgentParts.push(`${input.openWorkCount} open job${input.openWorkCount === 1 ? '' : 's'}`);
+    urgentParts.push(`${input.openWorkCount} ${input.openWorkCount === 1 ? 'job is' : 'jobs are'} open`);
   }
 
   let headline = '';
@@ -304,7 +304,7 @@ export function smartPromptsForModel(
 ): string[] {
   const validModels = normalizeBusinessModelKeys(models);
   const prompts: string[] = [
-    'What is missing or needs attention right now?',
+    'What needs my attention today?',
   ];
   if (signals.some(s => s.kind === 'OUT_OF_PLACE')) {
     prompts.push('What looks out of place across our records?');

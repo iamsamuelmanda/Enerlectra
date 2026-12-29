@@ -32,20 +32,24 @@ test('Home reads the owner’s native Monitoring alerts without creating generic
   const routes = await read('server/src/routes/capabilityOperations.ts');
   const home = await read('client/src/components/HomeNeedsAttention.tsx');
   const projection = routes.slice(routes.indexOf("router.get('/monitoring/attention'"),routes.indexOf("router.post('/monitoring/events'"));
+  // Home and Ellie share this one reader, so both list the same alerts.
+  const reader = await read('server/src/services/monitoringAttention.ts');
+  assert.match(projection, /loadMonitoringAttention\(serviceDb,t\)/);
   assert.match(projection, /gate\(t,'MONITORING','read',res\)/);
-  assert.match(projection, /from\('monitoring_alerts'\)/);
-  assert.match(projection, /eq\('organization_id',t.organizationId\)/);
-  assert.match(projection, /alerts\(\).eq\('owner_id',t.actorId\)/);
-  assert.match(projection, /canRoute\?alerts\(\).is\('owner_id',null\)/);
-  assert.doesNotMatch(projection, /\.insert\(|\.update\(|\.upsert\(|work_items|situations/);
-  assert.match(projection, /\/workspace\/capabilities\/MONITORING\?recordId=/);
+  assert.match(reader, /from\('monitoring_alerts'\)/);
+  assert.match(reader, /eq\('organization_id', t.organizationId\)/);
+  assert.match(reader, /alerts\(\).eq\('owner_id', t.actorId\)/);
+  assert.match(reader, /canRoute \? alerts\(\).is\('owner_id', null\)/);
+  assert.doesNotMatch(projection + reader, /\.insert\(|\.update\(|\.upsert\(|work_items|situations/);
+  assert.match(reader, /\/workspace\/capabilities\/MONITORING\?recordId=/);
   assert.match(home, /\/capability-operations\/monitoring\/attention/);
   assert.doesNotMatch(home, /\/intelligence\/ellie|createWorkItem|\/work\//);
 });
 
 test('Monitoring routing requires assignment authority and eligible recipient role permissions', async () => {
   const routes = await read('server/src/routes/capabilityOperations.ts');
-  assert.match(routes, /const canRoute=t.permissions.includes\('work.assign'\)&&t.permissions.includes\('work.execute'\)/);
+  const reader = await read('server/src/services/monitoringAttention.ts');
+  assert.match(reader, /const canRoute = t.permissions.includes\('work.assign'\) && t.permissions.includes\('work.execute'\)/);
   assert.match(routes, /keys.has\('situation.read'\)&&keys.has\('work.execute'\)/);
   assert.match(routes, /MONITORING_OWNER_ACCESS_REQUIRED/);
   assert.match(routes, /from\('membership_roles'\)/);

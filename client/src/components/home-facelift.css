@@ -76,6 +76,8 @@
 .cp-workspace .home-work-group button:hover {background:var(--cp-hover)}
 .cp-workspace .home-work-group button svg {flex:none;color:var(--cp-accent)}
 .cp-workspace .home-work-group button span:has(svg) {display:flex;align-items:center;gap:6px}
+.cp-workspace .home-work-group button .home-connected-tool-name:has(svg) {gap:10px}
+.home-connected-tool-name > svg {width:20px;height:20px}
 .cp-clear-state {display:flex;align-items:center;gap:12px;min-height:66px;padding:12px;background:var(--cp-raised);border-block:1px solid var(--cp-line);color:var(--cp-ink)}
 .cp-clear-mark {display:grid;place-items:center;flex:none;width:30px;height:30px;background:var(--cp-surface);color:var(--cp-muted);font-weight:800;border-radius:var(--cp-radius)}
 .cp-clear-state p {margin:2px 0 0}

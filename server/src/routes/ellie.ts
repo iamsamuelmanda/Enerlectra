@@ -6,6 +6,7 @@ import { OrganizationReadError, readOrganizationData } from '../platform/intelli
 import { countActiveWork, isActiveWorkStatus } from '../platform/intelligence/work-attention.js';
 import { attachConversationSources, citeMentionedMonitoringAlerts, workspaceRecordSource } from '../platform/intelligence/conversation-sources.js';
 import { conversationRecordLookup, recordLookupReference, recordLookupReply, scopeRecordLookup } from '../platform/intelligence/conversation-record-lookup.js';
+import { attentionReply, isAttentionQuestion } from '../services/ellieAttention.js';
 import { searchWorkspaceRecords } from '../services/workspaceRecordSearch.js';
 import { canReadNativeEventAttention, loadNativeEventAttention } from '../services/ellieNativeEventAttention.js';
 import crypto from 'node:crypto';
@@ -1276,6 +1277,26 @@ export function createEllieRouter(
         return res.json({recommendation:null,inference,memoryCount:0,organizationId:tenant.organizationId,conversationId});
       }
 
+      if (isAttentionQuestion(message)) {
+        const inference = await attentionReply(db, tenant);
+        if (conversationId) {
+          const { error: saveError } = await db.from('ellie_conversation_messages').insert({
+            organization_id: tenant.organizationId, conversation_id: conversationId, actor_id: null, role: 'ASSISTANT',
+            content: [inference.summary, inference.rationale].filter(Boolean).join('\n\n'),
+            metadata: { evidenceUsed: inference.evidenceUsed, attentionList: true },
+          });
+          if (saveError) throw saveError;
+          if (pendingUserMessageId) {
+            const { error: doneError } = await db.from('ellie_conversation_messages')
+              .update({ metadata: { deliveryStatus: 'COMPLETED', attentionList: true } })
+              .eq('id', pendingUserMessageId).eq('organization_id', tenant.organizationId)
+              .eq('conversation_id', conversationId).eq('actor_id', tenant.actorId);
+            if (doneError) throw doneError;
+          }
+        }
+        return res.json({ recommendation: null, inference, memoryCount: 0, organizationId: tenant.organizationId, conversationId });
+      }
+
       const lookupIntent = req.body?.recordLinks === true ? conversationRecordLookup(message) : null;
       if (lookupIntent) {
         const result = scopeRecordLookup(lookupIntent, await lookupRecords(db, tenant, lookupIntent).catch(() => ({ results: [], partial: true })));
@@ -1472,7 +1493,7 @@ export function createEllieRouter(
         .eq('conversation_id', conversation.id).eq('actor_id', tenant.actorId).eq('role', 'USER').maybeSingle();
       if (messageError) throw messageError;
       if (!sourceMessage) return res.status(404).json({ error: 'Message not found', code: 'ELLIE_MESSAGE_NOT_FOUND' });
-      if (sourceMessage.metadata?.recordLookup === true || conversationRecordLookup(String(sourceMessage.content))) {
+      if (sourceMessage.metadata?.recordLookup === true || sourceMessage.metadata?.attentionList === true || conversationRecordLookup(String(sourceMessage.content))) {
         return res.status(409).json({ error: 'This was a record lookup, not a request to make a change.', code: 'ELLIE_LOOKUP_READ_ONLY' });
       }
       if (sourceMessage.metadata?.deliveryStatus !== 'COMPLETED') {
