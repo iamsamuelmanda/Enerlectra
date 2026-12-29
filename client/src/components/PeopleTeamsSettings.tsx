@@ -194,7 +194,7 @@ export default function PeopleTeamsSettings({
       toast.success('Saved.');
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not update membership');
+      toast.error(error instanceof Error ? error.message : 'Could not save this change');
     }
   };
 
@@ -379,7 +379,7 @@ export default function PeopleTeamsSettings({
       {busy ? (
         <p className="muted">Loading members…</p>
       ) : members.length === 0 ? (
-        <p className="muted">No memberships were returned for this organization.</p>
+        <p className="muted">No people to show yet.</p>
       ) : (
         <div className="member-list">
           {members.map(member => {

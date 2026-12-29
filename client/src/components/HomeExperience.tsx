@@ -187,7 +187,7 @@ export default function HomeExperience({
       ? [{ workArea: 'MONITORING', title: 'Check equipment alerts', description: 'Inspect site faults and assign follow-ups to your team.', href: '/workspace/capabilities/MONITORING', Icon: ShieldAlert }]
       : []),
     ...(canStart('CONTRACT_MANAGEMENT', ['work.execute'])
-      ? [{ workArea: 'CONTRACT_MANAGEMENT', title: 'Add a service or power contract', description: 'Record SLA terms, obligations and renewal dates.', href: '/workspace/capabilities/CONTRACT_MANAGEMENT?start=1', Icon: ClipboardList }]
+      ? [{ workArea: 'CONTRACT_MANAGEMENT', title: 'Add a service or power contract', description: 'Record agreed service terms, what is owed and renewal dates.', href: '/workspace/capabilities/CONTRACT_MANAGEMENT?start=1', Icon: ClipboardList }]
       : []),
     ...(canStart('MAINTENANCE', ['work.execute'])
       ? [{ workArea: 'MAINTENANCE', title: 'Schedule maintenance', description: 'Plan recurring or one-off site servicing.', href: '/workspace/capabilities/MAINTENANCE?start=1', Icon: Wrench }]

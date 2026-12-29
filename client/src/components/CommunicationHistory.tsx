@@ -133,7 +133,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     try {
       const result=await apiGet<ContactList>('/communications/contacts?status=REVIEW'+filters);
       setContacts(result.contacts);
-    } catch(e) {setError(e instanceof Error?e.message:'Could not load contact review queue');}
+    } catch(e) {setError(e instanceof Error?e.message:'Could not load the contacts to review');}
   },[canRead,canLinkCustomers,filters]);
 
 

@@ -26,6 +26,8 @@ try {
   const env = { ...process.env, BASE_URL: 'http://127.0.0.1:'+port, VITE_SUPABASE_URL: stubUrl };
   for (const test of [
     'scripts/ci/sign-in-browser-check.mjs',
+    'scripts/ci/google-website-sign-in-browser-check.mjs',
+    'scripts/ci/support-case-first-browser-check.mjs',
     'scripts/ci/first-work-entry-browser-check.mjs',
     'scripts/ci/business-model-browser-check.mjs',
     'scripts/ci/day-route-browser-check.mjs',

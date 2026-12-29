@@ -262,9 +262,9 @@ try {
     siteOutsideDirectory=true;
     await page.getByRole('article').filter({hasText:'Existing inverter case'}).getByRole('link',{name:'Open case'}).click();
     await page.reload();
-    await page.getByRole('button',{name:'Book a visit'}).click();
-    const visitDialog=page.getByRole('dialog',{name:'Book a visit'});
-    const purpose=visitDialog.getByRole('textbox',{name:'What should this visit achieve?'});
+    await page.getByRole('button',{name:'Book service or repair'}).click();
+    const visitDialog=page.getByRole('dialog',{name:'Book service or repair'});
+    const purpose=visitDialog.getByRole('textbox',{name:'What needs servicing or repairing?'});
     await purpose.fill('Check the sample inverter');
     await visitDialog.getByText('Sample client',{exact:true}).waitFor();
     await visitDialog.getByText('Sample site',{exact:true}).waitFor();
@@ -285,8 +285,8 @@ try {
     await page.getByText(/Showing previously loaded records/).waitFor();
     assert.equal(await purpose.inputValue(),'Check the sample inverter');
 
-    await visitDialog.getByRole('button',{name:'Create visit'}).click();
-    await visitDialog.getByText('Saving your visit…').waitFor();
+    await visitDialog.getByRole('button',{name:'Save job'}).click();
+    await visitDialog.getByText('Saving your job…').waitFor();
     failed=failedRead();
     await foreground();
     await failed;
@@ -301,14 +301,14 @@ try {
     siteOutsideDirectory=false;
 
     await page.getByRole('region',{name:'Visit report',exact:true}).getByText('Assign a technician before recording the report.',{exact:true}).waitFor();
-    await page.getByRole('link',{name:'View all visits',exact:true}).click();
+    await page.getByRole('link',{name:'View all service & repair jobs',exact:true}).click();
     await page.getByText('Arranged sample visit',{exact:true}).waitFor();
-    const bookVisit=page.getByRole('button',{name:'Book a visit',exact:true});
-    const newVisit=page.getByRole('form',{name:'Book a visit',exact:true});
+    const bookVisit=page.getByRole('button',{name:'Book service or repair',exact:true});
+    const newVisit=page.getByRole('form',{name:'Book service or repair',exact:true});
     assert.equal(await newVisit.count(),0);
     assert.equal(await page.getByText('Add another job',{exact:true}).count(),0);
     await bookVisit.click();
-    const visitPurpose=newVisit.getByLabel(/Visit purpose/);
+    const visitPurpose=newVisit.getByLabel(/Job or repair purpose/);
     assert.equal(await visitPurpose.evaluate(el=>document.activeElement===el),true);
     assert.equal(await newVisit.getByText('Assigned technician',{exact:true}).isVisible(),false);
     await newVisit.getByText('Add schedule or team details (optional)',{exact:true}).click();
@@ -346,9 +346,9 @@ try {
     assert.equal(await page.getByText('Stale unfiltered job',{exact:true}).count(),0);
     await page.getByText('Current filtered job',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Refresh',exact:true}).count(),0);
-    assert.equal(await page.getByRole('textbox',{name:'Title',exact:true}).count(),0);
+    assert.equal(await page.locator('#native-create-record').getByRole('textbox').first().count(),0);
     await page.getByRole('button',{name:'Plan an installation'}).click();
-    const draft=page.getByRole('textbox',{name:'Title',exact:true});
+    const draft=page.locator('#native-create-record').getByRole('textbox').first();
     await draft.fill('Keep this draft');
     const beforeDraft=installReads;
     await foreground();
@@ -365,13 +365,13 @@ try {
     await page.getByText('Couldn’t load these records.',{exact:false}).waitFor({state:'hidden'});
 
     await page.goto(origin+'/workspace/capabilities/SITE_MANAGEMENT');
-    await page.getByRole('heading',{name:'Sites',level:1,exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Sites and equipment',level:1,exact:true}).waitFor();
     await page.getByRole('article').filter({hasText:'Sample site'}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Refresh records',exact:true}).count(),0);
     assert.equal(await page.getByRole('textbox',{name:'Site name'}).isVisible(),false);
-    await page.getByText('Register a site',{exact:true}).click();
+    await page.getByText('Add a site',{exact:true}).first().click();
     assert.equal(await page.getByRole('textbox',{name:'Site name'}).isVisible(),true);
-    await page.getByText('Register a site',{exact:true}).click();
+    await page.getByText('Add a site',{exact:true}).first().click();
     const firstSiteReads=siteReads;
     const siteResult=page.waitForResponse(res=>res.url().includes('/resources/sites')&&new URL(res.url()).searchParams.get('pageSize')==='25');
     await foreground();
@@ -428,7 +428,7 @@ try {
     await page.getByText('Sample claim for review',{exact:true}).waitFor({state:'hidden'});
 
     await page.goto(origin+'/workspace/capabilities/CUSTOMER_MANAGEMENT');
-    await page.getByText('No customers yet. Add your first one, or import a spreadsheet.',{exact:true}).waitFor();
+    await page.getByText('No customers yet.',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Refresh records',exact:true}).count(),0);
     const firstPartyReads=partyReads;
     const partyResult=page.waitForResponse(res=>new URL(res.url()).pathname==='/api/resources/parties');
@@ -450,7 +450,7 @@ try {
     assert.equal(await evidenceHeading.evaluate(heading=>heading.compareDocumentPosition(heading.closest('section').querySelector('dl'))===Node.DOCUMENT_POSITION_FOLLOWING),true);
     await paymentView.getByText('Finance closure sign-off',{exact:true}).waitFor();
     await paymentView.getByText(/Finance closed this check after its review/).waitFor();
-    await paymentView.getByText('BANK-34 · ZMW 150.00',{exact:true}).waitFor();
+    await paymentView.getByText('BANK-34',{exact:true}).waitFor();
     await paymentView.getByText('December statement.csv · Row 4',{exact:true}).waitFor();
     assert.equal(await paymentView.getByText(/Statement line PAY-34/).count(),1);
     assert.equal(await paymentView.getByText(/First provider receipt/).isVisible(),false);
@@ -493,11 +493,11 @@ try {
     readOnly=true;
     await page.goto(origin+'/workspace/capabilities/FIELD_SERVICE');
     await page.getByText('Arranged sample visit',{exact:true}).waitFor();
-    assert.equal(await page.getByRole('button',{name:'Book a visit',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Book service or repair',exact:true}).count(),0);
     assert.equal(await page.getByRole('button',{name:'Edit details',exact:true}).count(),0);
 
     await page.goto(origin+'/workspace/capabilities/PAYMENT_RECONCILIATION');
-    await page.getByText('Your membership does not grant access to these native records.',{exact:true}).waitFor();
+    await page.getByText('Your role doesn’t include these records. Ask the business owner if you need them.',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Start payment check',exact:true}).count(),0);
     assert.equal(await page.getByText('Saved supplier payment',{exact:true}).count(),0);
     readOnly=false;
@@ -523,8 +523,11 @@ try {
     const confirmPayment=page.getByRole('button',{name:'Confirm payment received'});
     await confirmPayment.waitFor();
     assert.equal(paymentAttempts,1);assert.equal(paymentConfirms,0);
-    assert.equal(await confirmPayment.isEnabled(),false);
-    await page.getByLabel('Receipt or transaction reference *',{exact:true}).fill('Sample receipt 50');
+    const receipt=page.getByLabel('Receipt or transaction reference *',{exact:true});
+    assert.notEqual(await receipt.inputValue(),'','Cash gets a receipt number so nobody has to invent one');
+    await receipt.fill('');
+    assert.equal(await confirmPayment.isEnabled(),false,'A payment is never confirmed without a reference');
+    await receipt.fill('Sample receipt 50');
     await confirmPayment.click();
     await history.getByText(/Reference Sample receipt 50/).waitFor();
     assert.equal(paymentConfirms,1);
@@ -536,13 +539,13 @@ try {
     await page.getByText('Commissioning acceptance checks',{exact:true}).waitFor();
     await page.getByRole('button',{name:'View details',exact:true}).click();
     const testHistory=page.getByRole('region',{name:'Commissioning test history'});
-    await testHistory.getByText(/Measurement: Voltage: 232 · Unit: V/).waitFor();
+    await testHistory.getByText(/Reading: Voltage: 232 · Unit: V/).waitFor();
     await testHistory.getByText(/Limits: Min: 220 · Max: 240/).waitFor();
     await testHistory.getByText(/Evidence: Earlier meter photo/).waitFor();
     assert.equal(await testHistory.getByText(/"voltage"|"limits"/).count(),0);
     await page.getByRole('button',{name:'Record commissioning test'}).click();
     assert.equal(await page.getByText(/JSON object|text or JSON/).count(),0);
-    await page.getByLabel('Check name *').fill('Voltage verification');
+    await page.getByLabel('What did you check? *').fill('Voltage verification');
     assert.equal(await page.getByLabel('Result',{exact:true}).inputValue(),'');
     await page.getByLabel('Result',{exact:true}).selectOption('FAIL');
     await page.getByLabel('Measured reading (optional)').fill('230 V');
