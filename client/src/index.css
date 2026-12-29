@@ -618,10 +618,8 @@
 .connections-app-card-status.is-connected{color:var(--success)}
 .provider-mark{width:42px;height:42px;display:inline-grid;place-items:center;flex:none;border-radius:12px;background:#f5f6f3;font-size:25px;font-weight:800}
 .provider-mark-google{color:#4285f4;font-family:Arial,sans-serif}
-.provider-mark-whatsapp{background:#e8f8ee;color:#25d366}
-.provider-mark-whatsapp svg{width:30px;height:30px;fill:currentColor}
-.provider-mark-whatsapp svg circle{fill:#25d366}
-.provider-mark-whatsapp svg path{fill:#fff}
+.provider-mark-logo{background:transparent}
+.provider-mark-logo img{display:block;width:80%;height:80%;object-fit:contain}
 .provider-mark-lenco{background:#f4f0ff;color:#6541aa;font-size:24px}
 .connections-provider-heading{display:flex;align-items:center;gap:14px}
 .connections-provider-heading h2{margin:0}

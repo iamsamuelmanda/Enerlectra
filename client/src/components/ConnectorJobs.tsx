@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CircleDollarSign, MessagesSquare, SunMedium, Plug, Smartphone } from 'lucide-react';
+import { ArrowRight, Plug, Smartphone } from 'lucide-react';
 import { getActiveOrganizationId } from '@/lib/api';
 import { getConnectorJobs, type ConnectorJob, type ConnectorJobTool } from '@/lib/operational-api';
-import ProviderIcon from './ProviderIcon';
+import GoogleToolIcon, { type GoogleTool } from './GoogleToolIcon';
+import ProviderIcon, { hasProviderLogo } from './ProviderIcon';
 
 const STATE: Record<ConnectorJobTool['state'], string> = {
   NOT_CONNECTED: 'Not connected', SETTING_UP: 'Setup not finished', TESTING: 'Connected for testing',
@@ -34,6 +35,7 @@ const CAPABILITY_NAMES: Record<string,string> = {
   'google-calendar':'Google Calendar · visits and events',
   'google-sheets':'Google Sheets · chosen files',
 };
+const GOOGLE_TOOLS: Record<string, GoogleTool> = { gmail: 'gmail', 'gmail-send': 'gmail', 'google-calendar': 'calendar', 'google-sheets': 'sheets' };
 const HELP_EMAIL = 'hello@enerlectra.com';
 type ProviderGroup = { providerKey: string; name: string; tools: ConnectorJobTool[] };
 function providerGroups(jobs: ConnectorJob[]): ProviderGroup[] {
@@ -66,11 +68,9 @@ function nextStep(section: Section, tools: ConnectorJobTool[]): string {
   return signIn ? 'Finish sign-in' : 'Finish setup';
 }
 function ToolIcon({ providerKey }: { providerKey: string }) {
-  if (providerKey === 'GOOGLE_WORKSPACE' || providerKey === 'WHATSAPP_BUSINESS') return <ProviderIcon providerKey={providerKey}/>;
-  if (providerKey === 'PAWAPAY_MOBILE_MONEY') return <CircleDollarSign size={24}/>;
+  if (hasProviderLogo(providerKey)) return <ProviderIcon providerKey={providerKey}/>;
+  // The business's own phone has no maker's logo.
   if (providerKey === 'PHONE_SMS_GATEWAY') return <Smartphone size={24}/>;
-  if (providerKey === 'AFRICAS_TALKING_SMS') return <MessagesSquare size={24}/>;
-  if (providerKey === 'VICTRON_VRM' || providerKey === 'DEYE_CLOUD') return <SunMedium size={24}/>;
   return <Plug size={24}/>;
 }
 
@@ -120,7 +120,7 @@ export default function ConnectorJobs({ organizationId, onOpenProvider, onShown,
             <div className="tools-directory-body">
               <h3>{group.name}</h3>
               <ul className="tools-capabilities">{group.tools.map(tool => <li key={tool.key}>
-                <div className="tools-capability-title"><strong>{CAPABILITY_NAMES[tool.key] ?? tool.name}</strong>{section !== 'ADD' && (section === 'IN_USE' && tool.state === 'SETTING_UP'
+                <div className="tools-capability-title">{GOOGLE_TOOLS[tool.key] && <GoogleToolIcon tool={GOOGLE_TOOLS[tool.key]}/>}<strong>{CAPABILITY_NAMES[tool.key] ?? tool.name}</strong>{section !== 'ADD' && (section === 'IN_USE' && tool.state === 'SETTING_UP'
                   ? <span className="tools-state-label">Not turned on</span>
                   : <span className={'tools-state-label state-' + tool.state.toLowerCase()}>{stateText(tool)}</span>)}</div>
               </li>)}</ul>
