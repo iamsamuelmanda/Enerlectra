@@ -23,7 +23,7 @@
 ## Before submission
 
 - Public branding and privacy must accurately match deployed behavior and be reachable without login. Verify domain ownership and Google’s live URL test.
-- Confirm the precise inference endpoint/provider contract, user permission for transfer, no generalized model training, no lending/creditworthiness use of Google data, retention and deletion controls. The prompt may include authorized connected email, Sheet context and Calendar context; do not claim Google data never reaches a processor.
+- Confirm the Google-linked tenant inference boundary is deployed: direct Cloudflare Workers AI only, without Council fan-out or custom proxy. See [Workers AI data use](https://developers.cloudflare.com/workers-ai/platform/data-usage/) for inference retention and training terms. Verify affirmative user consent, no lending/creditworthiness use of Google data, retention and deletion controls. The prompt may include authorized connected email, Sheet context and Calendar context; do not claim Google data never reaches a processor.
 - Confirm the relevant API enablement, actual live feature flags, no broadened authorization, and provider receipts. A CI pass, published OAuth configuration or simulated provider result is not live evidence.
 - Google's restricted Gmail scope may require CASA security assessment. Do not submit inaccurate attestations or begin paid assessment without approval.
 

@@ -7,6 +7,7 @@ import { extractEvidenceContent } from './evidenceExtraction.js';
 import { parseEvidenceAnalysisObject, restoreEvidenceExtraction } from './evidenceAnalysis.js';
 import type { TenantContext } from '../platform/tenant/context.js';
 import { createInferenceAdapter } from 'enerlectra-core/ai/inference-adapter.js';
+import { tenantEllieInferenceEnv } from './ellieModelSetting.js';
 import { EllieCapabilityRegistry } from 'enerlectra-core/ai/capability-registry.js';
 import { runEllieReasoning } from 'enerlectra-core/ai/ellie-reasoning.js';
 import { buildOrganizationalIntelligence } from '../platform/intelligence/organizational-intelligence.js';
@@ -782,7 +783,7 @@ const analyzeOperationalStateHandler: AgentStepHandler = async ({ serviceDb, run
   let reasoningSummary: string | undefined;
   if (process.env.PLATFORM_ELLIE_AI_REASONING_ENABLED === 'true') {
     try {
-      const { adapter, model } = createInferenceAdapter();
+      const { adapter, model } = createInferenceAdapter(await tenantEllieInferenceEnv(serviceDb,run.organization_id));
       const registry = new EllieCapabilityRegistry([
         {
           id: 'ellie.inspect_organizational_intelligence',
@@ -1416,7 +1417,7 @@ const extractEvidenceDocumentHandler: AgentStepHandler = async ({ serviceDb, run
           permissions.has('work.read') ? serviceDb.from('work_items').select('id,title,status,priority,customer_id,site_id').eq('organization_id',run.organization_id).not('status','in','(COMPLETED,CANCELLED,VERIFIED)').limit(100) : Promise.resolve({data:[]}),
         ]);
         await assertActive();
-        const { adapter, model } = createInferenceAdapter();
+        const { adapter, model } = createInferenceAdapter(await tenantEllieInferenceEnv(serviceDb,run.organization_id));
         const promptContext = {
           organizationId: run.organization_id,
           customers: customers ?? [], sites: sites ?? [], openSituations: openSituations ?? [], activeWork: activeWork ?? [],

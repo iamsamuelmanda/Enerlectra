@@ -254,3 +254,15 @@ export function createInferenceAdapter(env: NodeJS.ProcessEnv = process.env): {
     model,
   };
 }
+
+/** Restrict Google-derived or unclassified canonical work data to the
+ * reviewed direct Workers AI service. Do not send it through a model
+ * council or a configurable intermediary. No other model settings mutate. */
+export function googleSafeInferenceEnv(base:NodeJS.ProcessEnv=process.env):NodeJS.ProcessEnv{
+  const configured=base.PLATFORM_ELLIE_CLOUDFLARE_MODEL?.trim();
+  const env={...base,PLATFORM_ELLIE_INFERENCE_PROVIDER:'cloudflare',
+    PLATFORM_ELLIE_CLOUDFLARE_MODEL:configured?.startsWith('@cf/')?configured:'@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    PLATFORM_ELLIE_COUNCIL_ENABLED:'false'} as NodeJS.ProcessEnv;
+  delete env.PLATFORM_ELLIE_INFERENCE_BASE_URL;
+  return env;
+}

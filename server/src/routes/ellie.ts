@@ -1,7 +1,7 @@
 import { loadHomeBriefCounts } from '../services/homeBriefCounts.js';
 import {canReadProjectFunding,fundingIntent,fundingSummary,readProjectFundingEvidence} from '../services/projectFundingEvidence.js';
 import { readCuratedMarketReviews } from '../platform/intelligence/market-source-review.js';
-import { ellieInferenceEnv } from '../services/ellieModelSetting.js';
+import { tenantEllieInferenceEnv } from '../services/ellieModelSetting.js';
 import { OrganizationReadError, readOrganizationData } from '../platform/intelligence/organization-read-recovery.js';
 import { countActiveWork, isActiveWorkStatus } from '../platform/intelligence/work-attention.js';
 import { attachConversationSources, citeMentionedMonitoringAlerts, workspaceRecordSource } from '../platform/intelligence/conversation-sources.js';
@@ -32,7 +32,7 @@ import { loadEllieToolContext } from '../services/ellieToolContext.js';
 import {createConversationActionProposalWriter,createEllieConversationOperationRegistry,
  readConversationActionReferences} from '../services/ellieConversationOperations.js';
 // Ellie's platform model choice (migration 248); empty means the environment decides.
-const ellieInferenceOptions = async (db: SupabaseClient) => { const env = await ellieInferenceEnv(db); return env ? { env } : {}; };
+const ellieInferenceOptions = async (db: SupabaseClient, organizationId:string) => ({env:await tenantEllieInferenceEnv(db,organizationId)});
 
 function bearer(req: any): string {
   const value = req.headers.authorization;
@@ -1393,7 +1393,7 @@ export function createEllieRouter(
         connectedToolGuidance,
         businessPulse,
         ellieProposals,
-      }), undefined, await ellieInferenceOptions(db));
+      }), undefined, await ellieInferenceOptions(db,tenant.organizationId));
       const inference = normalizeInferenceForConversation(rawInference);
       dropUnknownInferenceReferences(inference, context);
       validateInferenceAgainstContext(inference, context);
@@ -1594,7 +1594,7 @@ export function createEllieRouter(
       await askEllieStructured(promptWithHistory, JSON.stringify(context), {
         registry,
         context: operationContext,
-      });
+      },await ellieInferenceOptions(db,tenant.organizationId));
 
       const nativeActionProposals = proposalWriter.getProposals();
       return res.json({

@@ -10,7 +10,7 @@ import { sendSmsThroughConnection, smsEnvironment, smsReplyRoute, SMS_PROVIDER_K
 import { PHONE_SMS_PROVIDER_KEY } from '../services/phoneSmsGateway.js';
 import { businessPhoneInbound, createSmsInboundHandler, SMS_INBOUND_ADAPTERS } from '../services/smsInbound.js';
 import { askEllie } from 'enerlectra-core/ai/ellie.js';
-import { ellieInferenceEnv } from '../services/ellieModelSetting.js';
+import { tenantEllieInferenceEnv } from '../services/ellieModelSetting.js';
 
 const AT_PROVIDER = 'AFRICAS_TALKING_SMS';
 const SOURCE = 'ENERLECTRA_DIRECT_SMS';
@@ -21,9 +21,9 @@ const FIELDS = 'id,direction,text_body,delivery_status,occurred_at';
 // Sent by staff from their own phone and confirmed by them: no provider, no cost.
 const PHONE_SOURCE = 'ENERLECTRA_PHONE_SMS';
 const PHONE_FIELDS = FIELDS + ',provenance';
-type Suggest = (instruction: string, context: string) => Promise<string>;
-const defaultSuggest = (db: SupabaseClient): Suggest => async (instruction, context) =>
-  askEllie(instruction, context, { env: await ellieInferenceEnv(db), maxTokens: 220 });
+type Suggest = (instruction: string, context: string, organizationId:string) => Promise<string>;
+const defaultSuggest = (db: SupabaseClient): Suggest => async (instruction, context, organizationId) =>
+  askEllie(instruction, context, { env: await tenantEllieInferenceEnv(db,organizationId), maxTokens: 220 });
 /** Keeps a suggested reply to one plain SMS: no quotes, labels or sign-off placeholders. */
 export function cleanSuggestedSms(raw: string): string {
   let text = String(raw ?? '').trim().replace(/^```[a-z]*\s*|\s*```$/gi, '').trim();
@@ -274,7 +274,7 @@ export function createCustomerSmsRouter(authDb: SupabaseClient, db: SupabaseClie
         + (note ? 'Say what staff want to say. ' : 'Respond to the customer\'s latest text if there is one; otherwise write a friendly check-in. ')
         + 'Use only facts in the context; never invent amounts, dates, tokens or promises. Under 300 characters. No placeholders, no quotation marks, no explanation: return only the text of the SMS.';
       let text = '';
-      try { text = cleanSuggestedSms(await suggest(instruction, context)); } catch { text = ''; }
+      try { text = cleanSuggestedSms(await suggest(instruction, context,t.organizationId)); } catch { text = ''; }
       if (!text) return res.status(503).json({ error: 'Ellie could not suggest a response right now. Write your own.', confirmedNotSent: true });
       return res.set('Cache-Control','no-store').json({ text });
     } catch (error) { return fail(res, error); }
