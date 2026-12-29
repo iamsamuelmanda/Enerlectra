@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CircleDollarSign, MessagesSquare, Plug, Smartphone } from 'lucide-react';
+import { ArrowRight, CircleDollarSign, MessagesSquare, SunMedium, Plug, Smartphone } from 'lucide-react';
 import { getActiveOrganizationId } from '@/lib/api';
 import { getConnectorJobs, type ConnectorJob, type ConnectorJobTool } from '@/lib/operational-api';
 import ProviderIcon from './ProviderIcon';
@@ -12,6 +12,7 @@ const NAMES: Record<string, string> = {
   GOOGLE_WORKSPACE: 'Google', WHATSAPP_BUSINESS: 'WhatsApp Business',
   PAWAPAY_MOBILE_MONEY: 'pawaPay', AFRICAS_TALKING_SMS: 'Africa’s Talking SMS',
   PHONE_SMS_GATEWAY: 'Your business phone (SMS)', MCP_APP: 'Connected apps',
+  VICTRON_VRM: 'Victron', DEYE_CLOUD: 'Deye',
 };
 const day = (iso?: string | null) => iso && Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null;
 const stateText = (tool: ConnectorJobTool) => {
@@ -26,6 +27,8 @@ const CAPABILITY_NAMES: Record<string,string> = {
   'africas-talking-sms':'Send customer SMS',
   'business-phone':'Send and receive business SMS',
   'mcp-app':'Manage connected app tools',
+  'victron-vrm':'Faults from Victron systems',
+  'deye-cloud':'Faults from Deye inverters',
   'gmail':'Gmail · read messages',
   'gmail-send':'Gmail · send and reply',
   'google-calendar':'Google Calendar · visits and events',
@@ -67,6 +70,7 @@ function ToolIcon({ providerKey }: { providerKey: string }) {
   if (providerKey === 'PAWAPAY_MOBILE_MONEY') return <CircleDollarSign size={24}/>;
   if (providerKey === 'PHONE_SMS_GATEWAY') return <Smartphone size={24}/>;
   if (providerKey === 'AFRICAS_TALKING_SMS') return <MessagesSquare size={24}/>;
+  if (providerKey === 'VICTRON_VRM' || providerKey === 'DEYE_CLOUD') return <SunMedium size={24}/>;
   return <Plug size={24}/>;
 }
 

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
+import { equipmentConnectionsEnabled } from './equipment/index.js';
+import { possibleParts } from './equipment/parts.js';
 
 /**
  * One unit of equipment, whatever its brand, from installation to replacement.
@@ -15,6 +17,8 @@ export type EquipmentReport = {
   stale: 'DELAYED' | 'OLDER_THAN_LATEST' | null; open: boolean;
   /** A customer case opened from a monitoring report is the same fault, not a second one. */
   linkedTo?: string | null;
+  /** What the maker's own system says after the first report: when it last happened, when it stopped, how often. */
+  lastSeenAt?: string | null; stoppedAt?: string | null; occurrences?: number;
 };
 export type Coverage = { policyReference: string; startsOn: string; endsOn: string; status: string };
 export type Visit = { id: string; status: string; dueAt: string | null; assignedTo: string | null; updatedAt: string };
@@ -38,8 +42,9 @@ export function warrantyAt(coverages: Coverage[], day: string): { state: 'COVERE
   return ended ? { state: 'EXPIRED', coverage: ended } : { state: 'NONE', coverage: null };
 }
 
-export function readingsFreshness(reports: EquipmentReport[], connected: boolean, now: number) {
-  const verified = reports.filter(r => r.evidence === 'VERIFIED_TELEMETRY').map(r => Date.parse(r.observedAt)).filter(Number.isFinite);
+export function readingsFreshness(reports: EquipmentReport[], connected: boolean, now: number, deviceReportedAt: string | null = null) {
+  // A connected device with nothing wrong sends no faults, so its own last report counts as a reading.
+  const verified = [...reports.filter(r => r.evidence === 'VERIFIED_TELEMETRY').map(r => Date.parse(r.lastSeenAt ?? r.observedAt)), deviceReportedAt ? Date.parse(deviceReportedAt) : NaN].filter(Number.isFinite);
   const last = verified.length ? Math.max(...verified) : null;
   if (last === null) return { state: connected ? 'NO_READINGS_YET' as const : 'NOT_CONNECTED' as const, lastVerifiedAt: null };
   return { state: now - last > READINGS_STALE_AFTER_MS ? 'STALE' as const : 'LIVE' as const, lastVerifiedAt: new Date(last).toISOString() };
@@ -53,11 +58,24 @@ export function openFault(reports: EquipmentReport[]): EquipmentReport | null {
   return [...live].sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || rank(a) - rank(b))[0];
 }
 
+/**
+ * After a visit, what the maker's system shows about the fault. Evidence for the person closing it, never a verdict:
+ * a fault can stop because the unit was switched off.
+ */
+export function fixEvidence(fault: EquipmentReport | null, visitedAt: string | null, checkedAt: string | null): { state: 'STOPPED' | 'STILL_REPORTED' | 'NOT_CHECKED_YET'; at: string | null; text: string } | null {
+  if (!fault || fault.channel !== 'ADAPTER' || !visitedAt) return null;
+  if (!checkedAt || Date.parse(checkedAt) < Date.parse(visitedAt)) return { state: 'NOT_CHECKED_YET', at: checkedAt, text: 'The connected system has not been checked since the visit.' };
+  return fault.stoppedAt
+    ? { state: 'STOPPED', at: fault.stoppedAt, text: 'The connected system stopped reporting this fault on ' + fault.stoppedAt.slice(0, 10) + '. Confirm the unit is running before you close it.' }
+    : { state: 'STILL_REPORTED', at: checkedAt, text: 'The connected system still reports this fault, so it may not be fixed.' };
+}
+
 export function nextEquipmentAction(input: {
   manufacturer: string | null; hasCustomer: boolean; fault: EquipmentReport | null;
   openCaseId: string | null; openVisit: Visit | null; lastCompletedVisitAt: string | null;
   openClaimId: string | null; warranty: ReturnType<typeof warrantyAt>;
   readings: ReturnType<typeof readingsFreshness>; nextMaintenanceAt: string | null; canSeeCases: boolean;
+  fixEvidence?: ReturnType<typeof fixEvidence>;
 }): NextAction | null {
   const { fault } = input;
   const maker = input.manufacturer?.trim() || 'the manufacturer';
@@ -70,12 +88,13 @@ export function nextEquipmentAction(input: {
       return { kind: 'OPEN_CASE', text: 'Open a customer case for this fault', reason: source + ' "' + fault.title + '" and no case is open for this equipment.' + covered, recordId: fault.id, recordSource: fault.source };
     if (input.openVisit)
       return { kind: 'WAIT_FOR_VISIT', text: 'A site visit is arranged', reason: 'The visit is ' + input.openVisit.status.toLowerCase().replaceAll('_', ' ') + '. Record what was found once it is done.' + covered, recordId: input.openVisit.id, recordSource: 'FIELD_SERVICE' };
-    const visitedSinceFault = input.lastCompletedVisitAt && Date.parse(input.lastCompletedVisitAt) >= Date.parse(fault.observedAt);
+    const visitedSinceFault = input.lastCompletedVisitAt && Date.parse(input.lastCompletedVisitAt) >= Date.parse(fault.lastSeenAt ?? fault.observedAt);
+    const shown = input.fixEvidence ? ' ' + input.fixEvidence.text : '';
     if (!visitedSinceFault)
       return { kind: 'ARRANGE_VISIT', text: 'Arrange a site visit', reason: source + ' "' + fault.title + '". No technician has visited since.' + covered, recordId: input.openCaseId ?? fault.id, recordSource: input.openCaseId ? 'CUSTOMER_SUPPORT' : fault.source };
     if (input.warranty.state === 'COVERED' && !input.openClaimId)
-      return { kind: 'RAISE_WARRANTY_CLAIM', text: 'Raise a warranty claim with ' + maker, reason: 'A technician has visited and the fault date falls inside the warranty (' + input.warranty.coverage!.policyReference + ', until ' + input.warranty.coverage!.endsOn + ').', recordId: fault.id, recordSource: fault.source };
-    return { kind: 'RECORD_RESOLUTION', text: 'Record how the fault was fixed and what it cost', reason: 'A technician has visited since the fault. Close the fault with the outcome and who paid.', recordId: fault.id, recordSource: fault.source };
+      return { kind: 'RAISE_WARRANTY_CLAIM', text: 'Raise a warranty claim with ' + maker, reason: 'A technician has visited and the fault date falls inside the warranty (' + input.warranty.coverage!.policyReference + ', until ' + input.warranty.coverage!.endsOn + ').' + shown, recordId: fault.id, recordSource: fault.source };
+    return { kind: 'RECORD_RESOLUTION', text: 'Record how the fault was fixed and what it cost', reason: 'A technician has visited since the fault. Close the fault with the outcome and who paid.' + shown, recordId: fault.id, recordSource: fault.source };
   }
   if (input.readings.state === 'STALE')
     return { kind: 'CHECK_CONNECTION', text: 'Check the monitoring connection', reason: 'No verified readings since ' + input.readings.lastVerifiedAt + '. The unit may be fine; the readings are out of date.' };
@@ -156,14 +175,16 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
   const canVisits = on('FIELD_SERVICE', 'site.read');
   const canMaintenance = on('MAINTENANCE', 'site.read');
   const canCommissioning = on('COMMISSIONING', 'site.read');
+  // Columns and tables from migration 291: read only where connected equipment is switched on.
+  const makerSystems = canReports && equipmentConnectionsEnabled(org);
   const visitScope = fieldVisitAssigneeScope(t);
   let visitQuery: any = db.from('field_service_orders').select('id,status,due_at,assigned_to,updated_at')
     .eq('organization_id', org).eq('asset_id', assetId);
   if (visitScope) visitQuery = visitQuery.eq('assigned_to', visitScope);
 
-  const [alerts, cases, coverages, claims, visits, plans, commissioned] = await Promise.all([
+  const [alerts, cases, coverages, claims, visits, plans, commissioned, devices] = await Promise.all([
     canReports ? db.from('monitoring_alerts')
-      .select('id,title,severity,alert_code,observed_at,received_at,created_at,status,evidence_class,source_channel,source_connection_id,stale_reason,resolution_cost,resolution_currency,cost_borne_by')
+      .select('id,title,severity,alert_code,observed_at,received_at,created_at,status,evidence_class,source_channel,source_connection_id,stale_reason,resolution_cost,resolution_currency,cost_borne_by' + (makerSystems ? ',source_last_observed_at,source_cleared_at,source_occurrences' : ''))
       .eq('organization_id', org).eq('asset_id', assetId).order('observed_at', { ascending: false }).limit(50) : empty,
     canCases ? db.from('customer_support_cases').select('id,title,status,created_at,details')
       .eq('organization_id', org).eq('asset_id', assetId).order('created_at', { ascending: false }).limit(20) : empty,
@@ -176,14 +197,17 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
       .eq('organization_id', org).eq('asset_id', assetId).in('status', ['OPEN', 'ACTIVE']).order('due_at', { ascending: true }).limit(5) : empty,
     canCommissioning ? db.from('asset_commissioning_records').select('recorded_at')
       .eq('organization_id', org).eq('asset_id', assetId).order('recorded_at', { ascending: false }).limit(1) : empty,
+    makerSystems ? db.from('equipment_connection_devices').select('last_reported_at,online,device_kind,check:integration_connections!inner(last_sync_at,status)')
+      .eq('organization_id', org).eq('asset_id', assetId).eq('check.status', 'ACTIVE').limit(10) : empty,
   ]);
-  for (const result of [alerts, cases, coverages, claims, visits, plans, commissioned]) if (result.error) throw result.error;
+  for (const result of [alerts, cases, coverages, claims, visits, plans, commissioned, devices]) if (result.error) throw result.error;
 
   const reports: EquipmentReport[] = [
     ...(alerts.data ?? []).map((a: any) => ({
       id: a.id, source: 'MONITORING' as const, evidence: a.evidence_class ?? 'STAFF_OBSERVATION', channel: a.source_channel ?? 'MANUAL',
       title: a.title, severity: a.severity, alertCode: a.alert_code, observedAt: a.observed_at, receivedAt: a.received_at ?? a.created_at,
       status: a.status, stale: a.stale_reason ?? null, open: OPEN_ALERT.includes(a.status),
+      ...(a.source_last_observed_at ? { lastSeenAt: a.source_last_observed_at, stoppedAt: a.source_cleared_at ?? null, occurrences: a.source_occurrences ?? 1 } : {}),
     })),
     ...(cases.data ?? []).map((c: any) => ({
       id: c.id, source: 'CUSTOMER_SUPPORT' as const, evidence: 'CUSTOMER_REPORT' as const,
@@ -194,8 +218,9 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
     })),
   ].sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
 
-  const connected = (alerts.data ?? []).some((a: any) => a.source_connection_id);
-  const readings = readingsFreshness(reports, connected, now);
+  const connected = (alerts.data ?? []).some((a: any) => a.source_connection_id) || (devices.data ?? []).length > 0;
+  const latest = (values: Array<string | null | undefined>) => values.filter((v): v is string => Boolean(v)).sort((a, b) => Date.parse(a) - Date.parse(b)).pop() ?? null;
+  const readings = readingsFreshness(reports, connected, now, latest((devices.data ?? []).map((d: any) => d.last_reported_at)));
   const fault = openFault(reports);
   const coverageRows: Coverage[] = (coverages.data ?? []).map((c: any) => ({ policyReference: c.policy_reference, startsOn: c.starts_on, endsOn: c.ends_on, status: c.status }));
   const warranty = warrantyAt(coverageRows, (fault?.observedAt ?? new Date(now).toISOString()).slice(0, 10));
@@ -208,7 +233,9 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
   const resolved = (alerts.data ?? []).filter((a: any) => a.status === 'RESOLVED' && a.resolution_cost !== null)
     .map((a: any) => ({ id: a.id, title: a.title, cost: Number(a.resolution_cost), currency: a.resolution_currency, borneBy: a.cost_borne_by }));
 
+  const shownAfterVisit = fixEvidence(fault, lastCompletedVisitAt, latest((devices.data ?? []).map((d: any) => d.check?.last_sync_at)));
   const nextAction = nextEquipmentAction({
+    fixEvidence: shownAfterVisit,
     manufacturer: asset.manufacturer, hasCustomer: Boolean(asset.customer_id), fault,
     openCaseId: openCase?.id ?? null, openVisit, lastCompletedVisitAt, openClaimId: openClaim?.id ?? null,
     warranty, readings, nextMaintenanceAt, canSeeCases: canCases,
@@ -217,6 +244,10 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
   // Only someone who chooses technicians gets a suggestion, and only when a visit is the next step.
   const suggestedTechnician = nextAction?.kind === 'ARRANGE_VISIT' && canVisits && t.permissions.includes('work.assign')
     ? await suggestTechnician(db, org, assetId, asset.site_id ?? null) : null;
+
+  // Parts to take along: only what this business has used before on this model, or holds for it.
+  const parts = fault && ['OPEN_CASE', 'ARRANGE_VISIT', 'WAIT_FOR_VISIT'].includes(nextAction?.kind ?? '')
+    ? await possibleParts(db, { organizationId: org, assetId, manufacturer: asset.manufacturer, model: asset.model, canVisits: canVisits && !visitScope, canStock: on('STOCK', 'stock.read') }) : [];
 
   const stages = [
     { key: 'INSTALLED', done: Boolean(asset.installed_at), detail: asset.installed_at ? 'Installed ' + String(asset.installed_at).slice(0, 10) : 'No installation date recorded' },
@@ -231,6 +262,6 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
     asset: { id: asset.id, manufacturer: asset.manufacturer, model: asset.model, serialNumber: asset.serial_number, assetType: asset.asset_type, status: asset.status, installedAt: asset.installed_at, siteId: asset.site_id, customerId: asset.customer_id },
     stages, readings, reports: reports.slice(0, 20), openFault: fault,
     warranty: canWarranty ? { state: warranty.state, policyReference: warranty.coverage?.policyReference ?? null, endsOn: warranty.coverage?.endsOn ?? null } : null,
-    openCaseId: openCase?.id ?? null, openVisit, resolved, nextAction, suggestedTechnician,
+    openCaseId: openCase?.id ?? null, openVisit, resolved, nextAction, suggestedTechnician, possibleParts: parts, fixEvidence: shownAfterVisit,
   };
 }

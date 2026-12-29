@@ -1,0 +1,123 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { startAdaptivePoller } from '../adaptivePoller.js';
+import { decryptConnectorCredentials, encryptConnectorCredentials } from '../integrationCredentialVault.js';
+import { onWorkSignal, signalWork } from '../workSignal.js';
+import { checkedDevices, checkedFaults, EquipmentConnectionError, type EquipmentAdapter, type EquipmentCredentials, type EquipmentDevice, type EquipmentReader } from './contract.js';
+import { equipmentReader, requestQueue } from './http.js';
+
+export type EquipmentAdapters = Readonly<Record<string, EquipmentAdapter>>;
+export type ClaimedConnection = {
+  connection_id: string; organization_id: string; provider_key: string; credential_ciphertext: string; lease_token: string;
+  faults_since: string | null; devices_checked_at: string | null; failure_count: number;
+};
+
+const DEVICES_EVERY_MS = 60 * 60_000;
+/** Read a little further back than last time: makers' systems publish some faults late. Repeats are recognised. */
+const OVERLAP_MS = 6 * 60 * 60_000;
+const MONTH_MS = 31 * 24 * 60 * 60_000;
+const MAX_BACKOFF_MS = 6 * 60 * 60_000;
+
+export async function saveDevices(db: SupabaseClient, organizationId: string, connectionId: string, devices: readonly EquipmentDevice[]) {
+  for (let i = 0; i < devices.length; i += 500) {
+    const { error } = await db.rpc('save_equipment_devices', { p_organization_id: organizationId, p_connection_id: connectionId,
+      p_devices: devices.slice(i, i + 500).map(d => ({ external_device_id: d.externalId, external_site_id: d.siteId, site_name: d.siteName,
+        manufacturer: d.manufacturer, model: d.model, serial_number: d.serialNumber, device_kind: d.kind, online: d.online, last_reported_at: d.lastReportedAt })) });
+    if (error) throw new Error('EQUIPMENT_DEVICES_NOT_SAVED');
+  }
+}
+
+async function savedDevices(db: SupabaseClient, row: ClaimedConnection): Promise<EquipmentDevice[]> {
+  const devices: EquipmentDevice[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from('equipment_connection_devices')
+      .select('external_device_id,external_site_id,site_name,manufacturer,model,serial_number,device_kind,online,last_reported_at')
+      .eq('organization_id', row.organization_id).eq('connection_id', row.connection_id).order('external_device_id').range(from, from + 999);
+    if (error) throw new Error('EQUIPMENT_DEVICES_NOT_READ');
+    devices.push(...(data ?? []).map((d: any) => ({ externalId: d.external_device_id, siteId: d.external_site_id, siteName: d.site_name, manufacturer: d.manufacturer,
+      model: d.model, serialNumber: d.serial_number, kind: d.device_kind, online: d.online, lastReportedAt: d.last_reported_at })));
+    if ((data ?? []).length < 1000) return devices;
+  }
+}
+
+const errorCode = (error: unknown) => {
+  const message = error instanceof Error ? error.message : '';
+  return /^[A-Z][A-Z0-9_]{2,79}$/.test(message) ? message : 'EQUIPMENT_CHECK_FAILED';
+};
+
+/** Check one account: its devices when the list is old, then its faults, then close the turn whatever happened. */
+export async function checkConnection(db: SupabaseClient, row: ClaimedConnection, adapter: EquipmentAdapter, options: {
+  reader?: EquipmentReader; now?: () => number;
+} = {}) {
+  const now = options.now ?? Date.now;
+  const startedAt = now();
+  const source = options.reader ?? equipmentReader(adapter, { queue: requestQueue(adapter) });
+  let requests = 0;
+  const reader: EquipmentReader = { read: input => { requests += 1; return source.read(input); } };
+  let ciphertext = row.credential_ciphertext, devicesChecked = false, created = 0, changed = 0, failure: unknown = null;
+  try {
+    let credentials = decryptConnectorCredentials(ciphertext) as EquipmentCredentials;
+    const renewed = await adapter.refresh?.(credentials, reader, startedAt);
+    if (renewed) {
+      const next = encryptConnectorCredentials(renewed);
+      // Someone may have signed in again meanwhile; never put an older sign-in back over a newer one.
+      const { data, error } = await db.from('integration_connections').update({ credential_ciphertext: next })
+        .eq('organization_id', row.organization_id).eq('id', row.connection_id).eq('credential_ciphertext', ciphertext).select('id').maybeSingle();
+      if (error || !data) throw new Error('EQUIPMENT_SIGN_IN_CHANGED');
+      ciphertext = next; credentials = renewed;
+    }
+    let devices: EquipmentDevice[];
+    if (!row.devices_checked_at || startedAt - Date.parse(row.devices_checked_at) >= DEVICES_EVERY_MS) {
+      devices = checkedDevices(await adapter.listDevices(credentials, reader));
+      await saveDevices(db, row.organization_id, row.connection_id, devices);
+      devicesChecked = true;
+    } else devices = await savedDevices(db, row);
+
+    const first = !row.faults_since;
+    const since = new Date(first ? startedAt - 30 * 24 * 60 * 60_000 : Date.parse(row.faults_since!) - OVERLAP_MS).toISOString();
+    const faults = devices.length ? checkedFaults(await adapter.listFaults(credentials, devices, since, reader), new Set(devices.map(d => d.externalId)), startedAt) : [];
+    for (const fault of faults) {
+      // A newly connected account brings in what is wrong now, not a month of faults already over.
+      if (first && fault.clearedAt) continue;
+      const { data, error } = await db.rpc('record_connected_fault', { p_organization_id: row.organization_id, p_connection_id: row.connection_id,
+        p_external_device_id: fault.deviceExternalId, p_source_event_id: fault.externalId, p_code: fault.code, p_title: fault.title, p_severity: fault.severity,
+        p_observed_at: fault.startedAt, p_cleared_at: fault.clearedAt, p_details: fault.details ?? {} });
+      if (error) throw new Error('EQUIPMENT_FAULT_NOT_SAVED');
+      if ((data as any)?.created) created += 1; else if ((data as any)?.changed) changed += 1;
+    }
+  } catch (error) { failure = error; }
+
+  const code = failure ? errorCode(failure) : null;
+  const known = failure instanceof EquipmentConnectionError ? failure : null;
+  // A large account needs more requests per check, so it is checked less often rather than running out for the month.
+  const every = Math.max(adapter.checkEveryMinutes * 60_000,
+    adapter.monthlyRequestLimit ? Math.ceil(requests * MONTH_MS / (adapter.monthlyRequestLimit * 0.7)) : 0);
+  const backoff = Math.min(adapter.checkEveryMinutes * 60_000 * 2 ** Math.min(row.failure_count, 6), MAX_BACKOFF_MS);
+  const next = new Date(now() + (failure ? Math.max(backoff, every, known?.retryAfterMs ?? 0) : every)).toISOString();
+  const { data: closed, error: closeError } = await db.rpc('finish_equipment_check', { p_connection_id: row.connection_id, p_lease_token: row.lease_token,
+    p_credential_used: ciphertext, p_error_code: code, p_next_check_at: next, p_faults_since: failure ? null : new Date(startedAt).toISOString(),
+    p_devices_checked: devicesChecked, p_sign_in_ended: known?.code === 'EQUIPMENT_SIGN_IN_REFUSED' });
+  if (closeError) throw new Error('EQUIPMENT_CHECK_NOT_CLOSED');
+  if (created || changed) signalWork('equipment-faults');
+  return { code, created, changed, closed: closed === true };
+}
+
+export async function checkDueConnections(db: SupabaseClient, adapters: EquipmentAdapters, options: { limit?: number; onError?: (error: unknown) => void } = {}) {
+  const { data, error } = await db.rpc('claim_equipment_connections', { p_provider_keys: Object.keys(adapters), p_limit: options.limit ?? 3, p_lease_seconds: 900 });
+  if (error) throw new Error('EQUIPMENT_CHECKS_NOT_CLAIMED');
+  const rows = (data ?? []) as ClaimedConnection[];
+  // Different accounts have their own limits, so they can run side by side; one failing does not touch the others.
+  await Promise.all(rows.map(async row => {
+    try {
+      const result = await checkConnection(db, row, adapters[row.provider_key]);
+      if (result.code) console.warn('[equipment] account check did not finish', { provider: row.provider_key, code: result.code });
+    } catch (failure) { options.onError?.(failure); }
+  }));
+  return rows.length;
+}
+
+export function startEquipmentChecker(db: SupabaseClient, adapters: EquipmentAdapters, options: { onError?: (error: unknown) => void } = {}) {
+  const poller = startAdaptivePoller({ activeMs: 60_000, idleMaxMs: 5 * 60_000, onError: options.onError, run: () => checkDueConnections(db, adapters, options) });
+  // A new sign-in is checked at once instead of waiting for the next look.
+  const forget = onWorkSignal(reason => { if (reason === 'equipment-sign-in') poller.wake(); });
+  return () => { forget(); return poller.stop(); };
+}

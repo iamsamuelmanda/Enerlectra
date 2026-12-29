@@ -59,6 +59,9 @@ import { startMarketSourcingWorker, supabaseRequestFlowStore } from './services/
 import { sourcingTick } from './services/marketSourcingWork.js';
 import { createOnboardingRouter } from './routes/onboarding.js';
 import { createIntegrationIngressRouter } from './routes/integrationIngress.js';
+import { createEquipmentConnectionsRouter } from './routes/equipmentConnections.js';
+import { EQUIPMENT_ADAPTERS, equipmentCheckerEnabled } from './services/equipment/index.js';
+import { startEquipmentChecker } from './services/equipment/checker.js';
 import { createIntegrationConnectionsRouter } from './routes/integrationConnections.js';
 import { createConnectedAppsRouter } from './routes/connectedApps.js';
 import { createPawapayConnectionsRouter } from './routes/pawapayConnections.js';
@@ -511,6 +514,7 @@ startMarketDemandWorker(async () => {
 }, process.env, (error) => logger.error({ err: error }, 'Market demand worker failed'));
 app.use('/api/integrations/connections', createPawapayConnectionsRouter(supabase, supabase));
 app.use('/api/integrations/connections', createIntegrationConnectionsRouter(supabase, supabase));
+app.use('/api/integrations/equipment', createEquipmentConnectionsRouter(supabase, supabase));
 app.use('/api/integrations/connected-apps', createConnectedAppsRouter(supabase));
 app.use('/api/workspace/capabilities', createWorkspaceCapabilitiesRouter(supabase));
 app.use('/api/workspace/search', createWorkspaceRecordSearchRouter(supabase));
@@ -583,6 +587,10 @@ void stopMarketDealFeed;
 const stopMarketFollow = process.env.NODE_ENV === 'test' ? undefined
   : startMarketFollow(supabase, (error) => logger.error({ err: error }, 'Market follow cycle failed'));
 void stopMarketFollow;
+// Connected equipment: read each maker's system for devices and faults. Read-only, and off until switched on.
+const stopEquipmentChecker = process.env.NODE_ENV === 'test' || !equipmentCheckerEnabled() ? undefined
+  : startEquipmentChecker(supabase, EQUIPMENT_ADAPTERS, { onError: (error) => logger.error({ err: error }, 'Equipment check failed') });
+void stopEquipmentChecker;
 // PAYGo: a payment with no token after the deadline opens a support case.
 const stopPaygoTokenWatch = process.env.NODE_ENV === 'test' ? undefined
   : startPaygoTokenWatch(supabase, (error) => logger.error({ err: error }, 'PAYGo token watch failed'));
