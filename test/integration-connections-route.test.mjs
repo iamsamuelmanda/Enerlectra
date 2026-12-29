@@ -486,7 +486,9 @@ test('Google consent returns to Settings without code/state and only the startin
     await route({headers:{authorization:'Bearer fixture'},header:n=>n==='x-organization-id'?currentOrg:undefined,params:{connectionId},body,query},out);
     return out;
   };
-  const start=async()=>new URL((await call('/:connectionId/google/oauth-url','post',{attemptId})).body.authorizationUrl).searchParams.get('state');
+  const start=async()=>new URL((await call('/:connectionId/google/oauth-url','post',{dataUseNotice:'google-workspace-data-use-v1',attemptId})).body.authorizationUrl).searchParams.get('state');
+  const refusedConsent=await call('/:connectionId/google/oauth-url','post',{attemptId});
+  assert.equal(refusedConsent.body.code,'GOOGLE_DATA_USE_NOTICE_REQUIRED');
   let state=await start();
   const denied=await call('/oauth/google/callback','get',{}, {state,error:'access_denied',error_description:'never-echo-provider-details'});
   assert.equal(denied.code,303);
@@ -514,6 +516,8 @@ test('Google consent returns to Settings without code/state and only the startin
   const verified=await call('/:connectionId/google/complete','post',{attemptId});
   assert.equal(verified.code,200);
   assert.equal(verified.body.connected,true);
+  assert.equal(row.configuration.google_data_use_consent.version,'google-workspace-data-use-v1');
+  assert.equal(row.configuration.google_data_use_consent.actor_id,actor);
   assert.equal(verified.body.syncStatus,'DEGRADED');
   assert.equal(exchange,1);
   assert.equal(row.configuration.pending_google_oauth,undefined);
@@ -525,7 +529,7 @@ test('Google consent returns to Settings without code/state and only the startin
   assert.ok(!invalid.target.includes('local-looking')&&!invalid.target.includes('do-not-echo'));
 
   const failedAttempt=id(23);
-  const next = await call('/:connectionId/google/oauth-url','post',{attemptId:failedAttempt});
+  const next = await call('/:connectionId/google/oauth-url','post',{dataUseNotice:'google-workspace-data-use-v1',attemptId:failedAttempt});
   const nextState = new URL(next.body.authorizationUrl).searchParams.get('state');
   await call('/oauth/google/callback','get',{}, {state:nextState,code:'test-sensitive-authorization-code'});
   rejectExchange=true;
@@ -539,11 +543,11 @@ test('Google consent returns to Settings without code/state and only the startin
   assert.equal(catalogue.headers['Cache-Control'],'private, no-store');
   currentOrg=wrongOrg;
   assert.equal(configuredSheets(await call('/catalogue','get')),'PLANNED');
-  const deniedPilot=await call('/:connectionId/google/oauth-url','post',{attemptId:id(25),capabilities:['sheets_read']});
+  const deniedPilot=await call('/:connectionId/google/oauth-url','post',{dataUseNotice:'google-workspace-data-use-v1',attemptId:id(25),capabilities:['sheets_read']});
   assert.equal(deniedPilot.body.code,'GOOGLE_CAPABILITIES_NOT_ENABLED');
   currentOrg=org;
   const sheetsAttempt=id(24);
-  const sheetsStart = await call('/:connectionId/google/oauth-url','post',{attemptId:sheetsAttempt,capabilities:['sheets_read']});
+  const sheetsStart = await call('/:connectionId/google/oauth-url','post',{dataUseNotice:'google-workspace-data-use-v1',attemptId:sheetsAttempt,capabilities:['sheets_read']});
   assert.equal(sheetsStart.code,200);
   const sheetsAuthURL = new URL(sheetsStart.body.authorizationUrl);
   assert.deepEqual(new Set(sheetsAuthURL.searchParams.get('scope').split(' ')),
@@ -554,7 +558,7 @@ test('Google consent returns to Settings without code/state and only the startin
     {connect_result:'cancelled', connect_attempt:sheetsAttempt});
   assert.equal(exchange,2);
   const grant=async attempt=>{
-    const started=await call('/:connectionId/google/oauth-url','post',{attemptId:attempt,capabilities:['gmail_read','sheets_read']});
+    const started=await call('/:connectionId/google/oauth-url','post',{dataUseNotice:'google-workspace-data-use-v1',attemptId:attempt,capabilities:['gmail_read','sheets_read']});
     assert.equal(started.code,200);
     const url=new URL(started.body.authorizationUrl);
     assert.ok(!url.searchParams.get('scope').includes('drive'));
@@ -582,7 +586,7 @@ test('Google consent returns to Settings without code/state and only the startin
   // Calendar: offered only when switched on; adding it later keeps the account and everything already allowed.
   const CALENDAR='https://www.googleapis.com/auth/calendar.events.owned', SEND='https://www.googleapis.com/auth/gmail.send', READ='https://www.googleapis.com/auth/gmail.readonly', SHEETS='https://www.googleapis.com/auth/spreadsheets.readonly';
   const addCalendar=async(attempt,capabilities=['gmail_read','calendar'])=>{
-    const started=await call('/:connectionId/google/oauth-url','post',{attemptId:attempt,capabilities});
+    const started=await call('/:connectionId/google/oauth-url','post',{dataUseNotice:'google-workspace-data-use-v1',attemptId:attempt,capabilities});
     if(started.code!==200)return started;
     const url=new URL(started.body.authorizationUrl);
     await call('/oauth/google/callback','get',{}, {state:url.searchParams.get('state'),code:'test-sensitive-authorization-code'});

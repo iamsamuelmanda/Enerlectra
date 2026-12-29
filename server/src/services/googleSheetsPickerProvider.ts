@@ -103,14 +103,14 @@ async function verifiedSubject(fetcher:Fetch, idToken:unknown, expected:{clientI
  }catch{return fail('SHEETS_PICKER_IDENTITY_REJECTED');}
  return expected.subject;
 }
-export async function finishSheetsPickerGrant(config:Config,input:{code:string;verifier:string;nonce:string;binding:Bound},fetcher:Fetch=fetch) {
+export async function finishSheetsPickerGrant(config:Config,input:{code:string;verifier:string;nonce:string;binding:Bound;dataUseConsent?:{version?:string;actor_id?:string;accepted_at?:string}},fetcher:Fetch=fetch) {
  if(!input.code||input.code.length>4096 || !/^[A-Za-z0-9_-]{43}$/.test(input.verifier))return fail('SHEETS_PICKER_CODE_REJECTED');
  const body=await google(fetcher,'POST',new URL(token),new URLSearchParams({client_id:config.clientId,client_secret:config.clientSecret,
   grant_type:'authorization_code',code:input.code,code_verifier:input.verifier,redirect_uri:config.redirectUri}));
  if(!acceptsScopes(body.scope,true)||typeof body.refresh_token!=='string'||!body.refresh_token||typeof body.access_token!=='string'||
    typeof body.token_type!=='string'||body.token_type.toLowerCase()!=='bearer')return fail('SHEETS_PICKER_SCOPE_REJECTED');
  await verifiedSubject(fetcher,body.id_token,{clientId:config.clientId,nonce:input.nonce,subject:input.binding.subject});
- return encryptConnectorCredentials({type:'google-sheets-picker-v1',clientId:config.clientId,binding:input.binding,refreshToken:body.refresh_token});
+ return encryptConnectorCredentials({type:'google-sheets-picker-v1',clientId:config.clientId,binding:input.binding,refreshToken:body.refresh_token,...(input.dataUseConsent?{dataUseConsent:input.dataUseConsent}:{})});
 }
 async function access(config:Config,sealed:string,expected:Bound,fetcher:Fetch) {
  const secret=decryptConnectorCredentials(sealed), bind=asJson(secret.binding);
