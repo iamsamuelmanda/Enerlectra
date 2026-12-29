@@ -371,7 +371,7 @@ export function createResourcesRouter(db: SupabaseClient): Router {
       if (!t.permissions.includes('customer.read')) return res.status(403).json({ error: 'Forbidden', permission: 'customer.read' });
       const customerId = req.params.customerId;
       const { data: customer, error: customerError } = await db.from('customers')
-        .select('id,organization_id,external_ref,name,phone,email,status,metadata,created_at,updated_at')
+        .select('id,organization_id,external_ref,name,phone,email,status,metadata,created_at,updated_at,party_id')
         .eq('id', customerId).eq('organization_id', t.organizationId).maybeSingle();
       if (customerError) throw customerError;
       if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -418,7 +418,7 @@ export function createResourcesRouter(db: SupabaseClient): Router {
       })).then(groups => ({ key:'operations', data:groups.flat() })));
       const related = await Promise.all(requests);
       const result = Object.fromEntries(related.map(item => [item.key, item.data]));
-      const areas = await customerAreaSummaries(db, t, customerId);
+      const [areas, notes] = await Promise.all([customerAreaSummaries(db, t, customerId), customerNotes(db, t, customer.party_id)]);
       return res.json({
         customer,
         sites: result.sites,
@@ -431,6 +431,7 @@ export function createResourcesRouter(db: SupabaseClient): Router {
         workAreas: t.operatingContext.capabilities,
         businessModels: Array.isArray(t.operatingContext.profileConfiguration?.business_models) ? t.operatingContext.profileConfiguration.business_models : [],
         areas,
+        notes,
         permissions: {
           customerWrite: t.permissions.includes('customer.write'),
           startWarrantyClaim: t.operatingContext.capabilities.includes('WARRANTY') && t.permissions.includes('work.execute'),
@@ -831,6 +832,16 @@ export function createResourcesRouter(db: SupabaseClient): Router {
 }
 
 export default createResourcesRouter;
+
+/** Calls and meetings the team wrote down about this customer, so what was said is on the customer's own page. */
+export async function customerNotes(db: SupabaseClient, t: { organizationId: string; permissions: readonly string[] }, partyId: string | null | undefined) {
+  if (!partyId || !t.permissions.includes('relationship.read')) return [];
+  const { data, error } = await db.from('party_engagements').select('id,subject,started_at,metadata')
+    .eq('organization_id', t.organizationId).eq('primary_party_id', partyId).order('started_at', { ascending: false }).limit(50);
+  if (error) throw error;
+  return (data ?? []).map((row: any) => ({ id: row.id, at: row.started_at, text: row.subject,
+    kind: row.metadata?.messageType === 'MEETING_NOTE' ? 'Meeting note' : row.metadata?.messageType === 'CALL_NOTE' ? 'Call note' : 'Note' }));
+}
 
 type CustomerAreaTenant = { organizationId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 

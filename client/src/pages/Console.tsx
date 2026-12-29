@@ -893,6 +893,9 @@ export default function Console() {
   // Google comes back to Settings; anyone who started on another screen goes straight back to it.
   const startedElsewhere = path.startsWith('/workspace/settings/connections') ? connectionReturnScreen(new URL(window.location.href), window.sessionStorage) : null;
   if (startedElsewhere) return <Navigate to={startedElsewhere} replace />;
+  // An old or mistyped settings address opens the settings list instead of an empty page.
+  const settingsAddress = /^\/workspace\/settings\/([^/]+)/.exec(path)?.[1];
+  if (settingsAddress && !['organisation', 'people', 'capabilities', 'connections', 'ellie', 'audit', 'approvals', 'notifications', 'preferences', 'security', 'sessions', 'billing'].includes(settingsAddress)) return <Navigate to="/workspace/settings" replace />;
   if (/^\/workspace\/connections\/?$/.test(path)) return <Navigate to={{ pathname: '/workspace/settings/connections', search: location.search, hash: location.hash }} replace />;
 
   const nav = (screen: Screen) => { if (screen === 'activity') navigate('/workspace/messages'); else if (screen === 'connections') navigate('/workspace/settings/connections'); else if (screen === 'automation') navigate('/workspace/automation'); else if (screen === 'overview') navigate('/workspace'); else if (screen === 'ellie') navigate('/workspace/ellie'); else if (screen === 'more') navigate('/workspace/more'); else if (screen === 'customers') navigate('/workspace/capabilities/CUSTOMER_MANAGEMENT'); else if (screen === 'settings') navigate('/workspace/settings'); else if (selectedSituation) navigate('/workspace/' + (screen === 'detail' ? 'situation/' : screen === 'work' ? 'work/' : 'verify/') + selectedSituation.id); };

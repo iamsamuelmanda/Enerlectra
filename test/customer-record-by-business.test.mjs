@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { customerSections } from '../client/src/lib/customer-sections.ts';
-import { customerAreaSummaries } from '../server/src/routes/resources.ts';
+import { customerAreaSummaries, customerNotes } from '../server/src/routes/resources.ts';
 
 const none = { paygo: false, payments: false, sales: false, sites: 0, assets: 0, work: 0 };
 
@@ -54,4 +54,13 @@ test('money sections are read only for work areas the business has switched on a
   const paygoAreas = await customerAreaSummaries(paygo, { organizationId: 'org', permissions: ['paygo.read'], operatingContext: { capabilities: ['PAYGO'] } }, 'c1');
   assert.deepEqual(paygoAreas.paygo.accounts[0].lastToken, { at: '2026-12-01T10:00:00Z', deliveryStatus: 'SENT' });
   assert.deepEqual(paygoAreas.received.map(row => [row.for, row.amount, row.recordId]), [['Account PG-1', 70, 'a1']]);
+});
+
+test('call and meeting notes show on the customer page only for people who may read them', async () => {
+  const db = fakeDb({ party_engagements: [{ id: 'n1', subject: 'Will pay on Friday', started_at: '2026-12-20T08:00:00Z', metadata: { messageType: 'CALL_NOTE' } }] });
+  assert.deepEqual(await customerNotes(db, { organizationId: 'org', permissions: [] }, 'p1'), []);
+  assert.deepEqual(await customerNotes(db, { organizationId: 'org', permissions: ['relationship.read'] }, null), []);
+  assert.deepEqual(db.reads, []);
+  assert.deepEqual(await customerNotes(db, { organizationId: 'org', permissions: ['relationship.read'] }, 'p1'),
+    [{ id: 'n1', at: '2026-12-20T08:00:00Z', text: 'Will pay on Friday', kind: 'Call note' }]);
 });

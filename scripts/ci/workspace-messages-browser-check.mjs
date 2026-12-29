@@ -209,7 +209,7 @@ async function run(mode) {
           await page.getByRole('heading',{name:'Gmail',exact:true}).waitFor();
           assert.equal(await page.getByText('Checking your connected message sources…').count(),0);
           releaseRefresh();
-          await page.getByRole('heading',{name:'This message source isn’t available here'}).waitFor();
+          await page.getByRole('heading',{name:'Gmail isn’t connected yet'}).waitFor();
           assert.equal(await warning.isVisible(),true);
           assert.equal(await page.getByRole('heading',{name:'Gmail',exact:true}).count(),0);
         } else {
@@ -223,7 +223,7 @@ async function run(mode) {
       await page.getByRole('button',{name:/^Messages/}).click();
       await page.getByRole('link',{name:'Call and meeting notes'}).click();
       await page.getByRole('heading',{name:'Call and meeting notes'}).waitFor();
-      await page.getByRole('heading',{name:'Record an interaction'}).waitFor();
+      await page.getByRole('heading',{name:'Add a note'}).waitFor();
       assert.equal(await page.getByRole('heading',{name:'WhatsApp',exact:true}).count(),0);
       // The notes page reads no messages, and leaving Messages stops its live refresh.
       const readsOnNotes=state.reads;

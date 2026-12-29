@@ -72,8 +72,8 @@ try {
     await composer.getByLabel('Subject').fill('Equipment');
     await composer.getByLabel('Message',{exact:true}).fill('Can you supply a battery?');
     await composer.getByRole('button',{name:'Send email'}).click();
-    await composer.getByText('Email sent.',{exact:true}).waitFor();
-    await composer.getByRole('button',{name:'Close',exact:true}).click();
+    await page.getByRole('status').getByText('Email sent.',{exact:true}).waitFor();
+    assert.equal(await composer.count(),0);
     await page.locator('summary').filter({hasText:'Prior imported inspection'}).click();
     await page.getByRole('button',{name:'Reply',exact:true}).click();
     composer=page.getByRole('form',{name:'Reply to email'});

@@ -20,6 +20,7 @@ type CustomerOverview = {
   permissions: { customerWrite?: boolean; startWarrantyClaim?: boolean };
   workAreas?: string[];
   businessModels?: string[];
+  notes?: Array<{ id: string; at: string; text: string; kind: string }>;
   areas?: {
     received?: Array<{ id: string; at: string; currency: string; amount: number; for: string; source: string; recordId: string }>;
     payments?: { open: Array<{ id: string; description: string; currency: string; left: number; dueAt: string | null; status: string }> };
@@ -76,6 +77,7 @@ export default function CustomerExperience({ customerId, onBack, permissions }: 
       ...data.observations.filter(item => item.source !== 'enerlectra_workspace').map(item => ({ id: item.id, at: item.received_at, kind: 'Update received', title: statusWords(item.observation_type), detail: item.source })),
       ...(data.areas?.received ?? []).map(item => ({ id: item.id, at: item.at, kind: 'Payment received', title: money(item.currency, item.amount), detail: item.for,
         href: '/workspace/capabilities/' + item.source + '?recordId=' + encodeURIComponent(item.recordId) })),
+      ...(data.notes ?? []).map(item => ({ id: item.id, at: item.at, kind: item.kind, title: item.text, detail: '' })),
       ...data.situations.map(item => ({ id: item.id, at: item.opened_at, kind: 'Request', title: item.title, detail: statusWords(item.status) })),
       ...data.work.map(item => ({ id: item.id, at: item.created_at, kind: 'Work', title: item.title || statusWords(item.work_type), detail: statusWords(item.status) })),
     ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
