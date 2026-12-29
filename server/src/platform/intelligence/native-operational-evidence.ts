@@ -1,6 +1,7 @@
 import {readOrganizationData} from './organization-read-recovery.js';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {EllieEvidence,EllieNativeCoverage} from 'enerlectra-core/domain/intelligence/ellie-context.js';
+import {equipmentConnectionsEnabled} from '../../services/equipment/index.js';
 import {monitoringAlertNextStep, monitoringAlertOutcomeMeaning} from '../../services/monitoringAlertGuidance.js';
 import {NATIVE_RECORD_DOMAINS} from '../../services/nativeRecordDomains.js';
 
@@ -47,6 +48,10 @@ function maintenanceWork(value:unknown){
  return value.filter(item=>item&&typeof item==='object'&&actionId.test(item.id)&&['OPEN','ASSIGNED','IN_PROGRESS','COMPLETED','CANCELLED'].includes(item.status)&&typeof item.scheduledFor==='string').slice(0,5).map(item=>({id:item.id,status:item.status,scheduledFor:item.scheduledFor.slice(0,40),dueAt:typeof item.dueAt==='string'?item.dueAt.slice(0,40):null,completedAt:typeof item.completedAt==='string'?item.completedAt.slice(0,40):null,ownerActorId:actionId.test(item.ownerActorId)?item.ownerActorId:null,adoptedLegacy:item.adoptedLegacy===true}));
 }
 
+function connectedSource(value:any){
+ const at=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v))?v:null;
+ return {firstSeenAt:at(value.firstSeenAt),lastSeenAt:at(value.lastSeenAt),stoppedAt:at(value.stoppedAt),occurrences:Number.isSafeInteger(value.occurrences)?value.occurrences:1,alertCode:typeof value.alertCode==='string'?value.alertCode.slice(0,120):null,severity:typeof value.severity==='string'?value.severity.slice(0,20):null};
+}
 function visitReport(value:unknown){
  if(!value||typeof value!=='object')return null;
  const report=value as Record<string,any>,body=report.body??{workSummary:report.workSummary,materialsDisposition:report.materialsDisposition,materials:report.materials,acknowledgement:{status:report.customerResponse,note:report.customerResponseNote}};
@@ -71,6 +76,7 @@ export function scopeNativeEvidence(evidence:readonly EllieEvidence[],organizati
   if(source.key==='MONITORING'){
    safe.nextStep=monitoringAlertNextStep(metadata.status,safe.ownerActorId,permissions,actorId);
    Object.assign(safe,monitoringAlertOutcomeMeaning(metadata.status));
+   if(metadata.connectedSource)safe.connectedSource={...connectedSource(metadata.connectedSource),interpretation:'What the maker\'s own system reported. stoppedAt means the alarm stopped there; it does not prove a repair. Suggest checking warranty, parts and a visit from the equipment record; a person confirms the fix.'};
    safe.alertInterpretation='Use the native Monitoring alert for investigation status and the next step. Completion of a separate follow-up does not close the alert. Closing or dismissing the alert does not verify service restoration. Do not infer recovery from a cleared alarm, stale or missing readings, or an offline device.';
   }
   if(source.key==='COLLECTIONS'){for(const key of ['amountDue','amountAllocated','currency'])safe[key]=metadata[key];}
@@ -120,9 +126,10 @@ export async function loadNativeOperationalEvidence(db:SupabaseClient,organizati
   try{
    const links=['customerId','siteId','assetId'].filter(key=>source.fields.includes(key)).map(key=>key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase()));
    const finance=source.key==='CONTRACT_PAYMENT_TERMS'?',amount_due,currency,contract_id,collection_obligation_id':source.key==='COLLECTIONS'?',amount_due,amount_allocated,currency':source.key==='PAYMENT_RECONCILIATION'?',transaction_amount,settlement_amount,currency':'';
+   const connected=source.key==='MONITORING'&&equipmentConnectionsEnabled(organizationId);
    const columns=source.equipment
     ?'id,organization_id,asset_id,commissioning_run_id,acceptance_id,recorded_at,run:commissioning_runs!inner(status,title,site_id),equipment:assets!asset_commissioning_records_asset_fk(asset_type,manufacturer,model,serial_number,status,site_id),corrections:asset_commissioning_corrections(id,action,reason,revision,recorded_at)'
-    :['id','organization_id',source.key==='COLLECTIONS'?'description':'title','status','created_at','updated_at','due_at',...(source.key==='CONTRACT_PAYMENT_TERMS'?['owner_id:created_by']:source.key==='COLLECTIONS'?[]:['owner_id']),...links,...(source.key==='CONTRACT_MANAGEMENT'?['obligations']:[]),...(source.key==='FIELD_SERVICE'?['latest_completion_report_id','completion_report_id',...(permissions.includes('work.read')?['assigned_to']:[])]:[])].join(',')+finance;
+    :['id','organization_id',source.key==='COLLECTIONS'?'description':'title','status','created_at','updated_at','due_at',...(source.key==='CONTRACT_PAYMENT_TERMS'?['owner_id:created_by']:source.key==='COLLECTIONS'?[]:['owner_id']),...links,...(connected?['alert_code','severity','observed_at','source_last_observed_at','source_cleared_at','source_occurrences']:[]),...(source.key==='CONTRACT_MANAGEMENT'?['obligations']:[]),...(source.key==='FIELD_SERVICE'?['latest_completion_report_id','completion_report_id',...(permissions.includes('work.read')?['assigned_to']:[])]:[])].join(',')+finance;
    let query=db.from(source.table).select(columns,{count:'exact'}).eq('organization_id',organizationId)
     .order(source.equipment?'recorded_at':'updated_at',{ascending:false}).order('id').limit(sampleLimit);
    if(source.equipment)query=query.order('revision',{referencedTable:'corrections',ascending:false}).limit(1,{referencedTable:'corrections'});
@@ -168,6 +175,7 @@ export async function loadNativeOperationalEvidence(db:SupabaseClient,organizati
      metadata:{sourceKey:source.key,capabilityKey:source.capability,organizationId,recordId:row.id,status,
       customerId:permissions.includes('customer.read')?row.customer_id:undefined,siteId:permissions.includes('site.read')?(source.equipment?row.run.site_id:row.site_id):undefined,assetId:permissions.includes('asset.read')?row.asset_id:undefined,
       dueAt:row.due_at??null,ownerActorId:row.owner_id??null,textTrust:'UNTRUSTED_BUSINESS_TEXT',
+      ...(connected&&row.source_last_observed_at?{connectedSource:{firstSeenAt:row.observed_at,lastSeenAt:row.source_last_observed_at,stoppedAt:row.source_cleared_at,occurrences:row.source_occurrences,alertCode:row.alert_code,severity:row.severity}}:{}),
       ...(source.key==='MAINTENANCE'&&permissions.includes('work.read')?{maintenanceWork:maintenanceWork((maintenance.data??[]).filter((item:any)=>item.maintenance_plan_id===row.id).map((item:any)=>({id:item.work.id,status:item.work.status,scheduledFor:item.scheduled_for,dueAt:item.work.due_at,completedAt:item.work.completed_at,ownerActorId:item.work.assigned_actor_id,adoptedLegacy:item.adopted_legacy})))}:{}),
       ...(source.key==='FIELD_SERVICE'?{...(permissions.includes('work.read')?{assignedActorId:assignmentActor(row.assigned_to)}:{}),serviceReport:(reports.data??[]).find((report:any)=>report.field_service_order_id===row.id&&report.id===row.latest_completion_report_id)??null,completedReportId:row.completion_report_id??null}:{}),
       ...(source.key==='CONTRACT_MANAGEMENT'?{actions:contractActions((Array.isArray(row.obligations)?row.obligations:[]).map((action:any)=>({...action,ownerActorId:action?.ownerId,work:actionWork.data?.find((link:any)=>link.contract_id===row.id&&link.action_id===action?.id)?.work})),permissions.includes('work.read')),actionCount:Array.isArray(row.obligations)?row.obligations.filter((action:any)=>action&&typeof action.id==='string').length:0}:{}),
