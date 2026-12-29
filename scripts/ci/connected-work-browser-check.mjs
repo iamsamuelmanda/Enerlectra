@@ -136,6 +136,10 @@ async function connectInPlace(width) {
   assert.equal(new URL(page.url()).pathname, '/workspace');
   await noOverflow(page); await shot(page, 'connect-' + width);
   await tools.getByRole('button', { name: 'Connect Google', exact: true }).click();
+  const consent=page.getByRole('dialog',{name:'Before connecting Google'});
+  await consent.waitFor();
+  assert.equal(state.started.length,0,'No OAuth request before affirmative agreement');
+  await consent.getByRole('button',{name:'Agree and continue to Google'}).click();
   await settled(() => state.finished.length === 1);
   await tools.getByRole('button', { name: 'Google Calendar', exact: true }).waitFor();
   assert.equal(new URL(page.url()).pathname, '/workspace', 'Back on Home, not in Settings');

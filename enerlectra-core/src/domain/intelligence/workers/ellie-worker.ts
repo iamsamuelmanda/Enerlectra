@@ -1,5 +1,6 @@
 import { ExecutionContext } from '../../../core/workflow/execution-context.js';
 import { askEllie } from '../../../ai/ellie.js';
+import {googleSafeInferenceEnv} from '../../../ai/inference-adapter.js';
 
 export class EllieWorker {
   async execute(userText: string, context: ExecutionContext): Promise<string> {
@@ -22,7 +23,7 @@ export class EllieWorker {
     });
 
     try {
-      return await askEllie(userText.trim(), JSON.stringify(canonical));
+      return await askEllie(userText.trim(), JSON.stringify(canonical), {env:googleSafeInferenceEnv()});
     } catch (error) {
       context.logger.error('[EllieWorker] Cognitive Engine Failure', { error });
       throw error;

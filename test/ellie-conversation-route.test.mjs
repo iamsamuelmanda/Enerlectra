@@ -49,7 +49,7 @@ function fixture(){
 function request(db,url,body,infer,query={}){const headers={authorization:'Bearer fixture-token','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createEllieRouter(db,infer).handle({method:body===undefined?'GET':'POST',url,headers,body,query,header:k=>headers[k.toLowerCase()]},{set(){return this;},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
 
 async function transport(db,fn){
- const env={PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED:'true',SUPABASE_URL:'https://supabase.example.invalid',SUPABASE_ANON_KEY:'fixture-anon-key',PLATFORM_ELLIE_INFERENCE_PROVIDER:'openai_compatible',PLATFORM_ELLIE_INFERENCE_BASE_URL:'http://localhost:11434/v1/chat/completions',PLATFORM_ELLIE_MODEL:'test-model',PLATFORM_ELLIE_COUNCIL_ENABLED:'false'};
+ const env={PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED:'true',SUPABASE_URL:'https://supabase.example.invalid',SUPABASE_ANON_KEY:'fixture-anon-key',PLATFORM_ELLIE_INFERENCE_PROVIDER:'openai_compatible',PLATFORM_ELLIE_INFERENCE_BASE_URL:'http://localhost:11434/v1/chat/completions',PLATFORM_ELLIE_MODEL:'test-model',PLATFORM_ELLIE_COUNCIL_ENABLED:'false',CF_ACCOUNT_ID:'fixture-account',CF_API_TOKEN:'fixture-only-non-secret'};
  const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]])),original=globalThis.fetch;
  const state={calls:0,restWrites:0,toolResults:[],failReply:false,onModel:null,mode:'action'};
  Object.assign(process.env,env);
@@ -67,7 +67,9 @@ async function transport(db,fn){
    assert.equal(options.method,'GET');const key=uri.searchParams.get('idempotency_key').slice(3);assert.equal(uri.searchParams.get('organization_id'),'eq.'+org);
    return Response.json(db.rows.actions.find(a=>a.organization_id===org&&a.idempotency_key===key)??null);
   }
-  assert.equal(String(url),env.PLATFORM_ELLIE_INFERENCE_BASE_URL);state.calls++;
+  const restricted=db.failConnectionLookup||(db.rows.integration_connections??[]).some(row=>row.organization_id===org&&row.provider_key==='GOOGLE_WORKSPACE');
+  const expected=restricted?'https://api.cloudflare.com/client/v4/accounts/fixture-account/ai/v1/chat/completions':env.PLATFORM_ELLIE_INFERENCE_BASE_URL;
+  assert.equal(String(url),expected,'unknown or Google-derived data must not reach the alternative endpoint');state.calls++;
   const body=JSON.parse(options.body),tool=body.messages.find(m=>m.role==='tool');
   if(tool){state.toolResults.push(JSON.parse(tool.content));if(state.failReply)throw Error('Simulated inference reply failure');return Response.json({choices:[{message:{role:'assistant',content:JSON.stringify(final)}}]});}
   if(state.onModel)state.onModel(body);
@@ -230,6 +232,24 @@ test('conversation still answers without a readiness claim when connection reads
   assert.ok(db.failedConnectionReads>=1);
   assert.equal(state.calls,1);
   assert.equal(state.restWrites,0);
+ });
+});
+
+test('a Google-connected workspace sends conversation inference only to the reviewed direct endpoint',async()=>{
+ const db=fixture();db.rows.integration_connections=[{id:crypto.randomUUID(),organization_id:org,provider_key:'GOOGLE_WORKSPACE',status:'REVOKED'}];
+ await transport(db,async state=>{
+  state.mode='chat';
+  const r=await request(db,'/ellie',{conversationId:conversation,message:'What work is outstanding?'});
+  assert.equal(r.status,200,JSON.stringify(r.data));assert.equal(state.calls,1);
+ });
+});
+
+test('unknown connection provenance fails closed when the reviewed inference service is unavailable',async()=>{
+ const db=fixture();db.failConnectionLookup=true;db.failedConnectionReads=0;
+ await transport(db,async state=>{
+  state.mode='chat';delete process.env.CF_API_TOKEN;
+  const r=await request(db,'/ellie',{conversationId:conversation,message:'What work is outstanding?'});
+  assert.equal(r.status,503);assert.equal(r.data.code,'ELLIE_PROVIDER_NOT_CONFIGURED');assert.equal(state.calls,0);
  });
 });
 

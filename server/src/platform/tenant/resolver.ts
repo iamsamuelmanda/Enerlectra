@@ -78,6 +78,10 @@ export function createTenantContextResolver(
       }
 
       const authResult = await client.auth.getUser(input.accessToken);
+      // No answer is not a refusal: do not tell a signed-in person their session has ended.
+      if (authResult.error?.name === 'AuthRetryableFetchError') {
+        throw new Error(`Sign-in check unavailable: ${authResult.error.message}`);
+      }
       if (authResult.error || !authResult.data.user) {
         throw new TenantContextError('UNAUTHENTICATED', 'Authentication could not be verified');
       }
