@@ -209,7 +209,7 @@ export async function createSite(body: { name: string; customerId?: string; addr
 export async function updateSite(id:string,body:{name?:string;address?:string|null;status?:'ACTIVE'|'INACTIVE'|'ARCHIVED'}) {
   return apiPatch<{success:boolean;site:Site;organizationId:string}>('/resources/sites/'+encodeURIComponent(id),body);
 }
-export type EquipmentReport={id:string;source:'MONITORING'|'CUSTOMER_SUPPORT';evidence:'VERIFIED_TELEMETRY'|'STAFF_OBSERVATION'|'CUSTOMER_REPORT';channel:'MANUAL'|'WHATSAPP'|'WEBHOOK'|'ADAPTER';title:string;severity:string|null;alertCode:string|null;observedAt:string;receivedAt:string;status:string;stale:'DELAYED'|'OLDER_THAN_LATEST'|null;open:boolean};
+export type EquipmentReport={id:string;source:'MONITORING'|'CUSTOMER_SUPPORT';evidence:'VERIFIED_TELEMETRY'|'STAFF_OBSERVATION'|'CUSTOMER_REPORT';channel:'MANUAL'|'WHATSAPP'|'WEBHOOK'|'ADAPTER';title:string;severity:string|null;alertCode:string|null;observedAt:string;receivedAt:string;status:string;stale:'DELAYED'|'OLDER_THAN_LATEST'|null;open:boolean;lastSeenAt?:string|null;stoppedAt?:string|null;occurrences?:number};
 export type EquipmentLifecycle={
   organizationId:string;
   asset:{id:string;manufacturer:string|null;model:string|null;serialNumber:string|null;assetType:string;status:string;installedAt:string|null;siteId:string|null;customerId:string|null};
@@ -221,6 +221,7 @@ export type EquipmentLifecycle={
   resolved:Array<{id:string;title:string;cost:number;currency:string;borneBy:string}>;
   nextAction:{kind:string;text:string;reason:string;recordId?:string;recordSource?:'MONITORING'|'CUSTOMER_SUPPORT'|'FIELD_SERVICE'}|null;
   suggestedTechnician:{actorId:string;name:string;reason:string}|null;
+  possibleParts?:Array<{name:string;reason:string;inStock:number|null;unit:string|null}>;
 };
 export async function openFaultCase(alertId:string){
   return apiPost<{duplicate:boolean;case:{id:string;title:string;status:string}}>(`/capability-operations/monitoring/records/${encodeURIComponent(alertId)}/case`,{});
@@ -420,6 +421,22 @@ export async function createIntegrationConnection(body: { connectorKey: string; 
 export async function setIntegrationConnectionStatus(id: string, status: 'ACTIVE'|'SUSPENDED'|'REVOKED', scope: ApiWriteScope) {
   return apiPut<{ connection: IntegrationConnection; organizationId: string; providerAuthorizationRevoked?: boolean | null }>(`/integrations/connections/${encodeURIComponent(id)}/status`, { status }, scope);
 }
+export type ConnectedDevice = { id: string; siteName: string; manufacturer: string | null; model: string | null; serialNumber: string | null;
+  kind: 'INVERTER' | 'BATTERY' | 'SOLAR_CHARGER' | 'METER' | 'GATEWAY' | 'OTHER'; online: boolean | null; lastReportedAt: string | null;
+  equipment: { id: string; assetType: string; manufacturer: string | null; model: string | null; serialNumber: string | null } | null };
+export type EquipmentConnectionView = { organizationId: string; providerKey: string; maker: string;
+  fields: Array<{ key: string; label: string; secret: boolean; help?: string; optional?: boolean; options?: Array<{ value: string; label: string }> }>;
+  connection: { id: string; account: string; lastCheckedAt: string | null; signInEndsAt: string | null; needsSignIn: boolean; problem: string | null } | null;
+  deviceCount: number; devices: ConnectedDevice[] };
+export async function getEquipmentConnection(providerKey: string) {
+  return apiGet<EquipmentConnectionView>('/integrations/equipment/' + encodeURIComponent(providerKey));
+}
+export async function signInEquipmentConnection(providerKey: string, details: Record<string, string>, scope: ApiWriteScope) {
+  return apiPost<{ connected: true; connectionId: string; account: string }>('/integrations/equipment/' + encodeURIComponent(providerKey) + '/sign-in', details, scope);
+}
+export async function linkEquipmentDevice(deviceId: string, assetId: string | null) {
+  return apiPut<{ assetId: string | null; faultsLinked: number }>('/integrations/equipment/devices/' + encodeURIComponent(deviceId) + '/equipment', { assetId });
+}
 export async function rotateIntegrationCredential(id: string) {
   return apiPost<{ connection: IntegrationConnection; credential: string }>('/integrations/connections/' + id + '/rotate-credential', {});
 }
@@ -451,7 +468,7 @@ export async function updateIntegrationAccessScopes(connectionId: string, access
 
 export type ByocProvider = 'CUSTOM_WEBHOOK'|'EXCEL_INVENTORY'|'GOOGLE_WORKSPACE'|'WHATSAPP_BUSINESS'|'AFRICAS_TALKING_SMS'|'PHONE_SMS_GATEWAY'|'LENCO_MOBILE_MONEY'|'PAWAPAY_MOBILE_MONEY'|'MICROSOFT_365'|'AIRTEL_MONEY_DIRECT'|'MTN_MOMO_DIRECT';
 export type ByocCatalogueCategory = { key: string; label: string; description: string };
-export type ByocCatalogueItem = { providerKey: ByocProvider | 'PAYGOPS' | 'FLUTTERWAVE' | 'ODOO' | 'SOLARMAN' | 'OPENSOLAR' | 'MCP_APP'; name: string; category: string; workAreas?: Array<{ key: string; label: string }>; connectionMethod: string; capabilities: Array<string | { key: string; label: string; availability: 'AVAILABLE'|'PLANNED'; access: 'READ'|'WRITE'|'INBOUND'|'IMPORT' }>; availability: 'AVAILABLE'|'SETUP_REQUIRED'|'COMING_SOON'; description: string; existingAccountRequired?: boolean; accountCreationByEnerlectra?: false; authorizationModel?: string; regions?: string[]; productBoundary?: string };
+export type ByocCatalogueItem = { providerKey: ByocProvider | 'PAYGOPS' | 'FLUTTERWAVE' | 'ODOO' | 'SOLARMAN' | 'OPENSOLAR' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD'; name: string; category: string; workAreas?: Array<{ key: string; label: string }>; connectionMethod: string; capabilities: Array<string | { key: string; label: string; availability: 'AVAILABLE'|'PLANNED'; access: 'READ'|'WRITE'|'INBOUND'|'IMPORT' }>; availability: 'AVAILABLE'|'SETUP_REQUIRED'|'COMING_SOON'; description: string; existingAccountRequired?: boolean; accountCreationByEnerlectra?: false; authorizationModel?: string; regions?: string[]; productBoundary?: string };
 export type ConnectorToolState = 'NOT_CONNECTED'|'SETTING_UP'|'TESTING'|'CONNECTED'|'WORKING'|'NEEDS_ATTENTION';
 export type ConnectorJobTool = { key: string; providerKey: string|null; name: string; adds: string; setup: 'ONE_TAP'|'WITH_HELP'|'TECHNICAL'; steps: string[]; whoPays: string; status: 'AVAILABLE'|'COMING_SOON'; state: ConnectorToolState; connectionId: string|null; alsoFor?: string[]; lastWorkedAt?: string|null };
 export type ConnectorJob = { key: string; title: string; example: string; workAreas: string[]; freeWay: { title: string; how: string; status: 'AVAILABLE'|'COMING_SOON' }; tools: ConnectorJobTool[] };

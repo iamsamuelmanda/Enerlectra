@@ -1,3 +1,4 @@
+import { EQUIPMENT_ADAPTERS, equipmentConnectionsEnabled } from './equipment/index.js';
 import { googleCalendarEnabled } from './googleCalendar.js';
 import {gmailSendingEnabled} from './gmailOutbound.js';
 import {googleSheetsEnabled} from './googleSheetsRange.js';
@@ -236,6 +237,42 @@ const providerCatalog: readonly MarketplaceProvider[] = [
     productBoundary: "Hosted API access may depend on the operator’s Odoo plan. A recorded payment is not proof of settlement. No invoice or ledger changes.",
   },
   {
+    providerKey: 'VICTRON_VRM',
+    name: 'Victron',
+    category: 'ASSET_MONITORING',
+    workAreas: [workArea.monitoring, workArea.maintenance],
+    connectionMethod: 'API_KEY',
+    availability: 'AVAILABLE',
+    description: "Faults and equipment from the operator’s own Victron VRM account.",
+    existingAccountRequired: true,
+    accountCreationByEnerlectra: false,
+    authorizationModel: 'The operator signs in with its own account. Read-only: Enerlectra has no way to send a device command.',
+    regions: ['GLOBAL'],
+    capabilities: [
+      { key: 'device_alarm_read', label: 'Equipment faults', availability: 'AVAILABLE', access: 'READ' },
+      { key: 'device_read', label: 'Equipment list', availability: 'AVAILABLE', access: 'READ' },
+    ],
+    productBoundary: "No device commands. A fault that stops in VRM is evidence, not proof of a repair.",
+  },
+  {
+    providerKey: 'DEYE_CLOUD',
+    name: 'Deye',
+    category: 'ASSET_MONITORING',
+    workAreas: [workArea.monitoring, workArea.maintenance],
+    connectionMethod: 'API_KEY',
+    availability: 'AVAILABLE',
+    description: "Faults and equipment from the operator’s own DeyeCloud account.",
+    existingAccountRequired: true,
+    accountCreationByEnerlectra: false,
+    authorizationModel: 'The operator signs in with its own account. Read-only: Enerlectra has no way to send a device command.',
+    regions: ['GLOBAL'],
+    capabilities: [
+      { key: 'device_alarm_read', label: 'Equipment faults', availability: 'AVAILABLE', access: 'READ' },
+      { key: 'device_read', label: 'Equipment list', availability: 'AVAILABLE', access: 'READ' },
+    ],
+    productBoundary: "No device commands. A fault that stops in DeyeCloud is evidence, not proof of a repair.",
+  },
+  {
     providerKey: 'SOLARMAN',
     name: 'SOLARMAN',
     category: 'ASSET_MONITORING',
@@ -314,7 +351,7 @@ function sheetsCapabilityAvailable(key:string,organizationId?:string) {
 }
 export function listMarketplaceProviders(organizationId?: string): MarketplaceProvider[] {
   const pawapayListed = process.env.PAWAPAY_STOP !== 'true';
-  return providerCatalog.filter(provider => provider.userFacing !== false || (pawapayListed && provider.providerKey === 'PAWAPAY_MOBILE_MONEY')).map(provider => ({
+  return providerCatalog.filter(provider => !Object.hasOwn(EQUIPMENT_ADAPTERS, provider.providerKey) || equipmentConnectionsEnabled(organizationId)).filter(provider => provider.userFacing !== false || (pawapayListed && provider.providerKey === 'PAWAPAY_MOBILE_MONEY')).map(provider => ({
     ...provider,
     regions: [...provider.regions],
     workAreas: provider.workAreas.map(area => ({ ...area })),

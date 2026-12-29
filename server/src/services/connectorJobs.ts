@@ -97,12 +97,15 @@ export const CONNECTOR_PLUGINS: readonly ConnectorPlugin[] = [
   { key: 'openpaygo', providerKey: null, name: 'OpenPAYGO tokens', jobs: ['ISSUE_TOKENS'],
     adds: 'Tokens are generated inside Enerlectra the moment a payment arrives, for devices whose keys you hold.',
     setup: 'WITH_HELP', status: 'COMING_SOON', steps: [], whoPays: 'Free and open source.' },
-  { key: 'victron-vrm', providerKey: null, name: 'Victron VRM', jobs: ['EQUIPMENT_ALERTS'],
-    adds: 'Alarms from your customers’ Victron systems open maintenance jobs with the readings attached.',
-    setup: 'ONE_TAP', status: 'COMING_SOON', steps: [], whoPays: 'Free.' },
+  { key: 'victron-vrm', providerKey: 'VICTRON_VRM', name: 'Victron', jobs: ['EQUIPMENT_ALERTS'],
+    adds: 'Faults on your customers’ Victron systems arrive on the equipment record by themselves, ready for a warranty check and a visit.',
+    setup: 'WITH_HELP', status: 'AVAILABLE', steps: ['In your Victron VRM account, make an access token for Enerlectra.', 'Paste it here. Enerlectra only reads; it can’t change your systems.'], whoPays: 'Free.' },
+  { key: 'deye-cloud', providerKey: 'DEYE_CLOUD', name: 'Deye', jobs: ['EQUIPMENT_ALERTS'],
+    adds: 'Faults on your customers’ Deye inverters arrive on the equipment record by themselves, ready for a warranty check and a visit.',
+    setup: 'WITH_HELP', status: 'AVAILABLE', steps: ['On developer.deyecloud.com, sign in with your DeyeCloud account and create an application.', 'Enter its ID and secret here with your DeyeCloud sign-in. Enerlectra only reads; it can’t change your systems.'], whoPays: 'Free within Deye’s monthly allowance.' },
   { key: 'growatt', providerKey: null, name: 'Growatt', jobs: ['EQUIPMENT_ALERTS'],
-    adds: 'Alarms from your customers’ Growatt inverters open maintenance jobs with the readings attached.',
-    setup: 'ONE_TAP', status: 'COMING_SOON', steps: [], whoPays: 'Free.' },
+    adds: 'Faults on your customers’ Growatt inverters arrive on the equipment record by themselves.',
+    setup: 'WITH_HELP', status: 'COMING_SOON', steps: [], whoPays: 'Not confirmed yet.' },
   { key: 'google-sheets', providerKey: 'GOOGLE_WORKSPACE', name: 'Google Sheets', jobs: ['SPREADSHEETS'],
     adds: 'Choose existing spreadsheets, create new ones, edit and save rows inside Enerlectra.',
     setup: 'ONE_TAP', status: 'AVAILABLE', steps: ['Connect your Google account, choose only the spreadsheets you want to use here.'], whoPays: 'Free.' },
@@ -125,8 +128,8 @@ export const CONNECTOR_PLUGINS: readonly ConnectorPlugin[] = [
     adds: 'Payment, contract credit and device status from PaygOps, next to the customer’s account.',
     setup: 'WITH_HELP', status: 'COMING_SOON', steps: [], whoPays: 'Your business’s own PaygOps plan.' },
   { key: 'solarman', providerKey: null, name: 'SOLARMAN', jobs: ['EQUIPMENT_ALERTS'],
-    adds: 'Alarms from equipment you manage in SOLARMAN open maintenance jobs with the readings attached.',
-    setup: 'ONE_TAP', status: 'COMING_SOON', steps: [], whoPays: 'Free.' },
+    adds: 'Faults on equipment you manage in SOLARMAN arrive on the equipment record by themselves.',
+    setup: 'WITH_HELP', status: 'COMING_SOON', steps: [], whoPays: 'SOLARMAN charges business accounts for this connection.' },
   { key: 'flutterwave', providerKey: null, name: 'Flutterwave', jobs: ['GET_PAID'],
     adds: 'Check a payment in your existing Flutterwave account against what the customer owes.',
     setup: 'WITH_HELP', status: 'COMING_SOON', steps: [], whoPays: 'Your business pays Flutterwave its usual fees.' },
@@ -143,7 +146,7 @@ export type ConnectionRow = {
   credential_ciphertext?: string | null; sync_status?: string | null;
   last_sync_at?: string | null; last_event_at?: string | null; last_error_code?: string | null;
   access_scopes?: Record<string, unknown> | null;
-  actionEvidence?: { gmailReadAt?: string; gmailSendAuthorized?: boolean; gmailSentAt?: string; whatsappMessageAt?: string; paymentCompletedAt?: string; sheetsPickerAuthorized?: boolean; sheetsOpenedAt?: string };
+  actionEvidence?: { gmailReadAt?: string; gmailSendAuthorized?: boolean; gmailSentAt?: string; whatsappMessageAt?: string; paymentCompletedAt?: string; sheetsPickerAuthorized?: boolean; sheetsOpenedAt?: string; equipmentReadAt?: string };
 };
 /**
  * NOT_CONNECTED, SETTING_UP, TESTING: not usable for live work yet.
@@ -153,6 +156,7 @@ export type ConnectionRow = {
  * NEEDS_ATTENTION: the provider's last answer was an error.
  */
 export type PluginState = 'NOT_CONNECTED' | 'SETTING_UP' | 'TESTING' | 'CONNECTED' | 'WORKING' | 'NEEDS_ATTENTION';
+import { EQUIPMENT_ADAPTERS } from './equipment/index.js';
 import { platformStopped, smsLiveVerified } from './liveSending.js';
 import { gmailSender } from './gmailOutbound.js';
 import { GOOGLE_CALENDAR_SCOPE } from './googleCalendar.js';
@@ -209,6 +213,13 @@ export async function withConnectorActionEvidence(db: SupabaseClient, organizati
               if(!fileError&&file?.opened_at)actionEvidence.sheetsOpenedAt=file.opened_at;
             }
           }
+        } else if (Object.hasOwn(EQUIPMENT_ADAPTERS, row.provider_key)) {
+          // Signing in proves nothing: a full check must have finished and found at least one device.
+          const [checked, device] = await Promise.all([
+            db.from('equipment_connection_checks').select('last_success_at').eq('organization_id', organizationId).eq('connection_id', row.id).maybeSingle(),
+            db.from('equipment_connection_devices').select('id').eq('organization_id', organizationId).eq('connection_id', row.id).limit(1).maybeSingle(),
+          ]);
+          if (!checked.error && !device.error && device.data && checked.data?.last_success_at) actionEvidence.equipmentReadAt = checked.data.last_success_at;
         } else if (row.provider_key === 'WHATSAPP_BUSINESS') {
           const { data, error } = await db.from('communication_messages').select('occurred_at')
             .eq('organization_id', organizationId).eq('connection_id', row.id).eq('channel', 'WHATSAPP')
@@ -250,6 +261,7 @@ function lastWorked(plugin: ConnectorPlugin, row: ConnectionRow): number | null 
   if (plugin.key === 'google-sheets') return time(row.actionEvidence?.sheetsOpenedAt);
   if (plugin.providerKey === 'WHATSAPP_BUSINESS') return time(row.actionEvidence?.whatsappMessageAt);
   if (plugin.providerKey === 'PAWAPAY_MOBILE_MONEY') return time(row.actionEvidence?.paymentCompletedAt);
+  if (plugin.providerKey && Object.hasOwn(EQUIPMENT_ADAPTERS, plugin.providerKey)) return time(row.actionEvidence?.equipmentReadAt);
   const proof = row.configuration?.live_verification as Record<string, unknown> | undefined;
   return smsLiveVerified(row) ? time(proof?.verified_at) : null;
 }
@@ -277,7 +289,7 @@ export function pluginState(plugin: ConnectorPlugin, connections: readonly Conne
   const observed = lastWorked(plugin, ready);
   const identityBoundSince = plugin.providerKey === 'PAWAPAY_MOBILE_MONEY'
     ? time(ready.configuration?.verified_at)
-    : ['gmail','gmail-send'].includes(plugin.key) || plugin.providerKey === 'WHATSAPP_BUSINESS' ? time(ready.configuration?.authorized_at) : null;
+    : ['gmail','gmail-send'].includes(plugin.key) || plugin.providerKey === 'WHATSAPP_BUSINESS' || Object.hasOwn(EQUIPMENT_ADAPTERS, plugin.providerKey ?? '') ? time(ready.configuration?.authorized_at) : null;
   const worked = observed !== null && observed <= now && (identityBoundSince === null || observed >= identityBoundSince) ? observed : null;
   const lastWorkedAt = worked === null ? null : new Date(worked).toISOString();
   return { state: worked !== null && worked <= now && now - worked <= WORKING_WINDOW_MS ? 'WORKING' : 'CONNECTED', connectionId: ready.id, lastWorkedAt };
