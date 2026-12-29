@@ -61,7 +61,7 @@ export default function CommissioningEvidence({ runId, onRetest, acceptanceForm 
           : 'inline-block rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700';
         return <li key={test.id} className={failed ? 'rounded border border-red-200 bg-red-50/40 p-3' : 'rounded border border-slate-200 p-3'}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <b>{test.test_name} ({test.test_code})</b>
+          <b>{test.test_name}</b>
           <span className={badgeClass}>{resultWords[test.result] ?? heading(test.result.toLowerCase())}</span>
         </div>
         <p className="muted">{test.is_required ? 'Required check' : 'Optional check'} · {new Date(test.performed_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>

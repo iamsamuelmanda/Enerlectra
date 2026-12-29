@@ -103,3 +103,24 @@ test('a message from a saved address or number suggests that customer, and a sha
   assert.equal(contactAddress('email:banda@example.test'), 'banda@example.test');
   assert.equal(contactAddress('wa:260966111222'), '+260966111222');
 });
+
+test('an installation step can be finished from the screen, and the screen offers no stage the server refuses', async () => {
+  const [ui, server] = await Promise.all([read('../client/src/components/NativeDomainOperations.tsx'), read('../server/src/routes/capabilityOperations.ts')]);
+  assert.match(ui, /setInstallationStepDraftId\(step\.id\)/, 'the completion form can be opened');
+  assert.match(ui, /step\.status!=='IN_PROGRESS'\)await updateInstallationChecklistStep\(id,step\.id,\{status:'IN_PROGRESS'\}\)/);
+  assert.match(ui, /COMMISSIONING\?start=1&siteId=/, 'a finished installation leads to its commissioning checks');
+  const table = text => Object.fromEntries([...text.matchAll(/([A-Z_]+):\s*\{((?:[A-Z_]+:\s*\[[^\]]*\],?\s*)+)\}/g)]
+    .map(([, area, body]) => [area, Object.fromEntries([...body.matchAll(/([A-Z_]+):\s*\[([^\]]*)\]/g)].map(([, from, to]) => [from, to.match(/[A-Z_]+/g) ?? []]))]));
+  const screen = table(ui.slice(ui.indexOf('const transitions:')).split('\n')[0]);
+  const start = server.indexOf('const TRANSITIONS:');
+  const allowed = table(server.slice(start, server.indexOf('};', start)));
+  assert.ok(Object.keys(screen).length > 8);
+  for (const [area, stages] of Object.entries(screen)) for (const [from, next] of Object.entries(stages)) for (const to of next)
+    assert.ok(allowed[area]?.[from]?.includes(to), `${area}: ${from} to ${to} is offered but refused`);
+});
+
+test('a visit report never starts with work the technician has not described', () => {
+  const report = read('../client/src/components/FieldServiceReport.tsx');
+  assert.doesNotMatch(report, /Checked connections, inverter status|System tested before leaving/);
+  assert.doesNotMatch(report, /starter summary/i);
+});

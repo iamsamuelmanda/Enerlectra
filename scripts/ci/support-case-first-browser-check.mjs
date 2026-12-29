@@ -112,7 +112,7 @@ try {
           const check=req.postDataJSON();
           assert.equal(check.measuredValue,'230 V');
           assert.deepEqual(check.acceptanceCriteria,{expectedResult:'Between 220 and 240 V'});
-          assert.equal(check.testCode,'voltage-check');
+          assert.equal(check.testCode,'voltage-verification');
           assert.equal(check.result,'FAIL');
           assert.equal(check.isRequired,true);
           assert.deepEqual(check.evidence,[{type:'COMMISSIONING_TEST',reference:'Meter photo 24'}]);
@@ -542,7 +542,6 @@ try {
     assert.equal(await testHistory.getByText(/"voltage"|"limits"/).count(),0);
     await page.getByRole('button',{name:'Record commissioning test'}).click();
     assert.equal(await page.getByText(/JSON object|text or JSON/).count(),0);
-    await page.getByLabel('Check reference *').fill('voltage-check');
     await page.getByLabel('Check name *').fill('Voltage verification');
     assert.equal(await page.getByLabel('Result',{exact:true}).inputValue(),'');
     await page.getByLabel('Result',{exact:true}).selectOption('FAIL');
@@ -550,7 +549,7 @@ try {
     await page.getByLabel('Expected result (optional)').fill('Between 220 and 240 V');
     const recordTest=page.getByRole('button',{name:'Record test',exact:true});
     assert.equal(await recordTest.isEnabled(),false);
-    await page.getByLabel('Evidence reference *').fill('Meter photo 24');
+    await page.getByLabel('Proof *').fill('Meter photo 24');
     await recordTest.evaluate(button=>{button.click();button.click();});
     await testHistory.getByText(/Expected result: Between 220 and 240 V/).waitFor();
     await testHistory.getByText(/Evidence: Meter photo 24/).waitFor();

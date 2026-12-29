@@ -43,22 +43,22 @@ try{for(const width of [390,1280]){
  context.setDefaultTimeout(12000);const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin+'/workspace/capabilities/COMMISSIONING');
  const history=page.getByRole('region',{name:'Commissioning test history'});
- await history.getByText('Voltage check (voltage-check)',{exact:true}).waitFor();
+ await history.getByText('Voltage check',{exact:true}).waitFor();
  assert.equal(await history.getByRole('button',{name:/^Retest/}).count(),1,'only the failed check offers a retest');
  await history.getByRole('button',{name:'Retest Voltage check',exact:true}).click();
  await page.getByRole('heading',{name:'Retest: Voltage check'}).waitFor();
- assert.equal(await page.getByLabel('Check reference *').inputValue(),'voltage-check');
+ assert.equal(await page.getByLabel('Check reference *').count(),0);
  assert.equal(await page.getByLabel('Expected result (optional)').inputValue(),'220 to 240 V');
  assert.equal(await page.getByLabel(/This is the last test/).isChecked(),true);
  await page.getByLabel('Result',{exact:true}).selectOption('PASS');
- await page.getByLabel('Evidence reference *').fill('Photo 3');
+ await page.getByLabel('Proof *').fill('Photo 3');
  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/retest-'+width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scrolling');
  // The first save fails after the run is reopened: what was typed stays, and the run is not reopened twice.
  const save=page.getByRole('button',{name:'Record test',exact:true});
  await save.click();
  await page.getByText('Commissioning check could not be recorded').first().waitFor();
- assert.equal(await page.getByLabel('Evidence reference *').inputValue(),'Photo 3');
+ assert.equal(await page.getByLabel('Proof *').inputValue(),'Photo 3');
  await save.click();
  // The tester is told why they cannot accept, instead of being refused after filling in a form.
  await page.getByRole('heading',{name:'Someone else needs to accept this'}).waitFor();
