@@ -97,6 +97,20 @@ export function scopeNativeCoverage(coverage:readonly EllieNativeCoverage[],evid
  });
 }
 
+const settledFor=(key:unknown)=>key==='COMMISSIONING'?[...settledStatuses,'ACCEPTED']:settledStatuses;
+function isOverdue(item:EllieEvidence){
+ const {dueAt,status,sourceKey}=item.metadata??{};
+ return typeof dueAt==='string'&&Date.parse(dueAt)<Date.now()&&!settledFor(sourceKey).includes(String(status));
+}
+/**
+ * A small model window keeps only the start of this list (fitEllieContext). Overdue records go first, then one
+ * record from each work area in turn, so the areas listed last are not the ones that disappear.
+ */
+function mostImportantFirst(groups:readonly EllieEvidence[][]){
+ return groups.flatMap(group=>group.map((item,rank)=>({item,rank,overdue:isOverdue(item)})))
+  .sort((a,b)=>Number(b.overdue)-Number(a.overdue)||a.rank-b.rank).map(entry=>entry.item);
+}
+
 /** Bounded current state from the owning domains; never an execution receipt. */
 export async function loadNativeOperationalEvidence(db:SupabaseClient,organizationId:string,permissions:readonly string[],enabled:readonly string[],actorId?:string):Promise<{evidence:EllieEvidence[];coverage:EllieNativeCoverage[]}>{
  const readSource=async (source:Source)=>{
@@ -119,7 +133,7 @@ export async function loadNativeOperationalEvidence(db:SupabaseClient,organizati
    });
    let data=recent as any[]|null;
    if(!source.equipment&&typeof count==='number'&&count>sampleLimit){
-    const settled=source.key==='COMMISSIONING'?[...settledStatuses,'ACCEPTED']:settledStatuses;
+    const settled=settledFor(source.key);
     const overdue=await db.from(source.table).select(columns).eq('organization_id',organizationId)
      .lt('due_at',new Date().toISOString()).not('status','in','('+settled.join(',')+')')
      .order('due_at',{ascending:true}).order('id').limit(overdueLimit);
@@ -173,6 +187,6 @@ export async function loadNativeOperationalEvidence(db:SupabaseClient,organizati
  for(let start=0;start<sources.length;start+=4) {
   groups.push(...await Promise.all(sources.slice(start,start+4).map(readSource)));
  }
- const evidence=scopeNativeEvidence(groups.flatMap(group=>group.evidence),organizationId,permissions,enabled,actorId);
+ const evidence=scopeNativeEvidence(mostImportantFirst(groups.map(group=>group.evidence)),organizationId,permissions,enabled,actorId);
  return {evidence,coverage:scopeNativeCoverage(groups.map(group=>group.coverage),evidence,permissions,enabled)};
 }
