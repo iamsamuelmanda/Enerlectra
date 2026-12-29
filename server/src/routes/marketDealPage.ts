@@ -14,7 +14,33 @@ export type DealRow = {
   published_at?: string | null; tender_deadline?: string | null;
   /** Published Market companies linked to this deal (migration 261). */
   companies?: Array<{ party: string; slug: string; name: string }> | null;
+  /** Migration 285: the project this deal is about, its stage, other outlets' reports, and its other published stages. */
+  project_key?: string | null; milestone?: string | null;
+  also_reported?: Array<{ publisher?: string | null; url?: string | null; published_at?: string | null }> | null;
+  project_stages?: Array<{ id: string; headline: string; milestone?: string | null; published_at?: string | null }> | null;
 };
+
+export const MILESTONE_LABEL: Record<string, string> = { TENDER_OPEN: 'Tender open', AWARDED: 'Contract awarded', APPROVED: 'Approved',
+  PPA_SIGNED: 'Power purchase agreement signed', FINANCIAL_CLOSE: 'Financial close', FUNDING: 'Funding committed', ACQUIRED: 'Acquired',
+  INVESTED: 'Investment made', CONSTRUCTION: 'Construction', COMMISSIONED: 'Commissioned', POLICY: 'Policy', PARTNERSHIP: 'Partnership' };
+
+/** Other outlets that reported the same deal, oldest first, each linked to its own article. */
+function alsoReportedHtml(deal: DealRow): string {
+  const items = (deal.also_reported ?? []).slice(0, 10).flatMap(r => {
+    const url = outboundLink(r.url);
+    const name = escapeHtml(String(r.publisher ?? 'Another outlet').slice(0, 120));
+    const when = longDate(r.published_at);
+    return url ? [`<li><a href="${escapeHtml(url)}" rel="noopener noreferrer nofollow" target="_blank">${name}</a>${when ? ', ' + escapeHtml(when) : ''}</li>`] : [];
+  });
+  return items.length ? `<h2>Also reported by</h2>\n<ul class="market-brief-also">${items.join('')}</ul>` : '';
+}
+
+/** The project's other published stages, so a financing and a later commissioning read as one project. */
+function stagesHtml(deal: DealRow): string {
+  const items = (deal.project_stages ?? []).slice(0, 10).filter(s => typeof s.id === 'string' && /^[0-9a-f-]{36}$/.test(s.id)).map(s =>
+    `<li><a href="${escapeHtml(dealPath(s.id))}">${escapeHtml(MILESTONE_LABEL[String(s.milestone)] ?? 'Update')}</a>: ${escapeHtml(String(s.headline).slice(0, 200))}${longDate(s.published_at) ? ', ' + escapeHtml(longDate(s.published_at)) : ''}</li>`);
+  return items.length ? `<h2>Other stages of this project</h2>\n<ul class="market-brief-stages">${items.join('')}</ul>` : '';
+}
 
 export const companyPath = (slug: string) => '/market/company/' + slug;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -102,6 +128,7 @@ export function renderDealPage(deal: DealRow): string {
   const submittedBy = deal.source_kind === 'SUBMISSION' && deal.shared_by ? deal.shared_by : null;
   const facts: Array<[string, string, string?]> = [['Type', type]];
   if (deal.amount_text) facts.push(['Amount', deal.amount_text]);
+  if (deal.milestone && MILESTONE_LABEL[deal.milestone]) facts.push(['Stage', MILESTONE_LABEL[deal.milestone]]);
   if (deal.tender_deadline) facts.push(['Bids close', deal.tender_deadline]);
   // A tender in the news is a report of a call, not a checked opportunity (those are listed apart on /market/).
   if (deal.deal_type === 'TENDER') facts.push(['Buyer’s notice', 'Not checked by Ellie yet. Read it before you spend time on a bid.']);
@@ -125,6 +152,8 @@ export function renderDealPage(deal: DealRow): string {
 ${deal.why_it_matters ? `<h2>Why it matters</h2>
 <p>${escapeHtml(deal.why_it_matters)}</p>
 <p class="market-brief-note">This part is Ellie’s reading of the deal, not a claim from the source.</p>` : ''}
+${alsoReportedHtml(deal)}
+${stagesHtml(deal)}
 <div class="market-brief-actions">
 ${source ? `<a class="btn dark" href="${escapeHtml(source)}" rel="noopener noreferrer nofollow" target="_blank">Read the original source</a>` : ''}
 <button type="button" class="btn market-share-button" data-share-url="${escapeHtml(SITE + dealPath(deal.id))}" data-share-title="${escapeHtml(deal.headline)}">Share</button>

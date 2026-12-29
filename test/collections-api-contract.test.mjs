@@ -8,7 +8,7 @@ test('collections API is mounted behind tenant context and independent capabilit
  assert.match(index,/app\.use\('\/api\/collections', createCollectionsRouter\(supabase, supabase\)\)/);
  assert.match(route,/createTenantContextResolver\(authDb\)/);
  assert.match(route,/operatingContext\.capabilities\.includes\('COLLECTIONS'\)/);
- assert.match(route,/organization\.manage/);
+ assert.match(route,/payments\.manage/);
  assert.match(route,/\.eq\('organization_id',tenant\.organizationId\)/);
  assert.match(route,/create_collection_obligation/);
  assert.match(route,/COLLECTION_CUSTOMER_NOT_FOUND/);

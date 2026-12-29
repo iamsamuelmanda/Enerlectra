@@ -48,7 +48,7 @@ try{for(const width of [390,1360]){
    if(!p.startsWith('/api/'))return route.continue();
    if(p==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:org,name:'Fixture',roles:['OWNER']}]}});
    assert.equal(req.headers()['x-organization-id'],org);
-   if(p==='/api/organization/context')return route.fulfill({json:{organizationId:org,permissions:canManage?['organization.read','organization.manage']:['organization.read'],canManage,capabilityActivation:[],operatingContext:{capabilities:[],capabilityConfiguration:{},capabilityStatuses:{},policies:{}}}});
+   if(p==='/api/organization/context')return route.fulfill({json:{organizationId:org,permissions:canManage?['organization.read','organization.manage','payments.manage']:['organization.read'],canManage,capabilityActivation:[],operatingContext:{capabilities:[],capabilityConfiguration:{},capabilityStatuses:{},policies:{}}}});
    if(p==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:library.length?[capability]:[],registry:{
     entries:[{...capability,kind:'CONNECTED',enabled:true,authorized:true,readiness:library.length?'AVAILABLE':'PARTIAL',sheetsPicker:true,missingWorkflows:library.length?[]:['SHEETS_PICKER_CHOOSE_FILE']}],
     connectionsVisible:canManage,connections:canManage?[view]:[]}}});

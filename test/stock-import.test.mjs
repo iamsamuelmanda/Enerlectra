@@ -12,9 +12,18 @@ test('a typical stock sheet is read without renaming its columns',()=>{
  assert.equal(rows[2].name,'Cable, 6 mm');
 });
 test('problems are listed before anything is sent',()=>{
- assert.match(parseStockCsv('Name,Qty\nPanel,3\n').problems.join(' '),/SKU or code column/);
+ assert.match(parseStockCsv('SKU,Qty\nA,3\n').problems.join(' '),/product name/);
  const p=parseStockCsv('SKU,Name,Qty,Location,Serials\nA,One,x,Store,\nB,Two,5,,\nC,Three,2,Store,S1\n').problems.join(' ');
- assert.match(p,/Row 2: the quantity is not a number/);assert.match(p,/Row 3: say which location/);assert.match(p,/Row 4: 1 serial numbers for a quantity of 2/);
+ assert.match(p,/Row 2: the quantity is not a number/);assert.match(p,/Row 4: 1 serial numbers for a quantity of 2/);
+});
+test('a sheet without codes or places is completed instead of refused',()=>{
+ const products=[{sku:'PV-1',name:'Solar panel',countedAt:['Lusaka']}];
+ const csv='Item,Qty\nsolar PANEL,3\nCable (red),5\nCable-red,1\nTotal,9\n';
+ const open=parseStockCsv(csv,{products});
+ assert.equal(open.needsLocation,true);assert.deepEqual(open.problems,[]);
+ assert.deepEqual(open.rows.map(r=>r.sku),['PV-1','CABLE-RED','CABLE-RED-2']);
+ const placed=parseStockCsv(csv,{products,defaultLocation:'Lusaka'});
+ assert.ok(placed.rows.every(r=>r.location==='Lusaka'));assert.equal(placed.alreadyCounted,1);
 });
 test('the same file gives the same import id',async()=>{
  const a=await stockImportId('SKU,Name\nA,One\n'),b=await stockImportId('SKU,Name\nA,One\n'),c=await stockImportId('SKU,Name\nA,Two\n');
@@ -45,6 +54,13 @@ test('the import creates what is missing, receives opening stock and reports eac
  const again=database();await call(again,{importId,rows:sheet});
  assert.deepEqual(again.calls.map(c=>c.p_movement_id),db.calls.map(c=>c.p_movement_id),'same import, same movement ids');
  const other=database();await call(other,{importId:'00000000-0000-4000-8000-000000000008',rows:sheet});assert.notEqual(other.calls[0].p_movement_id,db.calls[0].p_movement_id);
+});
+test('bringing in an updated sheet never adds stock that is already counted',async()=>{
+ const db=database();db.rows.stock_levels=[{organization_id:org,product_id:'existing',location_id:'loc',quantity:0}];
+ const again=[{sku:'PV-450',name:'Panel',quantity:'10',location:'Lusaka'},{sku:'NEW',name:'New',quantity:'2',location:'Lusaka'},{sku:'PV-450',name:'Panel',quantity:'4',location:'Van 2'},{sku:'PV-450',name:'Panel',quantity:'1',location:'Van 2'}];
+ const r=await call(db,{importId,rows:again});
+ assert.deepEqual(r.data.results.map(x=>[x.received??null,x.kept??false]),[[null,true],[2,false],[4,false],[1,false]]);
+ assert.equal(db.calls.length,3);
 });
 test('the import needs stock.write and a sensible size',async()=>{
  assert.equal((await call(database(['stock.read']),{importId,rows:sheet})).status,403);

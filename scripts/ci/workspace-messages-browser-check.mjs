@@ -25,7 +25,7 @@ async function run(mode) {
   const gmailAdmin=mode==='gmail-admin'||gmailPartial;
   const gmailSaved=mode==='gmail-saved';
   const gmail=mode==='gmail'||gmailAdmin||gmailSaved;
-  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply' ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage']:[])];
+  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply' ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage','payments.manage']:[])];
   const contact = { id: contactId, connection_id: connectionId, external_contact_id: 'wa:11111111111', display_name: 'Sample Customer', verification_status: 'VERIFIED' };
   const unused = {...contact, id:otherId, display_name: 'Other Customer'};
   const available = !['denied','unready'].includes(mode);
@@ -209,7 +209,7 @@ async function run(mode) {
           await page.getByRole('heading',{name:'Gmail',exact:true}).waitFor();
           assert.equal(await page.getByText('Checking your connected message sources…').count(),0);
           releaseRefresh();
-          await page.getByRole('heading',{name:'This message source isn’t available here'}).waitFor();
+          await page.getByRole('heading',{name:'Gmail isn’t connected yet'}).waitFor();
           assert.equal(await warning.isVisible(),true);
           assert.equal(await page.getByRole('heading',{name:'Gmail',exact:true}).count(),0);
         } else {
@@ -223,7 +223,7 @@ async function run(mode) {
       await page.getByRole('button',{name:/^Messages/}).click();
       await page.getByRole('link',{name:'Call and meeting notes'}).click();
       await page.getByRole('heading',{name:'Call and meeting notes'}).waitFor();
-      await page.getByRole('heading',{name:'Record an interaction'}).waitFor();
+      await page.getByRole('heading',{name:'Add a note'}).waitFor();
       assert.equal(await page.getByRole('heading',{name:'WhatsApp',exact:true}).count(),0);
       // The notes page reads no messages, and leaving Messages stops its live refresh.
       const readsOnNotes=state.reads;
@@ -246,7 +246,7 @@ async function run(mode) {
         await page.waitForURL('**/workspace/messages');
         await page.getByRole('link',{name:/WhatsApp Business/}).click();
         // WhatsApp Business opens the same chat screen, filtered to WhatsApp: list, chat, reply.
-        const list=page.getByRole('region',{name:'WhatsApp Business'});
+        const list=page.getByRole('region',{name:'Conversations'});
         if(mode==='retry'){
           await page.getByRole('alert').filter({hasText:'Could not load your conversations.'}).waitFor();
           state.fail=false;

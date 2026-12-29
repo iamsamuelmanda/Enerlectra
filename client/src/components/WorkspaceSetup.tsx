@@ -78,7 +78,7 @@ export type WorkspaceSetupSaveInput = {
 export function SetupProgress({ step }: { step: number }) {
   return (
     <div className="setup-progress">
-      <p>Step {step} of {SETUP_STEPS} · First 5 Minutes</p>
+      <p>Step {step} of {SETUP_STEPS}</p>
       <div className="setup-progress-bar" aria-hidden="true">
         <span style={{ width: `${Math.min(100, Math.max(0, (step / SETUP_STEPS) * 100))}%` }} />
       </div>

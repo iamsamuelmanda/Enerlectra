@@ -1,18 +1,20 @@
 import GmailCompose from './GmailCompose';
+import ConnectTool from './ConnectTool';
+import EmailEnquiryQuote from './EmailEnquiryQuote';
 import {GmailOwnerRoutingCues} from './GmailSupportRouting';
 import { confirmWhatsAppReply, resumeWhatsAppReply } from '@/lib/whatsapp-reply-attempt';
 import ConnectedMessageSupportCases from './ConnectedMessageSupportCases';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
 import { Activity, ArrowDownLeft, ArrowUpRight, RefreshCw, Send, Link2, AlertCircle, CheckCircle2, Paperclip } from 'lucide-react';
 import { ApiRequestError, apiGet, apiPost, getActiveOrganizationId, type ApiWriteScope } from '@/lib/api';
+import { contactAddress, customerForContact } from '@/lib/contact-match';
 import { createPartyEngagement, listCustomers, listParties, listPartyEngagements, type Customer, type Party, type PartyEngagement, type WorkspaceCapability } from '@/lib/operational-api';
 
 type Message = {
   id:string; connection_id:string|null; contact_id:string|null; channel:string; direction:string; message_type:string; text_body:string|null;
   delivery_status:string; occurred_at:string; provenance:Record<string,unknown>; content?: { subject?: unknown; from?: unknown; to?: unknown; cc?: unknown; attachments?: unknown };
-  contact:{id:string;channel:string;display_name:string|null;external_contact_id:string;verification_status:string;customer_id:string|null;customer?:{id:string;name:string}|null}|null;
+  contact:{id:string;channel:string;display_name:string|null;external_contact_id:string;verification_status:string;customer_id:string|null;prospect_party_id?:string|null;customer?:{id:string;name:string}|null}|null;
 };
 type Contact = { id:string; connection_id:string|null; channel:string; external_contact_id:string; display_name:string|null; customer_id:string|null; verification_status:string; metadata:Record<string,unknown> };
 type MessagePage = { messages:Message[]; nextBefore:string|null };
@@ -27,6 +29,7 @@ const googleAccessCodes = new Set([
 
 const whatsappAddress = /^wa:[1-9][0-9]{7,14}$/;
 
+const channelWords=(value:string)=>({PHONE:'Phone',EMAIL:'Email',WHATSAPP:'WhatsApp',SMS:'SMS',IN_PERSON:'In person',OTHER:'Other'} as Record<string,string>)[value]??value.charAt(0).toUpperCase()+value.slice(1).toLowerCase().replaceAll('_',' ');
 export default function CommunicationHistory({permissions,inbox,scope,relationshipsOnly=false,canManage=false,onSyncComplete}:{permissions:string[];inbox?:WorkspaceCapability;scope?:ApiWriteScope;relationshipsOnly?:boolean;canManage?:boolean;onSyncComplete?:(status:string)=>Promise<unknown>|unknown}) {
   const [messages,setMessages]=useState<Message[]>([]);
   const [syncing,setSyncing]=useState(false);
@@ -130,7 +133,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     try {
       const result=await apiGet<ContactList>('/communications/contacts?status=REVIEW'+filters);
       setContacts(result.contacts);
-    } catch(e) {setError(e instanceof Error?e.message:'Could not load contact review queue');}
+    } catch(e) {setError(e instanceof Error?e.message:'Could not load the contacts to review');}
   },[canRead,canLinkCustomers,filters]);
 
 
@@ -268,15 +271,29 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     finally{setSaving(false);}
   }
 
+  // Someone who writes from an address or number already saved on a customer is offered as that customer.
+  const [matched,setMatched]=useState<Record<string,Customer>>({});
+  useEffect(()=>{
+    if(!canLinkCustomers||!contacts.length)return;
+    let live=true;
+    void Promise.all(contacts.slice(0,20).map(async contact=>{
+      const address=contactAddress(contact.external_contact_id);
+      const found=await listCustomers({search:address.includes('@')?address:address.replace(/\D/g,'').slice(-9),pageSize:5}).catch(()=>null);
+      const customer=customerForContact(contact.external_contact_id,found?.customers??[]);
+      return customer?[contact.id,customer] as const:null;
+    })).then(rows=>{if(live)setMatched(Object.fromEntries(rows.filter(row=>row!==null)));});
+    return()=>{live=false;};
+  },[canLinkCustomers,contacts]);
+
   async function linkContact(contact:Contact){
-    const customerId=linkCustomerIds[contact.id];
+    const customerId=linkCustomerIds[contact.id]??matched[contact.id]?.id;
     if(!customerId||!canLinkCustomers)return;
     setLinking(contact.id);setError('');setNotice('');
     try{
       await apiPost('/communications/contacts/'+encodeURIComponent(contact.id)+'/link',{customerId},scope);
-      setNotice('Contact identity confirmed and linked to the selected customer record.');
+      setNotice('Linked. Their messages now show on the customer’s page.');
       await Promise.all([loadMessages(),loadContacts(),loadCustomers()]);
-      setLinkCustomerIds(current=>({...current,[contact.id]:''}));
+      setLinkCustomerIds(({[contact.id]:_done,...rest})=>rest);
     }catch(e){setError(e instanceof Error?e.message:'Could not link contact');}
     finally{setLinking('');}
   }
@@ -295,14 +312,14 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     .some(text=>typeof text==='string'&&text.toLowerCase().includes(term))) : messages;
 
   return <section className="communication-history">
-    <header className="page-title"><div><h2>{inbox ? (isEmail?'Gmail':'WhatsApp') : 'Call and meeting notes'}</h2><p>{inbox ? (isEmail?'Read, search and link email to customer support. Send and reply only when your organisation has allowed Gmail sending.':'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{isEmail ? canManage && <button className="button button-light" type="button" onClick={()=>void syncEmail()} disabled={syncing}><RefreshCw size={15}/> {syncing?'Syncing…':'Sync now'}</button> : <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
+    <header className="page-title"><div>{!inbox&&<h2>Call and meeting notes</h2>}<p>{inbox ? (isEmail?'Read, reply, and turn an enquiry into a quote.':'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{isEmail ? canManage && <button className="button button-light" type="button" onClick={()=>void syncEmail()} disabled={syncing}><RefreshCw size={15}/> {syncing?'Syncing…':'Sync now'}</button> : <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
     {(error||historyError)&&<div className="evidence-alert evidence-error" role="alert"><AlertCircle size={16}/>{historyError||error} <button type="button" className="text-link" onClick={()=>void refresh()}>Try loading again</button></div>}
     {notice&&<div className="evidence-alert evidence-success"><CheckCircle2 size={16}/>{notice}</div>}
     {inbox && !isEmail && <label className="field-wrap"><span className="field-label">Conversation</span><select className="field" value={contactFilter} disabled={sendingWhatsApp} onChange={event=>{const id=event.target.value;++messageRequest.current;setContactFilter(id);setWhatsappContactId(id);setWhatsappText('');setMessages([]);setNextBefore(null);setLoadingEarlier(false);setReplyWindow(undefined);setLoading(true);setError('');setHistoryError('');setNotice('');}}><option value="">All conversations</option>{Array.from(contactOptions.values()).map(contact=><option key={contact.id} value={contact.id}>{contact.display_name || contact.external_contact_id.replace(/^wa:/,'+')}</option>)}</select></label>}
     {inbox && !isEmail && !canSendWhatsApp && <p className="muted">You can read messages. Replies aren’t available with your current access or connection.</p>}
     {isEmail && <div className="form-stack"><p className="muted">{inbox?.lastSyncAt ? 'Last synced '+new Date(inbox.lastSyncAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Not synced yet'}.</p>
       {gmailFeedback && <p role={['access','unconfirmed'].includes(gmailFeedback.kind)?'alert':'status'}>
-        {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<Link to="/workspace/settings/connections">Check Google access in Settings</Link>}
+        {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<ConnectTool label="Fix Gmail" provider="GOOGLE_WORKSPACE"/>}
       </p>}
       <label className="field-wrap"><span className="field-label">Search email</span><input className="field" value={emailQuery} onChange={event=>setEmailQuery(event.target.value)}/></label></div>}
     {isEmail&&scope&&connectionId&&inbox?.canReply&&permissions.includes('communication.send')&&<GmailCompose scope={scope} connectionId={connectionId} onSent={loadMessages}/>}
@@ -323,6 +340,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
               <div className="gmail-message-body">{message.text_body||'This email has no readable text.'}</div>
               {files.length>0&&<p>Attachments: {files.join(', ')}</p>}
               {scope&&connectionId&&inbox?.canReply&&permissions.includes('communication.send')&&message.direction==='INBOUND'&&<GmailCompose scope={scope} connectionId={connectionId} replyToId={message.id} onSent={loadMessages}/>}
+              {scope&&message.direction==='INBOUND'&&<EmailEnquiryQuote messageId={message.id} contact={message.contact} senderName={senderName(message)} permissions={permissions} scope={scope}/>}
               {message.direction==='OUTBOUND'&&<p role="status">{message.delivery_status==='SENT'?'Sent to Gmail':message.delivery_status==='FAILED'?'Not sent':message.delivery_status==='UNKNOWN'?'Sending could not be confirmed. Check Gmail before sending again.':message.delivery_status}</p>}
               {inbox && message.direction === 'INBOUND' && <ConnectedMessageSupportCases
                 key={message.id+':'+(message.contact?.verification_status??'')}
@@ -356,35 +374,35 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
           </article>)}
         </div>}
         </>}
-        {!inbox && <><div className="evidence-list-heading"><div><h2>Recorded interactions</h2><p>Calls, emails, meetings and other conversations linked to people or organisations.</p></div><span>{engagements.length} shown</span></div>
-        {engagements.length===0?<div className="evidence-empty">No manual interactions have been recorded yet.</div>:<div className="communication-timeline">{engagements.map(engagement=>{const metadata=engagement.metadata||{};const channelName=typeof metadata.channel==='string'?metadata.channel:engagement.engagement_type.replace(/^MANUAL_/,'').replaceAll('_',' ');const directionName=typeof metadata.direction==='string'?metadata.direction:'';const notes=typeof metadata.notes==='string'?metadata.notes:engagement.subject;return <article className="communication-message" key={'engagement-'+engagement.id}><div className="communication-direction inbound"><Activity size={16}/></div><div className="communication-message-body"><header><strong>{engagement.party?.display_name||'Relationship'}</strong><span>{channelName}{directionName?' · '+directionName:''}</span></header><p>{notes}</p><footer><small>{new Date(engagement.started_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})} · {engagement.status.replaceAll('_',' ')}</small><small>Manually recorded</small></footer></div></article>;})}</div>}</>}
+        {!inbox && <><div className="evidence-list-heading"><div><h2>Calls and meetings</h2><p>What was said, and with whom.</p></div><span>{engagements.length} shown</span></div>
+        {engagements.length===0?<div className="evidence-empty">No calls or meetings noted yet.</div>:<div className="communication-timeline">{engagements.map(engagement=>{const metadata=engagement.metadata||{};const channelName=typeof metadata.channel==='string'?metadata.channel:engagement.engagement_type.replace(/^MANUAL_/,'').replaceAll('_',' ');const directionName=typeof metadata.direction==='string'?metadata.direction:'';const notes=typeof metadata.notes==='string'?metadata.notes:engagement.subject;return <article className="communication-message" key={'engagement-'+engagement.id}><div className="communication-direction inbound"><Activity size={16}/></div><div className="communication-message-body"><header><strong>{engagement.party?.display_name||'Relationship'}</strong><span>{channelWords(channelName)}{directionName?' · '+(directionName==='INBOUND'?'They contacted us':directionName==='OUTBOUND'?'We contacted them':directionName):''}</span></header><p>{notes}</p><footer><small>{new Date(engagement.started_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})} · {engagement.status.replaceAll('_',' ')}</small><small>Manually recorded</small></footer></div></article>;})}</div>}</>}
         {nextBefore&&<button className="button button-light communication-load-earlier" disabled={loadingEarlier} onClick={()=>void loadMessages(nextBefore,true)}>{loadingEarlier?'Loading…':'Load earlier activity'}</button>}
       </div>
       <aside className="communication-side">
         {canSendWhatsApp&&canReplyInThread&&<form className="communication-manual-form" onSubmit={sendWhatsApp}>
-          <div className="eyebrow">WHATSAPP BUSINESS · TWO-WAY MESSAGING</div><h2>Reply to a WhatsApp contact</h2>
-          <p>Send a reply through the connected WhatsApp Business number while the 24-hour reply window is open for this confirmed contact.</p>
+          <div className="eyebrow">WHATSAPP</div><h2>Reply to a WhatsApp contact</h2>
+          <p>You can reply for 24 hours after their last message.</p>
           {!inbox && <label className="field-wrap"><span className="field-label">WhatsApp contact</span><select className="field" value={whatsappContactId} onChange={e=>setWhatsappContactId(e.target.value)} required><option value="">Select a WhatsApp contact</option>{whatsappContacts.map(contact=><option key={contact.id} value={contact.id}>{contact.display_name||contact.external_contact_id.replace(/^wa:/,'+')}</option>)}</select></label>}
           <label className="field-wrap"><span className="field-label">Message</span><textarea className="field textarea" rows={4} maxLength={4096} value={whatsappText} onChange={e=>setWhatsappText(e.target.value)} placeholder="Write your reply…" required/></label>
           <button className="button button-dark" disabled={sendingWhatsApp||!whatsappContactId||!whatsappText.trim()}>{sendingWhatsApp?'Sending…':'Send WhatsApp message'} <Send size={15}/></button>
-          {!inbox&&whatsappContacts.length===0&&<small>No provider-connected WhatsApp contacts are available yet. Connect WhatsApp and receive or synchronize a contact first.</small>}
+          {!inbox&&whatsappContacts.length===0&&<small>No WhatsApp contacts yet. They appear when someone messages your business.</small>}
         </form>}
         {inbox && canSendWhatsApp && contactFilter && !loading && !canReplyInThread && <div>{!matchingReplyWindow ? <p role="status">Checking whether you can reply…</p> : matchingReplyWindow.failed ? <><p role="alert">Couldn’t check whether you can reply.</p><button type="button" className="button button-light" onClick={()=>setReplyWindowCheck(value=>value+1)}>Check again</button></> : <p className="muted">You can reply here for 24 hours after their last message.</p>}</div>}
         {!inbox && canWrite&&<form className="communication-manual-form" onSubmit={recordInteraction}>
-          <div className="eyebrow">RELATIONSHIP ACTIVITY</div><h2>Record an interaction</h2><p>Record a call, email, meeting or other conversation against a person or organisation. This is reported history, not an independently verified outcome.</p>
-          <label className="field-wrap"><span className="field-label">Relationship</span><select className="field" value={manualPartyId} onChange={e=>setManualPartyId(e.target.value)} required><option value="">Select a person or organisation</option>{parties.map(party=><option key={party.id} value={party.id}>{party.display_name}</option>)}</select></label>
-          <div className="two-fields"><label className="field-wrap"><span className="field-label">Channel</span><select className="field" value={channel} onChange={e=>setChannel(e.target.value)}>{['PHONE','EMAIL','WHATSAPP','SMS','IN_PERSON','OTHER'].map(value=><option key={value}>{value}</option>)}</select></label><label className="field-wrap"><span className="field-label">Direction</span><select className="field" value={direction} onChange={e=>setDirection(e.target.value)}><option value="INBOUND">Inbound</option><option value="OUTBOUND">Outbound</option></select></label></div>
-          <label className="field-wrap"><span className="field-label">Interaction type</span><select className="field" value={messageType} onChange={e=>setMessageType(e.target.value)}><option value="CALL_NOTE">Call note</option><option value="EMAIL_NOTE">Email note</option><option value="MEETING_NOTE">Meeting note</option><option value="FOLLOW_UP_NOTE">Follow-up note</option><option value="MANUAL_NOTE">Other note</option></select></label>
+          <h2>Add a note</h2><p>Write down a call, meeting or conversation so the whole team knows what was said.</p>
+          <label className="field-wrap"><span className="field-label">Who with?</span><select className="field" value={manualPartyId} onChange={e=>setManualPartyId(e.target.value)} required><option value="">Select a person or organisation</option>{parties.map(party=><option key={party.id} value={party.id}>{party.display_name}</option>)}</select></label>
+          <div className="two-fields"><label className="field-wrap"><span className="field-label">How?</span><select className="field" value={channel} onChange={e=>setChannel(e.target.value)}>{['PHONE','EMAIL','WHATSAPP','SMS','IN_PERSON','OTHER'].map(value=><option key={value} value={value}>{channelWords(value)}</option>)}</select></label><label className="field-wrap"><span className="field-label">Who started it?</span><select className="field" value={direction} onChange={e=>setDirection(e.target.value)}><option value="INBOUND">They contacted us</option><option value="OUTBOUND">We contacted them</option></select></label></div>
+          <label className="field-wrap"><span className="field-label">Type of note</span><select className="field" value={messageType} onChange={e=>setMessageType(e.target.value)}><option value="CALL_NOTE">Call note</option><option value="EMAIL_NOTE">Email note</option><option value="MEETING_NOTE">Meeting note</option><option value="FOLLOW_UP_NOTE">Follow-up note</option><option value="MANUAL_NOTE">Other note</option></select></label>
           <label className="field-wrap"><span className="field-label">When did it happen? (optional)</span><input className="field" type="datetime-local" value={occurredAt} onChange={e=>setOccurredAt(e.target.value)}/></label>
           <label className="field-wrap"><span className="field-label">What was discussed?</span><textarea className="field textarea" rows={5} maxLength={5000} value={textBody} onChange={e=>setTextBody(e.target.value)} placeholder="Record what was discussed, commitments made and any uncertainty." required/></label>
-          <button className="button button-dark" disabled={saving||!manualPartyId||!textBody.trim()}>{saving?'Saving…':'Record interaction'} <Send size={15}/></button>
-          {parties.length===0&&<small>Add a relationship before recording an interaction.</small>}
+          <button className="button button-dark" disabled={saving||!manualPartyId||!textBody.trim()}>{saving?'Saving…':'Save note'} <Send size={15}/></button>
+          {parties.length===0&&<small>Add a customer or contact first.</small>}
         </form>}
         {isWhatsAppInbox&&permissions.includes('customer.write')&&<div className="communication-contact-review"><div className="eyebrow">NEW CONTACTS</div><p>Link people who aren’t customers yet in <a href="/workspace/messages">Messages › New contacts</a>.</p></div>}
         {canLinkCustomers&&<div className="communication-contact-review">
-          <div className="eyebrow">IDENTITY REVIEW</div><h2>Unmatched contacts</h2><p>Link a provider contact to a verified customer record only when the identity is clear. Ambiguous matches remain unresolved.</p>
-          {contacts.map(contact=><article key={contact.id}><div><strong>{contact.display_name||contact.external_contact_id}</strong><small>{contact.channel} · {contact.external_contact_id}</small></div><select className="field" value={linkCustomerIds[contact.id]??''} onChange={e=>setLinkCustomerIds(current=>({...current,[contact.id]:e.target.value}))}><option value="">Select customer</option>{customers.map(customer=><option key={customer.id} value={customer.id}>{customer.name}</option>)}</select><button className="button button-light" disabled={!linkCustomerIds[contact.id]||linking===contact.id} onClick={()=>void linkContact(contact)}><Link2 size={14}/> Link identity</button></article>)}
-          {contacts.length===0&&<small>No unmatched contacts are waiting for review.</small>}
+          <h2>Not matched to a customer</h2><p>If one of these is your customer, choose them.</p>
+          {contacts.map(contact=><article key={contact.id}><div><strong>{contact.display_name||contactAddress(contact.external_contact_id)}</strong><small>{channelWords(contact.channel)} · {contactAddress(contact.external_contact_id)}</small>{matched[contact.id]&&<small>Same {contact.external_contact_id.includes('@')?'email':'number'} as {matched[contact.id].name}</small>}</div><select className="field" aria-label={'Customer for '+(contact.display_name||contactAddress(contact.external_contact_id))} value={linkCustomerIds[contact.id]??matched[contact.id]?.id??''} onChange={e=>setLinkCustomerIds(current=>({...current,[contact.id]:e.target.value}))}><option value="">Select customer</option>{[...(matched[contact.id]&&!customers.some(item=>item.id===matched[contact.id].id)?[matched[contact.id]]:[]),...customers].map(customer=><option key={customer.id} value={customer.id}>{customer.name}</option>)}</select><button className="button button-light" disabled={!(linkCustomerIds[contact.id]??matched[contact.id]?.id)||linking===contact.id} onClick={()=>void linkContact(contact)}><Link2 size={14}/> Link to customer</button></article>)}
+          {contacts.length===0&&<small>Everyone is matched.</small>}
         </div>}
       </aside>
     </div>

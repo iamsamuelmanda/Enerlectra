@@ -89,6 +89,8 @@ export default function QuickPaymentSheet({
       });
   }, [providedAccounts, loadedAccounts]);
 
+  // Reset only when the sheet opens. The accounts list refreshes after a save, and resetting then would hide the result.
+  const hasProvidedAccounts = Boolean(providedAccounts);
   useEffect(() => {
     if (!open) return;
     setError('');
@@ -103,9 +105,9 @@ export default function QuickPaymentSheet({
     setPaymentRequestId(crypto.randomUUID());
     setTokenRequestId(crypto.randomUUID());
     if (initialAccountId) setSelectedAccountId(initialAccountId);
-    else if (!providedAccounts) setSelectedAccountId('');
+    else if (!hasProvidedAccounts) setSelectedAccountId('');
 
-    if (!providedAccounts) {
+    if (!hasProvidedAccounts) {
       let active = true;
       setLoadingAccounts(true);
       setLoadError('');
@@ -124,7 +126,7 @@ export default function QuickPaymentSheet({
         active = false;
       };
     }
-  }, [open, initialAccountId, providedAccounts]);
+  }, [open, initialAccountId, hasProvidedAccounts]);
 
   useEffect(() => {
     if (!open) return;

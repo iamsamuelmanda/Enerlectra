@@ -41,7 +41,7 @@ const browser=await chromium.launch({...(process.env.BROWSER_PATH?{executablePat
 let checks=0;
 try {
 for(const width of [390,1360]){
-  const permissions=['organization.read','customer.read','asset.read','site.read','organization.manage','situation.read','recommendation.read','recommendation.generate'];
+  const permissions=['organization.read','customer.read','asset.read','site.read','organization.manage','payments.manage','situation.read','recommendation.read','recommendation.generate'];
   const operationKeys=['SITE_MANAGEMENT','PAYMENT_RECONCILIATION','CUSTOMER_MANAGEMENT','MONITORING','COLLECTIONS','FIELD_SERVICE'];
   const registry=operationKeys.map(key=>({key,label:key.toLowerCase().replaceAll('_',' '),kind:'NATIVE',enabled:true,authorized:true,readiness:'AVAILABLE'}));
   const operatingContext={profileName:'Operations',capabilities:operationKeys,capabilityConfiguration:{},capabilityStatuses:{},policies:{}};

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, Banknote, Headset, MapPin, UserPlus, Wrench } from 'lucide-react';
 import EllieFlowmark from '@/components/EllieFlowmark';
@@ -25,6 +25,7 @@ type BriefApiResponse = {
     awaitingDepositCount?: number;
     activePaygoCount?: number;
     unmatchedPaymentsCount?: number;
+    overduePaymentsCount?: number;
     openSituationsCount?: number;
     openWorkCount?: number;
     customerCount?: number;
@@ -66,22 +67,33 @@ export default function HomeMorningBrief({
   const [attempt, setAttempt] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const pending = useRef<AbortController | null>(null);
   const load = useCallback(async (quiet = false) => {
+    if (quiet && pending.current) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     if (!quiet) setLoading(true);
     setError(false);
     try {
-      const response = await apiGet<BriefApiResponse>('/intelligence/ellie/brief');
+      const response = await apiGet<BriefApiResponse>('/intelligence/ellie/brief', undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      if (response.organizationId !== organizationId) throw new Error('Workspace changed');
       setData(response);
       setNowMs(Date.now());
     } catch {
-      if (!quiet) setError(true);
+      if (!controller.signal.aborted && !quiet) setError(true);
     } finally {
-      setLoading(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     void load(false);
+    return () => { pending.current?.abort(); pending.current = null; };
   }, [organizationId, refreshKey, attempt, load]);
 
   // Update quietly in the background as time passes or when returning to this tab.
@@ -106,7 +118,7 @@ export default function HomeMorningBrief({
   const canRecordPaygo = enabledCapabilities.includes('PAYGO') && permissions.includes('paygo.write');
   const canAddCustomer = enabledCapabilities.includes('CUSTOMER_MANAGEMENT') && permissions.includes('customer.write');
   const canBookVisit = enabledCapabilities.includes('FIELD_SERVICE') && permissions.includes('work.execute');
-  const canCheckPayments = enabledCapabilities.includes('PAYMENT_RECONCILIATION') && permissions.includes('organization.manage');
+  const canCheckPayments = enabledCapabilities.includes('PAYMENT_RECONCILIATION') && permissions.includes('payments.manage');
   const canOpenSupport = enabledCapabilities.includes('CUSTOMER_SUPPORT') && permissions.includes('work.execute');
   const canOpenSites = enabledCapabilities.includes('SITE_MANAGEMENT') && permissions.includes('site.read');
 
@@ -119,7 +131,8 @@ export default function HomeMorningBrief({
         outOfCreditCount: counts.outOfCreditCount ?? 0,
         awaitingDepositCount: counts.awaitingDepositCount ?? 0,
         activePaygoCount: counts.activePaygoCount ?? 0,
-        unmatchedPaymentsCount: counts.unmatchedPaymentsCount ?? 0,
+        unmatchedPaymentsCount: counts.unmatchedPaymentsCount,
+        overduePaymentsCount: counts.overduePaymentsCount,
         openSituationsCount: counts.openSituationsCount ?? 0,
         openWorkCount: counts.openWorkCount ?? 0,
         customerCount: counts.customerCount ?? 0,

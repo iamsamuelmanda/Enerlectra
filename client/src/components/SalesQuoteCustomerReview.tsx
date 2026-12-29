@@ -1,3 +1,4 @@
+import { plainTime } from '@/lib/calendar-days';
 import {useCallback,useEffect,useState,type FormEvent} from 'react';
 import {apiGet,apiPost,getActiveOrganizationId,type ApiWriteScope} from '@/lib/api';
 import {supabase} from '@/lib/supabase';
@@ -6,10 +7,10 @@ import type {Invoice,Quote} from '@/lib/operational-api';
 
 type Review={id:string;quote_version:string;expires_at:string;revoked_at:string|null;decision:'APPROVED'|'DECLINED'|null;
  decided_at:string|null;decided_by_name:string|null;finalized_invoice_id:string|null};
-const time=(value:string)=>new Date(value).toLocaleString('en-GB');
+const time=(value:string)=>plainTime(value);
 
-export default function SalesQuoteCustomerReview({quote,canWrite,permissions,onApproval,onInvoice}:{
- quote:Quote;canWrite:boolean;permissions:readonly string[];onApproval:(approved:boolean)=>void;onInvoice:(invoice:Invoice)=>void;
+export default function SalesQuoteCustomerReview({quote,canWrite,permissions,onReply,onInvoice}:{
+ quote:Quote;canWrite:boolean;permissions:readonly string[];onReply:(reply:'APPROVED'|'DECLINED'|null)=>void;onInvoice:(invoice:Invoice)=>void;
 }){
  const path='/sales/quotes/'+encodeURIComponent(quote.id)+'/customer-review';
  const [reviews,setReviews]=useState<Review[]>([]);
@@ -26,7 +27,8 @@ export default function SalesQuoteCustomerReview({quote,canWrite,permissions,onA
  const current=reviews.find(r=>r.quote_version===quote.updated_at&&!r.revoked_at);
  const hasCurrentResponse=quote.status==='SENT'&&Boolean(current?.decision);
  const approval=quote.status==='SENT'&&current?.decision==='APPROVED'?current:null;
- useEffect(()=>{onApproval(hasCurrentResponse);},[hasCurrentResponse,onApproval]);
+ const reply=hasCurrentResponse?current?.decision??null:null;
+ useEffect(()=>{onReply(reply);},[reply,onReply]);
  const load=useCallback(async()=>{
   try{const result=await apiGet<{reviews:Review[]}>(path);setReviews(Array.isArray(result.reviews)?result.reviews:[]);setLoaded(true);}
   catch{setError('Could not load customer responses.');}
@@ -94,9 +96,9 @@ export default function SalesQuoteCustomerReview({quote,canWrite,permissions,onA
  };
  const open=current&&!current.decision&&Date.parse(current.expires_at)>Date.now();
  return <section className="panel form-stack" aria-label="Customer quote approval">
-  <h3>Customer quote approval</h3>
-  <p className="muted">Share a private link to this exact quote. A response records what the link holder said. It does not verify their identity or take payment.</p>
-  {current?.decision&&<p><strong>{current.decision==='APPROVED'?'Approval recorded':'Decline recorded'}</strong> · {current.decided_by_name} (name supplied) · {current.decided_at?time(current.decided_at):''}</p>}
+  <h3>Customer’s answer</h3>
+  <p className="muted">Send the customer a private link to approve or decline this quote. It takes no payment and does not check who opened it.</p>
+  {current?.decision&&<p><strong>{current.decision==='APPROVED'?'Approved':'Declined'}</strong> · {current.decided_by_name} (name supplied) · {current.decided_at?time(current.decided_at):''}</p>}
   {open&&<p>Review link open until {time(current.expires_at)}.</p>}
   {quote.status==='ACCEPTED'&&reviews.some(r=>r.finalized_invoice_id)&&<p>Invoice raised from the customer’s recorded approval.</p>}
   {canWrite&&loaded&&quote.status==='SENT'&&!current?.decision&&<div className="button-row">

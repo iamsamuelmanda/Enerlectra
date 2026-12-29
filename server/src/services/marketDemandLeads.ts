@@ -18,7 +18,7 @@ export type Paper = 'ERB_LICENCE' | 'EIZ_FIRM' | 'EIZ_PRACTISING' | 'PACRA' | 'Z
 export type Requirement = Paper | 'SITE_VISIT' | 'MIN_TURNOVER' | 'CITIZEN_PREFERENCE' | 'SIMILAR_EXPERIENCE' | 'REFERENCES' | 'DOCUMENT_FEE';
 
 export type DemandSource = {
-  id: string; name: string; kind: 'BUYER_PAGE' | 'FORWARDED'; buyer_name: string | null; buyer_domain: string | null;
+  id: string; name: string; kind: 'BUYER_PAGE' | 'FORWARDED' | 'OFFICIAL_PORTAL'; buyer_name: string | null; buyer_domain: string | null;
   list_url: string | null; permission: string; enabled: boolean;
 };
 

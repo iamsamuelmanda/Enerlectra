@@ -173,6 +173,8 @@ type CommunicationContact = {
   id: string;
   customer_id: string | null;
   verification_status: string;
+  display_name?: string | null;
+  external_contact_id?: string | null;
 };
 
 export function projectCommunicationMessageEvidence(
@@ -218,6 +220,8 @@ export function projectCommunicationMessageEvidence(
         messageText: body?.slice(0, 2000),
         epistemicStatus: 'REPORTED',
         sourceTrust: source === 'MANUAL' ? 'USER_REPORTED' : 'UNTRUSTED_EXTERNAL_DATA',
+        // Who it is with, as the message itself says. Only a verified contact is a known customer.
+        contactName: safeString(contact?.display_name, 200) ?? (channel === 'EMAIL' ? safeString(contact?.external_contact_id, 320) : undefined),
         identityStatus: contact?.verification_status ?? 'UNMATCHED',
         customerId: confirmedCustomerId,
         contactId: message.contact_id ?? undefined,

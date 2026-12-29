@@ -1,4 +1,17 @@
 {
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "market.enerlectra.com"
+        }
+      ],
+      "destination": "/market/",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -18,16 +31,6 @@
     {
       "source": "/market/sitemap.xml",
       "destination": "https://enerlectra.onrender.com/api/public/market/deals/sitemap.xml"
-    },
-    {
-      "source": "/",
-      "has": [
-        {
-          "type": "host",
-          "value": "market.enerlectra.com"
-        }
-      ],
-      "destination": "/market/"
     },
     {
       "source": "/api/market/:path*",

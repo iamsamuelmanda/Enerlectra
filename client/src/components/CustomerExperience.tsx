@@ -1,7 +1,8 @@
+import CustomerConversation from './CustomerConversation';
 import CasePaymentEvidence from './CasePaymentEvidence';
 import EllieInlineHelper from './EllieInlineHelper';
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, MapPin, Package, Phone, Mail, CalendarClock, Activity, CircleCheck, Wallet, Receipt, FileText, KeyRound, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, MapPin, Package, Phone, Mail, CalendarClock, Activity, CircleCheck, Wallet, Receipt, FileText, KeyRound, ShieldCheck } from 'lucide-react';
 import { customerSections, type CustomerSectionKey } from '@/lib/customer-sections';
 import { Link } from 'react-router-dom';
 import { apiGet } from '@/lib/api';
@@ -19,7 +20,9 @@ type CustomerOverview = {
   permissions: { customerWrite?: boolean; startWarrantyClaim?: boolean };
   workAreas?: string[];
   businessModels?: string[];
+  notes?: Array<{ id: string; at: string; text: string; kind: string }>;
   areas?: {
+    received?: Array<{ id: string; at: string; currency: string; amount: number; for: string; source: string; recordId: string }>;
     payments?: { open: Array<{ id: string; description: string; currency: string; left: number; dueAt: string | null; status: string }> };
     paygo?: { accounts: Array<{ id: string; accountNumber: string; status: string; paidUntil: string | null; lastPaymentAt: string | null; currency: string; amountPaid: number; fullPrice: number | null; lastToken: { at: string; deliveryStatus: string } | null }> };
     sales?: { quotes: Array<{ id: string; number: string; status: string; total: number; currency: string }>; invoices: Array<{ id: string; number: string; status: string; total: number; currency: string; dueDate: string | null }> };
@@ -27,7 +30,7 @@ type CustomerOverview = {
 };
 
 const money = (currency: string, amount: number) => currency + ' ' + amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const day = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const day = (value?: string | null) => value ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 const tokenWords: Record<string, string> = { SENT: 'sent', CONFIRMED: 'confirmed by the customer', FAILED: 'not delivered' };
 
 const operationLabels: Record<string,string> = {
@@ -35,13 +38,17 @@ const operationLabels: Record<string,string> = {
   FIELD_SERVICE:'Service & repair job', CUSTOMER_SUPPORT:'Customer support', CONTRACT_MANAGEMENT:'Agreement',
 };
 
+const jobAreas = new Set(['CUSTOMER_SUPPORT', 'FIELD_SERVICE', 'INSTALLATION', 'WARRANTY']);
+const closedJob = new Set(['RESOLVED', 'CLOSED', 'COMPLETED', 'FAILED', 'CANCELLED', 'INSTALLED', 'REJECTED']);
+const statusWords = (value: string) => { const words = value.replaceAll('_', ' ').toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1); };
+
 function date(value?: string | null) {
   if (!value) return 'Not recorded';
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? 'Not recorded' : parsed.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return Number.isNaN(parsed.getTime()) ? 'Not recorded' : parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export default function CustomerExperience({ customerId, onBack, canMessage = false }: { customerId: string; onBack: () => void; canMessage?: boolean }) {
+export default function CustomerExperience({ customerId, onBack, permissions }: { customerId: string; onBack: () => void; permissions: string[] }) {
   const [data, setData] = useState<CustomerOverview | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -64,11 +71,15 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
     return [
       ...(data.operations ?? []).map(item => ({ id: item.source+':'+item.id, at: item.occurredAt,
         kind: operationLabels[item.source] || 'Customer activity', title: item.title,
-        detail: item.status.replaceAll('_', ' ').toLowerCase(),
+        detail: statusWords(item.status),
         href:Object.prototype.hasOwnProperty.call(operationLabels,item.source)?'/workspace/capabilities/'+item.source+'?recordId='+encodeURIComponent(item.id):undefined })),
-      ...data.observations.map(item => ({ id: item.id, at: item.received_at, kind: 'Update received', title: item.observation_type.replaceAll('_', ' ').toLowerCase(), detail: item.source })),
-      ...data.situations.map(item => ({ id: item.id, at: item.opened_at, kind: 'Request', title: item.title, detail: item.status.replaceAll('_', ' ').toLowerCase() })),
-      ...data.work.map(item => ({ id: item.id, at: item.created_at, kind: 'Work', title: item.title || item.work_type.replaceAll('_', ' ').toLowerCase(), detail: item.status.replaceAll('_', ' ').toLowerCase() })),
+      // The workspace's own records already appear above and below as the work itself.
+      ...data.observations.filter(item => item.source !== 'enerlectra_workspace').map(item => ({ id: item.id, at: item.received_at, kind: 'Update received', title: statusWords(item.observation_type), detail: item.source })),
+      ...(data.areas?.received ?? []).map(item => ({ id: item.id, at: item.at, kind: 'Payment received', title: money(item.currency, item.amount), detail: item.for,
+        href: '/workspace/capabilities/' + item.source + '?recordId=' + encodeURIComponent(item.recordId) })),
+      ...(data.notes ?? []).map(item => ({ id: item.id, at: item.at, kind: item.kind, title: item.text, detail: '' })),
+      ...data.situations.map(item => ({ id: item.id, at: item.opened_at, kind: 'Request', title: item.title, detail: statusWords(item.status) })),
+      ...data.work.map(item => ({ id: item.id, at: item.created_at, kind: 'Work', title: item.title || statusWords(item.work_type), detail: statusWords(item.status) })),
     ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   }, [data]);
 
@@ -77,16 +88,19 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
 
   const { customer } = data;
   const areas = data.areas ?? {};
+  // Open work from every work area, so a case or a booked visit is never missing here.
+  const openJobs = (data.operations ?? []).filter(item => jobAreas.has(item.source) && !closedJob.has(item.status));
+  const openWork = data.work.filter(item => !['COMPLETED', 'CANCELLED', 'CLOSED'].includes(item.status));
   const sections = customerSections(data.workAreas ?? [], data.businessModels ?? [], {
     paygo: Boolean(areas.paygo), payments: Boolean(areas.payments), sales: Boolean(areas.sales),
-    sites: data.sites.length, assets: data.assets.length, work: data.work.length,
+    sites: data.sites.length, assets: data.assets.length, work: openJobs.length + data.work.length,
   });
   const sectionTitles: Record<CustomerSectionKey, string> = { paygo: 'Pay-as-you-go accounts', payments: 'Payment follow-ups', sales: 'Quotes and invoices', sites: 'Sites', equipment: 'Equipment', work: 'Requests and jobs' };
   const head = (key: CustomerSectionKey, count: number) => <div className="panel-head"><h2>{sectionTitles[key]}</h2><span className="count-pill">{count}</span></div>;
   const sectionBody = (key: CustomerSectionKey) => {
     if (key === 'paygo') { const accounts = areas.paygo?.accounts ?? []; return <>{head(key, accounts.length)}
       {accounts.length ? accounts.map(account => <Link className="customer-asset-row" key={account.id} to={'/workspace/capabilities/PAYGO?recordId=' + encodeURIComponent(account.id)}><KeyRound size={16}/><span>
-        <b>Account {account.accountNumber} · {account.status.replaceAll('_', ' ').toLowerCase()}</b>
+        <b>Account {account.accountNumber} · {statusWords(account.status)}</b>
         <small>{account.paidUntil ? 'Paid until ' + day(account.paidUntil) : 'No paid days yet'}{account.lastPaymentAt ? ' · last payment ' + day(account.lastPaymentAt) : ''}</small>
         <small>{account.lastToken ? 'Last token ' + (tokenWords[account.lastToken.deliveryStatus] ?? 'recorded') + ' ' + day(account.lastToken.at) : 'No token recorded yet'}{account.fullPrice ? ' · ' + money(account.currency, account.amountPaid) + ' of ' + money(account.currency, account.fullPrice) + ' paid' : ''}</small>
       </span></Link>) : <div className="empty-state compact">No pay-as-you-go account for this customer.</div>}</>; }
@@ -96,15 +110,17 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
       {quotes.length + invoices.length ? <>{quotes.map(row => <Link className="customer-asset-row" key={row.id} to="/workspace/capabilities/SALES"><FileText size={16}/><span><b>Quote {row.number}</b><small>{row.status.toLowerCase()} · {money(row.currency, row.total)}</small></span></Link>)}
         {invoices.map(row => <Link className="customer-asset-row" key={row.id} to="/workspace/capabilities/SALES"><Receipt size={16}/><span><b>Invoice {row.number}</b><small>{money(row.currency, row.total)}{row.dueDate ? ' · due ' + day(row.dueDate) : ''}</small></span></Link>)}</> : <div className="empty-state compact">No open quotes or invoices.</div>}</>; }
     if (key === 'sites') return <>{head(key, data.sites.length)}
-      {data.sites.length ? data.sites.map(site => <Link className="customer-asset-row" to={'/workspace/capabilities/SITE_MANAGEMENT?siteId='+encodeURIComponent(site.id)} key={site.id}><MapPin size={16}/><span><b>{site.name}</b><small>{site.address || site.status.toLowerCase()}</small></span></Link>) : <div className="empty-state compact">No sites linked to this customer.</div>}</>;
+      {data.sites.length ? data.sites.map(site => <Link className="customer-asset-row" to={'/workspace/capabilities/SITE_MANAGEMENT?siteId='+encodeURIComponent(site.id)} key={site.id}><MapPin size={16}/><span><b>{site.name}</b><small>{site.address || statusWords(site.status)}</small></span></Link>) : <div className="empty-state compact">No sites linked to this customer.</div>}</>;
     if (key === 'equipment') return <>{head(key, data.assets.length)}
       {data.assets.length ? data.assets.map(asset => { const name = [asset.manufacturer,asset.model,asset.asset_type].filter(Boolean).join(' ');
         return <div className="customer-equipment" key={asset.id}>
           <Link className="customer-asset-row" to={'/workspace/capabilities/SITE_MANAGEMENT?assetId='+encodeURIComponent(asset.id)}><Package size={16}/><span><b>{name}</b><small>{[asset.serial_number ? 'Serial ' + asset.serial_number : '', asset.installed_at ? 'installed ' + day(asset.installed_at) : ''].filter(Boolean).join(' · ') || asset.status.toLowerCase()}</small></span></Link>
           {data.permissions?.startWarrantyClaim && <Link className="customer-equipment-action" to={'/workspace/capabilities/WARRANTY?' + new URLSearchParams({ start: '1', customerId: customer.id, assetId: asset.id, ...(asset.site_id ? { siteId: asset.site_id } : {}), title: 'Warranty claim: ' + name }).toString()}><ShieldCheck size={15} aria-hidden="true"/> Start a warranty claim</Link>}
         </div>; }) : <div className="empty-state compact">No equipment linked to this customer.</div>}</>;
-    return <>{head(key, data.work.length)}
-      {data.work.length ? data.work.slice(0,8).map(work => <div className="customer-asset-row" key={work.id}><CircleCheck size={16}/><span><b>{work.title || work.work_type.replaceAll('_',' ').toLowerCase()}</b><small>{work.status.toLowerCase()} · {work.priority.toLowerCase()}</small></span></div>) : <div className="empty-state compact">No requests or jobs for this customer.</div>}</>;
+    return <>{head(key, openJobs.length + openWork.length)}
+      {openJobs.map(job => <Link className="customer-asset-row" key={job.source + job.id} to={'/workspace/capabilities/' + job.source + '?recordId=' + encodeURIComponent(job.id)}><Activity size={16}/><span><b>{job.title}</b><small>{operationLabels[job.source]} · {statusWords(job.status)}{job.dueAt ? ' · due ' + day(job.dueAt) : ''}</small></span></Link>)}
+      {openWork.slice(0,8).map(work => <div className="customer-asset-row" key={work.id}><CircleCheck size={16}/><span><b>{work.title || statusWords(work.work_type)}</b><small>{statusWords(work.status)} · {statusWords(work.priority)}</small></span></div>)}
+      {!openJobs.length && !openWork.length && <div className="empty-state compact">No open requests or jobs for this customer.</div>}</>;
   };
   return <div className="customer-profile">
     <button className="back-link" onClick={onBack}><ArrowLeft size={15}/> All customers</button>
@@ -118,11 +134,11 @@ export default function CustomerExperience({ customerId, onBack, canMessage = fa
     </div>
     {/* Direct actions keep customer work one tap away on phone and desktop. */}
     <div className="button-row customer-message-link flex flex-wrap gap-2">
-      {canMessage && <Link className="button button-light" to={'/workspace/messages?customer=' + encodeURIComponent(customer.id)}><MessageCircle size={15} aria-hidden="true"/> Messages</Link>}
       {(data.workAreas ?? []).includes('SALES') && <Link className="button button-dark" to={'/workspace/capabilities/SALES?' + new URLSearchParams({ start: '1', customerId: customer.id, ...(data.sites[0] ? { siteId: data.sites[0].id } : {}) }).toString()}><FileText size={15} aria-hidden="true"/> New quote</Link>}
       {(data.workAreas ?? []).includes('CUSTOMER_SUPPORT') && <Link className="button button-light" to={'/workspace/capabilities/CUSTOMER_SUPPORT?' + new URLSearchParams({ start: '1', customerId: customer.id, title: 'Support for ' + customer.name }).toString()}><Activity size={15} aria-hidden="true"/> Open support case</Link>}
       {(data.workAreas ?? []).includes('FIELD_SERVICE') && <Link className="button button-light" to={'/workspace/capabilities/FIELD_SERVICE?' + new URLSearchParams({ start: '1', customerId: customer.id, ...(data.sites[0] ? { siteId: data.sites[0].id } : {}), title: 'Service job for ' + customer.name }).toString()}><MapPin size={15} aria-hidden="true"/> Book service / repair</Link>}
     </div>
+    <CustomerConversation customerId={customer.id} permissions={permissions}/>
     {(() => {
       const openPayments = areas.payments?.open ?? [];
       const owed = openPayments.reduce((sum, row) => sum + row.left, 0);

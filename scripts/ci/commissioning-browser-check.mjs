@@ -23,7 +23,7 @@ try{for(const width of [390,1280]){
   if(url.origin!==origin)return route.abort();
   if(!path.startsWith('/api/'))return route.continue();
   if(path==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:org,name:'Fixture',roles:['OWNER']}]}});
-  if(path==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,permissions:['organization.read','organization.manage','site.read','site.write','asset.read','asset.write','work.execute'],capabilityActivation:[{key:'COMMISSIONING',enabled:true,available:true,explanation:'',missingWorkflows:[],missingDependencies:[]}],operatingContext:{profileName:'Fixture',profileConfiguration:{},capabilities:['COMMISSIONING'],policies:{}}}});
+  if(path==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,permissions:['organization.read','organization.manage','payments.manage','site.read','site.write','asset.read','asset.write','work.execute'],capabilityActivation:[{key:'COMMISSIONING',enabled:true,available:true,explanation:'',missingWorkflows:[],missingDependencies:[]}],operatingContext:{profileName:'Fixture',profileConfiguration:{},capabilities:['COMMISSIONING'],policies:{}}}});
   if(path==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[{kind:'NATIVE',key:'COMMISSIONING',label:'Commissioning',authorized:true,enabled:true,readiness:'AVAILABLE'}],connections:[]}}});
   const base='/api/capability-operations/';
   if(path===base+'COMMISSIONING/records/'+runId+'/outcome'){const body=req.postDataJSON();moves.push(body);status=body.status;version++;return route.fulfill({json:{record:run()}});}
@@ -43,25 +43,25 @@ try{for(const width of [390,1280]){
  context.setDefaultTimeout(12000);const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin+'/workspace/capabilities/COMMISSIONING');
  const history=page.getByRole('region',{name:'Commissioning test history'});
- await history.getByText('Voltage check (voltage-check)',{exact:true}).waitFor();
+ await history.getByText('Voltage check',{exact:true}).waitFor();
  assert.equal(await history.getByRole('button',{name:/^Retest/}).count(),1,'only the failed check offers a retest');
  await history.getByRole('button',{name:'Retest Voltage check',exact:true}).click();
  await page.getByRole('heading',{name:'Retest: Voltage check'}).waitFor();
- assert.equal(await page.getByLabel('Check reference *').inputValue(),'voltage-check');
+ assert.equal(await page.getByLabel('Check reference *').count(),0);
  assert.equal(await page.getByLabel('Expected result (optional)').inputValue(),'220 to 240 V');
  assert.equal(await page.getByLabel(/This is the last test/).isChecked(),true);
  await page.getByLabel('Result',{exact:true}).selectOption('PASS');
- await page.getByLabel('Evidence reference *').fill('Photo 3');
+ await page.getByLabel('Proof *').fill('Photo 3');
  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/retest-'+width+'.png',fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scrolling');
  // The first save fails after the run is reopened: what was typed stays, and the run is not reopened twice.
  const save=page.getByRole('button',{name:'Record test',exact:true});
  await save.click();
  await page.getByText('Commissioning check could not be recorded').first().waitFor();
- assert.equal(await page.getByLabel('Evidence reference *').inputValue(),'Photo 3');
+ assert.equal(await page.getByLabel('Proof *').inputValue(),'Photo 3');
  await save.click();
  // The tester is told why they cannot accept, instead of being refused after filling in a form.
- await page.getByRole('heading',{name:'Someone else needs to accept this'}).waitFor();
+ await page.getByRole('heading',{name:'You ran these checks yourself'}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Accept commissioning run'}).count(),0);
  assert.deepEqual(moves.map(move=>move.status),['REQUIRES_RETEST']);
  assert.equal(saves.length,2);assert.deepEqual(saves[0],saves[1]);
@@ -70,7 +70,7 @@ try{for(const width of [390,1280]){
  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/accept-'+width+'.png',fullPage:true});
  acceptance='ALLOWED';await page.reload();
  await page.getByRole('button',{name:'Accept commissioning run'}).waitFor();
- assert.equal(await page.getByRole('heading',{name:'Someone else needs to accept this'}).count(),0);
+ assert.equal(await page.getByRole('heading',{name:'You ran these checks yourself'}).count(),0);
  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  await context.close();console.log('Commissioning retest and acceptance checks passed at '+width+'px');
 }}finally{await browser.close();}

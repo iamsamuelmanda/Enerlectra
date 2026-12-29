@@ -68,7 +68,20 @@ export function createOnboardingRouter(db: SupabaseClient): Router {
       }))
       .sort((a: any, b: any) => a.name.localeCompare(b.name));
 
-    return res.json({ organizations });
+    if (organizations.length) return res.json({ organizations });
+    // Someone whose access was paused or ended already has a business. Say so by name,
+    // instead of welcoming them as a new one. Only the two states and the name are returned.
+    const { data: former, error: formerError } = await db.from('memberships')
+      .select('organization_id,status,actors!inner(auth_user_id,status)')
+      .eq('actors.auth_user_id', user.id).eq('actors.status', 'ACTIVE').in('status', ['SUSPENDED', 'REVOKED']);
+    if (formerError) return res.status(500).json({ error: 'Organization discovery failed', code: 'ORGANIZATION_DISCOVERY_FAILED' });
+    const formerIds = [...new Set((former ?? []).map((row: any) => row.organization_id))];
+    const names = formerIds.length ? await db.from('organizations').select('id,name').in('id', formerIds).eq('status', 'ACTIVE') : { data: [], error: null };
+    if (names.error) return res.status(500).json({ error: 'Organization discovery failed', code: 'ORGANIZATION_DISCOVERY_FAILED' });
+    const nameById = new Map((names.data ?? []).map((row: any) => [row.id, row.name]));
+    const withoutAccess = (former ?? []).filter((row: any) => nameById.has(row.organization_id))
+      .map((row: any) => ({ name: nameById.get(row.organization_id), access: row.status === 'SUSPENDED' ? 'PAUSED' : 'ENDED' }));
+    return res.json({ organizations, ...(withoutAccess.length ? { withoutAccess } : {}) });
   });
 
   router.post('/organizations', async (req: Request, res: Response) => {

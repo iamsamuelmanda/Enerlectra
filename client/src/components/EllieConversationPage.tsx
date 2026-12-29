@@ -37,6 +37,11 @@ function nativeActionIds(item: EllieMessage): string[] {
   if (item.role !== 'USER' || !Array.isArray(item.metadata?.nativeActionIds)) return [];
   return [...new Set(item.metadata.nativeActionIds.filter((id): id is string => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)))].slice(0, 8);
 }
+/** The tools Ellie read for this answer, so the person can carry on in them. */
+function toolsToOpen(item: EllieMessage): Array<{ label: string; to: string }> {
+  if (item.role !== 'ASSISTANT' || !Array.isArray(item.metadata?.openTools)) return [];
+  return item.metadata.openTools.filter((tool): tool is { label: string; to: string } => typeof tool?.label === 'string' && typeof tool?.to === 'string' && /^\/workspace\/(tools\/[a-z.]+|messages)$/.test(tool.to)).slice(0, 3);
+}
 export default function EllieConversationPage({ canSend, organizationId, canApprove, canReadSituations, canReadMessageLinks }: {
   canSend: boolean; organizationId: string; canApprove: boolean; canReadSituations: boolean; canReadMessageLinks?: boolean;
 }) {
@@ -399,6 +404,7 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
             return <article key={item.id} className={item.role === 'USER' ? 'ellie-dialog-answer ellie-dialog-user-message' : 'ellie-dialog-answer'}>
               <header>{item.role === 'USER' ? 'You' : item.role === 'SYSTEM' ? 'System note' : <><EllieFlowmark compact /> Ellie</>}</header>
               <p>{displayText}</p>
+              {toolsToOpen(item).length > 0 && <div className="button-row ellie-open-tools">{toolsToOpen(item).map(tool => <Link key={tool.to} className="button button-light" to={tool.to}>{tool.label}</Link>)}</div>}
               {hasEvidence && <details className="ellie-dispatch-evidence"><summary><BookOpen size={16} aria-hidden="true"/> Supporting records {item.sources?.length ? '· ' + item.sources.length : ''}<ChevronDown size={14} aria-hidden="true"/></summary>
                 <EllieSourceLinks sources={item.sources} unavailable={item.sourcesUnavailable}/>
               </details>}

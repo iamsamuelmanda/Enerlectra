@@ -30,6 +30,8 @@ export interface TenantContextResolver {
     organizationId?: string;
     /** Server-selected permission to check before loading operating settings. */
     requiredPermission?: string;
+    /** Only the settings endpoint opts in; still requires organization.manage. */
+    includeDisabledCapabilityConfigurationForManage?: boolean;
     correlationId: string;
     requestId: string;
     source: TenantSource;

@@ -7,7 +7,7 @@ export type CommissioningAttempt = {
   is_required: boolean; performed_at: string; measured_value: unknown;
   acceptance_criteria: Record<string, unknown>; evidence: { reference: string }[];
 };
-type Result = { attempts: CommissioningAttempt[]; total: number; acceptance?: 'ALLOWED' | 'SOMEONE_ELSE' | null };
+type Result = { attempts: CommissioningAttempt[]; total: number; acceptance?: 'ALLOWED' | 'SOMEONE_ELSE' | 'OWNER' | null };
 
 function heading(key:string){
  return key.replace(/([a-z0-9])([A-Z])/g,(_,previous,letter)=>previous+' '+letter.toLowerCase()).replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());
@@ -61,7 +61,7 @@ export default function CommissioningEvidence({ runId, onRetest, acceptanceForm 
           : 'inline-block rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700';
         return <li key={test.id} className={failed ? 'rounded border border-red-200 bg-red-50/40 p-3' : 'rounded border border-slate-200 p-3'}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <b>{test.test_name} ({test.test_code})</b>
+          <b>{test.test_name}</b>
           <span className={badgeClass}>{resultWords[test.result] ?? heading(test.result.toLowerCase())}</span>
         </div>
         <p className="muted">{test.is_required ? 'Required check' : 'Optional check'} · {new Date(test.performed_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>
@@ -72,7 +72,8 @@ export default function CommissioningEvidence({ runId, onRetest, acceptanceForm 
       </li>;})}</ol>
       {result.total > 20 && <div className="button-row"><button type="button" className="button button-light" disabled={page === 1} onClick={() => setPage(page - 1)}>Newer results</button><button type="button" className="button button-light" disabled={page * 20 >= result.total} onClick={() => setPage(page + 1)}>Older results</button></div>}</>}
   </section>
+  {result?.acceptance === 'OWNER' && <p role="status">The checks passed. The business owner accepts them on this page.</p>}
   {acceptanceForm && result && (result.acceptance === 'SOMEONE_ELSE'
-    ? <section className="panel form-stack" aria-label="Commissioning acceptance"><h4>Someone else needs to accept this</h4><p>You ran these tests, so another owner or manager reviews and accepts them. They open this same page to do it.</p><p className="muted">If your team is too small for that, you can allow it in <Link to="/workspace/settings/approvals">Settings, Approvals</Link>.</p></section>
+    ? <section className="panel form-stack" aria-label="Commissioning acceptance"><h4>You ran these checks yourself</h4><p>Normally one person runs the checks and the owner accepts them. To accept your own checks, allow it in <Link to="/workspace/settings/approvals">Settings, Approvals</Link>, then come back here.</p></section>
     : result.acceptance === 'ALLOWED' ? acceptanceForm : null)}</>;
 }

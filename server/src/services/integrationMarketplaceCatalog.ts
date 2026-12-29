@@ -1,3 +1,4 @@
+import { googleCalendarEnabled } from './googleCalendar.js';
 import {gmailSendingEnabled} from './gmailOutbound.js';
 import {googleSheetsEnabled} from './googleSheetsRange.js';
 import {getSheetsPickerPublicConfig,sheetsPickerEnabled} from './googleSheetsPickerProvider.js';
@@ -52,7 +53,7 @@ export type MarketplaceProvider = {
 const providerCatalog: readonly MarketplaceProvider[] = [
   {
     providerKey: 'GOOGLE_WORKSPACE',
-    name: 'Google Workspace',
+    name: 'Google',
     category: 'MESSAGING',
     workAreas: [workArea.relationships, workArea.support],
     connectionMethod: 'ONE_GOOGLE_ACCOUNT_OAUTH',
@@ -69,7 +70,7 @@ const providerCatalog: readonly MarketplaceProvider[] = [
       { key: 'sheets_picker', label: 'Open, edit and create selected spreadsheets', availability: 'PLANNED', access: 'WRITE' },
       { key: 'drive_file_access', label: 'Google Drive files and file picker', availability: 'PLANNED', access: 'READ' },
       { key: 'docs_read', label: 'Google Docs', availability: 'PLANNED', access: 'READ' },
-      { key: 'calendar_read', label: 'Google Calendar', availability: 'PLANNED', access: 'READ' },
+      { key: 'calendar', label: 'See and plan on Google Calendar', availability: 'PLANNED', access: 'WRITE' },
     ],
     productBoundary: 'One Google account connection; Gmail reading and optional sending use separate scopes. Selected spreadsheet editing and creation use per-file consent only when configured. Other Workspace services are not available.',
   },
@@ -317,13 +318,13 @@ export function listMarketplaceProviders(organizationId?: string): MarketplacePr
     ...provider,
     regions: [...provider.regions],
     workAreas: provider.workAreas.map(area => ({ ...area })),
-    capabilities: provider.capabilities.map(capability => ({ ...capability, ...((sheetsCapabilityAvailable(capability.key,organizationId)||(capability.key==='gmail_send' && gmailSendingEnabled(organizationId)))?{availability:'AVAILABLE' as const}:{}) })),
+    capabilities: provider.capabilities.map(capability => ({ ...capability, ...((sheetsCapabilityAvailable(capability.key,organizationId)||(capability.key==='gmail_send' && gmailSendingEnabled(organizationId)) || (capability.key==='calendar' && googleCalendarEnabled(organizationId)))?{availability:'AVAILABLE' as const}:{}) })),
   }));
 }
 
 export function getMarketplaceProvider(providerKey: string, organizationId?: string): MarketplaceProvider | undefined {
   const provider=providerCatalog.find(item => item.providerKey === providerKey);
-  return provider ? {...provider,capabilities:provider.capabilities.map(capability=>(sheetsCapabilityAvailable(capability.key,organizationId)||(capability.key==='gmail_send' && gmailSendingEnabled(organizationId)))?{...capability,availability:'AVAILABLE'}:capability)} : undefined;
+  return provider ? {...provider,capabilities:provider.capabilities.map(capability=>(sheetsCapabilityAvailable(capability.key,organizationId)||(capability.key==='gmail_send' && gmailSendingEnabled(organizationId)) || (capability.key==='calendar' && googleCalendarEnabled(organizationId)))?{...capability,availability:'AVAILABLE'}:capability)} : undefined;
 }
 
 export function getMarketplaceCatalogue(organizationId?: string) {

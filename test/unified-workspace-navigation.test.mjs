@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-test('primary workspace navigation contains Home, Ellie and More', async () => {
+test('primary workspace navigation contains Home, Ellie and More, with Ellie in the middle', async () => {
   const source = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
   const nav = source.match(/<nav className="side-nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || '';
   assert.match(nav, /nav\('overview'\)/);
   assert.match(nav, /<span>Home<\/span>/);
   assert.match(nav, /nav\('ellie'\)/);
+  assert.doesNotMatch(nav, /nav\('tools'\)/, 'Tools open from Home');
+  assert.deepEqual([...nav.matchAll(/<span>(\w+)<\/span>/g)].map(match => match[1]), ['Home', 'Ellie', 'More']);
   assert.match(nav, /nav\('more'\)/);
   assert.match(nav, /<span>More<\/span>/);
   assert.doesNotMatch(nav, /nav\('settings'\)/);
@@ -20,10 +22,10 @@ test('primary workspace navigation contains Home, Ellie and More', async () => {
 
 test('Settings exposes progressive organisation configuration sections', async () => {
   const source = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
-  for (const section of ['All settings', 'Business profile', 'Work areas', 'Team', 'Tools']) {
+  for (const section of ['All settings', 'Business profile', 'Work areas', 'Team', 'Connections']) {
     assert.ok(source.includes(section), 'Missing settings section: ' + section);
   }
-  assert.match(source, /\['connections', 'Tools'/);
+  assert.match(source, /\['connections', 'Connections'/);
   assert.match(source, /onOpenWhatsApp=\{id=>navigate\('\/workspace\/messages\/whatsapp\.inbox\?connection='\+encodeURIComponent\(id\)\)\}/);
   assert.match(source, /onOpenGoogleReader=\{id=>navigate\('\/workspace\/messages\/google\.gmail\?connection='\+encodeURIComponent\(id\)\)\}/);
   assert.match(source, /<PeopleTeamsSettings\s+[^>]*key=\{permissionScope\}[^>]*organizationId=\{organizationId\}[^>]*userId=\{session\.user\.id\}[^>]*\/>/);
@@ -110,7 +112,7 @@ test('returning to a workspace tab refreshes only the relevant read models', asy
 test('startup and Home provide targeted recovery rather than sending users to global refresh', async () => {
   const consolePage = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
   const home = await readFile(new URL('../client/src/components/HomeExperience.tsx', import.meta.url), 'utf8');
-  for (const phrase of ['Retry sign-in check', 'Retry organisation check', 'Retry situations']) assert.ok(consolePage.includes(phrase));
+  for (const phrase of ['Retry sign-in check', 'Try again', 'Retry situations']) assert.ok(consolePage.includes(phrase));
   assert.match(consolePage, /if \(requestId !== organizationDiscoveryRequest\.current\) return;/);
   assert.match(consolePage, /onRetryCapabilities=\{\(\) => void loadWorkspaceCapabilities\(\)\}/);
   assert.match(home, /Work and tools could not be loaded/);

@@ -12,7 +12,6 @@ import {
   CreditCard,
   Headset,
   MapPin,
-  MessageSquare,
   Package,
   ShieldAlert,
   UserPlus,
@@ -21,11 +20,9 @@ import {
   Wrench,
 } from 'lucide-react';
 import HomeNeedsAttention, { responsibilityWritePermissions } from '@/components/HomeNeedsAttention';
-import ProviderIcon from '@/components/ProviderIcon';
-import GoogleToolIcon from '@/components/GoogleToolIcon';
 import './home-facelift.css';
-import type { WorkspaceCapabilityRegistryEntry } from '@/lib/operational-api';
-import { ConnectedAppItems, ConnectedAppRunner, useConnectedAppTools } from './ConnectedApps';
+import type { WorkspaceConnectionStatus, WorkspaceCapabilityRegistryEntry } from '@/lib/operational-api';
+import { HomeTools, useWorkspaceTools } from './WorkspaceTools';
 import { WORK_AREA_GROUPS, WORK_AREA_META } from '@/lib/work-area-taxonomy';
 import { byOpenedMost } from '@/lib/home-order';
 import {
@@ -40,6 +37,7 @@ type Props = {
   organizationName: string;
   userName?: string;
   onRetryCapabilities: () => void;
+  connections: WorkspaceConnectionStatus[];
   capabilityInventory: WorkspaceCapabilityRegistryEntry[];
   capabilityInventoryStatus: 'LOADING' | 'AVAILABLE' | 'UNAVAILABLE';
   permissions: string[];
@@ -51,6 +49,8 @@ type Props = {
   permissionStatus: 'loading' | 'ready' | 'error';
   onRetryPermissions: () => Promise<void>;
   onOpenMessages: () => void;
+  /** Set only for an owner whose first setup was never finished. */
+  onResumeSetup?: () => void;
   onOpenCapability: (key: string, kind: 'NATIVE' | 'CONNECTED', connectionId?: string) => void;
 };
 
@@ -82,9 +82,6 @@ const attentionOutsideHome: Readonly<Record<string, string>> = {
   PORTFOLIO_REPORTING: 'Reports',
 };
 
-const isMessage = (item: WorkspaceCapabilityRegistryEntry) =>
-  item.resourceKeys?.some(resource => ['whatsapp_messages', 'gmail_messages'].includes(resource));
-
 const AFTER_SALES_AREAS = ['INSTALLATION', 'COMMISSIONING', 'FIELD_SERVICE', 'MAINTENANCE', 'WARRANTY', 'REMOTE_SERVICE', 'MONITORING'];
 
 export default function HomeExperience({
@@ -93,6 +90,7 @@ export default function HomeExperience({
   userName,
   onRetryCapabilities,
   capabilityInventory,
+  connections,
   capabilityInventoryStatus,
   permissions,
   roles,
@@ -102,6 +100,7 @@ export default function HomeExperience({
   permissionStatus,
   onRetryPermissions,
   onOpenMessages,
+  onResumeSetup,
   onOpenCapability,
 }: Props) {
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -135,28 +134,7 @@ export default function HomeExperience({
   const native = available
     ? capabilityInventory.filter(item => item.kind === 'NATIVE' && item.enabled && item.authorized && item.readiness !== 'NOT_AVAILABLE')
     : [];
-  const connected = available
-    ? capabilityInventory.filter(item =>
-        item.kind === 'CONNECTED' &&
-        item.authorized &&
-        item.enabled &&
-        Boolean(item.connectionId) &&
-        permissions.includes(item.requiredPermission) &&
-        (item.readiness === 'AVAILABLE' || (item.readiness === 'PARTIAL' && ['google.gmail', 'google.sheets'].includes(item.key))),
-      )
-    : [];
-
-  const canManageConnections = permissions.includes('organization.manage');
-  const messageAccess = permissions.includes('communication.read');
-  const gmail = messageAccess
-    ? connected.filter(item => item.key === 'google.gmail' && item.resourceKeys?.includes('gmail_messages') && (item.readiness === 'AVAILABLE' || item.savedOnly || canManageConnections))
-    : [];
-  const sheets = connected.filter(item => item.key === 'google.sheets' && (item.sheetsPicker || item.resourceKeys?.includes('google_sheets')) && (item.readiness === 'AVAILABLE' || canManageConnections));
-  const canOpenMessages = messageAccess && connected.some(item => item.resourceKeys?.includes('whatsapp_messages'));
-  const otherTools = connected.filter(item => !isMessage(item) && item.key !== 'google.sheets');
-  const appTools = useConnectedAppTools(organizationId, available);
-  const [openAppTool, setOpenAppTool] = useState<{ appId: string; tool: string } | null>(null);
-  const hasConnectedTools = canOpenMessages || gmail.length > 0 || sheets.length > 0 || otherTools.length > 0 || appTools.apps.length > 0;
+  const tools = useWorkspaceTools({ organizationId, inventory: capabilityInventory, available, permissions });
 
   const roleMode = resolveHomeRoleMode(roles, teamStructure);
   const layout = homeLayoutForRole(roleMode, businessModels);
@@ -209,7 +187,7 @@ export default function HomeExperience({
       ? [{ workArea: 'MONITORING', title: 'Check equipment alerts', description: 'Inspect site faults and assign follow-ups to your team.', href: '/workspace/capabilities/MONITORING', Icon: ShieldAlert }]
       : []),
     ...(canStart('CONTRACT_MANAGEMENT', ['work.execute'])
-      ? [{ workArea: 'CONTRACT_MANAGEMENT', title: 'Add a service or power contract', description: 'Record SLA terms, obligations and renewal dates.', href: '/workspace/capabilities/CONTRACT_MANAGEMENT?start=1', Icon: ClipboardList }]
+      ? [{ workArea: 'CONTRACT_MANAGEMENT', title: 'Add a service or power contract', description: 'Record agreed service terms, what is owed and renewal dates.', href: '/workspace/capabilities/CONTRACT_MANAGEMENT?start=1', Icon: ClipboardList }]
       : []),
     ...(canStart('MAINTENANCE', ['work.execute'])
       ? [{ workArea: 'MAINTENANCE', title: 'Schedule maintenance', description: 'Plan recurring or one-off site servicing.', href: '/workspace/capabilities/MAINTENANCE?start=1', Icon: Wrench }]
@@ -219,7 +197,7 @@ export default function HomeExperience({
         ? [{ workArea: 'FIELD_SERVICE', title: 'Book a service or repair job', description: 'Assign a technician visit and log verified completion.', href: '/workspace/capabilities/FIELD_SERVICE?start=1', Icon: Wrench }]
         : [{ workArea: 'FIELD_SERVICE', title: 'Open my assigned visits', description: 'See your own service jobs and record the work you complete.', href: '/workspace/capabilities/FIELD_SERVICE', Icon: Wrench }])
       : []),
-    ...(canStart('PAYMENT_RECONCILIATION', ['organization.manage'])
+    ...(canStart('PAYMENT_RECONCILIATION', ['payments.manage'])
       ? [{ workArea: 'PAYMENT_RECONCILIATION', title: 'Check a payment', description: 'Compare bank or mobile-money deposits against receipts.', href: '/workspace/capabilities/PAYMENT_RECONCILIATION', Icon: CreditCard }]
       : []),
     ...(canStart('CUSTOMER_SUPPORT', ['work.execute'])
@@ -258,7 +236,7 @@ export default function HomeExperience({
 
   const subtitle = homeSubtitleForSetup({ models: businessModels, roles, teamStructure });
   const enabledCapabilityKeys = native.map(item => item.key);
-  const showInviteShortcut = available && layout.showInviteShortcut && canManageConnections && teamStructure === 'TEAM' && plannedRoles.length > 0;
+  const showInviteShortcut = available && layout.showInviteShortcut && permissions.includes('organization.manage') && teamStructure === 'TEAM' && plannedRoles.length > 0;
   const showPaymentsSection = available && organizationId && native.some(item => item.key === 'PAYMENT_RECONCILIATION' || item.key === 'CUSTOMER_SUPPORT');
 
   const sectionNodes: Record<typeof layout.sectionOrder[number], ReactNode> = {
@@ -330,83 +308,9 @@ export default function HomeExperience({
       </section>
     ) : null,
 
-    tools: hasConnectedTools ? (
-      <section className="home-facelift-lead-section" aria-labelledby="home-connected-tools" key="tools">
-        <h2 id="home-connected-tools">Tools</h2>
-        <div className="home-work-group">
-          <ul>
-            {gmail.map(item => {
-              const name = gmail.length > 1 && item.connectionName ? 'Gmail · ' + item.connectionName : 'Gmail';
-              const note = item.savedOnly
-                ? 'Saved messages available. Latest sync incomplete.'
-                : item.readiness === 'PARTIAL'
-                  ? 'Waiting for messages to sync.'
-                  : '';
-              const open = item.readiness === 'AVAILABLE' || item.savedOnly || canManageConnections;
-              return (
-                <li key={item.key + ':' + item.connectionId}>
-                  {open ? (
-                    <button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
-                      <span className="home-connected-tool-name"><GoogleToolIcon tool="gmail" /> {name}</span>
-                      <ChevronRight size={16} aria-hidden="true" />
-                    </button>
-                  ) : (
-                    <span className="home-connected-tool-name"><GoogleToolIcon tool="gmail" /> {name}</span>
-                  )}
-                  {note && <p className="home-facelift-note">{note}</p>}
-                </li>
-              );
-            })}
-            {sheets.map(item => {
-              const name = sheets.length > 1 && item.connectionName ? 'Google Sheets · ' + item.connectionName : 'Google Sheets';
-              const chooseRange = item.missingWorkflows?.includes('SHEETS_RANGE_NOT_CONFIGURED');
-              const note = item.sheetsPicker
-                ? ''
-                : chooseRange
-                  ? 'Spreadsheet editing is not enabled for this workspace.'
-                  : item.readiness === 'PARTIAL'
-                    ? 'The selected range has not been imported yet.'
-                    : '';
-              const open = item.readiness === 'AVAILABLE' || canManageConnections;
-              return (
-                <li key={item.key + ':' + item.connectionId}>
-                  {open ? (
-                    <button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
-                      <span className="home-connected-tool-name"><GoogleToolIcon tool="sheets" /> {name}</span>
-                      <ChevronRight size={16} aria-hidden="true" />
-                    </button>
-                  ) : (
-                    <span className="home-connected-tool-name"><GoogleToolIcon tool="sheets" /> {name}</span>
-                  )}
-                  {note && <p className="home-facelift-note">{note}</p>}
-                </li>
-              );
-            })}
-            {canOpenMessages && (
-              <li>
-                <button type="button" onClick={onOpenMessages}>
-                  <span><MessageSquare size={15} aria-hidden="true" /> Messages</span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              </li>
-            )}
-            {otherTools.map(item => (
-              <li key={item.key + ':' + item.connectionId}>
-                <button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
-                  <span aria-hidden="true" className="home-work-provider">
-                    <ProviderIcon providerKey={item.providerKey || item.key} />
-                  </span>
-                  <span>{item.label}{item.connectionName ? <small>{item.connectionName}</small> : null}</span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-            <ConnectedAppItems apps={appTools.apps} open={openAppTool} onOpen={setOpenAppTool} />
-          </ul>
-        </div>
-        <ConnectedAppRunner apps={appTools.apps} open={openAppTool} />
-      </section>
-    ) : null,
+    tools: tools.any || tools.canManage
+      ? <HomeTools key="tools" tools={tools} connections={connections} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />
+      : null,
 
     actions: firstActions.length > 0 ? (
       <section aria-labelledby="home-ordinary-work" className="home-facelift-lead-section" key="actions">
@@ -468,6 +372,11 @@ export default function HomeExperience({
                 </section>
               );
             })}
+          </div>
+        ) : available && onResumeSetup ? (
+          <div className="home-facelift-note form-stack">
+            <p>Your setup isn’t finished, so there are no work areas here yet. It takes a few minutes and you can change everything later.</p>
+            <div><button type="button" className="button button-dark" onClick={onResumeSetup}>Finish setting up</button></div>
           </div>
         ) : (
           <p className="home-facelift-note">

@@ -5,7 +5,7 @@ import {loadNativeOperationalEvidence,scopeNativeEvidence} from '../server/src/p
 import {buildCanonicalEllieContext} from '../server/src/platform/intelligence/ellie-context-builder.ts';
 import {validateInferenceAgainstContext} from '../server/src/routes/ellie.ts';
 const keys=[...Object.keys(NATIVE_RECORD_DOMAINS),'COLLECTIONS'];
-const permissions=['customer.read','site.read','asset.read','situation.read','work.read','organization.manage'];
+const permissions=['customer.read','site.read','asset.read','situation.read','work.read','organization.manage','payments.manage'];
 const org='organisation-a';
 function database(){
  const rows={};
@@ -14,7 +14,7 @@ function database(){
  rows.asset_commissioning_records=[{id:'handover',organization_id:org,asset_id:'asset-visible',commissioning_run_id:'COMMISSIONING-record',acceptance_id:'acceptance',recorded_at:'2026-12-01T10:00:00Z',run:{status:'ACCEPTED',title:'Accepted checks',site_id:'site-visible'},equipment:{asset_type:'Inverter',serial_number:'INV-001',status:'RETIRED',site_id:'site-visible'},corrections:[{action:'WITHDRAW',revision:1,reason:'Wrong serial number selected',recorded_at:'2026-12-02T10:00:00Z'}]}];
  const db={rows,queries:[],errors:{}};
  db.from=table=>{
-  const query={table,filters:[],maximum:Infinity,select(){return this;},eq(key,value){this.filters.push([key,value]);return this;},in(key,values){this.filters.push([key,values]);return this;},order(){return this;},limit(value,options){if(!options)this.maximum=value;return this;},then(resolve,reject){const all=(db.rows[table]??[]).filter(row=>this.filters.every(([key,value])=>Array.isArray(value)?value.includes(row[key]):row[key]===value));return Promise.resolve({data:all.slice(0,this.maximum),count:all.length,error:db.errors[table]??null}).then(resolve,reject);}};
+  const query={table,filters:[],maximum:Infinity,select(){return this;},eq(key,value){this.filters.push([key,value]);return this;},in(key,values){this.filters.push([key,values]);return this;},order(){return this;},lt(key,value){this.before=[key,value];return this;},not(){return this;},limit(value,options){if(!options)this.maximum=value;return this;},then(resolve,reject){const all=(db.rows[table]??[]).filter(row=>this.filters.every(([key,value])=>Array.isArray(value)?value.includes(row[key]):row[key]===value)&&(!this.before||row[this.before[0]]&&row[this.before[0]]<this.before[1]));return Promise.resolve({data:all.slice(0,this.maximum),count:all.length,error:db.errors[table]??null}).then(resolve,reject);}};
   db.queries.push(query);return query;
  };
  return db;
@@ -86,7 +86,7 @@ test('contract payment terms use the shared evidence boundary and keep financial
  const db=database();db.rows.contract_payment_terms=[{id:'term-1',organization_id:org,contract_id:'contract-1',title:'Final instalment',amount_due:25.5,currency:'ZMW',status:'AGREED',collection_obligation_id:'debt-1'}];
  const full=await loadNativeOperationalEvidence(db,org,permissions,keys);const term=full.evidence.find(e=>e.metadata.sourceKey==='CONTRACT_PAYMENT_TERMS');assert.equal(term.metadata.amountDue,'25.5');assert.equal(term.metadata.collectionObligationId,'debt-1');assert.equal(term.provenance.notAnExecutionReceipt,true);
  assert.equal(scopeNativeEvidence([term],org,['customer.read'],['CONTRACT_MANAGEMENT']).length,0);
- const contractOnly=scopeNativeEvidence([term],org,['organization.manage'],['CONTRACT_MANAGEMENT']);assert.equal(contractOnly[0].metadata.collectionObligationId,undefined);
+ const contractOnly=scopeNativeEvidence([term],org,['organization.manage','payments.manage'],['CONTRACT_MANAGEMENT']);assert.equal(contractOnly[0].metadata.collectionObligationId,undefined);
  assert.equal(scopeNativeEvidence([term],org,permissions,[]).length,0);
 });
 
@@ -267,4 +267,27 @@ test('Monitoring uses its own current state and quotes only the applicable Home 
    assert.equal(scoped.metadata.serviceRestorationVerified,false);
    assert.equal(scoped.metadata.alertWorkflowClosed,true);
  }
+});
+
+test('an overdue record older than the newest ten still reaches Ellie, and a failed second read keeps the recent ones',async()=>{
+ const cases=Array.from({length:12},(_,index)=>({...database().rows.customer_support_cases[0],id:'case-'+index,status:'OPEN'}));
+ const old={...cases[0],id:'old-overdue',title:'Paid, no token yet',due_at:'2026-12-16T00:00:00Z'};
+ function overdueDatabase(error=null){
+  const calls=[];
+  return {calls,from(){
+   const call={overdue:false,filters:{},select(){return this;},in(){return this;},order(){return this;},limit(){return this;},eq(key,value){this.filters[key]=value;return this;},
+    lt(key){assert.equal(key,'due_at');this.overdue=true;return this;},not(key,operator,value){this.settled=[key,operator,value];return this;},
+    then(resolve,reject){return Promise.resolve(this.overdue?{data:error?null:[old],error}:{data:cases.slice(0,10),count:13,error:null}).then(resolve,reject);}};
+   calls.push(call);return call;
+  }};
+ }
+ const db=overdueDatabase();
+ const result=await loadNativeOperationalEvidence(db,org,['customer.read'],['CUSTOMER_SUPPORT']);
+ assert.equal(result.evidence[0].metadata.recordId,'old-overdue');
+ assert.equal(result.evidence.length,10);
+ const second=db.calls.find(call=>call.overdue);
+ assert.equal(second.filters.organization_id,org);
+ assert.deepEqual(second.settled.slice(0,2),['status','in']);assert.match(second.settled[2],/CLOSED/);assert.doesNotMatch(second.settled[2],/OPEN|IN_PROGRESS/);
+ const failed=await loadNativeOperationalEvidence(overdueDatabase({message:'unavailable'}),org,['customer.read'],['CUSTOMER_SUPPORT']);
+ assert.equal(failed.evidence.length,10);assert.ok(failed.coverage.some(item=>item.sourceKey==='CUSTOMER_SUPPORT'&&item.visibility==='VISIBLE'));
 });

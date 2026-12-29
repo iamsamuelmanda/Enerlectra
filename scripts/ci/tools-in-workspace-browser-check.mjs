@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// Start with a tool or start with a job: open Gmail from Tools, turn an enquiry into a quote, and answer
+// the customer from that quote. Synthetic intercepted records; nothing is sent anywhere.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+const base = process.env.BASE_URL || 'http://127.0.0.1:4191'; assert.equal(new URL(base).hostname, '127.0.0.1');
+const auth = process.env.VITE_SUPABASE_URL || 'https://stub-project.supabase.co';
+const storageKey = 'sb-' + new URL(auth).hostname.split('.')[0] + '-auth-token';
+const id = n => 'bbbbbbbb-0000-4000-8000-' + String(n).padStart(12, '0');
+const [org, connection, newContact, party, enquiryId, knownContact, customer, knownMessage, whatsapp] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(id);
+const user = { id: id(10), aud: 'authenticated', role: 'authenticated', email: 'owner@example.test', app_metadata: {}, user_metadata: {} };
+const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user };
+const owner = ['organization.read', 'organization.manage','payments.manage', 'sales.read', 'sales.write', 'customer.read', 'customer.write', 'site.read', 'site.write', 'communication.read', 'communication.send', 'relationship.read', 'relationship.write', 'recommendation.read'];
+const keys = ['SALES', 'CUSTOMER_MANAGEMENT', 'SITE_MANAGEMENT'];
+const at = new Date().toISOString();
+const shot = async (page, name) => { if (process.env.JOBS_SHOT_DIR) await page.screenshot({ path: process.env.JOBS_SHOT_DIR + '/tools-ws-' + name + '.png', fullPage: true }); };
+const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
+
+async function open(width, permissions, { broken = false } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+  const state = { prospects: [], links: [], quotes: [], sent: [], quote: null, lines: [], party: null };
+  const canManage = permissions.includes('organization.manage');
+  const gmail = { key: 'google.gmail', label: 'Gmail inbox', providerKey: 'GOOGLE_WORKSPACE', connectionId: connection, connectionName: 'Office', rendererKey: 'connected-records',
+    resourceKeys: ['gmail_messages'], access: 'READ', canReply: true, requiredPermission: 'communication.read', lastSyncAt: at };
+  await context.addInitScript(({ storageKey, session, org }) => { localStorage.setItem(storageKey, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org); }, { storageKey, session, org });
+  await context.route('**/*', async route => {
+    const req = route.request(), u = new URL(req.url()), p = u.pathname, json = data => route.fulfill({ json: data });
+    if (u.origin === auth && p.startsWith('/auth/v1/')) return json(user);
+    if (u.origin !== base) return route.abort();
+    if (!p.startsWith('/api/')) return route.continue();
+    if (p === '/api/onboarding/organizations') return json({ organizations: [{ id: org, name: 'Fixture Solar', roles: [canManage ? 'OWNER' : 'MEMBER'] }] });
+    if (p === '/api/organization/context') return json({ organizationId: org, canManage, permissions, capabilityActivation: keys.map(key => ({ key, state: 'AVAILABLE', supportedWorkflows: [], missingWorkflows: [], explanation: 'Fixture' })), operatingContext: { profileName: 'Installer', capabilities: keys, capabilityConfiguration: {}, capabilityStatuses: Object.fromEntries(keys.map(key => [key, 'ENABLED'])), policies: {} } });
+    if (p === '/api/workspace/capabilities') return json({ organizationId: org, capabilities: [gmail], registry: { connectionsVisible: true,
+      entries: [...keys.map(key => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), { ...gmail, kind: 'CONNECTED', enabled: true, authorized: true, readiness: 'AVAILABLE' }],
+      connections: broken ? [{ connectionId: whatsapp, providerKey: 'WHATSAPP_BUSINESS', displayName: 'WhatsApp Business', status: 'ERROR', readiness: 'NOT_AVAILABLE', grantedRead: true, availableCapabilityKeys: [], missingRequirements: [] }] : [] } });
+    if (p === '/api/communications/messages') {
+      assert.equal(u.searchParams.get('channel'), 'EMAIL');
+      const contact = { id: newContact, channel: 'EMAIL', external_contact_id: 'email:mwila99@example.test', display_name: null, verification_status: 'UNMATCHED', customer_id: null, prospect_party_id: state.party };
+      const enquiry = { id: enquiryId, connection_id: connection, contact_id: newContact, contact, channel: 'EMAIL', direction: 'INBOUND', message_type: 'email', occurred_at: at, delivery_status: 'RECEIVED', text_body: 'Please quote a 5 kVA system for my shop.', content: { subject: 'Solar for my shop', from: 'Mwila Phiri <mwila99@example.test>', to: 'office@example.test' } };
+      const known = { ...enquiry, id: knownMessage, contact_id: knownContact, text_body: 'Two more panels please.', content: { ...enquiry.content, subject: 'More panels', from: 'Kabwe Farms <farm@example.test>' }, contact: { ...contact, id: knownContact, verification_status: 'VERIFIED', customer_id: customer, prospect_party_id: undefined, customer: { id: customer, name: 'Kabwe Farms' } } };
+      if (u.searchParams.get('contactId')) {
+        assert.equal(u.searchParams.get('contactId'), newContact, 'The quote shows only its own customer’s emails');
+        return json({ nextBefore: null, messages: [...state.sent.map((mail, i) => ({ ...enquiry, id: id(50 + i), direction: 'OUTBOUND', text_body: mail.body, delivery_status: 'SENT' })), enquiry] });
+      }
+      return json({ nextBefore: null, messages: [enquiry, known] });
+    }
+    if (p === '/api/communications/contacts/' + newContact + '/prospect') { state.prospects.push(req.postDataJSON()); state.party = party; return json({ partyId: party }); }
+    if (p === '/api/communications/contacts/' + newContact + '/link') { state.links.push(req.postDataJSON()); return json({ contact: { id: newContact } }); }
+    if (p === '/api/resources/parties/' + party) return json({ party: { id: party, display_name: 'Mwila Phiri', party_kind: 'PERSON' }, organizationId: org, relationships: [], associations: [] });
+    if (p === '/api/resources/customers') return json({ customers: [{ id: customer, name: 'Kabwe Farms', status: 'ACTIVE' }], organizationId: org, total: 1 });
+    if (p.startsWith('/api/sales/quote-enquiry/')) {
+      const forKnown = p.endsWith(knownMessage);
+      assert.equal(u.searchParams.get(forKnown ? 'customerId' : 'prospectId') ?? u.searchParams.get('customerId'), forKnown ? customer : state.links.length ? customer : party);
+      return json({ organizationId: org, enquiry: { id: p.split('/').pop(), channel: 'EMAIL', text: 'Please quote a 5 kVA system for my shop.', at, connectionId: connection, contactId: newContact } });
+    }
+    if (p === '/api/sales/summary') return json({ quotes: state.quote ? [state.quote] : [], invoices: [], outstanding: 0, canWrite: true });
+    if (p === '/api/sales/quotes' && req.method() === 'POST') {
+      const b = req.postDataJSON(); state.quotes.push(b);
+      state.quote = { id: b.id, quote_number: 'Q-0001', customer_id: null, prospect_party_id: party, prospectName: 'Mwila Phiri', site_id: null, status: 'DRAFT', currency: 'ZMW', total: 40000, subtotal: 40000, tax_total: 0, updated_at: at };
+      state.lines = [{ line_number: 1, description: '5 kVA system', quantity: 1, unit_price: 40000, tax_rate: 0, line_subtotal: 40000, line_tax: 0 }];
+      return json({ quote: state.quote });
+    }
+    if (state.quote && p === '/api/sales/quotes/' + state.quote.id) return json({ quote: state.quote, lines: state.lines, enquiry: { id: enquiryId, channel: 'EMAIL', text: 'Please quote a 5 kVA system for my shop.', at, connectionId: connection, contactId: newContact } });
+    if (p.endsWith('/customer-review')) return json({ reviews: [] });
+    if (p === '/api/communications/gmail/' + connection + '/reply/' + enquiryId) return json({ to: 'mwila99@example.test', subject: 'Re: Solar for my shop' });
+    if (p === '/api/communications/gmail/' + connection + '/send') { state.sent.push(req.postDataJSON()); return json({ message: { id: id(60), delivery_status: 'SENT' } }); }
+    if (p.includes('/send')) assert.fail('Unexpected message ' + p);
+    return json({ organizationId: org, items: [], records: [], customers: [], sites: [], assets: [], parties: [], members: [], links: [], contacts: [], cues: [], apps: [], total: 0 });
+  });
+  const page = await context.newPage(); const errors = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(12000);
+  return { page, context, state, errors };
+}
+const noOverflow = async page => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No sideways scrolling');
+
+try {
+  await Promise.all([390, 1280].map(async width => {
+    const { page, context, state, errors } = await open(width, owner, { broken: true });
+    await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+    const menu = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button');
+    await menu.nth(2).waitFor();
+    assert.deepEqual((await menu.allInnerTexts()).map(text => text.trim()), ['Home', 'Ellie', 'More'], 'Ellie stays in the middle');
+    const tools = page.getByRole('region', { name: 'Tools', exact: true });
+    await tools.getByText('WhatsApp Business').waitFor();
+    await tools.getByRole('button', { name: 'Fix it' }).waitFor();
+    assert.equal(await tools.getByRole('link').count(), 0, 'Fixing a tool doesn’t send anyone to Settings');
+    assert.equal(await tools.getByText(/coming soon/i).count(), 0);
+    await noOverflow(page); await shot(page, 'list-' + width);
+    await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
+    await page.getByText('Solar for my shop').click();
+    await page.getByRole('button', { name: 'Prepare quote' }).first().click();
+    const who = page.getByRole('group', { name: 'Who is this quote for?' });
+    assert.equal(await who.getByLabel('Someone new').inputValue(), 'Mwila Phiri');
+    assert.equal(state.prospects.length, 0, 'Nothing is saved until staff say who it is');
+    await noOverflow(page); await shot(page, 'email-' + width);
+    await who.getByRole('button', { name: 'Save and prepare quote' }).click();
+    await page.getByRole('heading', { name: 'Write a quote' }).waitFor();
+    await page.getByRole('complementary', { name: 'Original enquiry' }).getByText('Please quote a 5 kVA system').waitFor();
+    assert.deepEqual(state.prospects, [{ name: 'Mwila Phiri' }]);
+    await page.getByLabel(/^Description/).first().fill('5 kVA system');
+    await page.getByLabel(/^Unit price/).first().fill('40000');
+    await page.getByRole('button', { name: 'Save quote' }).click();
+    if (!await page.getByText(/QUOTE Q-0001/).isVisible().catch(() => false)) await page.getByRole('button', { name: 'Open', exact: true }).first().click();
+    assert.equal(state.quotes[0].prospectPartyId, party); assert.equal(state.quotes[0].sourceEnquiryMessageId, enquiryId);
+    await page.getByRole('button', { name: 'Continue on email' }).click();
+    const talk = page.getByRole('region', { name: 'Customer conversation' });
+    await talk.getByText('Please quote a 5 kVA system').waitFor();
+    await talk.getByRole('button', { name: 'Reply with this quote' }).click();
+    assert.equal(await talk.getByLabel('To (email address)').inputValue(), 'mwila99@example.test');
+    assert.match(await talk.getByLabel('Message').inputValue(), /Q-0001[\s\S]*5 kVA system/);
+    assert.equal(state.sent.length, 0, 'Nothing is sent until staff press Send');
+    await noOverflow(page); await shot(page, 'quote-' + width);
+    await talk.getByRole('button', { name: /Send email/ }).click();
+    await talk.getByText('Email sent.').waitFor();
+    assert.equal(state.sent.length, 1); assert.equal(state.sent[0].replyToId, enquiryId);
+    assert.ok(page.url().includes('/capabilities/SALES'), 'The whole reply happens inside the quote');
+    assert.deepEqual(errors, []); await context.close();
+  }).concat([(async () => {
+    // Someone already in the records is linked, not saved twice; a known customer goes straight to the quote.
+    const { page, context, state, errors } = await open(1280, owner);
+    await page.goto(base + '/workspace/messages/google.gmail?connection=' + connection, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Solar for my shop').click();
+    await page.getByRole('button', { name: 'Prepare quote' }).first().click();
+    const who = page.getByRole('group', { name: 'Who is this quote for?' });
+    await who.getByRole('button', { name: /Find/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /Kabwe Farms/ }).first().click();
+    await who.getByRole('button', { name: 'Use this customer' }).click();
+    await page.getByRole('heading', { name: 'Write a quote' }).waitFor();
+    assert.deepEqual(state.links, [{ customerId: customer }]); assert.equal(state.prospects.length, 0);
+    await page.goto(base + '/workspace/messages/google.gmail?connection=' + connection, { waitUntil: 'domcontentloaded' });
+    await page.getByText('More panels', { exact: true }).click();
+    await page.locator('details[open]').getByRole('button', { name: 'Prepare quote' }).click();
+    await page.getByRole('heading', { name: 'Write a quote' }).waitFor();
+    assert.equal(state.prospects.length, 0); assert.deepEqual(errors, []); await context.close();
+  })(), (async () => {
+    // Staff who can only read messages get the tool, but no quote button and nothing about connecting.
+    const { page, context, errors } = await open(390, ['organization.read', 'communication.read'], { broken: true });
+    await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+    const tools = page.getByRole('region', { name: 'Tools', exact: true });
+    await tools.getByRole('button', { name: 'Gmail', exact: true }).waitFor();
+    assert.equal(await tools.getByRole('button', { name: /Fix it|Connect/ }).count(), 0);
+    await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
+    await page.getByText('Solar for my shop').click();
+    await page.getByText('Please quote a 5 kVA system for my shop.').last().waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Prepare quote' }).count(), 0);
+    assert.deepEqual(errors, []); await context.close();
+  })()]));
+  console.log('Tools: Gmail opens on its own, becomes a quote, and the reply goes out from the quote.');
+} finally { await browser.close(); }

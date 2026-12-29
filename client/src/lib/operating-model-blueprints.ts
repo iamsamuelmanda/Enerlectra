@@ -153,7 +153,7 @@ export const OPERATING_MODEL_BLUEPRINTS: readonly OperatingModelBlueprint[] = [
       FINANCE: {
         role: 'FINANCE',
         label: 'Credit, token & collections officer',
-        shortLabel: 'Collections',
+        shortLabel: 'Payments',
         summary: 'Reconciles mobile-money repayments, checks arrears and oversees token release rules.',
         nextStep: 'Open Payment reconciliation and Pay-as-you-go accounts to clear deposits and arrears.',
       },

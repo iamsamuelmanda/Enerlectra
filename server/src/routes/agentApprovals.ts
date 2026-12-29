@@ -29,6 +29,7 @@ function handleError(error: unknown, res: Response) {
     return res.status(422).json({ error: 'Review the current request details before approving.', code: 'AGENT_APPROVAL_REVIEW_REQUIRED' });
   }
   if (message.includes('AGENT_APPROVAL_CAPABILITY_NOT_ENABLED')) return res.status(409).json({ error: 'Customer management is no longer enabled. Ask an administrator to review the business settings.', code: 'AGENT_APPROVAL_CAPABILITY_NOT_ENABLED' });
+  if (message === 'AGENT_APPROVAL_BUSY') return res.status(503).json({ error: 'Your decision was not saved because the system is busy. Try again in a moment.', code: 'AGENT_APPROVAL_BUSY' });
   if (message === 'EVIDENCE_REFERENCE_INVALID') return res.status(400).json({ code: message });
   const known = [
     'ACTIVE_ACTOR_REQUIRED', 'ACTIVE_ORG_MEMBERSHIP_REQUIRED', 'NATIVE_CUSTOMER_PERMISSION_REQUIRED', 'NATIVE_CUSTOMER_ACTOR_NOT_ACTIVE_MEMBER',

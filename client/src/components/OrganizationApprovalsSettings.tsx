@@ -14,7 +14,7 @@ type Approval = {
  run: { objective: string } | null;
 };
 function readableError(error: unknown): string {
- const message = error instanceof Error ? error.message : '';
+ const message = error instanceof Error ? error.message + ' ' + ((error as { code?: string }).code ?? '') : '';
  if (message.includes('TARGET_CHANGED')) return 'The request details changed. Refresh and review them again.';
  if (message.includes('MISSING_PERMISSION') || message.includes('PERMISSION_REQUIRED')) return 'Your access has changed. Ask an administrator to review your permissions.';
  if (message.includes('SEPARATION_OF_DUTIES')) return 'Another authorised colleague must review this request.';

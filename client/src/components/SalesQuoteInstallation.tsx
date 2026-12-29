@@ -1,3 +1,4 @@
+import { plainMoney } from '@/lib/calendar-days';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {Link} from 'react-router-dom';
 import {apiGet,apiPost} from '@/lib/api';
@@ -37,7 +38,7 @@ export default function SalesQuoteInstallation({quote,lines,sites,canWrite,focus
  if(!result?.enabled)return focusRequested?<section ref={section} tabIndex={-1} className="panel form-stack" aria-label="Handoff to Installation"><h3>Plan installation</h3>{error?<p role="alert">{error}</p>:result?<p className="muted">Installation must be enabled and you need customer, site and work access to plan this job.</p>:<p role="status">Checking installation details…</p>}</section>:error?<p role="alert">{error}</p>:null;
  return <section ref={section} tabIndex={-1} className="panel form-stack" aria-label="Handoff to Installation">
   <h3>Handoff to Installation</h3>
-  {result.payment?<p role="status">Invoice balance: {result.payment.currency} {result.payment.applied.toFixed(2)} applied · {result.payment.currency} {result.payment.outstanding.toFixed(2)} outstanding.</p>:
+  {result.payment?<p role="status">Invoice balance: {result.payment.currency} {plainMoney(result.payment.applied)} applied · {result.payment.currency} {plainMoney(result.payment.outstanding)} outstanding.</p>:
     <p className="muted">The invoice balance could not be confirmed here. Check with Finance.</p>}
   <p className="muted">This quote has no deposit rule in Enerlectra. Check any agreed payment terms before scheduling. The balance changes when a payment is applied to this invoice.</p>
   {result.installationId?<Link className="button button-light" to={'/workspace/capabilities/INSTALLATION?recordId='+encodeURIComponent(result.installationId)}>

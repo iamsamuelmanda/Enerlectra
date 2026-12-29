@@ -32,6 +32,7 @@ import { createOrganizationSecurityRouter } from './routes/organizationSecurity.
 import { createOrganizationBillingRouter } from './routes/organizationBilling.js';
 import { createResourcesRouter } from './routes/resources.js';
 import { createEvidenceDocumentsRouter } from './routes/evidenceDocuments.js';
+import { createGoogleCalendarRouter } from './routes/googleCalendar.js';
 import { createCommunicationHistoryRouter } from './routes/communicationHistory.js';
 import { createMessageSupportLinksRouter } from './routes/messageSupportLinks.js';
 import { createWhatsAppSupportCasesRouter } from './routes/whatsappSupportCases.js';
@@ -40,6 +41,7 @@ import { createAgreementRelationshipsRouter } from './routes/agreementRelationsh
 import { createPartyRelationshipsRouter } from './routes/partyRelationships.js';
 import { createEllieRouter } from './routes/ellie.js';
 import { createEllieTranscriptionRouter } from './routes/ellieTranscription.js';
+import { phoneAlertsAfterSaving } from './services/visitAlerts.js';
 import { createEllieNotificationsRouter } from './routes/ellieNotifications.js';
 import { startEllieOperationalLearning } from './services/ellieOperationalLearning.js';
 import { startEllieModelProbe } from './services/ellieModelProbe.js';
@@ -65,6 +67,7 @@ import { createMarketSourcingIngressRouter } from './routes/marketSourcingIngres
 import { createMarketDemandIngressRouter } from './routes/marketDemandIngress.js';
 import { publicDemandPdf } from './services/marketDemandPdf.js';
 import { demandTick, safeFetchText, startMarketDemandWorker, supabaseDemandStore } from './services/marketDemandWork.js';
+import { portalTick, supabasePortalStore } from './services/marketPortalNotices.js';
 import { demandConfig, resendDemandSender } from './services/marketDemandIntro.js';
 import { createWorkspaceCapabilitiesRouter } from './routes/workspaceCapabilities.js';
 import { createWorkspaceRecordSearchRouter } from './routes/workspaceRecordSearch.js';
@@ -162,8 +165,13 @@ const apiLimiter = rateLimit({
   message: { error: 'RATE_LIMITED' },
 });
 
+// Reads under /api/intelligence only load saved records; no GET calls a model. Home refreshes one every
+// minute, so counting them used up a person's daily Ellie allowance just by leaving the app open.
+const spendsAiAllowance = (req: express.Request) => req.method !== 'GET' && req.method !== 'HEAD';
+
 const aiLimiter = rateLimit({
   windowMs: 60_000,
+  skip: req => !spendsAiAllowance(req),
   limit: Number(process.env.AI_RATE_LIMIT_PER_MINUTE || 20),
   keyGenerator: req => rateLimitKey(req.header('authorization'), req.ip),
   standardHeaders: 'draft-7',
@@ -192,6 +200,7 @@ function tokenSubject(req: express.Request): string | null {
 }
 
 async function enforceAiDailyQuota(req: express.Request, res: express.Response, next: express.NextFunction): Promise<void> {
+  if (!spendsAiAllowance(req)) return next();
   const subject = tokenSubject(req);
   if (!subject) return next();
   try {
@@ -459,6 +468,7 @@ app.use('/api/agent-event-triggers', createAgentEventTriggersRouter(supabase, su
 // Follow Enerlectra Market by email (migration 263); the deal routes above are mounted at /api/public/market.
 app.use('/api/public/market/follow', createPublicMarketFollowRouter(supabase));
 app.use('/api/agent-schedules', createAgentScheduleTriggersRouter(supabase, supabase));
+app.use('/api', phoneAlertsAfterSaving(supabase));
 app.use('/api/operations', createOperationsRouter(supabase));
 app.use('/api/organization/context', createOrganizationContextRouter(supabase));
 app.use('/api/organization/members', createOrganizationMembersRouter(supabase, supabase));
@@ -470,6 +480,7 @@ app.use('/api/organization/billing', createOrganizationBillingRouter(supabase, s
 app.use('/api/resources', createResourcesRouter(supabase));
 app.use('/api/evidence/documents', createEvidenceDocumentsRouter(supabase));
 app.use('/api/communications', createCommunicationHistoryRouter(supabase));
+app.use('/api/calendar', createGoogleCalendarRouter(supabase));
 app.use('/api/communications', createMessageSupportLinksRouter(supabase));
 app.use('/api/communications', createWhatsAppSupportCasesRouter(supabase));
 app.use('/api/communications', createMessageSupportRoutingRouter(supabase));
@@ -489,8 +500,13 @@ app.use('/api/integrations', createMarketSourcingIngressRouter(supabase, { log: 
 // Market demand finder: installer and buyer replies via Resend. Returns 404 until MARKET_DEMAND_INBOUND_ENABLED=true (see routes/marketDemandIngress.ts).
 app.use('/api/integrations', createMarketDemandIngressRouter(supabase, { log: (event, detail) => logger.info({ event, ...detail }, 'Market demand webhook') }));
 // Its worker runs only with MARKET_DEMAND_WORKER_ENABLED=true; watching and sending each have their own switch.
-startMarketDemandWorker(() => {
+startMarketDemandWorker(async () => {
   const config = demandConfig(process.env);
+  // Official portal tenders (ZPPA e-GP) are read with watching; they are listed, never emailed.
+  if (config.watch) {
+    const portal = await portalTick(supabasePortalStore(supabase), safeFetchText(), new Date());
+    if (portal.read || portal.added || portal.errors.length) logger.info({ event: 'market_portal_tick', ...portal }, 'Market portal tenders read');
+  }
   return demandTick({ store: supabaseDemandStore(supabase), config, fetchText: safeFetchText(), readPdf: publicDemandPdf(), sender: config.send && config.apiKey ? resendDemandSender(config.apiKey) : null }, new Date());
 }, process.env, (error) => logger.error({ err: error }, 'Market demand worker failed'));
 app.use('/api/integrations/connections', createPawapayConnectionsRouter(supabase, supabase));

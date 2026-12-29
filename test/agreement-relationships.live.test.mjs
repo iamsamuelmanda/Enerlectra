@@ -8,7 +8,7 @@ import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizatio
 
 test('real sign-in: agreement contact revisions drive Support and Warranty without changing payment or case state', {
   skip: process.env.REQUIRE_AGREEMENT_RELATIONSHIP_TESTS !== 'true' && process.env.REQUIRE_PARTY_RELATIONSHIP_TESTS !== 'true',
-  timeout: 90000,
+  timeout: 240000,
 }, async (t) => {
   const url=process.env.SUPABASE_TEST_URL;
   assert.equal(new URL(url).origin,'https://nbtsjtemfvnrnohmbzie.supabase.co');
@@ -45,7 +45,8 @@ test('real sign-in: agreement contact revisions drive Support and Warranty witho
   const settings={profileName:'Agreement relationships verification',profileConfiguration:{},capabilities:ORGANIZATION_CAPABILITY_KEYS.map(key=>({key,status:keys.includes(key)?'ENABLED':'DISABLED',configuration:{}}))};
   const root='/capability-operations';
   async function request(w,path,method='GET',body,expected=200){
-    const r=await fetch(new URL('/api'+path,base),{method,signal:AbortSignal.timeout(10000),
+    // The shared Peekaboo database can stall for 10 to 20 seconds. This limit only catches a hung request.
+    const r=await fetch(new URL('/api'+path,base),{method,signal:AbortSignal.timeout(45000),
       headers:{Authorization:'Bearer '+w.token,'X-Organization-ID':w.org,'Content-Type':'application/json'},
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
     const data=await r.json();assert.equal(r.status,expected,JSON.stringify(data));return data;

@@ -23,6 +23,7 @@ type ResolverInput = {
   accessToken: string;
   organizationId?: string;
   requiredPermission?: string;
+  includeDisabledCapabilityConfigurationForManage?: boolean;
   correlationId: string;
   requestId: string;
   source: TenantSource;
@@ -53,7 +54,23 @@ type PermissionRow = {
   permissions: { key: string } | { key: string }[] | null;
 };
 
-export function createTenantContextResolver(client: SupabaseClient): TenantContextResolver {
+// Recover a confirmed database statement timeout on a read only. Construct a fresh
+// query rather than reusing a result; never retry explicit cancellations, access
+// denials, or mutations. Every request still resolves current tenant authority.
+async function readOperatingSetting<T extends { error: { code?: string; message?: string } | null }>(
+  read: () => PromiseLike<T>,
+  pause: () => Promise<void>,
+): Promise<T> {
+  const result = await read();
+  if (result.error?.code !== '57014' || !/^cancel(?:l)?ing statement due to statement timeout$/i.test(result.error.message ?? '')) return result;
+  await pause();
+  return await read();
+}
+
+export function createTenantContextResolver(
+  client: SupabaseClient,
+  pauseAfterReadTimeout: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 1500)),
+): TenantContextResolver {
   return {
     async resolve(input: ResolverInput): Promise<TenantContext> {
       if (!input.accessToken || input.accessToken.trim().length === 0) {
@@ -118,11 +135,10 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
       const membership = memberships[0];
       // Do not embed organizations through PostgREST: legacy and newer FK
       // paths can make the relationship ambiguous. Resolve by the trusted FK value.
-      const organizationResult = await client
-        .from('organizations')
-        .select('id,status')
-        .eq('id', membership.organization_id)
-        .maybeSingle();
+      const [organizationResult, roleResult] = await Promise.all([
+        client.from('organizations').select('id,status').eq('id', membership.organization_id).maybeSingle(),
+        client.from('membership_roles').select('role_id, roles!membership_roles_role_id_fkey!inner(key)').eq('membership_id', membership.id),
+      ]);
       if (organizationResult.error) {
         throw new Error(`Tenant organization lookup failed: ${organizationResult.error.message}`);
       }
@@ -135,10 +151,6 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
 
       // membership_roles is the canonical role-assignment source. memberships.role_id
       // remains a compatibility pointer and is deliberately not used for authorization.
-      const roleResult = await client
-        .from('membership_roles')
-        .select('role_id, roles!membership_roles_role_id_fkey!inner(key)')
-        .eq('membership_id', membership.id);
 
       if (roleResult.error) {
         throw new Error(`Tenant role lookup failed: ${roleResult.error.message}`);
@@ -156,9 +168,12 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
         const result = await client.from('role_permissions').select('permissions!inner(key)').in('role_id', roleIds);
         if (result.error) throw new Error(`Tenant permission lookup failed: ${result.error.message}`);
         const rows = (result.data ?? []) as unknown as PermissionRow[];
-        return [...new Set(rows
+        const keys = new Set(rows
           .flatMap((row) => Array.isArray(row.permissions) ? row.permissions : row.permissions ? [row.permissions] : [])
-          .map((permission) => permission.key))].sort();
+          .map((permission) => permission.key));
+        // Whoever runs the business can always see its money, whether or not migration 290 has reached this database.
+        if (keys.has('organization.manage')) keys.add('payments.manage');
+        return [...keys].sort();
       })();
 
       // Deny from authoritative roles before fetching settings that cannot grant this permission.
@@ -168,9 +183,9 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
 
       const [permissions, profileResult, capabilityResult, policyResult] = await Promise.all([
         permissionsPromise,
-        client.from('operating_model_profiles').select('id,name,configuration').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').maybeSingle(),
-        client.from('organization_capabilities').select('capability_key,status,configuration').eq('organization_id', membership.organization_id),
-        client.from('organization_policies').select('policy_key,value,status,effective_from,effective_to').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').is('effective_to', null),
+        readOperatingSetting(() => client.from('operating_model_profiles').select('id,name,configuration').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').maybeSingle(), pauseAfterReadTimeout),
+        readOperatingSetting(() => client.from('organization_capabilities').select('capability_key,status,configuration').eq('organization_id', membership.organization_id), pauseAfterReadTimeout),
+        readOperatingSetting(() => client.from('organization_policies').select('policy_key,value,status,effective_from,effective_to').eq('organization_id', membership.organization_id).eq('status', 'ACTIVE').is('effective_to', null), pauseAfterReadTimeout),
       ]);
 
       if (profileResult.error) throw new Error(`Tenant operating profile lookup failed: ${profileResult.error.message}`);
@@ -194,7 +209,7 @@ export function createTenantContextResolver(client: SupabaseClient): TenantConte
           capabilities: [...new Set(capabilityRows.filter((row) => row.status === 'ENABLED').map((row) => row.capability_key))],
           capabilityStatuses: Object.fromEntries(capabilityRows.map(row => [row.capability_key, row.status])),
           capabilityConfiguration: Object.fromEntries(
-            capabilityRows.filter((row) => row.status === 'ENABLED').map((row) => [row.capability_key, row.configuration ?? {}])
+            capabilityRows.filter((row) => row.status === 'ENABLED' || (input.includeDisabledCapabilityConfigurationForManage && permissions.includes('organization.manage'))).map((row) => [row.capability_key, row.configuration ?? {}])
           ),
           policies: Object.fromEntries(policyRows.map((row) => [row.policy_key, row.value])),
         },

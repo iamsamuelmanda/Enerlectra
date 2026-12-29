@@ -23,7 +23,7 @@ test('independent work is exposed through the tenant-resolved API and existing r
   assert.match(route, /create_independent_work_item/);
   assert.match(client, /createWorkItem/);
   assert.doesNotMatch(consolePage, /submitWork|Record work/);
-  assert.match(consolePage, /INDEPENDENT ITEM/);
+  assert.match(consolePage, /One piece of work, from start to finish/);
 });
 
 test('Ellie context and agent observation include situation-free work separately', async () => {

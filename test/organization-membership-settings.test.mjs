@@ -30,14 +30,14 @@ test('role changes rely on the primary-role trigger without violating the one-pr
 });
 test('people settings disclose non-delivery and keep owner transfer separate', async () => {
   assert.match(ui, /Email delivery is not configured/);
-  assert.match(ui, /transfer separately/);
+  assert.match(ui, /Contact Enerlectra to change the owner/);
   assert.match(ui, /REACTIVATE/);
   assert.match(ui, /REVOKE/);
   const acceptance = await readFile(new URL('../client/src/pages/AcceptOrganizationInvitation.tsx', import.meta.url), 'utf8');
   assert.match(acceptance, /organization\/members\/invitations\/accept/);
   assert.match(acceptance, /setActiveOrganizationId/);
   assert.match(migration, /server_revoke_member_invitation/);
-  assert.match(ui, /Invitations awaiting acceptance/);
+  assert.match(ui, /No one is waiting to join/);
   assert.match(consoleSource, /<PeopleTeamsSettings key=\{permissionScope\} organizationId=\{organizationId\} userId=\{session\.user\.id\}/);
   assert.match(ui, /'X-Organization-ID': scope\.organizationId/);
   assert.match(ui, /await checkedSession\(scope\)/);

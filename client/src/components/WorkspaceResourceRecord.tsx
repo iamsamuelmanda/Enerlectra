@@ -9,7 +9,7 @@ const historyLabels:Record<string,string> = {
   WORK:'Work', SITE_MANAGEMENT:'Site inspection', INSTALLATION:'Installation', COMMISSIONING:'Commissioning',
   WARRANTY:'Warranty', MAINTENANCE:'Maintenance', FIELD_SERVICE:'Service & repair job', CUSTOMER_SUPPORT:'Customer support',
   REMOTE_SERVICE:'Remote service', MONITORING:'Monitoring', CONTRACT_MANAGEMENT:'Contract',
-  PAYMENT_RECONCILIATION:'Payment reconciliation', COLLECTIONS:'Collections',
+  PAYMENT_RECONCILIATION:'Payment reconciliation', COLLECTIONS:'Payment follow-ups',
 };
 const directoryPath='/workspace/capabilities/SITE_MANAGEMENT';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

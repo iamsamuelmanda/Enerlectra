@@ -208,7 +208,7 @@ export default function FocusedFieldVisit({record,actorId,canWrite,canManage,sit
     {error&&<p role="alert">{error}</p>}
     {assigned&&canWrite&&step&&<form className="panel form-stack" onSubmit={event=>void save(event)}>
       <h3>{step.label}</h3>
-      <p>{step.statement} Record this only if it happened. This is your statement, not an independent check.</p>
+      <p>{step.statement}</p>
       <label className="field-wrap"><span className="field-label">{step.noteLabel} *</span>
         <textarea className="field" rows={2} required maxLength={1000} value={note} disabled={saving||!!pending} onChange={event=>setNote(event.target.value)}/>
       </label>
@@ -218,9 +218,9 @@ export default function FocusedFieldVisit({record,actorId,canWrite,canManage,sit
         {allowedFailure&&<button type="button" className="button button-light" disabled={saving||!!pending} onClick={()=>{setFailure(value=>!value);setNote('');}}>{failure?'Back to next step':'Could not complete this job'}</button>}
       </div>
     </form>}
-    {!step&&assigned&&canWrite&&allowedFailure&&<button type="button" className="button button-light" disabled={saving} onClick={()=>{setFailure(true);setNote('');}}>Could not complete this job</button>}
     {visit.status==='OPEN'&&<p className="muted">This job is waiting for dispatch.</p>}
     {(visit.status==='IN_PROGRESS'||terminal.has(visit.status))&&<FieldServiceReport visit={visit} onChanged={onChanged}/>}
+    {!step&&assigned&&canWrite&&allowedFailure&&<button type="button" className="button button-light" disabled={saving} onClick={()=>{setFailure(true);setNote('');}}>Could not complete this job</button>}
     </div>{activity}</div>
   </section>;
 }

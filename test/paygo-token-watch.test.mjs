@@ -16,8 +16,8 @@ test('the token watch asks the database to open cases after the deadline', async
 
 test('the customer is told their payment arrived, but not after the token went out', () => {
   const notice = composePaygoPaymentReceived({ customerName: 'Chanda Mulenga', organizationName: 'Renwasol', amount: 100, currency: 'ZMW', tokenSent: false });
-  assert.equal(notice.text, 'Hello Chanda, this is Renwasol. We have recorded your payment of ZMW 100.00. Token delivery has not been confirmed. Please reply if you need help.');
-  assert.deepEqual(notice.templateParameters, ['Chanda', 'Renwasol', 'ZMW 100.00']);
+  assert.equal(notice.text, 'Hello Chanda Mulenga, this is Renwasol. We have recorded your payment of ZMW 100.00. Token delivery has not been confirmed. Please reply if you need help.');
+  assert.deepEqual(notice.templateParameters, ['Chanda Mulenga', 'Renwasol', 'ZMW 100.00']);
   assert.throws(() => composePaygoPaymentReceived({ customerName: 'Chanda', organizationName: 'Renwasol', amount: 100, currency: 'ZMW', tokenSent: true }), /TOKEN_ALREADY_SENT/);
 });
 

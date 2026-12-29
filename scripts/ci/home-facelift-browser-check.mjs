@@ -24,8 +24,8 @@ const known = [
   ['SITE_MANAGEMENT','Sites & assets','site.read'],
   ['WARRANTY','Warranty','customer.read'],
   ['MONITORING','Monitoring','situation.read'],
-  ['CONTRACT_MANAGEMENT','Contracts','organization.manage'],
-  ['COLLECTIONS','Collections','organization.manage'],
+  ['CONTRACT_MANAGEMENT','Contracts','organization.manage','payments.manage'],
+  ['COLLECTIONS','Collections','organization.manage','payments.manage'],
   ['WAREHOUSE','Warehouse','organization.read'],
 ];
 
@@ -36,7 +36,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
   const operator = role === 'OPERATOR';
   const technician = role === 'TECHNICIAN';
   const viewer = role === 'VIEWER';
-  const fixturePermissions = [...base, ...(viewer?[]:['work.execute']), ...(operator?['communication.read','work.assign','action.authorize','organization.manage']:[])];
+  const fixturePermissions = [...base, ...(viewer?[]:['work.execute']), ...(operator?['communication.read','work.assign','action.authorize','organization.manage','payments.manage']:[])];
   const used = mode==='emptyAccess' ? [] : ['CUSTOMER_SUPPORT','FIELD_SERVICE','SITE_MANAGEMENT','WARRANTY','MONITORING','CONTRACT_MANAGEMENT','COLLECTIONS', ...(warehouse?['WAREHOUSE']:[])];
   const native = known.map(([key,label,requiredPermission])=>({key,label,requiredPermission,kind:'NATIVE',enabled:used.includes(key),authorized:fixturePermissions.includes(requiredPermission),readiness:'AVAILABLE'}));
   const message = { key:'whatsapp.inbox', label:'WhatsApp inbox',providerKey:'WHATSAPP_BUSINESS',connectionId,connectionName:'Service line',rendererKey:'connected-records',resourceKeys:['whatsapp_messages'],access:'READ',canReply:false,requiredPermission:'communication.read',lastSyncAt:new Date().toISOString() };
@@ -117,7 +117,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     assert.equal(await home.getByRole('heading',{name:org.name,exact:true}).count(),0,'The shell names the workspace; Home names the page.');
     if(mode==='slow') {
       await needs.getByText('Checking what needs your attention…').waitFor();
-      assert.equal(await home.getByText('All caught up right now.').count(),0);
+      assert.equal(await home.getByText('Nothing is waiting on you right now.').count(),0);
       blockPermission=false;
     }
     // A real-shaped brief must render without crashing or substituting unassigned
@@ -128,7 +128,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
     }).waitFor();
     if(mode==='fail') {
       await needs.getByRole('alert').filter({hasText:'monitoring alerts'}).waitFor();
-      assert.equal(await needs.getByText('All caught up right now.').count(),0);
+      assert.equal(await needs.getByText('Nothing is waiting on you right now.').count(),0);
       const caseLink = needs.getByRole('link',{name:/Inverter restart/});
       await caseLink.waitFor();
       const count = suffix => calls.filter(path => path.endsWith(suffix)).length;
@@ -176,7 +176,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       assert.equal(await needs.locator('.cp-clear-mark').evaluate(el=>getComputedStyle(el).backgroundColor),
         'rgb(244, 246, 241)', 'Unchecked areas must not look like a confirmed success');
     }
-    else if(mode!=='fail') await needs.getByText('All caught up right now.').waitFor();
+    else if(mode!=='fail') await needs.getByText('Nothing is waiting on you right now.').waitFor();
     if(operator) await needs.getByText(/More deadlines live inside Work areas below./).waitFor();
     else assert.equal(await needs.getByText(/More deadlines live inside Work areas below./).count(),0,'Do not name inaccessible work areas');
 
@@ -257,7 +257,7 @@ async function testHome({ role, width, mode, warehouse = false, touch = width < 
       await needs.getByText('You’re offline.',{exact:false}).waitFor();
       assert.equal(await start.getByRole('button').count(),0);
       await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-      await needs.getByText('All caught up right now.').waitFor();
+      await needs.getByText('Nothing is waiting on you right now.').waitFor();
     }
     assert.deepEqual(errors,[]);
     console.log('PASS',role,width,mode);
