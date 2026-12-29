@@ -10,7 +10,7 @@ const when=(value:string|null)=>{if(!value)return '';const d=new Date(value);ret
 const recordPath=(source:string,id:string)=>'/workspace/capabilities/'+source+'?recordId='+encodeURIComponent(id);
 
 function reportLine(report:EquipmentReport){
-  const parts=[evidenceLabels[report.evidence]+' '+channelLabels[report.channel],when(report.observedAt),report.status.toLowerCase().replaceAll('_',' ')];
+  const parts=[evidenceLabels[report.evidence]+' '+channelLabels[report.channel],when(report.observedAt),(report.occurrences??1)>1?'happened '+report.occurrences+' times':'',report.stoppedAt?'alarm stopped '+when(report.stoppedAt):'',report.status.toLowerCase().replaceAll('_',' ')];
   if(report.stale==='DELAYED')parts.push('arrived '+when(report.receivedAt)+', hours after it happened');
   if(report.stale==='OLDER_THAN_LATEST')parts.push('older than the latest report');
   return parts.filter(Boolean).join(' · ');
@@ -59,6 +59,7 @@ export default function EquipmentLifecycle({assetId,organizationId,permissions=[
       <div className="eyebrow">Ellie suggests</div>
       <strong>{next.text}</strong>
       <p>{next.reason}</p>
+      {(d.possibleParts?.length??0)>0&&<><strong>Parts to take along</strong><ul>{d.possibleParts!.map(part=><li key={part.name}>{part.name}. {part.reason}{part.inStock===null?'':part.inStock>0?', '+part.inStock+' '+(part.unit??'')+' in stock':', none in stock'}</li>)}</ul></>}
       <div className="button-row">
         {canAct&&next.recordSource==='MONITORING'&&next.recordId&&next.kind==='OPEN_CASE'&&<button className="button" type="button" disabled={busy} onClick={()=>void act(async()=>{const r=await openFaultCase(next.recordId!);return r.duplicate?'Linked to the case already open for this equipment.':'Case opened for the customer.';})}>Open the case</button>}
         {canAct&&next.recordSource==='MONITORING'&&next.recordId&&next.kind==='RAISE_WARRANTY_CLAIM'&&<button className="button" type="button" disabled={busy} onClick={()=>void act(async()=>{const r=await raiseFaultWarrantyClaim(next.recordId!);return r.duplicate?'Linked to the open warranty claim.':'Warranty claim raised.';})}>Raise the claim</button>}

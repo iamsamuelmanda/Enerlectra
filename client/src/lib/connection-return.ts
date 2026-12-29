@@ -1,7 +1,7 @@
 import { safeReturnPath } from './return-path';
 
 /** Any service the connect steps can open on. */
-export type ConnectProvider = 'GOOGLE_WORKSPACE' | 'WHATSAPP_BUSINESS' | 'PAWAPAY_MOBILE_MONEY' | 'AFRICAS_TALKING_SMS' | 'PHONE_SMS_GATEWAY' | 'MCP_APP';
+export type ConnectProvider = 'GOOGLE_WORKSPACE' | 'WHATSAPP_BUSINESS' | 'PAWAPAY_MOBILE_MONEY' | 'AFRICAS_TALKING_SMS' | 'PHONE_SMS_GATEWAY' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD';
 export const CONNECTIONS_CHANGED = 'enerlectra:connections-changed';
 export type ConnectionSetupProvider = 'GOOGLE_WORKSPACE' | 'WHATSAPP_BUSINESS';
 type Scope = { userId: string; organizationId: string };

@@ -134,3 +134,7 @@
 .connections-center .connection-history .connection-row:first-of-type{border-top:0}
 .connections-center .connection-history .field-wrap{margin-top:10px}
 .connections-center .tools-assurance{margin-top:16px}
+.equipment-found{list-style:none;margin:10px 0 0;padding:0}
+.equipment-found .connection-row:first-child{border-top:0}
+.equipment-account p{margin:0}
+.connections-center .equipment-found-panel{margin-top:16px}
