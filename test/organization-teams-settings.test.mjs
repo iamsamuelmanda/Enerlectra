@@ -42,5 +42,5 @@ test('team workflows are exposed through the canonical server and People & Acces
   assert.match(ui, /Add organisation member/);
   assert.match(ui, /Team lead/);
   assert.match(ui, /Archive team/);
-  assert.match(ui, /does not grant additional organisation permissions/);
+  assert.match(ui, /does not change what someone can see or do/);
 });
