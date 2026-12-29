@@ -470,12 +470,13 @@ test('Google consent returns to Settings without code/state and only the startin
   let rejectExchange=false;
   let exchangedSubject='fixture-subject';
   let grantedSheets=false;
+  let grantedScopes=null;
   t.mock.method(googleWorkspaceAdapter,'authorize',async ({authorizationCode,codeVerifier})=>{
     assert.equal(authorizationCode,'test-sensitive-authorization-code');
     assert.ok(codeVerifier);
     exchange++;
     if (rejectExchange) return {status:'FAILED'};
-    return {status:'CONNECTED',providerIdentity:{subject:exchangedSubject}, credentialRef:'{"access_token":"fixture-secret"}', grantedScopes:['https://www.googleapis.com/auth/gmail.readonly', ...(grantedSheets ? ['https://www.googleapis.com/auth/spreadsheets.readonly'] : [])]};
+    return {status:'CONNECTED',providerIdentity:{subject:exchangedSubject,...(grantedScopes?{email:'office@example.test',emailVerified:true}:{})}, credentialRef:'{"access_token":"fixture-secret"}', grantedScopes:grantedScopes??['https://www.googleapis.com/auth/gmail.readonly', ...(grantedSheets ? ['https://www.googleapis.com/auth/spreadsheets.readonly'] : [])]};
   });
   const router=createIntegrationConnectionsRouter(auth,service);
   const call=async (path,method,body={},query={})=>{
@@ -578,6 +579,39 @@ test('Google consent returns to Settings without code/state and only the startin
   assert.ok(row.configuration.granted_provider_scopes.includes('https://www.googleapis.com/auth/spreadsheets.readonly'));
   const downgrade = await call('/:connectionId/google/oauth-url','post',{});
   assert.equal(downgrade.body.code,'GOOGLE_CONNECTION_RELOAD_REQUIRED');
+  // Calendar: offered only when switched on; adding it later keeps the account and everything already allowed.
+  const CALENDAR='https://www.googleapis.com/auth/calendar.events.owned', SEND='https://www.googleapis.com/auth/gmail.send', READ='https://www.googleapis.com/auth/gmail.readonly', SHEETS='https://www.googleapis.com/auth/spreadsheets.readonly';
+  const addCalendar=async(attempt,capabilities=['gmail_read','calendar'])=>{
+    const started=await call('/:connectionId/google/oauth-url','post',{attemptId:attempt,capabilities});
+    if(started.code!==200)return started;
+    const url=new URL(started.body.authorizationUrl);
+    await call('/oauth/google/callback','get',{}, {state:url.searchParams.get('state'),code:'test-sensitive-authorization-code'});
+    return {...await call('/:connectionId/google/complete','post',{attemptId:attempt}),scopes:url.searchParams.get('scope').split(' ')};
+  };
+  const flags=['PLATFORM_GOOGLE_CALENDAR_ENABLED','PLATFORM_GMAIL_SEND_ENABLED'], priorFlags=flags.map(name=>process.env[name]);
+  t.after(()=>flags.forEach((name,i)=>priorFlags[i]===undefined?delete process.env[name]:process.env[name]=priorFlags[i]));
+  flags.forEach(name=>delete process.env[name]);
+  assert.equal((await addCalendar(id(40))).body.code,'GOOGLE_CAPABILITIES_NOT_ENABLED');
+  flags.forEach(name=>process.env[name]='true');
+  grantedScopes=[READ,CALENDAR];
+  assert.equal((await addCalendar(id(41))).body.code,'GOOGLE_CALENDAR_CONSENT_MISMATCH','Losing Sheets access is refused');
+  grantedScopes=[READ,SHEETS];
+  assert.equal((await addCalendar(id(42))).body.code,'GOOGLE_CALENDAR_CONSENT_MISMATCH','Calendar left unticked');
+  grantedScopes=[READ,SHEETS,CALENDAR];
+  const added=await addCalendar(id(43));
+  assert.deepEqual([added.code,added.body.connected,added.scopes.includes(CALENDAR)],[200,true,true]);
+  assert.ok(row.configuration.granted_provider_scopes.includes(CALENDAR));
+  // First sign-in asks for everything once. What the person leaves unticked stays off, and the rest still connects.
+  const settled={...row};
+  for(const [n,scopes,sends] of [[44,[READ,SEND,CALENDAR],true],[45,[READ],false]]){
+    Object.assign(row,{configuration:{},credential_ciphertext:null,sync_status:'PENDING_AUTH'});
+    grantedScopes=scopes;
+    const first=await addCalendar(id(n),['gmail_read','gmail_send','calendar']);
+    assert.equal(first.body.connected,true,JSON.stringify(first.body));
+    assert.equal(row.configuration.gmail_send_authorized_subject,sends?'fixture-subject':undefined);
+    assert.deepEqual(row.configuration.granted_provider_scopes,scopes);
+  }
+  Object.assign(row,settled); grantedScopes=null;
   let metaCalls=0;
   t.mock.method(globalThis,'fetch',async()=>{metaCalls++; return new Response('{}',{status:400});});
   const crossProvider = await call('/whatsapp/embedded-signup/callback','post',{state,code:'test-code',wabaId:'12345'});

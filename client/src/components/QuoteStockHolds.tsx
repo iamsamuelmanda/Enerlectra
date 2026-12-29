@@ -1,3 +1,4 @@
+import { plainTime } from '@/lib/calendar-days';
 import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
 import {apiGet,apiPost} from '@/lib/api';
 import type {SalesLine,StockLocation} from '@/lib/operational-api';
@@ -51,7 +52,7 @@ export default function QuoteStockHolds({quoteId,status,lines,locations,onChange
       const active=['SENT','ACCEPTED'].includes(status)&&!hold.released_at&&!hold.invalidated_at&&Date.parse(hold.expires_at)>Date.now();
       return <li key={hold.id}>
         <span>{hold.quantity} × {products.find(([id])=>id===hold.product_id)?.[1]??'Stock item'} · {locations.find(location=>location.id===hold.location_id)?.name??'Stock location'}</span>
-        <span>{active?' Held until '+new Date(hold.expires_at).toLocaleString('en-GB'):' No longer held'}</span>
+        <span>{active?' Held until '+plainTime(hold.expires_at):' No longer held'}</span>
         {active&&canReserve&&<button type="button" className="button button-light" onClick={()=>setReleasing(hold.id)}>Release stock</button>}
       </li>;
     })}</ul>

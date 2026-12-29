@@ -9,7 +9,7 @@ const id=n=>'aaaaaaaa-0000-4000-8000-'+String(n).padStart(12,'0');
 const [org,customer,site,quoteId,linkId,invoiceId,installId,productId]=[1,2,3,4,5,6,7,8].map(id);
 const user={id:id(9),aud:'authenticated',role:'authenticated',email:'owner@example.test',app_metadata:{},user_metadata:{}};
 const session={access_token:'fixture-token',refresh_token:'fixture-refresh',expires_at:Math.floor(Date.now()/1000)+3600,token_type:'bearer',user};
-const permissions=['organization.read','organization.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read','communication.read','communication.send','relationship.read','relationship.write'];
+const permissions=['organization.read','organization.manage','payments.manage','sales.read','sales.write','customer.read','customer.write','site.read','site.write','work.read','work.execute','asset.read','stock.read','situation.read','communication.read','communication.send','relationship.read','relationship.write'];
 const keys=['SALES','INSTALLATION','COLLECTIONS','CUSTOMER_MANAGEMENT','SITE_MANAGEMENT','STOCK','FIELD_SERVICE'];
 const browser=await chromium.launch({...(process.env.BROWSER_PATH?{executablePath:process.env.BROWSER_PATH}:{}),args:['--no-sandbox']});
 try{

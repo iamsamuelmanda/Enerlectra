@@ -18,7 +18,7 @@ const caseId = '7a44cf17-9b42-4369-9b29-554e984d49c7';
 const siteId = '23fa2c4b-826e-45f5-b137-7bfc07bcd3e8';
 const user = { id: '79386309-8b53-4718-a16d-56159c57d568', aud: 'authenticated', role: 'authenticated', email: 'owner@example.test', app_metadata: {}, user_metadata: {} };
 const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user };
-const permissions = ['organization.read', 'organization.manage', 'communication.read', 'communication.send', 'customer.read', 'customer.write', 'site.read', 'site.write', 'work.read', 'work.execute', 'work.assign', 'situation.read', 'asset.read', 'relationship.read','sales.read','sales.write','stock.read','stock.write','purchasing.read','purchasing.write','observation.read','observation.write'];
+const permissions = ['organization.read', 'organization.manage','payments.manage', 'communication.read', 'communication.send', 'customer.read', 'customer.write', 'site.read', 'site.write', 'work.read', 'work.execute', 'work.assign', 'situation.read', 'asset.read', 'relationship.read','sales.read','sales.write','stock.read','stock.write','purchasing.read','purchasing.write','observation.read','observation.write'];
 const keys = ['CUSTOMER_SUPPORT', 'SITE_MANAGEMENT', 'CUSTOMER_MANAGEMENT', 'FIELD_SERVICE', 'PAYMENT_RECONCILIATION', 'COLLECTIONS','STOCK','SALES'];
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 

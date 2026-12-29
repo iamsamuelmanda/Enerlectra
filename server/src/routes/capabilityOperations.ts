@@ -1,3 +1,5 @@
+import { followJobOnCalendar, isPlanned } from '../services/calendarJobs.js';
+import { googleCalendarEnabled } from '../services/googleCalendar.js';
 import {createPaygOpsPilotCaseReader} from '../services/paygOpsPilotCaseReader.js';
 import {hasCurrentPaymentReviewCue} from '../services/paymentReconciliationCandidate.js';
 import {PORTFOLIO_METRICS,validPortfolioDimensions,runPortfolioMetrics,type PortfolioFilters} from '../services/portfolioReporting.js';
@@ -17,6 +19,7 @@ import {Router,type Request,type Response} from 'express';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {createTenantContextResolver,TenantContextError} from '../platform/tenant/resolver.js';
 import {listNativeResponsibilities,nativeResponsibilityAssignmentColumn} from '../services/nativeResponsibilities.js';
+import {loadMonitoringAttention} from '../services/monitoringAttention.js';
 import {monitoringAlertNextStep, MONITORING_NEXT_STEPS as monitoringNextStep, monitoringAlertOutcomeMeaning} from '../services/monitoringAlertGuidance.js';
 import {NATIVE_RECORD_DOMAINS as D} from '../services/nativeRecordDomains.js';
 import {ACCEPTED_QUOTE_DETAILS_KEY,normalizeAcceptedQuote,prepareAcceptedQuoteLink,readAcceptedQuoteHistory,type AcceptedQuote} from '../services/acceptedQuoteHandoff.js';
@@ -99,6 +102,8 @@ function validPaymentAmount(value:unknown, allowZero=false):value is number {
   && (allowZero ? value>=0 : value>0) && value<1e12
   && Number(value.toFixed(2))===value;
 }
+// The same role words the Team page uses.
+const TEAM_ROLE_WORDS:Record<string,string>={Operator:'Operations coordinator',Technician:'Field technician',Finance:'Finance & collections'};
 export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb:SupabaseClient){
  const router=Router(),resolver=createTenantContextResolver(authDb);
  router.use('/contracts/:contractId/payment-terms',createContractPaymentsRouter(authDb,serviceDb));
@@ -465,7 +470,8 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
     const roles=(row.membership_roles??[]) as {is_primary:boolean;roles:{name?:string}|null}[];
     const role=roles.find(binding=>binding.is_primary)?.roles?.name??
       roles.map(binding=>binding.roles?.name).filter((name):name is string=>!!name).sort()[0]??'';
-    return {actorId:row.actor_id,name,role,email,label:role?name+' · '+role:name};
+    const shownRole=TEAM_ROLE_WORDS[role]??role;
+    return {actorId:row.actor_id,name,role,email,label:shownRole?name+' · '+shownRole:name};
   });
   const seen=new Map<string,number>();for(const m of members)seen.set(m.label,(seen.get(m.label)??0)+1);
   for(const m of members)if((seen.get(m.label)??0)>1&&m.email&&m.name!==m.email)m.label=m.label+' · '+m.email;
@@ -599,22 +605,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
  router.get('/monitoring/attention',async(req,res)=>{
   try{
    const t=await ctx(req);if(!gate(t,'MONITORING','read',res))return;
-   const alerts=()=>serviceDb.from('monitoring_alerts').select('id,title,status,severity,observed_at')
-    .eq('organization_id',t.organizationId).in('status',Object.keys(monitoringNextStep))
-    .order('observed_at',{ascending:false}).order('id').limit(6);
-   const canRoute=t.permissions.includes('work.assign')&&t.permissions.includes('work.execute');
-   const [mine,routing]=await Promise.all([
-    alerts().eq('owner_id',t.actorId),
-    canRoute?alerts().is('owner_id',null):Promise.resolve({data:[],error:null}),
-   ]);
-   if(mine.error||routing.error)throw mine.error??routing.error;
-   const project=(rows:NonNullable<typeof mine.data>,queue:boolean)=>rows.slice(0,5).map(row=>({
-    id:row.id,title:row.title,status:row.status,severity:row.severity,observedAt:row.observed_at,
-    nextStep:monitoringAlertNextStep(row.status,queue?null:t.actorId,t.permissions,t.actorId),
-    href:'/workspace/capabilities/MONITORING?recordId='+encodeURIComponent(row.id),
-   }));
-   return res.json({organizationId:t.organizationId,items:project(mine.data??[],false),more:(mine.data??[]).length>5,
-    ...(canRoute?{routing:{items:project(routing.data??[],true),more:(routing.data??[]).length>5}}:{})});
+   return res.json(await loadMonitoringAttention(serviceDb,t));
   }catch(e){
    if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);
    return err(res,503,'Monitoring alerts are temporarily unavailable','MONITORING_ATTENTION_UNAVAILABLE');
@@ -1053,7 +1044,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   const {data:org,error:orgError}=await serviceDb.from('organizations').select('name').eq('id',t.organizationId).maybeSingle();
   if(orgError)throw orgError;
   const obligations=new Map<string,{id:string;title:string;status:string;currency:string;paid:number;remaining:number}>();
-  if(t.permissions.includes('organization.manage')&&t.operatingContext.capabilities.includes('COLLECTIONS')){
+  if(t.permissions.includes('payments.manage')&&t.operatingContext.capabilities.includes('COLLECTIONS')){
    const owed=await serviceDb.from('collection_obligations').select('id,description,status,amount_due,amount_allocated,currency').eq('organization_id',t.organizationId).eq('customer_id',customerId).order('created_at',{ascending:false}).limit(100);
    if(owed.error)throw owed.error;
    for(const row of owed.data??[]){const paid=Number(row.amount_allocated);obligations.set(row.id,{id:row.id,title:row.description,status:row.status,currency:row.currency,paid,remaining:(Math.round(Number(row.amount_due)*100)-Math.round(paid*100))/100});}
@@ -1252,6 +1243,14 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   }
   return res.status(200).json({batchId:body.batchId,imported,skipped,failed,verified,reversed,review,rows:results});
  }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not import the settlement statement','PAYMENT_RECONCILIATION_IMPORT_FAILED');}});
+ // The calendar follows the job. It runs after the job is saved: Google being slow or away never holds up or undoes a save.
+ router.use('/:capability/records/:id',(req,res,next)=>{
+  const k=keyOf(req.params.capability),organizationId=req.header('x-organization-id');
+  if(req.method==='PATCH'&&k&&isPlanned(k)&&organizationId&&googleCalendarEnabled(organizationId))res.on('finish',()=>{
+   if(res.statusCode<300)followJobOnCalendar(serviceDb,organizationId,k,String(req.params.id)).catch(()=>{/* The calendar shows this job as having a different time, with a button to update it. */});
+  });
+  next();
+ });
  router.get('/:capability/records',async(req,res)=>{try{const t=await ctx(req),k=keyOf(req.params.capability);if(!k)return err(res,404,'Unknown capability','CAPABILITY_UNKNOWN');if(!gate(t,k,'read',res))return;const page=Number(req.query.page??1),pageSize=Number(req.query.pageSize??50),status=typeof req.query.status==='string'?req.query.status.trim():'';const search=typeof req.query.q==='string'?req.query.q.trim().slice(0,120):'';const recordId=typeof req.query.recordId==='string'?req.query.recordId:'';if(recordId&&!UUID.test(recordId))return err(res,400,'Invalid record link','CAPABILITY_RECORD_ID_INVALID');if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>100)return err(res,422,'Page must be positive and page size must be between 1 and 100','CAPABILITY_PAGE_INVALID');if(status&&!STATUSES[k].includes(status))return err(res,422,'Choose a valid status for this workspace','CAPABILITY_STATUS_FILTER_INVALID');let query:any=serviceDb.from(D[k].table).select('*',{count:'exact'}).eq('organization_id',t.organizationId).order('created_at',{ascending:false});if(recordId)query=query.eq('id',recordId);const visitScope=k==='FIELD_SERVICE'?fieldVisitAssigneeScope(t):null;if(visitScope)query=query.eq('assigned_to',visitScope);if(status)query=query.eq('status',status);if(search)query=query.ilike('title','%'+search.replace(/[\\%_]/g,'\\$&')+'%');const {data,error,count}=await query.range((page-1)*pageSize,page*pageSize-1);if(error)throw error;let records=data??[];if(k==='MONITORING'&&records.length){const links=await serviceDb.from('monitoring_alert_work_links').select('monitoring_alert_id,work_item_id').eq('organization_id',t.organizationId).in('monitoring_alert_id',records.map((record:any)=>record.id));if(links.error)throw links.error;const linked=new Map((links.data??[]).map((link:any)=>[link.monitoring_alert_id,link.work_item_id]));records=records.map((record:any)=>({...record,linked_work_item_id:linked.get(record.id)??null,next_step:monitoringAlertNextStep(record.status,record.owner_id,t.permissions,t.actorId),monitoring_outcome_meaning:monitoringAlertOutcomeMeaning(record.status)}));}if(k==='FIELD_SERVICE'&&records.length&&t.permissions.includes('customer.read')){const visibleSources=['CUSTOMER_SUPPORT','WARRANTY'].filter(key=>t.operatingContext.capabilities.includes(key));if(visibleSources.length){const result=await serviceDb.from('service_case_field_visits').select('field_service_order_id,source_capability,source_record_id').eq('organization_id',t.organizationId).in('source_capability',visibleSources).in('field_service_order_id',records.map((record:any)=>record.id));if(result.error)throw result.error;const sources=new Map((result.data??[]).map((link:any)=>[link.field_service_order_id,{capabilityKey:link.source_capability,recordId:link.source_record_id}]));records=records.map((record:any)=>({...record,service_case_source:sources.get(record.id)??null}));}}if(k==='PAYMENT_RECONCILIATION'&&recordId&&records.length===1&&await hasCurrentPaymentReviewCue(serviceDb,t,records[0]).catch(()=>false)){
   records=[{...records[0],ellie_payment_review_cue:true}];
  }return res.json({capability:k,actorId:t.actorId,records,page,pageSize,total:count??0});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not list capability records','CAPABILITY_LIST_FAILED');}});
@@ -1432,7 +1431,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
     .order('performed_at', {ascending:false}).order('id', {ascending:false}).range((page-1)*20, page*20-1);
    if (result.error) throw result.error;
    // Say before the form is filled in that the person who ran the tests cannot accept them.
-   let acceptance: 'ALLOWED' | 'SOMEONE_ELSE' | null = null;
+   let acceptance: 'ALLOWED' | 'SOMEONE_ELSE' | 'OWNER' | null = run.data.status === 'PASSED' ? 'OWNER' : null;
    if (run.data.status === 'PASSED' && tenant.permissions.includes('organization.manage')) {
     const own = await serviceDb.from('commissioning_test_results').select('id')
      .eq('organization_id', tenant.organizationId).eq('commissioning_run_id', req.params.id).eq('performed_by', tenant.actorId).limit(1);

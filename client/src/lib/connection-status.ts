@@ -11,6 +11,15 @@ export type ConnectionStatusInput = {
 const GMAIL_READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 const SHEETS_READ_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
 
+/** Google ended the saved permission. Only signing in again fixes it; trying to sync again does not. */
+export const GOOGLE_SIGN_IN_AGAIN_CODES: ReadonlySet<string> = new Set([
+  'CREDENTIAL_EXPIRED', 'CREDENTIAL_REVOKED', 'GOOGLE_REFRESH_FAILED', 'GOOGLE_REFRESH_TOKEN_MISSING',
+]);
+export function googleSignInNeeded(connection: ConnectionStatusInput): boolean {
+  return connection.provider_key === 'GOOGLE_WORKSPACE' && connection.status === 'ACTIVE' &&
+    connection.sync_status === 'ERROR' && GOOGLE_SIGN_IN_AGAIN_CODES.has(connection.last_error_code ?? '');
+}
+
 function hasOnlySheetsAccess(connection: ConnectionStatusInput): boolean {
   const scopes = connection.configuration?.granted_provider_scopes;
   return Array.isArray(scopes) && scopes.includes(SHEETS_READ_SCOPE) && !scopes.includes(GMAIL_READ_SCOPE);
@@ -39,6 +48,11 @@ export function connectionStatusLabel(connection: ConnectionStatusInput): string
     }
     return 'Setup in progress';
   }
+  if (connection.provider_key === 'PAWAPAY_MOBILE_MONEY') {
+    if (connection.authorization_required) return 'Add your API token';
+    if (connection.configuration?.account_verified !== true) return 'Token not checked yet';
+    return connection.configuration?.environment === 'production' ? 'Ready to request payments' : 'Ready · test money only';
+  }
   if (connection.authorization_required) return 'Finish sign-in';
 
   const google = connection.provider_key === 'GOOGLE_WORKSPACE';
@@ -47,15 +61,16 @@ export function connectionStatusLabel(connection: ConnectionStatusInput): string
 
   if (google && identity) {
     // Pending consent can retain an earlier sync error from the existing account.
-    if (connection.sync_status === 'PENDING_AUTH') return 'Google account linked · access update unfinished';
-    if (error === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'Google account linked · Gmail setup needed';
-    if (error === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Google account linked · Gmail unavailable';
-    if (error === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Google account linked · admin approval needed';
-    if (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? '')) return 'Google account linked · sync needs attention';
-    if (hasOnlySheetsAccess(connection)) return 'Google account linked · Sheets access approved';
-    if (connection.sync_status === 'HEALTHY') return 'Google account linked · Gmail ready';
-    if (connection.sync_status === 'CONNECTED') return 'Google account linked · first sync needed';
-    return 'Google account linked';
+    if (connection.sync_status === 'PENDING_AUTH') return 'Google sign-in not finished';
+    if (googleSignInNeeded(connection)) return 'Google access ended';
+    if (error === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'Connected · Gmail needs setting up';
+    if (error === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Connected · Gmail unavailable';
+    if (error === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Connected · your Google administrator must approve this';
+    if (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? '')) return 'Connected · needs attention';
+    if (hasOnlySheetsAccess(connection)) return 'Connected · Google Sheets ready';
+    if (connection.sync_status === 'HEALTHY') return 'Connected · Gmail ready';
+    if (connection.sync_status === 'CONNECTED') return 'Connected · getting your messages';
+    return 'Connected';
   }
 
   if (identity && (error || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? ''))) return 'Account connected · sync needs attention';
@@ -80,6 +95,13 @@ export function connectionStatusDetail(connection: ConnectionStatusInput): strin
       ? 'Payment reminders and warranty notices go to customers by SMS from your Africa’s Talking account.'
       : 'Messages go to the Africa’s Talking test sandbox only. Switch to live once your sender ID is approved.';
   }
+  if (connection.provider_key === 'PAWAPAY_MOBILE_MONEY') {
+    if (connection.authorization_required) return 'Add the API token from your pawaPay account to start requesting payments.';
+    if (connection.configuration?.account_verified !== true) return 'pawaPay has not confirmed the saved token yet. Check it before requesting payments.';
+    return connection.configuration?.environment === 'production'
+      ? 'Customers can pay you by mobile money through your own pawaPay account.'
+      : 'This is a pawaPay test account. No real money moves until you add a live token.';
+  }
   if (connection.authorization_required) return 'Finish signing in before this tool can read records.';
   if (connection.provider_key === 'GOOGLE_WORKSPACE' && connection.sync_status === 'PENDING_AUTH') {
     return hasAccountIdentity(connection)
@@ -87,13 +109,13 @@ export function connectionStatusDetail(connection: ConnectionStatusInput): strin
       : 'Finish Google sign-in to connect an account. Gmail hasn’t been checked yet.';
   }
   const code = connection.last_error_code ?? '';
-  if (code === 'GOOGLE_GMAIL_API_NOT_ENABLED') return "At the last sync, Google reported the Gmail API was disabled for this connection’s project. If the API is now enabled, try syncing again. If it still fails, ask an administrator to check which Google Cloud project this connection uses.";
+  if (code === 'GOOGLE_GMAIL_API_NOT_ENABLED') return 'At the last sync, Google reported that Gmail was switched off by a setting on Enerlectra’s side, not yours. Try syncing again. If it still fails, email hello@enerlectra.com.';
   if (code === 'GOOGLE_GMAIL_ACCOUNT_NOT_ENABLED') return 'Google reports that Gmail is unavailable for this account. Ask your Workspace administrator to check Gmail access, then sync again.';
   if (code === 'GOOGLE_GMAIL_SCOPE_REQUIRED') return 'Gmail read access has not been approved for this account. Choose Review Google access and approve Gmail messages (read only).';
-  if (code === 'GOOGLE_DRIVE_API_NOT_ENABLED') return "Enerlectra's Google Cloud project has not enabled the Drive API.";
-  if (code === 'GOOGLE_SHEETS_API_NOT_ENABLED') return "Enerlectra's Google Cloud project has not enabled the Sheets API.";
+  if (code === 'GOOGLE_DRIVE_API_NOT_ENABLED') return 'Google turned down access to Drive because of a setting on Enerlectra’s side, not yours. Email hello@enerlectra.com.';
+  if (code === 'GOOGLE_SHEETS_API_NOT_ENABLED') return 'Google turned down access to Sheets because of a setting on Enerlectra’s side, not yours. Email hello@enerlectra.com.';
   if (code === 'GOOGLE_ACCESS_BLOCKED_BY_ADMIN') return 'Your Workspace policy blocks Enerlectra. Ask your administrator to allow this app.';
-  if (code === 'CREDENTIAL_EXPIRED' || code === 'GOOGLE_REFRESH_FAILED') return 'Google sign-in has expired. Choose Review Google access to reconnect.';
+  if (GOOGLE_SIGN_IN_AGAIN_CODES.has(code)) return 'Google has ended Enerlectra’s access, so new email isn’t coming in. Email already here is safe.';
   if (connection.sync_status === 'PENDING_AUTH' && hasAccountIdentity(connection)) return 'Your Google account remains linked. A previous access update did not finish; try syncing with the existing access or review Google access again.';
   if (connection.sync_status === 'PENDING_AUTH') return 'Finish signing in with the account your organisation wants to connect.';
   if (connection.sync_status === 'HEALTHY') return 'This connection is working and its supported records have synchronized.';
@@ -114,7 +136,9 @@ export function connectionScopeLabel(scope: unknown): string {
     'https://www.googleapis.com/auth/drive.metadata.readonly': 'Drive file details · read only',
     'https://www.googleapis.com/auth/drive.readonly': 'Google Drive files · read only',
     'https://www.googleapis.com/auth/drive.file': 'Files selected for Enerlectra',
-    'https://www.googleapis.com/auth/spreadsheets.readonly': 'Google Sheets contents · read only',
+    'https://www.googleapis.com/auth/calendar.events.owned': 'Your Google calendars · see and plan',
+    'https://www.googleapis.com/auth/gmail.send': 'Gmail · send email',
+    'https://www.googleapis.com/auth/spreadsheets.readonly': 'Google Sheets · read',
   };
   return known[scope] ?? `Other approved access: ${scope}`;
 }
@@ -127,9 +151,9 @@ export function gmailSetupRequired(connection: { missingRequirements: string[]; 
 
 export function connectedReaderError(error: unknown): string {
   if ((error as { code?: unknown } | null)?.code === 'INTEGRATION_CREDENTIALS_MISSING') {
-    return 'Finish Google sign-in in Connected tools before syncing messages.';
+    return 'Finish Google sign-in in Settings, Connections, before getting messages.';
   }
-  return 'Could not load messages. Check the connection in Connected tools, then try again.';
+  return 'Could not load messages. Check it in Settings, Connections, then try again.';
 }
 
 /** Received history remains readable while an authorized import is pending or degraded. */

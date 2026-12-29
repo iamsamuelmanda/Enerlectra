@@ -9,7 +9,7 @@ test('marketplace catalogue treats each provider ecosystem as one connection wit
   assert.equal(google.existingAccountRequired, true);
   assert.equal(google.accountCreationByEnerlectra, false);
   assert.equal(google.capabilities.find(item => item.key === 'gmail_read')?.availability, 'AVAILABLE');
-  for (const key of ['sheets_read', 'drive_file_access', 'docs_read', 'calendar_read']) {
+  for (const key of ['sheets_read', 'drive_file_access', 'docs_read', 'calendar']) {
     assert.equal(google.capabilities.find(item => item.key === key)?.availability, 'PLANNED');
   }
 });
@@ -67,6 +67,7 @@ test('the primary categories are ordered and every public tool has exactly one v
   assert.deepEqual(Object.fromEntries(integrations.map(p => [p.providerKey, p.category])), {
     GOOGLE_WORKSPACE: 'MESSAGING', PAYGOPS: 'PAYGO_CREDIT_OPERATIONS', WHATSAPP_BUSINESS: 'MESSAGING',
     FLUTTERWAVE: 'MOBILE_MONEY', ODOO: 'ACCOUNTING_ERP', SOLARMAN: 'ASSET_MONITORING', OPENSOLAR: 'SOLAR_DESIGN', MCP_APP: 'OTHER_APPS',
+    AFRICAS_TALKING_SMS: 'MESSAGING', PHONE_SMS_GATEWAY: 'MESSAGING', PAWAPAY_MOBILE_MONEY: 'MOBILE_MONEY',
   });
   assert.equal(new Set(integrations.map(p=>p.providerKey)).size, integrations.length);
   for (const provider of integrations) {

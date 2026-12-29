@@ -502,7 +502,8 @@ export function createStockRouter(db: SupabaseClient): Router {
       if (locationRows.error) throw locationRows.error;
       const products = new Map((productRows.data ?? []).map((p: any) => [String(p.sku).trim().toLowerCase(), p]));
       const locations = new Map((locationRows.data ?? []).map((l: any) => [String(l.name).trim().toLowerCase(), l]));
-      const results: { row: number; sku: string; product: 'created' | 'existing' | 'failed'; received?: number; error?: string }[] = [];
+      const results: { row: number; sku: string; product: 'created' | 'existing' | 'failed'; received?: number; kept?: boolean; error?: string }[] = [];
+      const receivedNow = new Set<string>();
       for (const [index, raw] of (b.rows as any[]).entries()) {
         const row = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
         const sku = text(row.sku, 64), name = text(row.name, 200);
@@ -534,6 +535,15 @@ export function createStockRouter(db: SupabaseClient): Router {
             if (error) throw error;
             location = data; locations.set(locationName.toLowerCase(), data);
           }
+          // A sheet is often updated and brought in again. Stock already counted at this location has moved
+          // since, so its count here stays as it is instead of being added a second time.
+          const place = product.id + ':' + location.id;
+          if (result.product === 'existing' && !receivedNow.has(place)) {
+            const { data: level, error: levelError } = await db.from('stock_levels').select('product_id').eq('organization_id', t.organizationId)
+              .eq('product_id', product.id).eq('location_id', location.id).maybeSingle();
+            if (levelError) throw levelError;
+            if (level) { result.kept = true; continue; }
+          }
           const serials = Array.isArray(row.serialNumbers) ? row.serialNumbers.filter((s: unknown) => typeof s === 'string' && s.trim()) : [];
           const digest = crypto.createHash('sha256').update(t.organizationId + ':' + b.importId + ':' + index).digest('hex');
           const movementId = [digest.slice(0, 8), digest.slice(8, 12), '5' + digest.slice(13, 16), ((parseInt(digest[16], 16) & 3) | 8).toString(16) + digest.slice(17, 20), digest.slice(20, 32)].join('-');
@@ -544,6 +554,7 @@ export function createStockRouter(db: SupabaseClient): Router {
             result.error = hit ? hit[2] : 'Could not record the opening stock';
             continue;
           }
+          receivedNow.add(place);
           result.received = quantity;
         } catch (rowError) {
           result.error = (rowError as any)?.code === '23505' ? 'This SKU or location name is already used' : 'Could not save this row';

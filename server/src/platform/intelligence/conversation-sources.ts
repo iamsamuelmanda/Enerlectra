@@ -2,6 +2,7 @@ import { searchWorkspaceRecords, type WorkspaceSearchHit } from '../../services/
 import { parseRecordLookupReference, recordLookupReference } from './conversation-record-lookup.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NATIVE_RECORD_DOMAINS } from '../../services/nativeRecordDomains.js';
+import { parseAttentionReference } from '../../services/ellieAttention.js';
 import { monitoringAlertNextStep } from '../../services/monitoringAlertGuidance.js';
 
 type SavedTurn = { role: string; metadata?: unknown };
@@ -29,7 +30,7 @@ function referenceIds(turn: SavedTurn, includeRecordLinks: boolean): string[] {
   const metadata = turn.metadata as Record<string, unknown>;
   const used = Array.isArray(metadata.evidenceUsed) ? metadata.evidenceUsed : [];
   const ids = [metadata.targetSituationId, ...used.slice(0, 30)]
-    .filter((id): id is string => typeof id === 'string' && (uuid.test(id) || (includeRecordLinks && metadata.recordLookup === true && parseRecordLookupReference(id) !== null) || (id.startsWith(monitoringPrefix) && uuid.test(id.slice(monitoringPrefix.length)))));
+    .filter((id): id is string => typeof id === 'string' && (uuid.test(id) || (metadata.attentionList === true && parseAttentionReference(id) !== null) || (includeRecordLinks && metadata.recordLookup === true && parseRecordLookupReference(id) !== null) || (id.startsWith(monitoringPrefix) && uuid.test(id.slice(monitoringPrefix.length)))));
   const refs = [...new Set(ids.map(id => id.startsWith(monitoringPrefix) || parseRecordLookupReference(id) ? id.toLowerCase().replace(/^native:monitoring:/, monitoringPrefix) : id))];
   return [...refs.filter(id => id.startsWith(monitoringPrefix)), ...refs.filter(id => !id.startsWith(monitoringPrefix))].slice(0, referenceLimit);
 }
@@ -79,6 +80,34 @@ export async function attachConversationSources<T extends SavedTurn>(
     }))).flat().map(workspaceRecordSource);
   }
 
+  // Items from an attention answer. Each area's own table and permission decide what can still be opened.
+  async function lookupAttention() {
+    const wanted = new Map<string, string[]>();
+    for (const ref of selected.slice(0, lookupLimit)) {
+      const item = parseAttentionReference(ref);
+      if (item) wanted.set(item.capability, [...(wanted.get(item.capability) ?? []), item.id]);
+    }
+    return (await Promise.all([...wanted].map(async ([capability, recordIds]) => {
+      if (!tenant.operatingContext?.capabilities.includes(capability)) return [];
+      const quotes = capability === 'SALES';
+      const domain = quotes ? { table: 'quotes', read: 'sales.read' }
+        : NATIVE_RECORD_DOMAINS[capability as keyof typeof NATIVE_RECORD_DOMAINS];
+      if (!domain || !tenant.permissions.includes(domain.read)) return [];
+      // A payment title can hold private details, so it is never read here.
+      const titled = capability === 'PAYMENT_RECONCILIATION' ? null : quotes ? 'quote_number' : 'title';
+      try {
+        const { data, error } = await db.from(domain.table).select('id,status' + (titled ? ',' + titled : ''))
+          .eq('organization_id', tenant.organizationId).in('id', recordIds);
+        if (error) return [];
+        return ((data ?? []) as unknown as Array<Record<string, string | null>>).map(row => ({
+          ref: 'attention:' + capability + ':' + row.id, kind: 'record' as const, id: String(row.id), status: row.status ?? '', updatedAt: null,
+          title: quotes ? 'Quote ' + row.quote_number : (titled && row[titled]) || 'Payment check',
+          href: '/workspace/capabilities/' + capability + '?' + (quotes ? 'quoteId=' : 'recordId=') + row.id,
+        }));
+      } catch { return []; }
+    }))).flat();
+  }
+
   async function lookup(kind: LegacySourceKind): Promise<SourceRecord[]> {
     const isSituation = kind === 'SITUATION';
     // A situation card opens the operational queue detail, which also requires work.read.
@@ -114,13 +143,14 @@ export async function attachConversationSources<T extends SavedTurn>(
     }
   }
 
-  const [situations, work, monitoring, visibility] = await Promise.all([lookup('SITUATION'), lookup('WORK'), lookupMonitoring(), lookupVisibility()]);
-  const records = new Map<string, SourceRecord | ReturnType<typeof workspaceRecordSource>>(
+  const [situations, work, monitoring, visibility, attention] = await Promise.all([lookup('SITUATION'), lookup('WORK'), lookupMonitoring(), lookupVisibility(), lookupAttention()]);
+  const records = new Map<string, SourceRecord | ReturnType<typeof workspaceRecordSource> | Omit<typeof attention[number], 'ref'>>(
     [...work, ...situations, ...monitoring].map(record => [
       record.kind === 'MONITORING' ? monitoringPrefix + record.id : record.id, record,
     ]),
   );
   visibility.forEach(record => records.set(recordLookupReference(record), record));
+  attention.forEach(({ ref, ...record }) => records.set(ref, record));
   return turns.map((turn, index) => {
     const sources = candidates[index].flatMap(id => records.get(id) ?? []);
     return { ...turn, sources, sourcesUnavailable: sources.length < candidates[index].length };

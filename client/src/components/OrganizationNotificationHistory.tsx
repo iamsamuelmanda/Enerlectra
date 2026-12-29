@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CheckCheck } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { defaultPersonalPreferences, formatUserDateTime, readPersonalPreferences } from '@/lib/personal-preferences';
-import { notificationRecordPath, type WorkspaceNotificationFeed } from '@/lib/workspace-notifications';
+import { notificationRecordLink, type WorkspaceNotificationFeed } from '@/lib/workspace-notifications';
 import { NotificationFeedStatus } from './WorkspaceNotificationBell';
 
 export default function OrganizationNotificationHistory({ feed, onRetryAccess }: {
@@ -22,19 +22,19 @@ export default function OrganizationNotificationHistory({ feed, onRetryAccess }:
   return <section className="panel workspace-notification-history" aria-labelledby="notification-history-title">
     <div className="panel-head"><div>
       <h1 ref={heading} tabIndex={-1} id="notification-history-title">Notification history</h1>
-      <p className="muted">Recent workspace notifications. Marking one as read doesn’t acknowledge or complete its work.</p>
+      <p className="muted">What you were told about recently. Reading one doesn’t finish the work.</p>
     </div></div>
     <NotificationFeedStatus feed={feed} onRetryAccess={onRetryAccess}/>
     {feed.writeError && <p role="alert">{feed.writeError}</p>}
     {feed.phase === 'ready' && <>
-      <p role="status">{feed.unread.length} unread in recent notifications</p>
+      <p role="status">{feed.unread.length ? feed.unread.length + ' unread' : 'You’ve read everything.'}</p>
       {feed.items.map(item => {
-        const href = notificationRecordPath(item);
+        const link = notificationRecordLink(item);
         const saving = feed.writing?.has(item.id);
         return <article className="notification-row" key={item.id}>
           <div><b>{item.title}</b><p>{item.body}</p>
             {item.active === false && <p className="muted">This reminder is no longer current.</p>}
-            {href && <Link to={href}>Open contract action</Link>}
+            {link && <Link to={link.to}>{link.label}</Link>}
             <small>{formatUserDateTime(item.created_at,datePreferences)}</small>
           </div>
           {item.readAt ? <span className="muted">Read {formatUserDateTime(item.readAt,datePreferences)}</span>

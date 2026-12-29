@@ -15,7 +15,7 @@ const org = '7d0b2d1e-8f4a-4c2b-9e61-3a1f5c2d9b10';
 const customerId = '7d0b2d1e-8f4a-4c2b-9e61-3a1f5c2d9b11';
 const user = { id: '7d0b2d1e-8f4a-4c2b-9e61-3a1f5c2d9b12', email: 'owner@example.invalid', aud: 'authenticated' };
 const session = { access_token: 'fixture-only', refresh_token: 'fixture-only', expires_at: Math.floor(Date.now() / 1000) + 3600, user };
-const permissions = ['organization.manage', 'customer.read', 'customer.write', 'relationship.read', 'site.read', 'asset.read', 'work.read', 'situation.read', 'paygo.read', 'sales.read', 'work.execute'];
+const permissions = ['organization.manage','payments.manage', 'customer.read', 'customer.write', 'relationship.read', 'site.read', 'asset.read', 'work.read', 'situation.read', 'paygo.read', 'sales.read', 'work.execute'];
 
 const businesses = {
   paygo: { models: ['PAYGO_PROVIDER'], workAreas: ['CUSTOMER_MANAGEMENT', 'SITE_MANAGEMENT', 'PAYGO', 'COLLECTIONS', 'CUSTOMER_SUPPORT'],

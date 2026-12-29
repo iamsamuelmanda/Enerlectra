@@ -20,13 +20,15 @@ import {
   type Site,
   type StockProduct,
 } from '@/lib/operational-api';
-import { parsePaygoCsv, paygoImportId, type PaygoImportRow } from '@/lib/paygo-import-csv';
+import { parsePaygoCsv, paygoHeadings, paygoImportId, type PaygoImportRow } from '@/lib/paygo-import-csv';
+import { openSpreadsheet } from '@/lib/open-spreadsheet';
 import {
   parseMobileMoneyMessage,
   projectPaygoPayment,
   providerLabel,
   suggestPaygoPresets,
 } from '@/lib/mobile-money-parser';
+import CustomerConversation from './CustomerConversation';
 import QuickPaymentSheet from './QuickPaymentSheet';
 import './home-facelift.css';
 
@@ -408,11 +410,11 @@ export default function PaygoWorkspace({
   const chooseSheet = async (file: File | undefined) => {
     setImportResults(null);
     if (!file) { setSheet(null); return; }
-    if (file.size > 2_000_000) { toast.error('Choose a CSV file under 2 MB.'); return; }
     try {
-      const source = await file.text();
-      setSheet({ fileName: file.name, source, ...parsePaygoCsv(source) });
+      const { source, rowNumbers } = await openSpreadsheet(file, paygoHeadings);
+      setSheet({ fileName: file.name, source, ...parsePaygoCsv(source, rowNumbers) });
     } catch (parseError) {
+      setSheet(null);
       toast.error(parseError instanceof Error ? parseError.message : 'Could not read this file');
     }
   };
@@ -639,6 +641,8 @@ export default function PaygoWorkspace({
               style={{ width: `${paidPercent(detail.account)}%` }}
             />
           </div>
+
+          <CustomerConversation key={detail.account.id} customerId={detail.account.customer_id} permissions={permissions} />
 
           {(detailAsset || detailSite) && (
             <div className="button-row" style={{ alignItems: 'center', justifyContent: 'space-between', marginTop: '0.5rem' }}>
@@ -891,11 +895,11 @@ export default function PaygoWorkspace({
               <summary>Import existing accounts from a spreadsheet</summary>
               <div className="panel form-stack">
                 <p className="muted">
-                  Moving from Excel or another system? Save the account list as CSV with columns such as Account number, Customer, Phone, Plan, Amount paid, Paid until and Device serial. Customers are matched by phone or added; the plan must match one of your plan names. The amount paid becomes an opening balance and the paid-up date is kept as it is.
+                  Moving from Excel or another system? Choose the account list you already use, with columns such as Account number, Customer, Phone, Plan, Amount paid, Paid until and Device serial. Customers are matched by phone or added; the plan must match one of your plan names. The amount paid becomes an opening balance and the paid-up date is kept as it is.
                 </p>
                 <label className="field-wrap">
-                  <span className="field-label">CSV file</span>
-                  <input className="field" type="file" accept=".csv,text/csv" onChange={event => void chooseSheet(event.target.files?.[0])} />
+                  <span className="field-label">Excel or CSV file</span>
+                  <input className="field" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={event => void chooseSheet(event.target.files?.[0])} />
                 </label>
                 {sheet && (
                   <>

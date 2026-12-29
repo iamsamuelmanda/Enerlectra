@@ -92,7 +92,7 @@ export function homeLayoutForRole(
       };
     case 'FINANCE_COLLECTIONS':
       return {
-        heading: isPaygo ? 'Collections & tokens desk' : 'Payments & accounts',
+        heading: isPaygo ? 'Payments and tokens' : 'Payments & accounts',
         attentionHeading: 'Follow-ups & approvals',
         paymentsHeading: 'Payments & tokens to clear',
         actionsHeading: 'Record & reconcile',
@@ -160,7 +160,9 @@ export type BriefHeadlineInput = {
   outOfCreditCount: number;
   awaitingDepositCount: number;
   activePaygoCount: number;
-  unmatchedPaymentsCount: number;
+  /** Left out when the person can't check payments. */
+  unmatchedPaymentsCount?: number;
+  overduePaymentsCount?: number;
   openSituationsCount: number;
   openWorkCount: number;
   customerCount: number;
@@ -181,6 +183,8 @@ export function buildMorningBriefSummary(input: BriefHeadlineInput): {
     input.activePaygoCount === 0 &&
     input.outOfCreditCount === 0 &&
     input.awaitingDepositCount === 0 &&
+    input.openSituationsCount === 0 &&
+    !input.overduePaymentsCount &&
     input.openWorkCount === 0;
 
   if (isEmptyStart) {
@@ -207,8 +211,13 @@ export function buildMorningBriefSummary(input: BriefHeadlineInput): {
   if (input.outOfCreditCount > 0 && (isPaygo || input.roleMode === 'FINANCE_COLLECTIONS' || input.roleMode === 'OWNER_OPERATOR' || input.roleMode === 'OPS_LEAD')) {
     urgentParts.push(`${input.outOfCreditCount} PAYGo account${input.outOfCreditCount === 1 ? ' is' : 's are'} out of credit`);
   }
-  if (input.unmatchedPaymentsCount > 0 && input.roleMode !== 'FIELD_TECH') {
-    urgentParts.push(`${input.unmatchedPaymentsCount} payment${input.unmatchedPaymentsCount === 1 ? ' needs' : 's need'} checking`);
+  const unmatched = input.unmatchedPaymentsCount ?? 0;
+  const overdue = input.overduePaymentsCount ?? 0;
+  if (overdue > 0 && input.roleMode !== 'FIELD_TECH') {
+    urgentParts.push(`${overdue} payment${overdue === 1 ? ' is' : 's are'} overdue`);
+  }
+  if (unmatched > 0 && input.roleMode !== 'FIELD_TECH') {
+    urgentParts.push(`${unmatched} payment${unmatched === 1 ? ' needs' : 's need'} checking`);
   }
   if (input.awaitingDepositCount > 0 && input.roleMode !== 'FIELD_TECH') {
     urgentParts.push(`${input.awaitingDepositCount} ${input.awaitingDepositCount === 1 ? 'account is' : 'accounts are'} waiting for deposit`);
@@ -216,8 +225,8 @@ export function buildMorningBriefSummary(input: BriefHeadlineInput): {
   if (input.openSituationsCount > 0 && (input.roleMode === 'FIELD_TECH' || input.roleMode === 'OWNER_OPERATOR' || input.roleMode === 'OPS_LEAD')) {
     urgentParts.push(`${input.openSituationsCount} open alert${input.openSituationsCount === 1 ? '' : 's'}`);
   }
-  if (input.openWorkCount > 0 && input.roleMode === 'FIELD_TECH') {
-    urgentParts.push(`${input.openWorkCount} job${input.openWorkCount === 1 ? '' : 's'} queued`);
+  if (input.openWorkCount > 0 && ['FIELD_TECH', 'OWNER_OPERATOR', 'OPS_LEAD'].includes(input.roleMode)) {
+    urgentParts.push(`${input.openWorkCount} ${input.openWorkCount === 1 ? 'job is' : 'jobs are'} open`);
   }
 
   let headline = '';
@@ -228,14 +237,14 @@ export function buildMorningBriefSummary(input: BriefHeadlineInput): {
   } else if (input.roleMode === 'FINANCE_COLLECTIONS') {
     headline = urgentParts.length
       ? `${formatList(urgentParts)}. Record a mobile-money payment in one tap to keep kits running.`
-      : 'Collections look caught up right now. Record new payments anytime below.';
+      : 'No payments need chasing right now. Record new payments anytime below.';
   } else if (input.roleMode === 'VIEWER') {
     headline = urgentParts.length
       ? `${urgentParts.join(' · ')}. Read-only workspace view.`
       : 'All monitored accounts and work areas look steady right now.';
   } else {
     headline = urgentParts.length
-      ? `${formatList(urgentParts)}. Ellie is tracking your business as it moves.`
+      ? `${formatList(urgentParts)}.`
       : `Everything looks caught up this ${period}. Ready for new customers, sales or site work.`;
   }
 
@@ -261,12 +270,11 @@ export function buildMorningBriefSummary(input: BriefHeadlineInput): {
         { id: 'work', label: input.openWorkCount === 1 ? 'Open job' : 'Open jobs', value: input.openWorkCount, tone: input.openWorkCount > 0 ? 'warning' : 'default' },
       );
     }
-    metrics.push({
-      id: 'checks',
-      label: 'To check',
-      value: input.unmatchedPaymentsCount,
-      tone: input.unmatchedPaymentsCount > 0 ? 'warning' : 'positive',
-      href: '/workspace/capabilities/PAYMENT_RECONCILIATION',
+    if (input.overduePaymentsCount !== undefined) metrics.push({
+      id: 'overdue', label: 'Overdue', value: overdue, tone: overdue > 0 ? 'warning' : 'positive', href: '/workspace/capabilities/COLLECTIONS',
+    });
+    if (input.unmatchedPaymentsCount !== undefined) metrics.push({
+      id: 'checks', label: 'To check', value: unmatched, tone: unmatched > 0 ? 'warning' : 'positive', href: '/workspace/capabilities/PAYMENT_RECONCILIATION',
     });
   }
 
@@ -296,7 +304,7 @@ export function smartPromptsForModel(
 ): string[] {
   const validModels = normalizeBusinessModelKeys(models);
   const prompts: string[] = [
-    'What is missing or needs attention right now?',
+    'What needs my attention today?',
   ];
   if (signals.some(s => s.kind === 'OUT_OF_PLACE')) {
     prompts.push('What looks out of place across our records?');

@@ -371,7 +371,7 @@ export function createResourcesRouter(db: SupabaseClient): Router {
       if (!t.permissions.includes('customer.read')) return res.status(403).json({ error: 'Forbidden', permission: 'customer.read' });
       const customerId = req.params.customerId;
       const { data: customer, error: customerError } = await db.from('customers')
-        .select('id,organization_id,external_ref,name,phone,email,status,metadata,created_at,updated_at')
+        .select('id,organization_id,external_ref,name,phone,email,status,metadata,created_at,updated_at,party_id')
         .eq('id', customerId).eq('organization_id', t.organizationId).maybeSingle();
       if (customerError) throw customerError;
       if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -418,7 +418,7 @@ export function createResourcesRouter(db: SupabaseClient): Router {
       })).then(groups => ({ key:'operations', data:groups.flat() })));
       const related = await Promise.all(requests);
       const result = Object.fromEntries(related.map(item => [item.key, item.data]));
-      const areas = await customerAreaSummaries(db, t, customerId);
+      const [areas, notes] = await Promise.all([customerAreaSummaries(db, t, customerId), customerNotes(db, t, customer.party_id)]);
       return res.json({
         customer,
         sites: result.sites,
@@ -431,6 +431,7 @@ export function createResourcesRouter(db: SupabaseClient): Router {
         workAreas: t.operatingContext.capabilities,
         businessModels: Array.isArray(t.operatingContext.profileConfiguration?.business_models) ? t.operatingContext.profileConfiguration.business_models : [],
         areas,
+        notes,
         permissions: {
           customerWrite: t.permissions.includes('customer.write'),
           startWarrantyClaim: t.operatingContext.capabilities.includes('WARRANTY') && t.permissions.includes('work.execute'),
@@ -832,6 +833,16 @@ export function createResourcesRouter(db: SupabaseClient): Router {
 
 export default createResourcesRouter;
 
+/** Calls and meetings the team wrote down about this customer, so what was said is on the customer's own page. */
+export async function customerNotes(db: SupabaseClient, t: { organizationId: string; permissions: readonly string[] }, partyId: string | null | undefined) {
+  if (!partyId || !t.permissions.includes('relationship.read')) return [];
+  const { data, error } = await db.from('party_engagements').select('id,subject,started_at,metadata')
+    .eq('organization_id', t.organizationId).eq('primary_party_id', partyId).order('started_at', { ascending: false }).limit(50);
+  if (error) throw error;
+  return (data ?? []).map((row: any) => ({ id: row.id, at: row.started_at, text: row.subject,
+    kind: row.metadata?.messageType === 'MEETING_NOTE' ? 'Meeting note' : row.metadata?.messageType === 'CALL_NOTE' ? 'Call note' : 'Note' }));
+}
+
 type CustomerAreaTenant = { organizationId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 
 /**
@@ -843,18 +854,30 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
   const on = (key: string, permission: string) => t.operatingContext.capabilities.includes(key) && t.permissions.includes(permission);
   const org = t.organizationId;
   const areas: {
+    received?: Array<{ id: string; at: string; currency: string; amount: number; for: string; source: 'COLLECTIONS' | 'PAYGO'; recordId: string }>;
     payments?: { open: Array<{ id: string; description: string; currency: string; left: number; dueAt: string | null; status: string }> };
     paygo?: { accounts: Array<{ id: string; accountNumber: string; status: string; paidUntil: string | null; lastPaymentAt: string | null; currency: string; amountPaid: number; fullPrice: number | null; lastToken: { at: string; deliveryStatus: string } | null }> };
     sales?: { quotes: Array<{ id: string; number: string; status: string; total: number; currency: string }>; invoices: Array<{ id: string; number: string; status: string; total: number; currency: string; dueDate: string | null }> };
   } = {};
+  const received: NonNullable<typeof areas.received> = [];
   const jobs: Promise<void>[] = [];
-  if (on('COLLECTIONS', 'organization.manage')) jobs.push((async () => {
+  if (on('COLLECTIONS', 'payments.manage')) jobs.push((async () => {
     const { data, error } = await db.from('collection_obligations').select('id,description,currency,amount_due,amount_allocated,due_at,status')
       .eq('organization_id', org).eq('customer_id', customerId).in('status', ['OPEN', 'PARTIALLY_PAID', 'DISPUTED'])
       .order('due_at', { ascending: true, nullsFirst: false }).limit(20);
     if (error) throw error;
     areas.payments = { open: (data ?? []).map(row => ({ id: row.id, description: row.description, currency: row.currency,
       left: Math.max(0, Number(row.amount_due) - Number(row.amount_allocated)), dueAt: row.due_at ?? null, status: row.status })) };
+  })());
+  // Money that came in, whether the balance is now settled or not, so the customer's history is complete.
+  if (on('COLLECTIONS', 'payments.manage')) jobs.push((async () => {
+    const { data, error } = await db.from('collection_allocations')
+      .select('id,amount,currency,confirmed_at,obligation_id,collection_obligations!inner(description,customer_id)')
+      .eq('organization_id', org).eq('collection_obligations.customer_id', customerId).is('reversed_at', null)
+      .order('confirmed_at', { ascending: false }).limit(20);
+    if (error) throw error;
+    received.push(...(data ?? []).map((row: any) => ({ id: row.id, at: row.confirmed_at, currency: row.currency, amount: Number(row.amount),
+      for: row.collection_obligations.description, source: 'COLLECTIONS' as const, recordId: row.obligation_id })));
   })());
   if (on('PAYGO', 'paygo.read')) jobs.push((async () => {
     const { data, error } = await db.from('paygo_accounts').select('id,account_number,status,paid_until,last_payment_at,currency,amount_paid,full_price')
@@ -865,6 +888,13 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
     const tokens = ids.length ? await db.from('paygo_tokens').select('account_id,created_at,delivery_status')
       .eq('organization_id', org).in('account_id', ids).order('created_at', { ascending: false }).limit(50) : { data: [], error: null };
     if (tokens.error) throw tokens.error;
+    if (ids.length) {
+      const paid = await db.from('paygo_payments').select('id,account_id,amount,currency,received_at')
+        .eq('organization_id', org).in('account_id', ids).order('received_at', { ascending: false }).limit(20);
+      if (paid.error) throw paid.error;
+      received.push(...(paid.data ?? []).map(row => ({ id: row.id, at: row.received_at, currency: row.currency, amount: Number(row.amount),
+        for: 'Account ' + (accounts.find(account => account.id === row.account_id)?.account_number ?? ''), source: 'PAYGO' as const, recordId: row.account_id })));
+    }
     areas.paygo = { accounts: accounts.map(row => {
       const last = (tokens.data ?? []).find(token => token.account_id === row.id);
       return { id: row.id, accountNumber: row.account_number, status: row.status, paidUntil: row.paid_until ?? null, lastPaymentAt: row.last_payment_at ?? null,
@@ -887,5 +917,6 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
     };
   })());
   await Promise.all(jobs);
+  if (received.length) areas.received = received;
   return areas;
 }

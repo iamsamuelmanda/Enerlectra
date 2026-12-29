@@ -1,3 +1,4 @@
+import { loadHomeBriefCounts } from '../services/homeBriefCounts.js';
 import {canReadProjectFunding,fundingIntent,fundingSummary,readProjectFundingEvidence} from '../services/projectFundingEvidence.js';
 import { readCuratedMarketReviews } from '../platform/intelligence/market-source-review.js';
 import { ellieInferenceEnv } from '../services/ellieModelSetting.js';
@@ -5,6 +6,7 @@ import { OrganizationReadError, readOrganizationData } from '../platform/intelli
 import { countActiveWork, isActiveWorkStatus } from '../platform/intelligence/work-attention.js';
 import { attachConversationSources, citeMentionedMonitoringAlerts, workspaceRecordSource } from '../platform/intelligence/conversation-sources.js';
 import { conversationRecordLookup, recordLookupReference, recordLookupReply, scopeRecordLookup } from '../platform/intelligence/conversation-record-lookup.js';
+import { attentionReply, isAttentionQuestion } from '../services/ellieAttention.js';
 import { searchWorkspaceRecords } from '../services/workspaceRecordSearch.js';
 import { canReadNativeEventAttention, loadNativeEventAttention } from '../services/ellieNativeEventAttention.js';
 import crypto from 'node:crypto';
@@ -26,6 +28,7 @@ import {CapabilityInvocationError} from '../services/capabilityInvocationRegistr
 import { ellieProviderErrorResponse } from '../services/ellieProviderErrors.js';
 import {createRequestScopedSupabaseClient} from '../platform/supabase/request-client.js';
 import { loadEllieConnectedAppTools } from './connectedApps.js';
+import { loadEllieToolContext } from '../services/ellieToolContext.js';
 import {createConversationActionProposalWriter,createEllieConversationOperationRegistry,
  readConversationActionReferences} from '../services/ellieConversationOperations.js';
 // Ellie's platform model choice (migration 248); empty means the environment decides.
@@ -118,7 +121,7 @@ async function loadQueue(
 }
 
 // The latest authorized connected records feed Ellie’s cross-provider context.
-// Selected Sheets cells have their own guarded, revision-bound tool reader.
+// Spreadsheet cells and calendar events are read live, for the question asked (ellieToolContext).
 export function readEllieConnectedSourceRecords(db: SupabaseClient, organizationId: string, connectionIds: string[]) {
   return db.from('integration_source_records')
     .select('id,connection_id,resource_key,external_record_id,entity_type,source_uri,current_normalized,last_seen_at')
@@ -265,7 +268,7 @@ async function loadOperationalDigest(
   const communicationContactIds = [...new Set((communicationMessages ?? []).map((message:any)=>message.contact_id).filter(Boolean))] as string[];
   const { data: communicationContacts, error: communicationContactsError } = communicationContactIds.length
     ? await db.from('communication_contacts')
-        .select('id,customer_id,verification_status')
+        .select('id,customer_id,verification_status,display_name,external_contact_id')
         .eq('organization_id',organizationId).in('id',communicationContactIds)
     : { data:[], error:null };
   if (communicationContactsError) throw communicationContactsError;
@@ -275,7 +278,7 @@ async function loadOperationalDigest(
       provider_message_id:string|null; message_type:string; text_body:string|null; content:Record<string,unknown>|null;
       delivery_status:string; occurred_at:string; provenance:Record<string,unknown>|null;
     }>,
-    (communicationContacts ?? []) as Array<{id:string;customer_id:string|null;verification_status:string}>,
+    (communicationContacts ?? []) as Array<{id:string;customer_id:string|null;verification_status:string;display_name?:string|null;external_contact_id?:string|null}>,
     permissions,
   );
   const connectedEvidence = [...connectedSourceEvidence,...communicationEvidence];
@@ -1036,6 +1039,7 @@ export function createEllieRouter(
           || new Date(a.dueAt ?? a.updatedAt ?? 0).getTime() - new Date(b.dueAt ?? b.updatedAt ?? 0).getTime()
         ).slice(0, 20);
       const attentionItems = situations.slice(0, 10);
+      const counts = await loadHomeBriefCounts(db, tenant, { openSituations: snapshot.openSituationCount });
       return res.json({
         organizationId: tenant.organizationId,
         summary: {
@@ -1049,6 +1053,7 @@ export function createEllieRouter(
           unassignedRoutineWork: routineSummary?.unassigned ?? null,
           overdueRoutineWork: routineSummary?.overdue ?? null,
         },
+        counts,
         attentionItems,
         routineWork,
         generatedAt: new Date().toISOString(),
@@ -1272,6 +1277,26 @@ export function createEllieRouter(
         return res.json({recommendation:null,inference,memoryCount:0,organizationId:tenant.organizationId,conversationId});
       }
 
+      if (isAttentionQuestion(message)) {
+        const inference = await attentionReply(db, tenant);
+        if (conversationId) {
+          const { error: saveError } = await db.from('ellie_conversation_messages').insert({
+            organization_id: tenant.organizationId, conversation_id: conversationId, actor_id: null, role: 'ASSISTANT',
+            content: [inference.summary, inference.rationale].filter(Boolean).join('\n\n'),
+            metadata: { evidenceUsed: inference.evidenceUsed, attentionList: true },
+          });
+          if (saveError) throw saveError;
+          if (pendingUserMessageId) {
+            const { error: doneError } = await db.from('ellie_conversation_messages')
+              .update({ metadata: { deliveryStatus: 'COMPLETED', attentionList: true } })
+              .eq('id', pendingUserMessageId).eq('organization_id', tenant.organizationId)
+              .eq('conversation_id', conversationId).eq('actor_id', tenant.actorId);
+            if (doneError) throw doneError;
+          }
+        }
+        return res.json({ recommendation: null, inference, memoryCount: 0, organizationId: tenant.organizationId, conversationId });
+      }
+
       const lookupIntent = req.body?.recordLinks === true ? conversationRecordLookup(message) : null;
       if (lookupIntent) {
         const result = scopeRecordLookup(lookupIntent, await lookupRecords(db, tenant, lookupIntent).catch(() => ({ results: [], partial: true })));
@@ -1300,12 +1325,14 @@ export function createEllieRouter(
       }
 
       let connectionEvidenceUnavailable = false;
-      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance] = await Promise.all([
+      const previousQuestion = conversationHistory.filter(item => item.role === 'USER').at(-1)?.content ?? '';
+      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance, tools] = await Promise.all([
         loadQueue(db, tenant.organizationId, tenant.permissions),
         loadOrganizationSnapshot(db, tenant.organizationId, tenant.permissions),
         loadOperationalDigest(db, tenant.organizationId, tenant.permissions, tenant.operatingContext.capabilities, tenant.actorId,
           () => { connectionEvidenceUnavailable = true; }),
         loadConversationToolGuidance(db, tenant.organizationId, tenant.operatingContext.capabilities, tenant.permissions),
+        loadEllieToolContext(db, tenant, message, previousQuestion),
       ]);
       const connectedToolGuidance = connectionEvidenceUnavailable
         ? { rule: checkedToolGuidance.rule, status: 'UNAVAILABLE' as const, workAreas: [],
@@ -1362,6 +1389,7 @@ export function createEllieRouter(
       // not consent to publish a recommendation or create operational work.
       const rawInference = await infer(promptWithHistory, JSON.stringify({
         ...context,
+        workspaceTools: tools.workspaceTools,
         connectedToolGuidance,
         businessPulse,
         ellieProposals,
@@ -1382,6 +1410,7 @@ export function createEllieRouter(
             evidenceUsed: inference.evidenceUsed,
             memoryCount: memories.length,
             targetSituationId: inference.targetSituationId ?? null,
+            openTools: tools.openTools,
           },
         });
         if (saveAssistantError) throw saveAssistantError;
@@ -1392,6 +1421,7 @@ export function createEllieRouter(
       return res.json({
         recommendation: null,
         inference,
+        openTools: tools.openTools,
         memoryCount: memories.length,
         organizationId: tenant.organizationId,
         conversationId,
@@ -1463,7 +1493,7 @@ export function createEllieRouter(
         .eq('conversation_id', conversation.id).eq('actor_id', tenant.actorId).eq('role', 'USER').maybeSingle();
       if (messageError) throw messageError;
       if (!sourceMessage) return res.status(404).json({ error: 'Message not found', code: 'ELLIE_MESSAGE_NOT_FOUND' });
-      if (sourceMessage.metadata?.recordLookup === true || conversationRecordLookup(String(sourceMessage.content))) {
+      if (sourceMessage.metadata?.recordLookup === true || sourceMessage.metadata?.attentionList === true || conversationRecordLookup(String(sourceMessage.content))) {
         return res.status(409).json({ error: 'This was a record lookup, not a request to make a change.', code: 'ELLIE_LOOKUP_READ_ONLY' });
       }
       if (sourceMessage.metadata?.deliveryStatus !== 'COMPLETED') {

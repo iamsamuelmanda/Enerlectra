@@ -1,47 +1,83 @@
 import { parseCustomerCsv } from './customer-import-csv';
+import { heading } from './open-spreadsheet';
 
-// Products and opening stock from a spreadsheet saved as CSV. Column names are matched loosely,
-// so an existing stock sheet usually works without renaming its columns.
+// Products and opening stock from a business's own spreadsheet. Column names are matched loosely, and what
+// a sheet leaves out (item codes, where the stock is kept) is filled in rather than sent back as an error.
 export type StockImportRow = { sku: string; name: string; category?: string; unit?: string; tracksSerials?: boolean; reorderLevel?: string; unitCost?: string; salePrice?: string; location?: string; quantity?: string; serialNumbers?: string[] };
+export type StockSheetRow = StockImportRow & { counted?: boolean };
+export type StockImportOptions = {
+  rowNumbers?: number[];
+  /** Used for rows that do not say where the stock is kept. */
+  defaultLocation?: string;
+  /** Products already in Enerlectra, with the places each has been counted at. */
+  products?: { sku: string; name: string; countedAt: string[] }[];
+};
+export type StockSheet = { rows: StockSheetRow[]; problems: string[]; unknownColumns: string[]; needsLocation: boolean; alreadyCounted: number };
 const columns: Record<keyof StockImportRow, string[]> = {
-  sku: ['sku', 'code', 'item code', 'product code', 'part number'],
-  name: ['name', 'product', 'product name', 'item', 'description'],
+  sku: ['sku', 'code', 'item code', 'product code', 'part number', 'stock code', 'part no', 'item no'],
+  name: ['name', 'product', 'product name', 'item', 'item name', 'description', 'item description', 'product description', 'stock item'],
   category: ['category', 'type', 'group'],
   unit: ['unit', 'uom', 'unit of measure'],
   tracksSerials: ['serial tracked', 'tracks serials', 'serialised', 'serialized', 'has serial numbers'],
-  reorderLevel: ['reorder level', 'reorder', 'minimum', 'min stock'],
-  unitCost: ['unit cost', 'cost', 'cost price', 'buying price'],
-  salePrice: ['sale price', 'price', 'selling price', 'unit price'],
-  location: ['location', 'warehouse', 'store', 'branch'],
-  quantity: ['quantity', 'qty', 'on hand', 'stock', 'opening stock'],
-  serialNumbers: ['serial numbers', 'serials', 'serial number'],
+  reorderLevel: ['reorder level', 'reorder', 'minimum', 'min stock', 'minimum stock'],
+  unitCost: ['unit cost', 'cost', 'cost price', 'buying price', 'purchase price'],
+  salePrice: ['sale price', 'price', 'selling price', 'unit price', 'retail price'],
+  location: ['location', 'warehouse', 'store', 'branch', 'shop'],
+  quantity: ['quantity', 'qty', 'on hand', 'stock', 'opening stock', 'closing stock', 'current stock', 'in stock', 'stock on hand', 'quantity in stock', 'qty in stock', 'qty available', 'quantity available', 'balance'],
+  serialNumbers: ['serial numbers', 'serials', 'serial number', 'serial no'],
 };
+export const stockHeadings = Object.values(columns).flat();
 const yes = (value: string) => /^(y|yes|true|1)$/i.test(value.trim());
+const same = (value: string) => value.trim().toLowerCase();
+const numberText = (value: string) => value.replace(/^(?:ZMW|K)\s*(?=\d)/i, '').replace(/,(?=\d{3}\b)/g, '');
 
-export function parseStockCsv(source: string): { rows: StockImportRow[]; problems: string[]; unknownColumns: string[] } {
-  const table = parseCustomerCsv(source.replace(/^﻿/, ''));
-  if (table.length < 2) return { rows: [], problems: ['The file needs a header row and at least one product.'], unknownColumns: [] };
-  const header = table[0].map(cell => cell.trim().toLowerCase());
+export function parseStockCsv(source: string, options: StockImportOptions = {}): StockSheet {
+  const empty = { rows: [], unknownColumns: [], needsLocation: false, alreadyCounted: 0 };
+  const table = parseCustomerCsv(source.replace(/^\uFEFF/, ''));
+  if (table.length < 2) return { ...empty, problems: ['The file needs a header row and at least one product.'] };
+  const header = table[0].map(heading);
   const position = Object.fromEntries((Object.keys(columns) as (keyof StockImportRow)[]).map(key => [key, header.findIndex(cell => columns[key].includes(cell))])) as Record<keyof StockImportRow, number>;
   const unknownColumns = table[0].filter((_, i) => !Object.values(position).includes(i)).map(cell => cell.trim()).filter(Boolean);
-  const problems: string[] = [];
-  if (position.sku < 0) problems.push('Add a SKU or code column.');
-  if (position.name < 0) problems.push('Add a name or product column.');
-  if (table.length - 1 > 500) problems.push('Import up to 500 products at a time.');
-  const rows = table.slice(1, 501).map((cells, index) => {
+  if (position.name < 0) return { ...empty, unknownColumns, problems: ['Add a column heading for the product name, such as Item or Product.'] };
+
+  const known = options.products ?? [];
+  const skuByName = new Map(known.map(product => [same(product.name), product.sku]));
+  const countedAt = new Map(known.map(product => [same(product.sku), new Set(product.countedAt.map(same))]));
+  const usedSkus = new Set([...countedAt.keys(), ...table.slice(1).map(cells => position.sku >= 0 ? same(cells[position.sku] ?? '') : '')]);
+  const codeFor = (name: string) => {
+    const existing = skuByName.get(same(name));
+    if (existing) return existing;
+    const base = name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 56).replace(/-$/, '') || 'ITEM';
+    let code = base;
+    for (let n = 2; usedSkus.has(same(code)); n++) code = base + '-' + n;
+    usedSkus.add(same(code)); skuByName.set(same(name), code);
+    return code;
+  };
+
+  const problems: string[] = [], rows: StockSheetRow[] = [];
+  let needsLocation = false, alreadyCounted = 0;
+  table.slice(1).forEach((cells, index) => {
+    const at = 'Row ' + (options.rowNumbers?.[index + 1] ?? index + 2) + ': ';
     const cell = (key: keyof StockImportRow) => position[key] >= 0 ? (cells[position[key]] ?? '').trim() : '';
+    const name = cell('name');
+    // Section headings, blank lines and totals are part of a working stock sheet, not products.
+    if (!cell('sku') && (!name || /^(grand |sub ?)?totals?\b/i.test(name))) return;
     const serials = cell('serialNumbers').split(/[;|\n]/).map(item => item.trim()).filter(Boolean);
-    const row: StockImportRow = { sku: cell('sku'), name: cell('name') };
-    for (const key of ['category', 'unit', 'reorderLevel', 'unitCost', 'salePrice', 'location', 'quantity'] as const) if (cell(key)) row[key] = cell(key).replace(/,(?=\d{3}\b)/g, '');
+    const row: StockSheetRow = { sku: cell('sku') || codeFor(name), name };
+    for (const key of ['category', 'unit', 'location'] as const) if (cell(key)) row[key] = cell(key);
+    for (const key of ['reorderLevel', 'unitCost', 'salePrice', 'quantity'] as const) if (cell(key)) row[key] = numberText(cell(key));
     if (serials.length) { row.serialNumbers = serials; row.tracksSerials = true; if (!row.quantity) row.quantity = String(serials.length); }
     else if (cell('tracksSerials')) row.tracksSerials = yes(cell('tracksSerials'));
-    if (!row.sku) problems.push('Row ' + (index + 2) + ': the SKU is empty.');
-    if (row.quantity && (!Number.isFinite(Number(row.quantity)) || Number(row.quantity) < 0)) problems.push('Row ' + (index + 2) + ': the quantity is not a number.');
-    if (row.serialNumbers && row.quantity && Number(row.quantity) !== row.serialNumbers.length) problems.push('Row ' + (index + 2) + ': ' + row.serialNumbers.length + ' serial numbers for a quantity of ' + row.quantity + '.');
-    if (row.quantity && Number(row.quantity) > 0 && !row.location) problems.push('Row ' + (index + 2) + ': say which location holds the stock.');
-    return row;
+    if (row.quantity && (!Number.isFinite(Number(row.quantity)) || Number(row.quantity) < 0)) problems.push(at + 'the quantity is not a number.');
+    if (row.serialNumbers && row.quantity && Number(row.quantity) !== row.serialNumbers.length) problems.push(at + row.serialNumbers.length + ' serial numbers for a quantity of ' + row.quantity + '.');
+    if (row.quantity && Number(row.quantity) > 0 && !row.location) { needsLocation = true; if (options.defaultLocation) row.location = options.defaultLocation; }
+    // The server keeps the count already held here; this only lets the preview say so.
+    if (row.quantity && row.location && countedAt.get(same(row.sku))?.has(same(row.location))) { alreadyCounted++; row.counted = true; }
+    rows.push(row);
   });
-  return { rows, problems, unknownColumns };
+  if (rows.length > 500) problems.push('Import up to 500 products at a time.');
+  if (!rows.length) problems.push('No products were found in this file.');
+  return { rows, problems, unknownColumns, needsLocation, alreadyCounted };
 }
 
 /** The same file gives the same import id, so importing it twice never receives the stock twice. */

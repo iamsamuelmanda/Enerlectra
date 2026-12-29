@@ -25,6 +25,7 @@ type BriefApiResponse = {
     awaitingDepositCount?: number;
     activePaygoCount?: number;
     unmatchedPaymentsCount?: number;
+    overduePaymentsCount?: number;
     openSituationsCount?: number;
     openWorkCount?: number;
     customerCount?: number;
@@ -117,7 +118,7 @@ export default function HomeMorningBrief({
   const canRecordPaygo = enabledCapabilities.includes('PAYGO') && permissions.includes('paygo.write');
   const canAddCustomer = enabledCapabilities.includes('CUSTOMER_MANAGEMENT') && permissions.includes('customer.write');
   const canBookVisit = enabledCapabilities.includes('FIELD_SERVICE') && permissions.includes('work.execute');
-  const canCheckPayments = enabledCapabilities.includes('PAYMENT_RECONCILIATION') && permissions.includes('organization.manage');
+  const canCheckPayments = enabledCapabilities.includes('PAYMENT_RECONCILIATION') && permissions.includes('payments.manage');
   const canOpenSupport = enabledCapabilities.includes('CUSTOMER_SUPPORT') && permissions.includes('work.execute');
   const canOpenSites = enabledCapabilities.includes('SITE_MANAGEMENT') && permissions.includes('site.read');
 
@@ -130,7 +131,8 @@ export default function HomeMorningBrief({
         outOfCreditCount: counts.outOfCreditCount ?? 0,
         awaitingDepositCount: counts.awaitingDepositCount ?? 0,
         activePaygoCount: counts.activePaygoCount ?? 0,
-        unmatchedPaymentsCount: counts.unmatchedPaymentsCount ?? 0,
+        unmatchedPaymentsCount: counts.unmatchedPaymentsCount,
+        overduePaymentsCount: counts.overduePaymentsCount,
         openSituationsCount: counts.openSituationsCount ?? 0,
         openWorkCount: counts.openWorkCount ?? 0,
         customerCount: counts.customerCount ?? 0,
@@ -151,10 +153,10 @@ export default function HomeMorningBrief({
   const hasBusinessOverview = roleMode === 'OWNER_OPERATOR' || roleMode === 'OPS_LEAD';
   const summaryParts: string[] = [];
   if (hasBusinessOverview && summary && typeof summary === 'object') {
-    if (typeof summary.openSituations === 'number' && Number.isFinite(summary.openSituations) && summary.openSituations >= 0) {
+    if (typeof summary.openSituations === 'number' && Number.isFinite(summary.openSituations) && summary.openSituations > 0) {
       summaryParts.push(`${summary.openSituations} open issue${summary.openSituations === 1 ? '' : 's'}`);
     }
-    if (typeof summary.activeWork === 'number' && Number.isFinite(summary.activeWork) && summary.activeWork >= 0) {
+    if (typeof summary.activeWork === 'number' && Number.isFinite(summary.activeWork) && summary.activeWork > 0) {
       summaryParts.push(`${summary.activeWork} active task${summary.activeWork === 1 ? '' : 's'}`);
     }
   }

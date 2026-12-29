@@ -83,7 +83,9 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       if(existing)return respond(existing);
       let token:string;
       try{token=await gmailAccessToken(JSON.stringify(decryptConnectorCredentials(connection.credential_ciphertext)));}
-      catch{return res.status(409).json({error:'Reconnect Gmail before sending. No email was sent.'});}
+      catch(e){return e instanceof Error&&e.message==='GMAIL_UNAVAILABLE'
+        ?res.status(503).json({error:'Google didn’t answer. No email was sent. Try again in a moment.'})
+        :res.status(409).json({error:'Google needs you to sign in again before sending. No email was sent.'});}
       let reply:any;
       if(input.replyToId){
         try{reply=await loadGmailReply(context,connection.id,input.replyToId,token);}
@@ -180,7 +182,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       if (error) throw error;
       const rows = messages ?? [];
       const ids = [...new Set(rows.map((row:any)=>row.contact_id).filter(Boolean))] as string[];
-      let contactLookup = db.from('communication_contacts').select('id,channel,external_contact_id,display_name,customer_id,verification_status')
+      let contactLookup = db.from('communication_contacts').select('id,channel,external_contact_id,display_name,customer_id,party_id,verification_status')
         .eq('organization_id',context.organizationId);
       if (requestedConnectionId) contactLookup = contactLookup.eq('connection_id',requestedConnectionId);
       const { data: contacts, error: contactError } = ids.length
@@ -199,7 +201,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       const result = rows.map((message:any)=> {
         const contact = message.contact_id ? contactById.get(String(message.contact_id)) : null;
         if (!contact) return { ...message, contact:null };
-        const { customer_id: linkedCustomerId, ...contactWithoutCustomerId } = contact;
+        const { customer_id: linkedCustomerId, party_id: partyId, ...contactWithoutCustomerId } = contact;
         const contactMetadata = contactWithoutCustomerId.metadata && typeof contactWithoutCustomerId.metadata === 'object'
           ? { ...contactWithoutCustomerId.metadata } : {};
         if (!canReadCustomer) {
@@ -209,6 +211,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
         return { ...message, contact: {
           ...contactWithoutCustomerId,
           metadata:contactMetadata,
+          ...(context.permissions.includes('relationship.read') && !linkedCustomerId ? { prospect_party_id:partyId ?? null } : {}),
           ...(canReadCustomer ? { customer_id:linkedCustomerId, customer:linkedCustomerId ? customerById.get(String(linkedCustomerId)) ?? null : null } : {}),
         } };
       });
@@ -230,9 +233,23 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
       if (!context.permissions.includes('communication.read')) {
         return res.status(403).json({ error:'Forbidden', permission:'communication.read' });
       }
-      const { data: messages, error } = await db.from('communication_messages')
+      // Opened inside one customer's job or payment: only their conversations, however old.
+      const onlyCustomer = typeof req.query.customerId === 'string' ? req.query.customerId : '';
+      let onlyContacts: string[] | null = null;
+      if (onlyCustomer) {
+        if (!UUID.test(onlyCustomer) || !context.permissions.includes('customer.read')) {
+          return res.status(403).json({ error:'Customer history requires customer.read', permission:'customer.read' });
+        }
+        const { data: theirs, error: theirsError } = await db.from('communication_contacts').select('id')
+          .eq('organization_id',context.organizationId).eq('customer_id',onlyCustomer).eq('verification_status','VERIFIED');
+        if (theirsError) throw theirsError;
+        onlyContacts = (theirs ?? []).map((item:any)=>String(item.id));
+      }
+      let messageQuery = db.from('communication_messages')
         .select('id,contact_id,channel,direction,text_body,delivery_status,occurred_at')
-        .eq('organization_id',context.organizationId).in('channel',['SMS','WHATSAPP'])
+        .eq('organization_id',context.organizationId).in('channel',['SMS','WHATSAPP']);
+      if (onlyContacts) messageQuery = messageQuery.in('contact_id',onlyContacts);
+      const { data: messages, error } = await messageQuery
         .order('occurred_at',{ascending:false}).order('id',{ascending:false}).limit(500);
       if (error) throw error;
       const rows = (messages ?? []).filter((row:any)=>row.contact_id);

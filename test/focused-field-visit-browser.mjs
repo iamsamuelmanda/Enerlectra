@@ -124,7 +124,7 @@ try{
  await activity.getByText('Visit created',{exact:true}).waitFor();
  await page.getByText('Check the inverter display and note the fault code.',{exact:false}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Update status',exact:true}).count(),0);
- assert.equal(await page.getByRole('button',{name:'Complete visit from report',exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'Complete visit',exact:true}).count(),0);
  const update=async(label,status)=>{
   await page.getByRole('heading',{name:label,exact:true}).waitFor();
   const text=page.getByRole('textbox');
@@ -158,7 +158,7 @@ try{
  assert.equal(await page.getByText('waiting on this phone',{exact:false}).count(),0);
  assert.equal(new Set(reportPosts).size,1,'every attempt used the same report id');
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('enerlectra.visitReportOutbox.v1')||'[]').length),0);
- await page.getByRole('button',{name:'Complete visit from report'}).click();
+ await page.getByRole('button',{name:'Complete visit'}).click();
  await page.getByText('Status: Completed',{exact:true}).waitFor();
  assert.equal(transitionCount,4);assert.equal(completionCount,1);
  simulateUncertainFailure=true;

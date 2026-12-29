@@ -23,11 +23,13 @@ const jobs = [
   { key: 'MESSAGE_CUSTOMERS', title: 'Message your customers', example: 'A payment reminder reaches the customer.', workAreas: ['COLLECTIONS'],
     freeWay: { title: 'Send from your own phone', how: 'Enerlectra opens WhatsApp or SMS on your phone.', status: 'AVAILABLE' },
     tools: [{ ...tool('whatsapp-business', 'WHATSAPP_BUSINESS', 'WhatsApp Business', 'ONE_TAP', 'AVAILABLE', 'WORKING'), lastWorkedAt: '2026-12-20T09:00:00Z' },
-      tool('africas-talking-sms', 'AFRICAS_TALKING_SMS', 'SMS (Africa’s Talking)', 'WITH_HELP', 'AVAILABLE', 'TESTING')] },
+      tool('africas-talking-sms', 'AFRICAS_TALKING_SMS', 'SMS (Africa’s Talking)', 'WITH_HELP', 'AVAILABLE', 'TESTING'),
+      tool('business-phone', 'PHONE_SMS_GATEWAY', 'Your business phone (SMS)', 'WITH_HELP', 'AVAILABLE', 'SETTING_UP')] },
 ];
 jobs.push({key:'EMAIL_AND_FILES',title:'Customer emails',example:'Read mail',workAreas:['CUSTOMER_SUPPORT'],freeWay:{title:'Manual',how:'Add notes',status:'AVAILABLE'},tools:[
   {...tool('gmail','GOOGLE_WORKSPACE','Gmail','ONE_TAP','AVAILABLE','WORKING'),lastWorkedAt:'2026-12-20T09:00:00Z'},
   tool('google-sheets','GOOGLE_WORKSPACE','Google Sheets','ONE_TAP','AVAILABLE','CONNECTED'),
+  tool('gmail-send','GOOGLE_WORKSPACE','Gmail sending','ONE_TAP','AVAILABLE','SETTING_UP'),
   tool('victron-vrm',null,'Victron','ONE_TAP','COMING_SOON','NOT_CONNECTED'),
 ]});
 const catalogue = { categories: [{ key: 'MESSAGING', label: 'Communications', description: '' }, { key: 'MOBILE_MONEY', label: 'Payments', description: '' }],
@@ -55,7 +57,7 @@ try {
       if (!url.pathname.startsWith('/api/')) return route.continue();
       const p = url.pathname;
       if (p === '/api/onboarding/organizations') return route.fulfill({ json: { organizations: [{ id: org, name: 'Sunrise Solar', roles: ['OWNER'] }] } });
-      if (p === '/api/organization/context') return route.fulfill({ json: { organizationId: org, canManage: true, permissions: ['organization.manage'],
+      if (p === '/api/organization/context') return route.fulfill({ json: { organizationId: org, canManage: true, permissions: ['organization.manage','payments.manage'],
         operatingContext: { capabilities: ['COLLECTIONS', 'SALES'] }, capabilityActivation: [] } });
       if (p === '/api/workspace/capabilities') return route.fulfill({ json: { organizationId: org, capabilities: [], registry: { entries: [], connections: [] } } });
       if (p === '/api/integrations/connections/jobs') return failJobs ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { organizationId: org, jobs } });
@@ -77,7 +79,13 @@ try {
     const section = page.getByRole('region', { name: 'Connections', exact:true });
     await section.waitFor();
     const paid = section.getByRole('article', { name: 'pawaPay' });
-    await paid.getByText('Ready to connect').waitFor();
+    // Three plain groups, in the order a person needs them; an optional part left off is not a fault.
+    assert.deepEqual(await section.getByRole('heading', { level: 2 }).allInnerTexts(), ['Needs attention', 'In use', 'Add a tool']);
+    const phone = section.getByRole('article', { name: 'Your business phone (SMS)' });
+    await phone.getByText('Setup not finished', { exact: true }).waitFor();
+    await phone.getByRole('button', { name: 'Finish setup Your business phone (SMS)' }).waitFor();
+    await section.getByRole('article', { name: 'Google', exact: true }).getByText('Not turned on', { exact: true }).waitFor();
+    assert.equal(await page.getByText(/tenant-scoped|provenance|canonical|synchroni[sz]/i).count(), 0, 'No developer wording on Tools');
     assert.equal(await section.getByText('Record payments or upload your statement').count(), 0, 'Native work is not duplicated in Settings');
     await paid.getByText('What you’ll need').click();
     await paid.getByText('Your business pays its own Mobile money collection (pawaPay) account.').waitFor();
@@ -90,11 +98,11 @@ try {
     await whatsapp.getByText('Working · last worked 20 Dec', { exact: true }).waitFor();
     await sms.getByText('Connected for testing', { exact: true }).waitFor();
     assert.equal(await whatsapp.getByRole('button', { name: /Manage WhatsApp/ }).count(), 1);
-    const google = section.getByRole('article', {name:'Google Workspace',exact:true});
+    const google = section.getByRole('article', {name:'Google',exact:true});
     await google.getByText('Working · last worked 20 Dec', {exact:true}).waitFor();
     await google.getByText('Connected, not used yet', {exact:true}).waitFor();
     assert.equal(await google.getByRole('button').count(),1);
-    assert.equal(await section.getByRole('article', {name:'Google Workspace',exact:true}).count(),1);
+    assert.equal(await section.getByRole('article', {name:'Google',exact:true}).count(),1);
 
     assert.equal(await section.getByText('Coming soon').count(), 0, 'Planned tools are not shown');
 

@@ -181,7 +181,7 @@ export default function PeopleTeamsSettings({
 
   const confirmations: Record<string, string> = {
     REVOKE: 'Remove this person from the workspace? They lose access straight away.',
-    SUSPEND: 'Suspend this person? They can’t open the workspace until you reactivate them.',
+    SUSPEND: 'Pause this person’s access? They can’t open the workspace until you give it back.',
     REACTIVATE: 'Give this person access to the workspace again?',
   };
   const update = async (member: Member, operation: string, nextRole?: string) => {
@@ -191,17 +191,20 @@ export default function PeopleTeamsSettings({
         method: 'PATCH',
         body: JSON.stringify({ operation, ...(nextRole ? { roleKey: nextRole } : {}) }),
       });
-      toast.success('Membership updated.');
+      toast.success('Saved.');
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not update membership');
+      toast.error(error instanceof Error ? error.message : 'Could not save this change');
     }
   };
 
+  // Someone who joined is in the team list; Ellie's own system identities are not roles you can give a person.
+  const shownInvitations = invitations.filter(item => item.status !== 'ACCEPTED');
+  const peopleRoles = roleDefinitions.filter(role => !role.key.startsWith('ELLIE_'));
   return (
     <section className="panel people-settings">
       <p className="muted">
-        Invite people and choose access that fits your operating model.
+        Invite people and choose what each of them can see and do.
         {plannedRoles.length > 0 && (
           <> Planned during setup: {plannedRoles.map(key => roleLabel(key)).join(', ')}.</>
         )}
@@ -292,16 +295,16 @@ export default function PeopleTeamsSettings({
       )}
 
       <div className="panel-head">
-        <div><h3>Invitations awaiting acceptance</h3></div>
+        <div><h3>Invitations</h3></div>
         <span className="muted">
-          {invitations.filter(item => item.status === 'PENDING' && new Date(item.expires_at).getTime() > Date.now()).length} active
+          {invitations.filter(item => item.status === 'PENDING' && new Date(item.expires_at).getTime() > Date.now()).length} waiting
         </span>
       </div>
-      {invitations.length === 0 ? (
-        <p className="muted">No invitations have been issued.</p>
+      {shownInvitations.length === 0 ? (
+        <p className="muted">No one is waiting to join.</p>
       ) : (
         <div className="member-list">
-          {invitations.map(invitation => {
+          {shownInvitations.map(invitation => {
             const expired = invitation.status === 'PENDING' && new Date(invitation.expires_at).getTime() <= Date.now();
             const status = expired ? 'Expired' : ({ PENDING: 'Waiting', ACCEPTED: 'Joined', REVOKED: 'Revoked', EXPIRED: 'Expired' } as Record<string, string>)[invitation.status] ?? invitation.status;
             return (
@@ -340,26 +343,22 @@ export default function PeopleTeamsSettings({
       <div className="panel-head">
         <div>
           <h3>Role permissions</h3>
-          <p className="muted">What each role can see and do in this business model. You choose a role when you invite someone.</p>
+          <p className="muted">What each role can see and do. You choose a role when you invite someone.</p>
         </div>
       </div>
-      {roleDefinitions.length ? (
+      {peopleRoles.length ? (
         <div className="role-permission-grid">
-          {roleDefinitions.map(role => {
+          {peopleRoles.map(role => {
             const blueprint = roleBlueprintForKey(role.key, businessModels, teamStructure);
             return (
               <article className="role-permission-card" key={role.key}>
                 <h4>{blueprint?.label ?? role.name}</h4>
                 <p className="muted">{blueprint?.summary ?? role.description ?? role.key}</p>
-                <span className="muted">{role.permissions.length} {role.permissions.length === 1 ? 'permission' : 'permissions'}</span>
                 <details>
-                  <summary>View permissions</summary>
+                  <summary>See what this role can do</summary>
                   <ul>
                     {role.permissions.map(permission => (
-                      <li key={permission.key}>
-                        <b>{permission.key}</b>
-                        {permission.description ? <small className="muted"> — {permission.description}</small> : null}
-                      </li>
+                      <li key={permission.key}>{permission.description || permission.key.replaceAll('.', ' ').replaceAll('_', ' ')}</li>
                     ))}
                   </ul>
                 </details>
@@ -380,7 +379,7 @@ export default function PeopleTeamsSettings({
       {busy ? (
         <p className="muted">Loading members…</p>
       ) : members.length === 0 ? (
-        <p className="muted">No memberships were returned for this organization.</p>
+        <p className="muted">No people to show yet.</p>
       ) : (
         <div className="member-list">
           {members.map(member => {
@@ -391,7 +390,7 @@ export default function PeopleTeamsSettings({
                   <b>{member.name || member.email || 'Organization member'}</b>
                   <p className="muted">
                     {member.email || 'No email recorded'} ·{' '}
-                    {member.roles.map(role => roleLabel(role.key, role.name)).join(', ') || 'No role'} · {member.membershipStatus}
+                    {member.roles.map(role => roleLabel(role.key, role.name)).join(', ') || 'No role'} · {({ ACTIVE: 'Active', SUSPENDED: 'Paused', REVOKED: 'Removed' } as Record<string, string>)[member.membershipStatus] ?? member.membershipStatus}
                   </p>
                 </div>
                 {!owner && member.membershipStatus === 'ACTIVE' && (
@@ -409,19 +408,20 @@ export default function PeopleTeamsSettings({
                       ))}
                     </select>
                     <button type="button" className="button button-light" onClick={() => void update(member, 'SUSPEND')}>
-                      Suspend
+                      Pause access
                     </button>
                     <button type="button" className="button button-light" onClick={() => void update(member, 'REVOKE')}>
-                      Revoke
+                      Remove
                     </button>
                   </div>
                 )}
                 {!owner && ['SUSPENDED', 'REVOKED'].includes(member.membershipStatus) && (
                   <button type="button" className="button button-light" onClick={() => void update(member, 'REACTIVATE')}>
-                    Reactivate membership
+                    Give access back
                   </button>
                 )}
-                {owner && <span className="muted">{roleLabel('OWNER', 'Owner')} · transfer separately</span>}
+                
+                {owner && <span className="muted">Contact Enerlectra to change the owner</span>}
               </article>
             );
           })}

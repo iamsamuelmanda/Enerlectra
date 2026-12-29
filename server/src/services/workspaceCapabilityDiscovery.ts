@@ -1,3 +1,4 @@
+import { googleSignInNeeded } from './googleSignIn.js';
 import {gmailSender} from './gmailOutbound.js';
 import {GOOGLE_SHEETS_READ_SCOPE,sheetsSelection,succeededSheetsSelection} from './googleSheetsRange.js';
 import { NATIVE_RECORD_DOMAINS } from './nativeRecordDomains.js';
@@ -14,6 +15,7 @@ export type WorkspaceCapability = {
   resourceKeys: string[];
   access: 'READ';
   canReply?: boolean;
+  signInNeeded?: boolean;
   savedOnly?: boolean;
   requiredPermission: string;
   lastSyncAt: string | null;
@@ -42,6 +44,7 @@ export type WorkspaceConnectionStatus = {
   displayName: string;
   status: string;
   syncStatus: string | null;
+  signInNeeded?: boolean;
   readiness: 'AVAILABLE' | 'PARTIAL' | 'NOT_AVAILABLE';
   grantedRead: boolean;
   availableCapabilityKeys: string[];
@@ -58,7 +61,7 @@ const WORKSPACE_BINDINGS = [
 
 // ACTIVE is a lifecycle state, not evidence that provider sign-in completed.
 export function providerAuthorizationMissing(connection: { provider_key: string; credential_ciphertext?: string | null }): boolean {
-  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY'].includes(connection.provider_key) &&
+  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'PAWAPAY_MOBILE_MONEY'].includes(connection.provider_key) &&
     (typeof connection.credential_ciphertext !== 'string' || connection.credential_ciphertext.trim() === '');
 }
 
@@ -74,10 +77,10 @@ const RECOVERABLE_GMAIL_SYNC_ERRORS = new Set([
 
 export function canCheckSavedGmail(connection: WorkspaceConnectionProjection): boolean {
   return connection.provider_key === 'GOOGLE_WORKSPACE' && connection.status === 'ACTIVE' &&
-    connection.sync_status === 'DEGRADED' && connection.access_scopes?.read === true &&
+    connection.access_scopes?.read === true &&
     !providerAuthorizationMissing(connection) &&
     grantedScopes(connection.configuration).has('https://www.googleapis.com/auth/gmail.readonly') &&
-    RECOVERABLE_GMAIL_SYNC_ERRORS.has(connection.last_error_code ?? '');
+    (googleSignInNeeded(connection) || (connection.sync_status === 'DEGRADED' && RECOVERABLE_GMAIL_SYNC_ERRORS.has(connection.last_error_code ?? '')));
 }
 
 /** Live provider capabilities require healthy sync, except explicit saved Gmail reads. */
@@ -119,12 +122,13 @@ export function discoverConnectedWorkspaceCapabilities(
         resourceKeys: [...binding.resourceKeys],
         access: 'READ',
         ...(savedOnly ? { savedOnly: true } : {}),
+        ...(googleSignInNeeded(connection) ? { signInNeeded: true } : {}),
         ...(binding.workspaceKey === 'whatsapp.inbox' ? {
           canReply: granted.has('communication.send') &&
             typeof connection.configuration?.phone_number_id === 'string' &&
             connection.configuration.phone_number_id.trim().length > 0,
         } : {}),
-         ...(binding.workspaceKey === 'google.gmail' ? {canReply:granted.has('communication.send') && Boolean(gmailSender(connection.configuration,connection.organization_id??''))} : {}),
+         ...(binding.workspaceKey === 'google.gmail' ? {canReply:granted.has('communication.send') && !googleSignInNeeded(connection) && Boolean(gmailSender(connection.configuration,connection.organization_id??''))} : {}),
         requiredPermission: binding.requiredPermission,
         lastSyncAt: sheets?.lastSyncAt ?? connection.last_sync_at,
       });
@@ -154,12 +158,13 @@ export type WorkspaceCapabilityRegistryEntry = {
   resourceKeys?: string[];
   lastSyncAt?: string | null;
   savedOnly?: boolean;
+  signInNeeded?: boolean;
   sheetsPicker?: boolean;
 };
 
 const NATIVE_CAPABILITY_PERMISSIONS: Record<string, string> = {
   ...Object.fromEntries(Object.entries(NATIVE_RECORD_DOMAINS).map(([key, domain]) => [key, domain.read])),
-  COLLECTIONS: 'organization.manage',
+  COLLECTIONS: 'payments.manage',
   STOCK: 'stock.read',
   PAYGO: 'paygo.read',
   SALES: 'sales.read',
@@ -236,6 +241,7 @@ export function discoverWorkspaceCapabilityRegistry(
       enabled: true,
       readiness: capability.savedOnly ? 'PARTIAL' : 'AVAILABLE',
       ...(capability.savedOnly ? { savedOnly: true } : {}),
+      ...(capability.signInNeeded ? { signInNeeded: true } : {}),
       access: 'READ',
       authorized: true,
       requiredPermission: capability.requiredPermission,
@@ -321,6 +327,7 @@ export function discoverWorkspaceCapabilityRegistry(
       status: connection.status,
       syncStatus: connection.sync_status,
       readiness,
+      ...(googleSignInNeeded(connection) ? { signInNeeded: true } : {}),
       grantedRead,
       availableCapabilityKeys,
       missingRequirements,

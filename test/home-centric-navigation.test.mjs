@@ -28,11 +28,12 @@ test('Settings keeps its own administration navigation including connected apps'
 });
 
 test('Home opens work areas and tools in the operational environment instead of Settings', () => {
-  const homeHandler = consoleSource.match(/onOpenCapability=\{\(key,kind,connectionId\) => \{([\s\S]*?)\}\}/)?.[1] || '';
+  const homeHandler = consoleSource.match(/const openWorkspaceTool = \([^)]*\) => \{([\s\S]*?)\n?\};/)?.[1] || '';
+  assert.equal(consoleSource.match(/onOpenCapability=\{openWorkspaceTool\}/g)?.length, 1, 'Tools open from Home only');
   assert.doesNotMatch(homeHandler, /openSettingsSection/);
   assert.match(homeHandler, /navigate\('\/workspace\/capabilities\/' \+ encodeURIComponent\(key\)\)/);
   assert.match(homeHandler, /isWorkspaceMessageCapability\(source\) \? 'messages\/' : 'tools\/'/);
-  assert.match(homeSource, /onClick=\{onOpenMessages\}/);
+  assert.match(homeSource, /<HomeTools[^>]+onOpenMessages=\{onOpenMessages\}/);
   assert.doesNotMatch(homeSource, /Set up in Settings/);
   assert.doesNotMatch(homeSource, /Set up this work area in Settings/);
   assert.doesNotMatch(homeSource, /onNavigate: \(screen: 'inbox' \| 'new' \| 'settings'/);

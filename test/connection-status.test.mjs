@@ -13,13 +13,13 @@ const google = (overrides = {}) => ({
 
 test('Google account identity is not mislabeled as a failed sign-in when Gmail setup fails', () => {
   const syncFailed = google({ sync_status: 'DEGRADED' });
-  assert.equal(connectionStatusLabel(syncFailed), 'Google account linked · Gmail setup needed');
+  assert.equal(connectionStatusLabel(syncFailed), 'Connected · Gmail needs setting up');
   assert.match(connectionStatusDetail(syncFailed), /At the last sync, Google reported/);
   assert.doesNotMatch(connectionStatusDetail(syncFailed), /Workspace administrator/);
 });
 
 test('pending Google consent is not presented as a new Gmail API failure', () => {
-  assert.equal(connectionStatusLabel(google()), 'Google account linked · access update unfinished');
+  assert.equal(connectionStatusLabel(google()), 'Google sign-in not finished');
   assert.match(connectionStatusDetail(google()), /latest access update didn’t finish/);
   assert.doesNotMatch(connectionStatusDetail(google()), /Gmail API was disabled/);
   const noAccount = google({ configuration: null, last_error_code: null });
@@ -28,7 +28,7 @@ test('pending Google consent is not presented as a new Gmail API failure', () =>
 });
 
 test('connected-tool statuses use the same account and sync language across providers', () => {
-  assert.equal(connectionStatusLabel(google({ last_error_code: null, sync_status: 'HEALTHY' })), 'Google account linked · Gmail ready');
+  assert.equal(connectionStatusLabel(google({ last_error_code: null, sync_status: 'HEALTHY' })), 'Connected · Gmail ready');
   assert.equal(connectionStatusLabel(google({ provider_key: 'WHATSAPP_BUSINESS', last_error_code: null, sync_status: 'HEALTHY' })), 'Account connected · sync ready');
   assert.equal(connectionStatusLabel(google({ configuration: null, last_error_code: null, sync_status: 'PENDING_AUTH' })), 'Finish sign-in');
 });
@@ -36,7 +36,7 @@ test('connected-tool statuses use the same account and sync language across prov
 test('approved Google scopes are summarized in plain language', () => {
   assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/gmail.readonly'), 'Gmail messages · read only');
   assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/userinfo.email'), 'Google account email address');
-  assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/spreadsheets.readonly'), 'Google Sheets contents · read only');
+  assert.equal(connectionScopeLabel('https://www.googleapis.com/auth/spreadsheets.readonly'), 'Google Sheets · read');
 });
 
 test('missing provider credentials override an active row or stale ready label', () => {
@@ -82,6 +82,14 @@ test('Gmail actions require a linked active Google account and approved access',
   assert.equal(canOpenGmailReader({ ...gmail, configuration: null }), false);
   assert.equal(canOpenGmailReader({ ...gmail, access_scopes: { read: false } }), false);
   assert.equal(canOpenGmailReader(sheetsOnly), false);
-  assert.equal(connectionStatusLabel(sheetsOnly), 'Google account linked · Sheets access approved');
+  assert.equal(connectionStatusLabel(sheetsOnly), 'Connected · Google Sheets ready');
   assert.equal(canOpenGmailReader(healthy), true, 'older records can use stored provider authorization');
+});
+
+test('pawaPay says what is left to do in payment words, not sign-in or syncing words', () => {
+  const pawapay = extra => connectionStatusLabel({ provider_key: 'PAWAPAY_MOBILE_MONEY', status: 'ACTIVE', sync_status: 'CONNECTED', ...extra });
+  assert.equal(pawapay({ authorization_required: true }), 'Add your API token');
+  assert.equal(pawapay({ configuration: { account_verified: false } }), 'Token not checked yet');
+  assert.equal(pawapay({ configuration: { account_verified: true, environment: 'sandbox' } }), 'Ready · test money only');
+  assert.equal(pawapay({ configuration: { account_verified: true, environment: 'production' } }), 'Ready to request payments');
 });

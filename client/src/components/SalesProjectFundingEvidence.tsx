@@ -1,3 +1,4 @@
+import { plainTime } from '@/lib/calendar-days';
 import {useState,useEffect} from 'react';
 import {apiGet,apiPost,getActiveOrganizationId,type ApiWriteScope} from '@/lib/api';
 import {supabase} from '@/lib/supabase';
@@ -78,7 +79,7 @@ export default function SalesProjectFundingEvidence({quoteId,permissions}:{quote
   <h3>Project funding evidence</h3><p className="muted">Ellie gathers the actual quote, issued invoices, linked contracts and orders, installation and payment records. This stays private; a bank still assesses the business.</p>
   {!pack&&<button type="button" className="button button-light" disabled={loading} onClick={()=>void load()}>{loading?'Checking project records…':'Prepare project evidence'}</button>}
   {error&&<p role="alert">{error}</p>}
-  {pack&&<><p><strong>{pack.quote.reference}</strong> · {pack.quote.status} · {money(pack.quote.total,pack.quote.currency)}</p><small>Records checked {new Date(pack.checkedAt).toLocaleString()}</small>
+  {pack&&<><p><strong>{pack.quote.reference}</strong> · {pack.quote.status} · {money(pack.quote.total,pack.quote.currency)}</p><small>Records checked {plainTime(pack.checkedAt)}</small>
   <h4>Revenue and contract</h4>{pack.invoices.map(i=><p key={i.id}>{i.reference} · {i.status} · {money(i.total,i.currency)} · due {i.dueDate}</p>)}
   {pack.contract&&<p>Staff-linked agreement: {pack.contract.reference??pack.contract.title} · {pack.contract.status}</p>}
   {pack.terms.map(t=><p key={t.id}>{t.title} · {t.status} · {money(t.amount,t.currency)} · due {t.dueAt}</p>)}

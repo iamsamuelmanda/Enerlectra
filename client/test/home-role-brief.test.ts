@@ -25,7 +25,7 @@ test('resolveHomeRoleMode and homeLayoutForRole tailor Home per role without bri
   assert.equal('briefTitle' in techLayout, false);
 
   const financeLayout = homeLayoutForRole('FINANCE_COLLECTIONS', ['PAYGO_PROVIDER']);
-  assert.equal(financeLayout.heading, 'Collections & tokens desk');
+  assert.equal(financeLayout.heading, 'Payments and tokens');
   assert.equal(financeLayout.sectionOrder[1], 'payments');
   assert.equal(financeLayout.showInviteShortcut, false);
 });
@@ -123,6 +123,6 @@ test('selectUniqueSituationalCues prioritizes anomalies and missing setup over r
 
   const prompts = smartPromptsForModel(['PAYGO_PROVIDER', 'DISTRIBUTOR'], cues);
   assert.equal(prompts.length, 3);
-  assert.ok(prompts[0]?.includes('missing'));
+  assert.ok(prompts[0]?.includes('needs my attention'));
   assert.ok(prompts[1]?.includes('out of place'));
 });

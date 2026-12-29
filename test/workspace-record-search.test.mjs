@@ -8,7 +8,7 @@ import {conversationRecordLookup,parseRecordLookupReference} from '../server/src
 
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const [org, foreign, customer, site, asset, payment, event, orphan, actor, alert, foreignAlert] = [1,2,3,4,5,6,7,8,9,45,46].map(id);
-const t = {organizationId:org,permissions:['customer.read','site.read','asset.read','organization.manage','situation.read'],operatingContext:{capabilities:['SITE_MANAGEMENT','PAYMENT_RECONCILIATION','MONITORING']}};
+const t = {organizationId:org,permissions:['customer.read','site.read','asset.read','organization.manage','payments.manage','situation.read'],operatingContext:{capabilities:['SITE_MANAGEMENT','PAYMENT_RECONCILIATION','MONITORING']}};
 const at = '2026-12-01T10:00:00Z';
 function fixture() {
   const data = {
@@ -186,7 +186,7 @@ test('global Search finds saved payment case by older exact title and both refer
  }
  assert.ok(db.queries.filter(x=>x.table==='payment_reconciliation_cases').every(x=>
   x.columns==='id,title,provider_transaction_reference,settlement_reference,status'&&x.filters.some(([key,value])=>key==='organization_id'&&value===org)));
- db.data.role_permissions=db.data.role_permissions.filter(row=>row.permissions.key!=='organization.manage');
+ db.data.role_permissions=db.data.role_permissions.filter(row=>!['organization.manage','payments.manage'].includes(row.permissions.key));
  db.queries.length=0;
  const denied=await route(db,{query:{q:transaction}});
  assert.equal(denied.status,200);

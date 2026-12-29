@@ -192,9 +192,14 @@ export async function readLiveSheetsPickerTab(config:Config,input:{sealed:string
  const wanted=Math.min(LIVE_ROW_MAX,Math.max(LIVE_ROW_STEP,Math.ceil((Number.isSafeInteger(input.rows)?input.rows!:LIVE_ROW_STEP)/LIVE_ROW_STEP)*LIVE_ROW_STEP));
  const rowEnd=Math.min(wanted,tab.rowCount),columnEnd=Math.min(LIVE_COLUMNS,tab.columnCount);
  const values=await readGrid(fetcher,bearer,metadata.id,{sheetId:tab.id,startRowIndex:0,endRowIndex:rowEnd,startColumnIndex:0,endColumnIndex:columnEnd});
+ // Google leaves out empty rows at the end. A new sheet has 1,000 of them, so look for rows with something in
+ // them before offering more. A full page already shows that the sheet carries on.
+ const last=Math.min(LIVE_ROW_MAX,tab.rowCount);
+ const more=rowEnd<last&&(values.length>=rowEnd||(await readGrid(fetcher,bearer,metadata.id,
+  {sheetId:tab.id,startRowIndex:rowEnd,endRowIndex:last,startColumnIndex:0,endColumnIndex:columnEnd})).some(row=>row.some(cell=>cell!=='')));
  return {id:metadata.id,title:metadata.title,tabs:metadata.tabs.map(t=>({id:t.id,title:t.title})),
   tab:{id:tab.id,title:tab.title,rowCount:tab.rowCount,columnCount:tab.columnCount},values,rowEnd,columnEnd,
-  more:rowEnd<tab.rowCount&&rowEnd<LIVE_ROW_MAX};
+  more};
 }
 /**
  * Write one row segment (a single cell edit, or a new row) to a chosen spreadsheet.

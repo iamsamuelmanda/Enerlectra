@@ -62,7 +62,7 @@ export default function EvidenceIntake({ embedded = false, compact = false }: { 
         await apiPost('/evidence/documents/' + encodeURIComponent(intent.documentId) + '/complete',{});
         completed++;
       }
-      setNotice(completed + ' file' + (completed===1?'':'s') + ' uploaded. Ellie’s document processing has been queued.');
+      setNotice(completed + ' file' + (completed===1?'':'s') + ' uploaded. Ellie is reading it now.');
       setUploadLabel(selectedFiles.map(file=>file.name).join(', ') + ' · Uploaded');
       await refresh();
     } catch(e) {
@@ -79,7 +79,7 @@ export default function EvidenceIntake({ embedded = false, compact = false }: { 
         '/evidence/documents/' + encodeURIComponent(document.id) + '/extractions/retry',
         { idempotencyKey:crypto.randomUUID() },
       );
-      setNotice(result.alreadyQueued ? 'The extraction retry was already queued.' : 'Extraction retry queued. The status will update automatically.');
+      setNotice(result.alreadyQueued ? 'Ellie is already reading it again.' : 'Ellie is reading it again. This page updates by itself.');
       await refresh();
     } catch(e) {
       setError(e instanceof Error ? e.message : 'Could not retry evidence extraction.');

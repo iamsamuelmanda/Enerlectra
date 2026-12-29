@@ -149,7 +149,7 @@ export const WORK_AREA_META: Record<CapabilityKey, WorkAreaMeta> = {
     taskDescription: 'Describe the repair or service job, technician instructions and expected outcome.',
     workType: 'VISIT_SITE',
     operation: 'Create, track and close service & repair jobs.',
-    listTitle: 'Service & repair queue',
+    listTitle: 'Service & repair jobs',
     newAction: 'Book service or repair',
     recordTitleLabel: 'Job or repair purpose',
     searchLabel: 'Search service & repair jobs',

@@ -84,7 +84,7 @@ test('signed-in Peekaboo: customer approval to invoice, installation, commission
     const customerPage = await page.context().browser().newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
       .then(context => context.newPage());
     await customerPage.goto(appOrigin + '/quote-review#' + token);
-    await customerPage.getByText(/Total ZMW 11000\.00/).waitFor();
+    await customerPage.getByText(/Total ZMW 11,000\.00/).waitFor();
     await customerPage.getByRole('button', { name: 'Approve this quote' }).click();
     await customerPage.getByLabel('Your name').fill('Synthetic Customer');
     await customerPage.getByRole('button', { name: 'Confirm approval' }).click();

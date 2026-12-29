@@ -33,7 +33,7 @@ try {
       if(!p.startsWith('/api/'))return route.continue();
       if(p==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:scope,name:'QA Gmail',roles:['OWNER']}]}});
       if(p==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,
-        permissions:['organization.manage','communication.read','communication.send'],operatingContext:{capabilities:[]},capabilityActivation:[]}});
+        permissions:['organization.manage','payments.manage','communication.read','communication.send'],operatingContext:{capabilities:[]},capabilityActivation:[]}});
       if(p==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[capability],
         registry:{entries:[],connections:[],connectedCapabilities:[capability]}}});
       if(p==='/api/communications/messages')return route.fulfill({json:{messages:mode==='empty'?[]:[original],nextBefore:null}});
@@ -54,7 +54,7 @@ try {
         assert.equal(req.method(),'POST');
         assert.deepEqual(req.postDataJSON(),{});
         syncCalls++;
-        if(mode==='expired')return route.fulfill({status:502,json:{error:'Internal provider detail',code:'CREDENTIAL_EXPIRED'}});
+        if(mode==='expired')return route.fulfill({status:409,json:{error:'Internal provider detail',code:'GOOGLE_REFRESH_FAILED'}});
         if(mode==='temporary')return route.fulfill({status:502,json:{error:'Provider timed out',code:'PROVIDER_UNAVAILABLE'}});
         return route.fulfill({json:{status:mode==='partial'?'PARTIAL':'SUCCEEDED',recordsSeen:mode==='empty'?0:1}});
       }
@@ -72,8 +72,8 @@ try {
     await composer.getByLabel('Subject').fill('Equipment');
     await composer.getByLabel('Message',{exact:true}).fill('Can you supply a battery?');
     await composer.getByRole('button',{name:'Send email'}).click();
-    await composer.getByText('Email sent.',{exact:true}).waitFor();
-    await composer.getByRole('button',{name:'Close',exact:true}).click();
+    await page.getByRole('status').getByText('Email sent.',{exact:true}).waitFor();
+    assert.equal(await composer.count(),0);
     await page.locator('summary').filter({hasText:'Prior imported inspection'}).click();
     await page.getByRole('button',{name:'Reply',exact:true}).click();
     composer=page.getByRole('form',{name:'Reply to email'});
@@ -86,8 +86,8 @@ try {
     assert.equal(sendCalls,2);
 
     await page.getByRole('button',{name:'Sync now',exact:true}).click();
-    await page.getByRole('alert').getByText('Gmail access needs attention.',{exact:false}).waitFor();
-    assert.equal(await page.getByRole('link',{name:'Check Google access in Settings'}).getAttribute('href'),'/workspace/settings/connections');
+    await page.getByRole('alert').getByText('Google needs you to sign in again.',{exact:false}).waitFor();
+    await page.getByRole('alert').getByRole('button',{name:'Sign in to Google again'}).waitFor();
     assert.equal(await page.getByText('Internal provider detail').count(),0);
     assert.equal(await page.getByText('Prior imported inspection').count(),1);
     assert.equal(await page.getByText('Last synced',{exact:false}).count(),1);
@@ -104,6 +104,18 @@ try {
     await page.getByRole('button',{name:'Sync now',exact:true}).click();
     await page.getByText('The sync did not find any messages to import.',{exact:false}).waitFor();
     await page.getByText('No imported email to show',{exact:true}).waitFor();
+    // Google ended the permission earlier: opening Gmail says so at once, with saved email still there.
+    mode='expired';Object.assign(capability,{savedOnly:true,signInNeeded:true,canReply:false});
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.getByRole('alert').getByText('Google needs you to sign in again.',{exact:false}).waitFor();
+    await page.getByRole('alert').getByRole('button',{name:'Sign in to Google again'}).waitFor();
+    await page.getByText('Prior imported inspection').waitFor();
+    assert.equal(await page.getByRole('button',{name:'Sync now'}).count(),0,'No button that cannot work');
+    assert.equal(await page.getByRole('button',{name:'Write email',exact:true}).count(),0);
+    assert.equal(await page.getByText('Showing saved Gmail messages.',{exact:false}).count(),0,'One message about one problem');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No sideways scrolling');
+    if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/gmail-sign-in-'+width+'.png'});
+    delete capability.savedOnly;delete capability.signInNeeded;capability.canReply=true;mode='expired';
     assert.equal(syncCalls,4);
     assert.equal(forbiddenWrites,0);
     assert.deepEqual(errors,[]);

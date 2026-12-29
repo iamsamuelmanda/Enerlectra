@@ -2,6 +2,7 @@ import { ArrowRight, Camera, ClipboardList, Headphones, MapPin, Package, ShieldA
 import { Link } from 'react-router-dom';
 import { firstWorkHref, firstWorkJobs, mayStartFirstWork, type FirstWorkJob } from '@/lib/first-work-intent';
 import type { WorkspaceCapabilityRegistryEntry } from '@/lib/operational-api';
+import ConnectTool from './ConnectTool';
 import './first-work.css';
 
 const JOB_ICONS: Record<FirstWorkJob, typeof Camera> = {
@@ -62,7 +63,7 @@ export default function FirstWorkGuide({ job, capabilityStatus, permissionStatus
     {showConnections && <div className="first-work-secondary">
       {messageSource && permissions.includes('communication.read')
         ? <Link to="/workspace/messages">Open Messages</Link>
-        : <Link to="/workspace/settings/connections?firstWork=1">Optional: connect WhatsApp or Gmail</Link>}
+        : <ConnectTool label="Connect WhatsApp or Gmail (optional)" className="first-work-text" />}
       <button type="button" className="first-work-text" onClick={onDismiss}>Hide</button>
     </div>}
     <button type="button" className="first-work-text" disabled={activating} onClick={onPause}>Back</button>
