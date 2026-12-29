@@ -1055,7 +1055,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   const {data:org,error:orgError}=await serviceDb.from('organizations').select('name').eq('id',t.organizationId).maybeSingle();
   if(orgError)throw orgError;
   const obligations=new Map<string,{id:string;title:string;status:string;currency:string;paid:number;remaining:number}>();
-  if(t.permissions.includes('organization.manage')&&t.operatingContext.capabilities.includes('COLLECTIONS')){
+  if(t.permissions.includes('payments.manage')&&t.operatingContext.capabilities.includes('COLLECTIONS')){
    const owed=await serviceDb.from('collection_obligations').select('id,description,status,amount_due,amount_allocated,currency').eq('organization_id',t.organizationId).eq('customer_id',customerId).order('created_at',{ascending:false}).limit(100);
    if(owed.error)throw owed.error;
    for(const row of owed.data??[]){const paid=Number(row.amount_allocated);obligations.set(row.id,{id:row.id,title:row.description,status:row.status,currency:row.currency,paid,remaining:(Math.round(Number(row.amount_due)*100)-Math.round(paid*100))/100});}

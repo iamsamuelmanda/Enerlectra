@@ -1,3 +1,4 @@
+import { loadHomeBriefCounts } from '../services/homeBriefCounts.js';
 import {canReadProjectFunding,fundingIntent,fundingSummary,readProjectFundingEvidence} from '../services/projectFundingEvidence.js';
 import { readCuratedMarketReviews } from '../platform/intelligence/market-source-review.js';
 import { ellieInferenceEnv } from '../services/ellieModelSetting.js';
@@ -1037,6 +1038,9 @@ export function createEllieRouter(
           || new Date(a.dueAt ?? a.updatedAt ?? 0).getTime() - new Date(b.dueAt ?? b.updatedAt ?? 0).getTime()
         ).slice(0, 20);
       const attentionItems = situations.slice(0, 10);
+      const counts = await loadHomeBriefCounts(db, tenant, {
+        openSituations: snapshot.openSituationCount, independentWork: routineSummary?.open ?? null,
+      });
       return res.json({
         organizationId: tenant.organizationId,
         summary: {
@@ -1050,6 +1054,7 @@ export function createEllieRouter(
           unassignedRoutineWork: routineSummary?.unassigned ?? null,
           overdueRoutineWork: routineSummary?.overdue ?? null,
         },
+        counts,
         attentionItems,
         routineWork,
         generatedAt: new Date().toISOString(),

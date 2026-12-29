@@ -11,7 +11,7 @@ const monitoringPath = '/workspace/capabilities/MONITORING';
 
 export const responsibilityWritePermissions: Readonly<Record<string, string>> = {
   CUSTOMER_SUPPORT: 'work.execute', FIELD_SERVICE: 'work.execute',
-  PAYMENT_RECONCILIATION: 'organization.manage', WARRANTY: 'work.execute',
+  PAYMENT_RECONCILIATION: 'payments.manage', WARRANTY: 'work.execute',
 };
 
 type More = { key: string; label: string; href: string };

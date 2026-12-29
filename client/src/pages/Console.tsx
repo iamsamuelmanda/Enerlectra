@@ -1072,7 +1072,7 @@ export default function Console() {
       {settingsSection === 'security' ? <OrganizationSecurityCenter onNavigate={openSettingsSection}/> : null}
       {settingsSection === 'sessions' ? <SecuritySessionsSettings/> : null}
       {settingsSection === 'preferences' ? <PersonalPreferencesSettings/> : null}
-      {settingsSection === 'billing' ? <OrganizationBillingSettings/> : null}
+      {settingsSection === 'billing' ? permissions.includes('billing.read') || permissions.includes('billing.manage') ? <OrganizationBillingSettings/> : <section className="panel settings-single-column"><h2>Billing</h2><p className="muted">Your role can’t open billing. Ask your workspace owner if you need an invoice.</p></section> : null}
       {settingsUsesWorkspaceAccess && (settingsAccess === 'loading' ? <p role="status" className="muted">Checking your settings access…</p>
         : settingsAccess === 'error' ? <Panel><p role="alert">We couldn’t check your settings access.</p><button type="button" className={secondaryClass} onClick={() => { setPermissionLookup(undefined); void loadOperatingContext(); }}>Try again</button></Panel>
         : <>

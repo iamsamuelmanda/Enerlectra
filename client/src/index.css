@@ -1055,3 +1055,14 @@ section[aria-label="Import settlement statement"] :is(.field-wrap, input[type="f
 .quote-conversation{margin-top:12px;flex:1 0 100%;min-width:0}
 .quote-enquiry{display:block}.quote-enquiry>*+*{margin:4px 0 0}
 .communication-history>.communication-layout{margin-top:14px}
+
+/* Phone: records come first; filters are one compact block, two to a row, under the search. */
+@media(max-width:760px){
+.native-record-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px}
+.native-record-filters>:is(.field-wrap:first-child,small,.button-row){grid-column:1/-1}
+.native-record-filters>.field-wrap:nth-last-child(2):nth-child(even){grid-column:1/-1}
+.site-row>.site-row-actions>*{flex:1 1 130px;justify-content:center}
+}
+.customer-profile .customer-asset-row:is(a){color:inherit;text-decoration:none}
+.customer-profile .customer-asset-row:is(a):hover b{text-decoration:underline}
+#notification-history-title:focus{outline:none}

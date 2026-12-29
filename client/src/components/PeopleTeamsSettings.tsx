@@ -198,10 +198,13 @@ export default function PeopleTeamsSettings({
     }
   };
 
+  // Someone who joined is in the team list; Ellie's own system identities are not roles you can give a person.
+  const shownInvitations = invitations.filter(item => item.status !== 'ACCEPTED');
+  const peopleRoles = roleDefinitions.filter(role => !role.key.startsWith('ELLIE_'));
   return (
     <section className="panel people-settings">
       <p className="muted">
-        Invite people and choose access that fits your operating model.
+        Invite people and choose what each of them can see and do.
         {plannedRoles.length > 0 && (
           <> Planned during setup: {plannedRoles.map(key => roleLabel(key)).join(', ')}.</>
         )}
@@ -292,16 +295,16 @@ export default function PeopleTeamsSettings({
       )}
 
       <div className="panel-head">
-        <div><h3>Invitations awaiting acceptance</h3></div>
+        <div><h3>Invitations</h3></div>
         <span className="muted">
-          {invitations.filter(item => item.status === 'PENDING' && new Date(item.expires_at).getTime() > Date.now()).length} active
+          {invitations.filter(item => item.status === 'PENDING' && new Date(item.expires_at).getTime() > Date.now()).length} waiting
         </span>
       </div>
-      {invitations.length === 0 ? (
-        <p className="muted">No invitations have been issued.</p>
+      {shownInvitations.length === 0 ? (
+        <p className="muted">No one is waiting to join.</p>
       ) : (
         <div className="member-list">
-          {invitations.map(invitation => {
+          {shownInvitations.map(invitation => {
             const expired = invitation.status === 'PENDING' && new Date(invitation.expires_at).getTime() <= Date.now();
             const status = expired ? 'Expired' : ({ PENDING: 'Waiting', ACCEPTED: 'Joined', REVOKED: 'Revoked', EXPIRED: 'Expired' } as Record<string, string>)[invitation.status] ?? invitation.status;
             return (
@@ -340,12 +343,12 @@ export default function PeopleTeamsSettings({
       <div className="panel-head">
         <div>
           <h3>Role permissions</h3>
-          <p className="muted">What each role can see and do in this business model. You choose a role when you invite someone.</p>
+          <p className="muted">What each role can see and do. You choose a role when you invite someone.</p>
         </div>
       </div>
-      {roleDefinitions.length ? (
+      {peopleRoles.length ? (
         <div className="role-permission-grid">
-          {roleDefinitions.map(role => {
+          {peopleRoles.map(role => {
             const blueprint = roleBlueprintForKey(role.key, businessModels, teamStructure);
             return (
               <article className="role-permission-card" key={role.key}>
@@ -356,10 +359,7 @@ export default function PeopleTeamsSettings({
                   <summary>View permissions</summary>
                   <ul>
                     {role.permissions.map(permission => (
-                      <li key={permission.key}>
-                        <b>{permission.key}</b>
-                        {permission.description ? <small className="muted"> — {permission.description}</small> : null}
-                      </li>
+                      <li key={permission.key}>{permission.description || permission.key.replaceAll('.', ' ').replaceAll('_', ' ')}</li>
                     ))}
                   </ul>
                 </details>

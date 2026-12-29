@@ -1,3 +1,4 @@
+import { equipmentAlertNotice, overdueNotice } from '../services/plainNotice.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -56,7 +57,7 @@ export function canReadPortfolioDeliveries(context: NotificationContext): boolea
 }
 export function canReadCollectionOverdue(context: NotificationContext): boolean {
   return process.env.COLLECTIONS_OVERDUE_NOTIFICATIONS_ENABLED === 'true'
-    && context.permissions.includes('organization.manage') && context.operatingContext.capabilities.includes('COLLECTIONS');
+    && context.permissions.includes('payments.manage') && context.operatingContext.capabilities.includes('COLLECTIONS');
 }
 /** Whoever carries out visits is told about their own. */
 export function canReadVisitAlerts(context: NotificationContext): boolean {
@@ -316,11 +317,11 @@ export function createEllieNotificationsRouter(authDb: SupabaseClient, serviceDb
       const warranty = warrantyRows.filter((item:any) => notificationVisible(item.notification_type, disabledTypes))
         .map((item:any) => ({...item,notificationSource:'warranty_expiry' as const,href:'/workspace/capabilities/WARRANTY?coverageId='+encodeURIComponent(item.coverage_id)}));
       const alerts = alertRows.filter((item:any) => notificationVisible(item.notification_type, disabledTypes))
-        .map((item:any) => ({...item,notificationSource:'monitoring_alert' as const,href:'/workspace/capabilities/MONITORING?recordId='+encodeURIComponent(item.alert_id)}));
+        .map((item:any) => ({...item,...equipmentAlertNotice(item.title),notificationSource:'monitoring_alert' as const,href:'/workspace/capabilities/MONITORING?recordId='+encodeURIComponent(item.alert_id)}));
       const deliveries = deliveryRows.filter((item:any) => notificationVisible(item.notification_type, disabledTypes))
         .map((item:any) => ({...item,...PORTFOLIO_DELIVERY_NOTICE,notificationSource:'portfolio_delivery' as const,href:'/workspace/capabilities/PORTFOLIO_REPORTING?recordId='+encodeURIComponent(item.report_id)}));
       const overdue = overdueRows.filter((item:any) => notificationVisible(item.notification_type, disabledTypes))
-        .map((item:any) => ({...item,body:typeof item.body==='string'&&item.body.startsWith('Outstanding when this reminder was created: ')?item.body:'Open Collections to see the current outstanding balance and review the follow-up.',notificationSource:'collections_overdue' as const,href:'/workspace/capabilities/COLLECTIONS?recordId='+encodeURIComponent(item.obligation_id)}));
+        .map((item:any) => ({...item,...overdueNotice(item.title,item.body),notificationSource:'collections_overdue' as const,href:'/workspace/capabilities/COLLECTIONS?recordId='+encodeURIComponent(item.obligation_id)}));
       const notifications = [...legacy, ...verified, ...native, ...warranty, ...alerts, ...deliveries, ...overdue,
         ...visitRows.filter(item => notificationVisible(item.notification_type, disabledTypes))]
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))

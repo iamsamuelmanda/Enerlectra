@@ -36,6 +36,10 @@ const operationLabels: Record<string,string> = {
   FIELD_SERVICE:'Service & repair job', CUSTOMER_SUPPORT:'Customer support', CONTRACT_MANAGEMENT:'Agreement',
 };
 
+const jobAreas = new Set(['CUSTOMER_SUPPORT', 'FIELD_SERVICE', 'INSTALLATION', 'WARRANTY']);
+const closedJob = new Set(['RESOLVED', 'CLOSED', 'COMPLETED', 'FAILED', 'CANCELLED', 'INSTALLED', 'REJECTED']);
+const statusWords = (value: string) => { const words = value.replaceAll('_', ' ').toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1); };
+
 function date(value?: string | null) {
   if (!value) return 'Not recorded';
   const parsed = new Date(value);
@@ -79,9 +83,12 @@ export default function CustomerExperience({ customerId, onBack, permissions }: 
 
   const { customer } = data;
   const areas = data.areas ?? {};
+  // Open work from every work area, so a case or a booked visit is never missing here.
+  const openJobs = (data.operations ?? []).filter(item => jobAreas.has(item.source) && !closedJob.has(item.status));
+  const openWork = data.work.filter(item => !['COMPLETED', 'CANCELLED', 'CLOSED'].includes(item.status));
   const sections = customerSections(data.workAreas ?? [], data.businessModels ?? [], {
     paygo: Boolean(areas.paygo), payments: Boolean(areas.payments), sales: Boolean(areas.sales),
-    sites: data.sites.length, assets: data.assets.length, work: data.work.length,
+    sites: data.sites.length, assets: data.assets.length, work: openJobs.length + data.work.length,
   });
   const sectionTitles: Record<CustomerSectionKey, string> = { paygo: 'Pay-as-you-go accounts', payments: 'Payment follow-ups', sales: 'Quotes and invoices', sites: 'Sites', equipment: 'Equipment', work: 'Requests and jobs' };
   const head = (key: CustomerSectionKey, count: number) => <div className="panel-head"><h2>{sectionTitles[key]}</h2><span className="count-pill">{count}</span></div>;
@@ -105,8 +112,10 @@ export default function CustomerExperience({ customerId, onBack, permissions }: 
           <Link className="customer-asset-row" to={'/workspace/capabilities/SITE_MANAGEMENT?assetId='+encodeURIComponent(asset.id)}><Package size={16}/><span><b>{name}</b><small>{[asset.serial_number ? 'Serial ' + asset.serial_number : '', asset.installed_at ? 'installed ' + day(asset.installed_at) : ''].filter(Boolean).join(' · ') || asset.status.toLowerCase()}</small></span></Link>
           {data.permissions?.startWarrantyClaim && <Link className="customer-equipment-action" to={'/workspace/capabilities/WARRANTY?' + new URLSearchParams({ start: '1', customerId: customer.id, assetId: asset.id, ...(asset.site_id ? { siteId: asset.site_id } : {}), title: 'Warranty claim: ' + name }).toString()}><ShieldCheck size={15} aria-hidden="true"/> Start a warranty claim</Link>}
         </div>; }) : <div className="empty-state compact">No equipment linked to this customer.</div>}</>;
-    return <>{head(key, data.work.length)}
-      {data.work.length ? data.work.slice(0,8).map(work => <div className="customer-asset-row" key={work.id}><CircleCheck size={16}/><span><b>{work.title || work.work_type.replaceAll('_',' ').toLowerCase()}</b><small>{work.status.toLowerCase()} · {work.priority.toLowerCase()}</small></span></div>) : <div className="empty-state compact">No requests or jobs for this customer.</div>}</>;
+    return <>{head(key, openJobs.length + openWork.length)}
+      {openJobs.map(job => <Link className="customer-asset-row" key={job.source + job.id} to={'/workspace/capabilities/' + job.source + '?recordId=' + encodeURIComponent(job.id)}><Activity size={16}/><span><b>{job.title}</b><small>{operationLabels[job.source]} · {statusWords(job.status)}{job.dueAt ? ' · due ' + day(job.dueAt) : ''}</small></span></Link>)}
+      {openWork.slice(0,8).map(work => <div className="customer-asset-row" key={work.id}><CircleCheck size={16}/><span><b>{work.title || statusWords(work.work_type)}</b><small>{statusWords(work.status)} · {statusWords(work.priority)}</small></span></div>)}
+      {!openJobs.length && !openWork.length && <div className="empty-state compact">No open requests or jobs for this customer.</div>}</>;
   };
   return <div className="customer-profile">
     <button className="back-link" onClick={onBack}><ArrowLeft size={15}/> All customers</button>

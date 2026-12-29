@@ -159,7 +159,7 @@ export type WorkspaceCapabilityRegistryEntry = {
 
 const NATIVE_CAPABILITY_PERMISSIONS: Record<string, string> = {
   ...Object.fromEntries(Object.entries(NATIVE_RECORD_DOMAINS).map(([key, domain]) => [key, domain.read])),
-  COLLECTIONS: 'organization.manage',
+  COLLECTIONS: 'payments.manage',
   STOCK: 'stock.read',
   PAYGO: 'paygo.read',
   SALES: 'sales.read',

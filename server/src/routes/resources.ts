@@ -848,7 +848,7 @@ export async function customerAreaSummaries(db: SupabaseClient, t: CustomerAreaT
     sales?: { quotes: Array<{ id: string; number: string; status: string; total: number; currency: string }>; invoices: Array<{ id: string; number: string; status: string; total: number; currency: string; dueDate: string | null }> };
   } = {};
   const jobs: Promise<void>[] = [];
-  if (on('COLLECTIONS', 'organization.manage')) jobs.push((async () => {
+  if (on('COLLECTIONS', 'payments.manage')) jobs.push((async () => {
     const { data, error } = await db.from('collection_obligations').select('id,description,currency,amount_due,amount_allocated,due_at,status')
       .eq('organization_id', org).eq('customer_id', customerId).in('status', ['OPEN', 'PARTIALLY_PAID', 'DISPUTED'])
       .order('due_at', { ascending: true, nullsFirst: false }).limit(20);

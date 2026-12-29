@@ -197,7 +197,7 @@ export default function HomeExperience({
         ? [{ workArea: 'FIELD_SERVICE', title: 'Book a service or repair job', description: 'Assign a technician visit and log verified completion.', href: '/workspace/capabilities/FIELD_SERVICE?start=1', Icon: Wrench }]
         : [{ workArea: 'FIELD_SERVICE', title: 'Open my assigned visits', description: 'See your own service jobs and record the work you complete.', href: '/workspace/capabilities/FIELD_SERVICE', Icon: Wrench }])
       : []),
-    ...(canStart('PAYMENT_RECONCILIATION', ['organization.manage'])
+    ...(canStart('PAYMENT_RECONCILIATION', ['payments.manage'])
       ? [{ workArea: 'PAYMENT_RECONCILIATION', title: 'Check a payment', description: 'Compare bank or mobile-money deposits against receipts.', href: '/workspace/capabilities/PAYMENT_RECONCILIATION', Icon: CreditCard }]
       : []),
     ...(canStart('CUSTOMER_SUPPORT', ['work.execute'])

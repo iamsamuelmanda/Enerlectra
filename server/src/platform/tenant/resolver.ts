@@ -168,9 +168,12 @@ export function createTenantContextResolver(
         const result = await client.from('role_permissions').select('permissions!inner(key)').in('role_id', roleIds);
         if (result.error) throw new Error(`Tenant permission lookup failed: ${result.error.message}`);
         const rows = (result.data ?? []) as unknown as PermissionRow[];
-        return [...new Set(rows
+        const keys = new Set(rows
           .flatMap((row) => Array.isArray(row.permissions) ? row.permissions : row.permissions ? [row.permissions] : [])
-          .map((permission) => permission.key))].sort();
+          .map((permission) => permission.key));
+        // Whoever runs the business can always see its money, whether or not migration 290 has reached this database.
+        if (keys.has('organization.manage')) keys.add('payments.manage');
+        return [...keys].sort();
       })();
 
       // Deny from authoritative roles before fetching settings that cannot grant this permission.

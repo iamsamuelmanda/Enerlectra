@@ -118,22 +118,28 @@ export default function ConnectedWorkspaceTools({ capabilities, capabilityKey, o
       return (recordSummary(record) + ' ' + details + ' ' + body).toLowerCase().includes(query);
     }) : records;
   }, [records, search]);
-  if (!capability && !linkedGoogle) return <section className="panel"><h2>Capability unavailable</h2><p className="muted">This capability is no longer available to your current organisation or membership.</p></section>;
+  if (!capability && !linkedGoogle) {
+    const google = capabilityKey.startsWith('google');
+    const name = google ? 'Gmail' : capabilityKey.startsWith('whatsapp') ? 'WhatsApp' : 'This tool';
+    return <section className="panel"><h1>{name} isn’t connected yet</h1>
+      {canManage ? <><p className="muted">Connect it once and your team can use it here and in their work.</p><p><ConnectTool label={'Connect ' + (name === 'This tool' ? 'a tool' : name)} provider={google ? 'GOOGLE_WORKSPACE' : name === 'WhatsApp' ? 'WHATSAPP_BUSINESS' : undefined} className="button button-dark"/></p></>
+        : <p className="muted">Ask your workspace owner to connect it.</p>}</section>;
+  }
   if (setupRequired) return <section className="panel">
-    <h1>Gmail message reader</h1>
+    <h1>Gmail</h1>
     {canManage ? <>
-      <p>Finish Google sign-in before you can sync messages.</p>
+      <p>Finish Google sign-in before your messages can open here.</p>
       <ConnectTool label="Continue Google connection" provider="GOOGLE_WORKSPACE" className="button button-dark"/>
     </> : <p>Ask a workspace administrator to finish connecting Google before you can read messages here.</p>}
   </section>;
-  const displayLabel = capability?.label ?? 'Gmail message reader';
+  const displayLabel = capability?.label ?? 'Gmail';
   return <div>
     {!embedded && capabilities.length > 0 && <nav className="workspace-tool-tabs" aria-label="Connected apps">{capabilities.map(item => <Link key={item.key} to={'/workspace/tools/' + item.key} className={item.key === capabilityKey ? 'active' : ''}>{item.label}</Link>)}</nav>}
-    <div className="page-title"><div><div className="eyebrow">CONNECTED APP</div><h1>{displayLabel}</h1><p>Records from {connectionName}.</p></div><div className="connected-tool-actions"><button className="button button-dark" onClick={() => void refresh()} disabled={busy || (!canManage && isGmailCapability)}><RefreshCw size={15}/> {busy ? 'Synchronizing…' : isGmailCapability ? (canManage ? 'Sync messages' : 'Ask an administrator to sync') : 'Refresh records'}</button></div></div>
-    <div className="notice"><ShieldCheck size={17}/> {isGmailCapability ? 'Gmail messages are synchronized into Enerlectra and can be read here. Enerlectra does not send, delete or modify your email.' : 'WhatsApp messages available to this organisation are shown here. Message delivery and replies remain governed by the WhatsApp workspace.'}</div>
-    <section className="panel"><div className="panel-head"><div><div className="eyebrow">SOURCE RECORDS</div><h2>{visible.length} records</h2></div><span className="status status-neutral">READ ONLY</span></div>
-      <label className="field-wrap"><span className="field-label">Search connected records</span><span className="search-wrap"><Search size={15}/><input className="field" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search this connected source"/></span></label>
-      {loadError ? <div className="empty-state" role="alert">{loadError} <button type="button" className="text-link" onClick={() => void reloadRecords()}>Try again</button></div> : !loaded ? <div className="empty-state" role="status">Loading messages…</div> : visible.length === 0 ? <div className="empty-state">{search.trim() ? 'No messages match that search. Try a different term.' : isGmailCapability && canManage ? 'No Gmail messages are available yet. Choose Sync messages to start the read-only sync.' : 'No synchronized records yet.'}</div> :
+    <div className="page-title"><div><h1>{displayLabel}</h1><p>Messages from {connectionName}.</p></div><div className="connected-tool-actions"><button className="button button-dark" onClick={() => void refresh()} disabled={busy || (!canManage && isGmailCapability)}><RefreshCw size={15}/> {busy ? 'Checking…' : isGmailCapability ? (canManage ? 'Check for new messages' : 'Ask your owner to check for new messages') : 'Refresh'}</button></div></div>
+    <div className="notice"><ShieldCheck size={17}/> {isGmailCapability ? 'Read your Gmail messages here. Nothing on this page changes or deletes them.' : 'Read your WhatsApp messages here. Reply from Messages.'}</div>
+    <section className="panel"><div className="panel-head"><h2>{visible.length} {visible.length === 1 ? 'message' : 'messages'}</h2></div>
+      <label className="field-wrap"><span className="field-label">Search messages</span><span className="search-wrap"><Search size={15}/><input className="field" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name, subject or words in the message"/></span></label>
+      {loadError ? <div className="empty-state" role="alert">{loadError} <button type="button" className="text-link" onClick={() => void reloadRecords()}>Try again</button></div> : !loaded ? <div className="empty-state" role="status">Loading messages…</div> : visible.length === 0 ? <div className="empty-state">{search.trim() ? 'No messages match that search. Try a different term.' : isGmailCapability && canManage ? 'No Gmail messages are available yet. Choose Check for new messages.' : 'No messages yet.'}</div> :
       <div className="queue-list">{visible.map(record => {
         const value = asObject(record.current_normalized);
         const isGmail = record.resource_key === 'gmail_messages';
@@ -141,13 +147,13 @@ export default function ConnectedWorkspaceTools({ capabilities, capabilityKey, o
         const isSelected = selectedMessageId === record.id;
         return <article className="queue-row" key={record.id}><div className="queue-copy">
           <b>{recordSummary(record)}</b>
-          <small>{isGmail ? 'Gmail message' : record.resource_key.replaceAll('_', ' ')} · Last observed {dateLabel(record.last_seen_at)}</small>
+          <small>{isGmail ? 'Gmail message' : record.resource_key.replaceAll('_', ' ')} · {dateLabel(record.last_seen_at)}</small>
           {details.length > 0 && <span className="queue-meta">{details.map(([key, value]) => <span key={key}>{key}: {value}</span>)}</span>}
           {isGmail && <button type="button" className="text-link" onClick={() => setSelectedMessageId(isSelected ? null : record.id)}><MailOpen size={14}/> {isSelected ? 'Close message' : 'Read message'}</button>}
           {isGmail && isSelected && <div className="gmail-message-reader">
             <div><b>{textValue(value.subject) || '(No subject)'}</b></div>
             <p className="muted">From: {textValue(value.from)} · To: {textValue(value.to)} · {dateLabel(value.date || value.occurredAt)}</p>
-            <div className="gmail-message-body">{textValue(value.textBody, 50000) || textValue(value.snippet) || 'No readable message body was returned by Gmail.'}</div>
+            <div className="gmail-message-body">{textValue(value.textBody, 50000) || textValue(value.snippet) || 'This message has no text.'}</div>
             {Array.isArray(value.attachments) && value.attachments.length > 0 && <p className="muted">Attachments: {value.attachments.map(item => textValue(asObject(item).filename, 255)).filter(Boolean).join(', ')}</p>}
           </div>}
         </div></article>;

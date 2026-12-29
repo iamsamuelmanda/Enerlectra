@@ -11,7 +11,7 @@ function readable(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value !== 'string' || !value.trim() || isId(value)) return '';
   if (/^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))) return new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  return /^[A-Z][A-Z_]+$/.test(value) && value.includes('_') ? words(value) : value;
+  return /^[A-Z][A-Z_]{4,}$/.test(value) ? words(value) : value;
 }
 
 /** What a saved record says, in names and plain words. Ids and stored data structures are never printed. */
