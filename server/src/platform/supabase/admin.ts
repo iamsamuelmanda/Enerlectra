@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { boundedFetch } from './bounded-fetch.js';
 
 export function createAdminSupabaseClient(env: NodeJS.ProcessEnv = process.env): SupabaseClient {
   const url = env.SUPABASE_URL;
@@ -12,5 +13,6 @@ export function createAdminSupabaseClient(env: NodeJS.ProcessEnv = process.env):
       autoRefreshToken: false,
       persistSession: false,
     },
+    global: { fetch: boundedFetch },
   });
 }
