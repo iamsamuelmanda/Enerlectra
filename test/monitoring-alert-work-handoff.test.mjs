@@ -23,9 +23,9 @@ test('monitoring alert handoff is tenant scoped, durable and idempotent', async 
   assert.match(routes, /monitoring_alert_work_links/);
   assert.match(routes, /linked_work_item_id/);
   assert.match(clientApi, /createMonitoringAlertFollowUp/);
-  assert.match(workspace, /<details><summary>Separate job \(optional\)<\/summary>/);
-  assert.match(workspace, /Open separate job/);
-  assert.match(workspace, /Separate job created and linked to the alert/);
+  assert.match(workspace, /<details><summary>Add another job<\/summary>/);
+  assert.match(workspace, /Add this job/);
+  assert.match(workspace, /Job added and linked to the alert/);
 });
 
 test('Home reads the owner’s native Monitoring alerts without creating generic records', async () => {

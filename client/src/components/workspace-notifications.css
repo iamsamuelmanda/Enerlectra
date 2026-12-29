@@ -9,6 +9,7 @@
 .workspace-notification-preview ul{padding:0;margin:0;list-style:none}
 .workspace-notification-preview li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
 .workspace-notification-preview li>a{display:grid;gap:3px}
+.workspace-notification-preview li>span{display:block;margin-top:3px}
 .workspace-notification-preview li span{font-size:.8rem}
 .workspace-notification-all{display:flex;min-height:44px;align-items:center;margin-top:4px;font-weight:650}
 .workspace-notification-preview a{text-decoration:underline;text-underline-offset:3px;color:#184a32}
@@ -23,3 +24,5 @@
   .workspace-notification-preview{position:fixed;inset:calc(70px + env(safe-area-inset-top,0px)) 12px auto;width:auto}
 }
 @media(max-width:480px){.workspace-notification-history .notification-row{flex-direction:column;gap:4px}}
+
+.phone-alerts{border-top:1px solid var(--line);padding:12px 0}.phone-alerts p{margin:6px 0 0;font-size:.85rem;color:var(--muted)}

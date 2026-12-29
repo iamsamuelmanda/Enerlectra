@@ -35,10 +35,9 @@ export function createCollectionsRouter(authDb: SupabaseClient, serviceDb: Supab
       res.status(409).json({error:'Collections is not enabled for this organisation',code:'CAPABILITY_NOT_ENABLED'});
       return false;
     }
-    // Financial obligations are restricted until dedicated finance permissions are
-    // provisioned in the role catalogue; customer permissions alone are insufficient.
-    if(!tenant.permissions.includes('organization.manage')) {
-      res.status(403).json({error:'Financial operations require organisation-management authority',code:'MISSING_FINANCIAL_AUTHORITY'});
+    // Money owed belongs to the owner and the finance role; customer permissions alone are not enough.
+    if(!tenant.permissions.includes('payments.manage')) {
+      res.status(403).json({error:'Your role cannot open payment follow-ups',code:'MISSING_FINANCIAL_AUTHORITY'});
       return false;
     }
     return true;

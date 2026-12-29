@@ -51,9 +51,9 @@ export function createMaintenanceWorkRouter(authDb:SupabaseClient,serviceDb:Supa
    data=[];count=total.count??0;
   }
   const ids=[...new Set([...(data??[]),...(current.data?[current.data]:[])].flatMap((item:any)=>[item.created_by_actor_id,item.work?.assigned_actor_id]).filter(Boolean))];
-  const actors=ids.length?await serviceDb.from('actors').select('id,display_name').in('id',ids):{data:[],error:null};
+  const actors=ids.length?await serviceDb.from('actors').select('id,display_name,email').in('id',ids):{data:[],error:null};
   if(actors.error)throw actors.error;
-  const names=new Map((actors.data??[]).map((item:any)=>[item.id,item.display_name||'Team member']));
+  const names=new Map((actors.data??[]).map((item:any)=>[item.id,item.display_name?.trim()||item.email||'Team member']));
   const decorate=(item:any)=>({...item,created_by_name:names.get(item.created_by_actor_id)||'Team member',work:{...item.work,assigned_name:item.work.assigned_actor_id?(names.get(item.work.assigned_actor_id)||'Team member'):null}});
   const occurrences=(data??[]).map(decorate);
   const validRecurrence=validMaintenanceRecurrence(plan.recurrence);

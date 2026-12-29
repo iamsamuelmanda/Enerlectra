@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NATIVE_RECORD_DOMAINS } from './nativeRecordDomains.js';
+import { quoteCustomerReplies } from './quoteCustomerReplies.js';
 
 // Project only responsibilities that already exist on native records. Keep
 // lifecycle semantics in each source, not in a new Work or approvals table.
@@ -112,6 +113,23 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
           : source.key === 'PAYMENT_RECONCILIATION' ? paymentNextStep(row) ?? source.next : visitSteps.get(row.id) ?? source.next, updatedAt: row.updated_at, dueAt: row.due_at ?? null, href: base + '?recordId=' + encodeURIComponent(row.id),
       })) };
   }));
+  // A customer answered a quote from their own phone. Everyone who can write quotes sees it until
+  // the invoice is raised or the quote is closed; without this nobody would know they had replied.
+  if (context.operatingContext.capabilities.includes('SALES') && context.permissions.includes('sales.read') && context.permissions.includes('sales.write')) {
+    const { data, error } = await db.from('quotes').select('id,quote_number,status,updated_at')
+      .eq('organization_id', context.organizationId).eq('status', 'SENT').order('updated_at', { ascending: false }).order('id').limit(200);
+    if (error) throw error;
+    const quotes = (data ?? []) as Array<{ id: string; quote_number: string; status: string; updated_at: string }>;
+    const replies = await quoteCustomerReplies(db, context.organizationId, quotes);
+    groups.push({ key: 'SALES', label: 'Quotes and invoices', href: '/workspace/capabilities/SALES',
+      items: quotes.filter(quote => replies.has(quote.id)).map(quote => {
+        const reply = replies.get(quote.id)!;
+        return { id: quote.id, capability: 'SALES', capabilityLabel: 'Quotes and invoices',
+          title: 'Customer ' + (reply.decision === 'APPROVED' ? 'approved' : 'declined') + ' quote ' + quote.quote_number,
+          nextStep: reply.decision === 'APPROVED' ? 'Raise the invoice.' : 'Call them, or close the quote.',
+          updatedAt: reply.decidedAt, dueAt: null, href: '/workspace/capabilities/SALES?quoteId=' + encodeURIComponent(quote.id) };
+      }) });
+  }
   // Separate jobs assigned to this person (for example one created from a follow-up). They
   // open on their own page.
   if (context.permissions.includes('work.read')) {
@@ -127,9 +145,9 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
         updatedAt: row.updated_at, dueAt: row.due_at ?? null, href: '/workspace/work/' + encodeURIComponent(row.id),
       })) });
   }
-  // Overdue first, then what is due soonest, then the rest by latest change.
+  // Overdue work and customer replies first, then what is due soonest, then the rest by latest change.
   const now = Date.now();
-  const rank = (item: { dueAt: string | null }) => item.dueAt ? (Date.parse(item.dueAt) < now ? 0 : 1) : 2;
+  const rank = (item: { dueAt: string | null; capability: string }) => item.capability === 'SALES' ? 0 : item.dueAt ? (Date.parse(item.dueAt) < now ? 0 : 1) : 2;
   const all = groups.flatMap(group => group.items)
     .sort((a, b) => rank(a) - rank(b)
       || (a.dueAt && b.dueAt ? Date.parse(a.dueAt) - Date.parse(b.dueAt) : 0)

@@ -29,13 +29,13 @@ try{for(const width of [390,1360]){
    if(p==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:org,name:'Fixture',roles:['OWNER']}]}});
    assert.equal(req.headers()['x-organization-id'],org);
    requests.push([p,req.method()]);
-   if(p==='/api/organization/context')return route.fulfill({json:{organizationId:org,permissions:canManage?['organization.read','organization.manage','communication.read']:['organization.read'],canManage,capabilityActivation:[],operatingContext:{capabilities:[],capabilityConfiguration:{},capabilityStatuses:{},policies:{}}}});
+   if(p==='/api/organization/context')return route.fulfill({json:{organizationId:org,permissions:canManage?['organization.read','organization.manage','payments.manage','communication.read']:['organization.read'],canManage,capabilityActivation:[],operatingContext:{capabilities:[],capabilityConfiguration:{},capabilityStatuses:{},policies:{}}}});
    if(p==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:synced?[capability]:[],registry:{
     entries:[{...capability,kind:'CONNECTED',enabled:true,authorized:true,readiness:synced?'AVAILABLE':'PARTIAL',
       missingWorkflows:synced?[]:[homeRangeSetup?'SHEETS_RANGE_NOT_CONFIGURED':'SHEETS_RANGE_NOT_SYNCHRONIZED']}],
     connectionsVisible:canManage,connections:canManage?[googlePending?pendingView:view]:[]}}});
    if(p==='/api/integrations/connections/jobs')return route.fulfill({json:{organizationId:org,jobs:[]}});
-   if(p==='/api/integrations/connections/catalogue')return route.fulfill({json:{integrations:[{providerKey:'GOOGLE_WORKSPACE',name:'Google Workspace',category:'COMMUNICATION',connectionMethod:'OAUTH',capabilities:[{key:'sheets_read',label:'Google Sheets',availability:'AVAILABLE',access:'READ'}],availability:'AVAILABLE',description:'Source tools'}]}});
+   if(p==='/api/integrations/connections/catalogue')return route.fulfill({json:{integrations:[{providerKey:'GOOGLE_WORKSPACE',name:'Google',category:'COMMUNICATION',connectionMethod:'OAUTH',capabilities:[{key:'sheets_read',label:'Google Sheets',availability:'AVAILABLE',access:'READ'}],availability:'AVAILABLE',description:'Source tools'}]}});
    if(p==='/api/integrations/connections'){
     listReads++;
     return listFails
@@ -62,7 +62,7 @@ try{for(const width of [390,1360]){
   assert.equal(await page.getByRole('button',{name:'Refresh',exact:true}).count(),0);
   listFails=false;
   await page.getByRole('button',{name:'Try again'}).click();
-  await page.getByRole('button',{name:/Google Workspace/}).first().click();
+  await page.getByRole('button',{name:/Google/}).first().click();
   assert.equal(await page.getByRole('button',{name:'Open Gmail',exact:true}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Review Google access'}).count(),0);
   await page.getByText('Manage connection',{exact:true}).click();
@@ -116,11 +116,10 @@ try{for(const width of [390,1360]){
   canManage=true;
   googlePending=true;
   await page.goto(origin+'/workspace/messages/google.gmail?connection='+conn);
-  await page.getByText('Finish Google sign-in before you can sync messages.').waitFor();
-  const resume=page.getByRole('link',{name:'Continue Google connection'});
-  assert.equal(await resume.getAttribute('href'),'/workspace/settings/connections?tool=google');
-  await resume.click();
-  await page.getByRole('button',{name:'Continue Google connection'}).waitFor();
+  await page.getByText('Finish Google sign-in before your messages can open here.').waitFor();
+  await page.getByRole('button',{name:'Continue Google connection'}).click();
+  await page.getByRole('region',{name:'Connect a tool'}).getByRole('button',{name:'Continue Google connection'}).waitFor();
+  assert.equal(new URL(page.url()).pathname,'/workspace/messages/google.gmail','Finishing the sign-in happens here, not in Settings');
   assert.equal(await page.getByRole('button',{name:'Open Gmail',exact:true}).count(),0);
   assert.equal(requests.filter(([p,method])=>p.endsWith('/sync')&&method==='POST').length,2);
   assertions+=4;

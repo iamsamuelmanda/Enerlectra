@@ -49,9 +49,9 @@ export default function PaymentReconciliationReview({id,status,transactionRefere
   {paygOpsEligible&&!locked&&<PaygOpsCaseEvidence key={id} id={id}/>}
   {providerReviewCue&&!locked&&<p className="notice">Ellie found a provider collection for this payment check. Compare it with the settlement record before saving a review. The provider status alone does not confirm settlement.</p>}
   <dl className="grid grid-cols-1 gap-3 rounded border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
-   <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Transaction</dt><dd className="mt-0.5 font-semibold">{transaction||'Unavailable'}</dd><dd className="text-xs text-slate-600">{text(transactionReference)||'No ref'}</dd></div>
-   <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Settlement on record</dt><dd className="mt-0.5 font-semibold">{settlement||(settlementAmount!==null&&settlementAmount!==undefined&&settlementAmount!==''?money(currency,settlementAmount):'Not recorded')}</dd><dd className="text-xs text-slate-600">{text(settlementReference)||'No ref'}</dd></div>
-   <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Difference</dt><dd className="mt-0.5 font-semibold">{(() => {
+   <div><dt className="text-xs font-medium text-slate-500">Transaction</dt><dd className="mt-0.5 font-semibold">{transaction||'Unavailable'}</dd><dd className="text-xs text-slate-600">{text(transactionReference)||'No ref'}</dd></div>
+   <div><dt className="text-xs font-medium text-slate-500">Settlement on record</dt><dd className="mt-0.5 font-semibold">{settlement||(settlementAmount!==null&&settlementAmount!==undefined&&settlementAmount!==''?money(currency,settlementAmount):'Not recorded')}</dd><dd className="text-xs text-slate-600">{text(settlementReference)||'No ref'}</dd></div>
+   <div><dt className="text-xs font-medium text-slate-500">Difference</dt><dd className="mt-0.5 font-semibold">{(() => {
      const tx = Number(transactionAmount), st = Number(settlementAmount);
      if (!Number.isFinite(tx) || settlementAmount === null || settlementAmount === undefined || settlementAmount === '' || !Number.isFinite(st)) return 'Awaiting amount';
      const diff = Math.round((st - tx) * 100) / 100;

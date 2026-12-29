@@ -2,6 +2,7 @@ import { isValidSmallTeamSignoffPolicy } from '../services/smallTeamSignoff.js';
 import { canReadEllieNotifications } from './ellieNotifications.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
+import { cancelledByDatabase } from '../platform/supabase/cancelled-by-database.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { getOrganizationCapabilityActivation, ORGANIZATION_CAPABILITY_KEYS } from '../services/organizationCapabilityRegistry.js';
@@ -16,14 +17,6 @@ function objectValue(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
-}
-
-// The save is one transaction, so when the database confirms it cancelled it
-// (statement or lock timeout, deadlock) nothing was kept and one retry is safe.
-// A lost connection is not on this list: that save may have gone through.
-function cancelledByDatabase(error: { code?: string; message?: string } | null): boolean {
-  if (error?.code === '57014') return /^cancel(?:l)?ing statement due to statement timeout$/i.test(error.message ?? '');
-  return error?.code === '55P03' || error?.code === '40P01' || error?.code === '40001';
 }
 
 export function createOrganizationContextRouter(
@@ -46,26 +39,26 @@ export function createOrganizationContextRouter(
     };
   }
 
-  async function tenant(req: Request) {
+  async function tenant(req: Request, includeDisabledCapabilityConfigurationForManage = false) {
     return resolver.resolve({
       accessToken: bearer(req),
       organizationId: req.header('x-organization-id') || undefined,
       correlationId: req.header('x-correlation-id') || crypto.randomUUID(),
       requestId: req.header('x-request-id') || crypto.randomUUID(),
       source: 'api',
+      includeDisabledCapabilityConfigurationForManage,
     });
   }
 
   router.get('/', async (req: Request, res: Response) => {
     try {
-      const t = await tenant(req);
-      const capabilitySettings = await loadCapabilitySettings(t.organizationId, t.permissions.includes('organization.manage'));
+      const t = await tenant(req, true);
       return res.json({
         organizationId: t.organizationId,
         canManage: t.permissions.includes('organization.manage'),
         permissions: t.permissions,
         canReadNotifications: canReadEllieNotifications(t),
-        operatingContext: { ...t.operatingContext, ...capabilitySettings },
+        operatingContext: t.operatingContext,
         capabilityActivation: getOrganizationCapabilityActivation(t.operatingContext.capabilities),
       });
     } catch (error) {

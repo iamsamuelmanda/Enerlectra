@@ -17,11 +17,11 @@ test('COLLECTIONS_OVERDUE is a known, optional notification preference',()=>{
   assert.equal(validateNotificationPreferenceUpdates([{notificationType:'COLLECTIONS_OVERDUE',enabled:false}]).valid,true);
 });
 
-test('overdue reminders require the rollout flag, organization.manage and the Collections capability',()=>withFlags(async()=>{
-  const context={permissions:['organization.manage'],operatingContext:{capabilities:['COLLECTIONS']}};
+test('overdue reminders require the rollout flag, payments.manage and the Collections capability',()=>withFlags(async()=>{
+  const context={permissions:['payments.manage'],operatingContext:{capabilities:['COLLECTIONS']}};
   assert.equal(canReadCollectionOverdue(context),true);
   assert.equal(canReadCollectionOverdue({permissions:['customer.read'],operatingContext:{capabilities:['COLLECTIONS']}}),false);
-  assert.equal(canReadCollectionOverdue({permissions:['organization.manage'],operatingContext:{capabilities:[]}}),false);
+  assert.equal(canReadCollectionOverdue({permissions:['payments.manage'],operatingContext:{capabilities:[]}}),false);
   process.env.COLLECTIONS_OVERDUE_NOTIFICATIONS_ENABLED='false';
   assert.equal(canReadCollectionOverdue(context),false);
 }));
@@ -50,5 +50,7 @@ test('overdue reminders use outstanding at generation and hide old gross-balance
  assert.match(sql,/pg_catalog\.to_char\(o\.amount_due-o\.amount_allocated/);
  assert.match(sql,/o\.organization_id=c\.organization_id and o\.id=c\.obligation_id/);
  assert.match(sql,/o\.amount_due>o\.amount_allocated/);
- assert.match(route,/Open Collections to see the current outstanding balance and review the follow-up/);
+ assert.match(route,/overdueNotice\(item\.title,item\.body\)/);
+ const {overdueNotice}=await import('../server/src/services/plainNotice.ts');
+ assert.equal(overdueNotice('Payment obligation is 3 days overdue','Amount due: 500.00 ZMW').body,'Open it to see what is still owed.');
 });

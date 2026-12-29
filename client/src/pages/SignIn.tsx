@@ -136,7 +136,8 @@ function AccountForm({ params, mode }: { params: URLSearchParams; mode: 'signin'
               <button type="submit" disabled={busy} className="button button-dark full-button auth-submit"><LogIn size={16} aria-hidden="true"/> {busy ? 'Please wait…' : signingUp ? 'Create account' : 'Sign in'}</button>
             </form>
             {!signingUp && <button type="button" className="auth-text-action" onClick={resetPassword} disabled={busy}>Forgot your password?</button>}
-            {!reauth && <p className="auth-signup">{signingUp ? 'Already have an account?' : 'New to Enerlectra?'}{' '}<Link to={otherPage}>{signingUp ? 'Sign in' : 'Create an account'}</Link></p>}
+            {/* Most invited people have no account yet, so they need this link even on a repeat sign-in. */}
+            {(!reauth || invitationSignIn) && <p className="auth-signup">{signingUp ? 'Already have an account?' : 'New to Enerlectra?'}{' '}<Link to={otherPage}>{signingUp ? 'Sign in' : 'Create an account'}</Link></p>}
             <p className="fine-print">Only people you invite can see your business.</p>
             <nav className="legal-auth-links" aria-label="Legal information"><Link to="/legal/privacy">Privacy Policy</Link><Link to="/legal/terms">Terms of Use</Link></nav>
           </div>

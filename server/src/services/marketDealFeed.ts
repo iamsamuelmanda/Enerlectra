@@ -4,6 +4,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createInferenceAdapter, type InferenceAdapter } from 'enerlectra-core/ai/inference-adapter.js';
 import { inferenceEnvFor } from './ellieModelSetting.js';
 import { originalSourceUrl, publicHttpUrl, readArticle, type ArticleText, type SourceOptions } from './marketSource.js';
+import { groundedTechnologies, isAfricanCountry, milestoneOf, partyInSource, projectKey, transactionEvidence, unsourcedCapacities,
+  unsourcedOrganisations, type Milestone } from './marketDealChecks.js';
+import { linkDealCompanies } from './marketCompanies.js';
 
 // Enerlectra Market's live deal feed on enerlectra.com/market (migration 251).
 // 1. collect: read each enabled public news feed, keep new stories once.
@@ -227,6 +230,7 @@ You are given one original announcement or news article. Decide whether it repor
 Reply with JSON only, no prose:
 {"publish":true|false,"skipReason":string|null,"dealType":"FINANCING"|"INVESTMENT"|"ACQUISITION"|"PPA"|"TENDER"|"GRANT"|"PROJECT"|"POLICY"|"PARTNERSHIP"|"PRICE"|null,
 "headline":string,"summary":string,"whyItMatters":string|null,"amountText":string|null,"amountUsd":number|null,"tenderDeadline":string|null,
+"evidence":string,"locations":[string],"primarilyEnergy":true|false,"project":{"name":string,"phase":string|null}|null,
 "countries":[string],"technologies":[string],"parties":[string],"relevance":0-100}
 Rules:
 - Use only facts the article states. If the article does not establish the deal type, stage or amount, do not guess: leave it null, or set publish false.
@@ -237,13 +241,13 @@ Rules:
 - amountText exactly as written in the article, with its currency (for example "$25 million"), else null. Capacities like "59 MW" or terms like "20-year" are not amounts. amountUsd only for a US dollar figure.
 - countries: full English names, only countries the article names. technologies from: solar, mini-grid, off-grid solar, storage, wind, hydro, geothermal, grid, clean cooking, e-mobility, hydrogen, gas, coal.
 - relevance: how useful this is to an African distributed-energy business (Zambia highest).
-- publish false for opinion, events, awards, general news, stock-market chatter, plans or requests that are not yet a deal, anything without a concrete deal, and deals outside Africa.`;
+- evidence: copy, word for word, the one sentence of the article that states the deal itself: who, what, and where the energy asset or operation is.
+- locations: the countries where the energy asset or operation the deal pays for, buys or builds is located. Not where the companies are based, and not countries mentioned for other reasons.
+- primarilyEnergy: false when energy is only one part of a wider deal (budget support, a mining or data-centre purchase, a company that also does energy).
+- project: the named project and its phase exactly as the article writes them (for example {"name":"Mailo","phase":"3"}), or null when no project is named.
+- parties: organisations named exactly as the article writes them.
+- publish false for opinion, events, awards, general news, stock-market chatter, plans or requests that are not yet a deal, anything without a concrete deal, and deals outside Africa. A deal outside Africa stays outside Africa even when the article mentions Africa.`;
 
-const AFRICA = new Set(['algeria','angola','benin','botswana','burkina faso','burundi','cabo verde','cape verde','cameroon','central african republic','chad','comoros',
-  'democratic republic of the congo','drc','republic of the congo','congo','djibouti','egypt','equatorial guinea','eritrea','eswatini','swaziland','ethiopia','gabon','gambia','ghana',
-  'guinea','guinea-bissau','ivory coast',"côte d'ivoire","cote d'ivoire",'kenya','lesotho','liberia','libya','madagascar','malawi','mali','mauritania','mauritius','morocco',
-  'mozambique','namibia','niger','nigeria','rwanda','sao tome and principe','senegal','seychelles','sierra leone','somalia','south africa','south sudan','sudan','tanzania',
-  'togo','tunisia','uganda','zambia','zimbabwe']);
 const ALIASES: Record<string, string[]> = { 'democratic republic of the congo': ['drc', 'congo'], 'united states': ['us', 'u.s.', 'usa', 'america'],
   'united kingdom': ['uk', 'u.k.', 'britain'], "côte d'ivoire": ['ivory coast', "cote d'ivoire", 'côte d’ivoire'], eswatini: ['swaziland'] };
 /** True when the story itself names the country (or a common short form of it). */
@@ -297,6 +301,9 @@ for (const country of ['zambia','nigeria','egypt','kenya','ghana','malawi','zimb
 export type DealReading = {
   publish: boolean; skipReason: string | null; dealType: DealType | null; headline: string; summary: string; whyItMatters: string;
   amountText: string | null; amountUsd: number | null; tenderDeadline: string | null; countries: string[]; technologies: string[]; parties: string[]; relevance: number;
+  /** PUBLISH, HOLD for a person (something could not be confirmed), or SKIP (certainly not a Market deal). */
+  outcome: 'PUBLISH' | 'HOLD' | 'SKIP';
+  evidence: string | null; projectKey: string | null; milestone: Milestone;
 };
 const list = (value: unknown, max: number) => Array.isArray(value)
   ? Array.from(new Set(value.filter((v): v is string => typeof v === 'string').map(v => plainText(v).slice(0, 60)).filter(Boolean))).slice(0, max) : [];
@@ -346,27 +353,42 @@ export function readDeal(raw: string, story: StorySource, options: { now?: Date 
   let whyItMatters = keepSourceAbbreviations(text(value.whyItMatters, 400), source);
   if (/enerlectra/i.test(whyItMatters) || (/competit/i.test(whyItMatters) && !/competit/i.test(source))) whyItMatters = '';
   // Countries are kept only when the story names them, like amounts.
-  const countries = list(value.countries, 6).filter(country => namedIn(source, country));
-  // The Market covers Zambia and Africa: a deal must name an African country or Africa itself.
-  const inAfrica = countries.some(country => AFRICA.has(country.toLowerCase())) || /\b(africa|african|sub-saharan|sadc|comesa|afdb)\b/i.test(source)
-    || Array.from(AFRICA).some(country => namedIn(source, country));
+  const named = list(value.countries, 6).filter(country => namedIn(source, country));
+  // Where the deal is: the countries of the asset or operation, named in the story. Mentioning Africa is not enough.
+  const locations = list(value.locations, 6).filter(place => /^(sub-saharan |west |east |southern |north |central )?africa$/i.test(place) || namedIn(source, place));
+  const evidence = transactionEvidence({ dealType, evidence: text(value.evidence, 600), locations, primarilyEnergy: value.primarilyEnergy,
+    summary, headline, source, sourceTitle: story.title });
+  const countries = locations.length ? Array.from(new Set([...locations.filter(isAfricanCountry), ...named.filter(isAfricanCountry)])).slice(0, 6)
+    .concat(locations.some(isAfricanCountry) || named.some(isAfricanCountry) ? [] : locations.filter(l => /africa/i.test(l)).slice(0, 1)) : named;
+  // Organisations as the story names them; a name the story never uses is dropped.
+  const parties = list(value.parties, 6).filter(party => partyInSource(party, source, PARTY_ALIASES.find(a => a.includes(party.toLowerCase())) ?? []));
+  // Technologies from Market's list that the deal sentence, the story's title or its opening actually name.
+  const dealText = [evidence.quote ?? '', story.title, source.slice(0, 600)].join(' ');
+  const technologies = groundedTechnologies(list(value.technologies, 8), dealText);
+  if (whyItMatters && /\b(solar|payg\w*|pay-as-you-go|mini-?grids?|off-grid)\b/i.test(whyItMatters)
+      && !technologies.some(t => ['solar', 'mini-grid', 'off-grid solar', 'storage'].includes(t))) whyItMatters = '';
+  // Material claims in the card must be the story's own: names of organisations and capacities.
+  const strangeNames = unsourcedOrganisations(summary, source);
+  const strangeCapacities = unsourcedCapacities(headline + ' ' + summary, source);
+  const hold = strangeNames.length ? `Names an organisation the source does not: ${strangeNames[0]}`.slice(0, 200)
+    : strangeCapacities.length ? `States a capacity the source does not: ${strangeCapacities[0]}` : null;
+  const wanted = value.publish === true && Boolean(dealType) && !block && relevance >= 50 && Boolean(summary);
+  let outcome: DealReading['outcome'] = !wanted ? 'SKIP' : evidence.outcome !== 'PUBLISH' ? evidence.outcome : hold ? 'HOLD' : 'PUBLISH';
+  if (outcome === 'PUBLISH' && !countries.some(isAfricanCountry) && !countries.some(c => /africa/i.test(c))) outcome = 'HOLD';
+  const skipReason = block ?? (outcome === 'PUBLISH' ? null : outcome === 'HOLD' ? (evidence.reason ?? hold ?? 'Ellie did not say where the deal is')
+    : (wanted ? evidence.reason : text(value.skipReason, 200) || null));
+  const country = countries.find(isAfricanCountry) ?? null;
   return {
-    publish: value.publish === true && Boolean(dealType) && !block && relevance >= 50 && Boolean(summary) && inAfrica,
-    skipReason: block ?? (text(value.skipReason, 200) || null), dealType, headline, summary, whyItMatters,
-    amountText, amountUsd, tenderDeadline, countries, technologies: list(value.technologies, 5).map(t => t.toLowerCase()),
-    parties: list(value.parties, 6), relevance,
+    publish: outcome === 'PUBLISH', outcome,
+    skipReason, dealType, headline, summary, whyItMatters,
+    amountText, amountUsd, tenderDeadline, countries, technologies, parties, relevance,
+    evidence: evidence.quote, projectKey: projectKey(value.project, country, source), milestone: milestoneOf(dealType, [evidence.quote ?? '', headline, summary].join(' ')),
   };
 }
 
 // --- One deal, many reports: recognise the same deal however outlets word it. ---
-export const PARTY_ALIASES: string[][] = [
-  ['afdb', 'african development bank', 'african development bank group', 'adb group'],
-  ['ebrd', 'european bank for reconstruction and development'], ['eib', 'european investment bank'],
-  ['ifc', 'international finance corporation'], ['afc', 'africa finance corporation'],
-  ['dfc', 'u.s. international development finance corporation', 'us international development finance corporation', 'development finance corporation'],
-  ['eaaif', 'emerging africa & asia infrastructure fund', 'emerging africa and asia infrastructure fund', 'emerging africa infrastructure fund'],
-  ['deg', 'deutsche investitions- und entwicklungsgesellschaft'], ['zesco', 'zesco limited'], ['world bank', 'world bank group', 'ida', 'ibrd'],
-];
+export { PARTY_ALIASES } from './marketDealChecks.js';
+import { PARTY_ALIASES } from './marketDealChecks.js';
 const partyKey = (party: string) => {
   const name = party.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[’']/g, "'").replace(/\b(group|limited|ltd|plc|inc|holdings|sa|bank|corporation|corp)\b\.?/g, ' ').replace(/\s+/g, ' ').trim();
   const alias = PARTY_ALIASES.find(names => names.some(n => n === party.toLowerCase().replace(/\([^)]*\)/g, '').trim() || n === name));
@@ -377,10 +399,14 @@ const partyNames = (party: string) => {
   return Array.from(new Set([key, party.toLowerCase().replace(/\([^)]*\)/g, '').trim(), ...(PARTY_ALIASES.find(a => a[0] === key) ?? [])])).filter(n => n.length >= 3);
 };
 const mentions = (text: string, party: string) => partyNames(party).some(name => new RegExp('(^|[^a-z0-9])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])', 'i').test(text));
-const capacities = (text: string) => new Set((text.toLowerCase().replace(/,/g, '').match(/\d+(?:\.\d+)?\s?(?:gwh|mwh|kwh|gw|mw|mwp|kw)\b/g) ?? []).map(c => c.replace(/\s/g, '')));
+// "59 MWp" and "59 MW" are one capacity for telling reports apart.
+const capacities = (text: string) => new Set((text.toLowerCase().replace(/,/g, '').match(/\d+(?:\.\d+)?\s?(?:gwh|mwh|kwh|gwp|mwp|kwp|gw|mw|kw)\b/g) ?? [])
+  .map(c => c.replace(/\s/g, '').replace(/(g|m|k)wp$/, '$1w')));
 
-export type DealSignature = { headline: string | null; parties: string[] | null; amountText?: string | null; amountUsd?: number | null; countries?: string[] | null };
-type PublishedDeal = { headline: string | null; parties: string[] | null; amount_text: string | null; deal_type?: string | null; amount_usd?: number | string | null; countries?: string[] | null };
+export type DealSignature = { headline: string | null; parties: string[] | null; amountText?: string | null; amountUsd?: number | null; countries?: string[] | null;
+  summary?: string | null; dealType?: string | null; projectKey?: string | null; milestone?: string | null };
+type PublishedDeal = { headline: string | null; parties: string[] | null; amount_text: string | null; deal_type?: string | null; amount_usd?: number | string | null; countries?: string[] | null;
+  summary?: string | null; project_key?: string | null; milestone?: string | null };
 /** Two readings describe the same deal: a shared party with the same amount, capacity or largely the same headline;
  * the same US dollar amount in the same country; or almost the same headline. */
 export function sameDeal(deal: DealSignature, other: PublishedDeal): boolean {
@@ -399,8 +425,23 @@ export function sameDeal(deal: DealSignature, other: PublishedDeal): boolean {
   const sameCountry = (other.countries ?? []).some(c => myCountries.has(c.toLowerCase()));
   const capsA = capacities(headline), capsB = capacities(otherHeadline);
   const sameCapacity = Array.from(capsA).some(c => capsB.has(c));
+  // One named project: the same stage is the same deal reported again; a new stage (financing closed, then commissioned) is news.
+  if (deal.projectKey && other.project_key) {
+    if (deal.projectKey === other.project_key) return !deal.milestone || !other.milestone || deal.milestone === other.milestone;
+    return overlap >= 0.9;
+  }
+  // Without a party in common, one capacity in one country for the same kind of deal, sharing a distinctive name, is one deal
+  // ("Financing closes for 59 MW third phase of Zambia's Mailo solar plant" and "Solarcentury Africa closes financing for Mailo 3, 59 MWp").
+  const fullA = distinctive(headline + ' ' + (deal.summary ?? '')), fullB = distinctive(otherHeadline + ' ' + (other.summary ?? ''));
+  const sharedName = Array.from(fullA).some(w => fullB.has(w) && !GENERIC_DEAL_WORDS.has(w));
+  const capsFullA = capacities(headline + ' ' + (deal.summary ?? '')), capsFullB = capacities(otherHeadline + ' ' + (other.summary ?? ''));
+  const sameStatedCapacity = Array.from(capsFullA).some(c => capsFullB.has(c));
+  const sameType = Boolean(deal.dealType && other.deal_type && deal.dealType === other.deal_type);
+  if (sameStatedCapacity && sameCountry && sameType && sharedName) return true;
   return (sameParty && (sameAmount || sameCapacity || (shared >= 2 && overlap >= 0.4))) || (sameUsd && sameCountry) || overlap >= 0.75;
 }
+const GENERIC_DEAL_WORDS = new Set(['closes','closed','close','phase','third','second','signs','signed','secures','secured','approves','approved','announces','agreement',
+  'megawatt','megawatts','capacity','facility','commissions','commissioned','launches','tender','loan','plant','grid','national','government','country']);
 
 // --- Reading one item: find the original, read it, ask Ellie, check her answer. ---
 type ReviewItem = { id: string; url: string; source_id: string; source_title: string; source_excerpt: string | null; source_text?: string | null;
@@ -442,7 +483,7 @@ export async function reviewItem(item: ReviewItem, deps: { adapter: InferenceAda
   }
 }
 
-const RECENT_SELECT = 'id,headline,parties,amount_text,amount_usd,countries,deal_type';
+const RECENT_SELECT = 'id,headline,summary,parties,amount_text,amount_usd,countries,deal_type,project_key,milestone';
 export async function reviewMarketItems(db: SupabaseClient, options: {
   adapter?: InferenceAdapter; model?: string; env?: NodeJS.ProcessEnv; batch?: number; now?: () => Date; readSource?: ReadSource;
 } = {}) {
@@ -476,25 +517,30 @@ export async function reviewMarketItems(db: SupabaseClient, options: {
     }
     let duplicateOf: string | null = null;
     if (reading.publish) {
-      // The same deal is often reported by several outlets: publish it once.
+      // The same deal is often reported by several outlets: publish it once, and keep the other report as evidence beside it.
       const { data: recent } = await db.from('market_items').select(RECENT_SELECT)
-        .eq('status', 'PUBLISHED').gte('collected_at', new Date(now.getTime() - 21 * 864e5).toISOString()).limit(300);
+        .eq('status', 'PUBLISHED').gte('collected_at', new Date(now.getTime() - 45 * 864e5).toISOString()).limit(300);
       const twin = (recent ?? []).find(other => sameDeal(reading, other as PublishedDeal));
       if (twin) {
         reading.publish = false;
+        reading.outcome = 'HOLD';
         reading.skipReason = 'Same deal already published';
         duplicateOf = (twin as { id?: string }).id ?? null;
       }
     }
     if (reading.publish) published++;
-    await db.from('market_items').update({
-      status: reading.publish ? 'PUBLISHED' : 'SKIPPED', attempts: item.attempts + 1, reviewed_at: now.toISOString(), model,
+    const status = reading.outcome === 'PUBLISH' ? 'PUBLISHED' : reading.outcome === 'HOLD' ? 'HELD' : 'SKIPPED';
+    const { error: saveError } = await db.from('market_items').update({
+      status, attempts: item.attempts + 1, reviewed_at: now.toISOString(), model,
       original_url: originalUrl, source_text: sourceText, duplicate_of: duplicateOf,
       headline: reading.headline, summary: reading.summary || null, why_it_matters: reading.whyItMatters || null, deal_type: reading.dealType,
       amount_text: reading.amountText, amount_usd: reading.amountUsd, tender_deadline: reading.tenderDeadline, countries: reading.countries,
       technologies: reading.technologies, parties: reading.parties, relevance: reading.relevance,
-      skip_reason: reading.publish ? null : (reading.skipReason || 'Not a concrete deal'),
+      evidence_quote: reading.evidence, project_key: reading.projectKey, milestone: reading.milestone,
+      skip_reason: reading.publish ? null : (reading.skipReason || 'Not a concrete deal').slice(0, 200),
     }).eq('id', item.id).eq('status', 'NEW');
+    // Linking companies is part of publishing: exact names link at once, new names wait for a person.
+    if (reading.publish && !saveError) await linkDealCompanies(db, item.id, reading.parties).catch(() => null);
   }
   return { reviewed, published, reason: null };
 }

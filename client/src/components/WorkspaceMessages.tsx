@@ -2,14 +2,13 @@ import { useState } from 'react';
 import { ArrowRight, MessageSquare, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { WorkspaceCapability, WorkspaceConnectionStatus } from '@/lib/operational-api';
+import ConnectTool from './ConnectTool';
 import ConnectedWorkspaceTools from './ConnectedWorkspaceTools';
 import CommunicationHistory from './CommunicationHistory';
 import ProviderIcon from './ProviderIcon';
 import InboxConversations from './InboxConversations';
 import './workspace-work.css';
 import { isWorkspaceMessageCapability } from '@/lib/workspace-message-sources';
-
-const settings = '/workspace/settings/connections';
 
 export { isWorkspaceMessageCapability };
 
@@ -67,15 +66,17 @@ export default function WorkspaceMessages({ organizationId, userId, permissions,
 
   const notReady = <section className="panel">
         <MessageSquare size={20} aria-hidden="true"/>
-        <h2>{capabilityKey ? 'This message source isn’t available here' : sources.length ? 'Choose a message source' : hasUnreadyMessaging ? 'Messages aren’t ready yet' : 'No message sources available'}</h2>
-        <p>{capabilityKey && sources.length ? 'Choose an available source above.' : sources.length ? 'Open a connected source above to view its messages.' : canManage ? 'Check the connection and message access in Settings.' : 'Ask a workspace administrator to check whether a message source is connected and available to your role.'}</p>
-        {canManage && (!sources.length || capabilityKey) && <Link to={settings}>Open Settings → Connections</Link>}
+        <h2>{capabilityKey ? (capabilityKey === 'google.gmail' ? 'Gmail' : capabilityKey === 'whatsapp.inbox' ? 'WhatsApp' : 'This inbox') + ' isn’t connected yet' : sources.length ? 'Choose an inbox' : hasUnreadyMessaging ? 'Messages aren’t ready yet' : 'No messages yet'}</h2>
+        <p>{capabilityKey && sources.length ? 'Choose an inbox above.' : sources.length ? 'Choose an inbox above to see its messages.' : canManage ? 'Connect ' + (capabilityKey === 'google.gmail' ? 'Gmail' : capabilityKey === 'whatsapp.inbox' ? 'WhatsApp' : 'WhatsApp or Gmail') + ' and your messages open here.' : 'Ask your workspace owner to connect WhatsApp or Gmail.'}</p>
+        {canManage && (!sources.length || capabilityKey) && <ConnectTool label={capabilityKey === 'google.gmail' ? 'Connect Gmail' : capabilityKey === 'whatsapp.inbox' ? 'Connect WhatsApp' : 'Connect a tool'} provider={capabilityKey === 'google.gmail' ? 'GOOGLE_WORKSPACE' : capabilityKey === 'whatsapp.inbox' ? 'WHATSAPP_BUSINESS' : undefined}/>}
       </section>;
   return <div className="workspace-messages">
-    <header className="page-title"><div><h1>Messages</h1><p>Every customer conversation in one place. Reply right where the message is.</p></div></header>
+    {selected || pendingGmail ? <><Link className="tap-link" to="/workspace">Back to Home</Link>
+      <header className="page-title"><div><h1>{selected && !selected.resourceKeys.includes('gmail_messages') ? 'WhatsApp Business' : 'Gmail'}</h1></div></header></>
+      : <header className="page-title"><div><h1>Messages</h1><p>Every customer conversation in one place. Reply right where the message is.</p></div></header>}
     {gmailWarning}
     {selected?.savedOnly && <p role="status">Showing saved Gmail messages. The latest sync didn’t finish.</p>}
-    {sources.length > 0 && <nav aria-label="Message sources" className="home-tool-list">
+    {sources.length > (selected ? 1 : 0) && <nav aria-label="Message sources" className="home-tool-list">
       {sources.map(source => <Link className="home-tool-card workspace-work-link" key={source.key+':'+source.connectionId}
         aria-current={selected === source ? 'page' : undefined}
         to={'/workspace/messages/' + encodeURIComponent(source.key) + '?connection=' + encodeURIComponent(source.connectionId)}>
@@ -83,7 +84,7 @@ export default function WorkspaceMessages({ organizationId, userId, permissions,
       </Link>)}
     </nav>}
     {selected && !selected.resourceKeys.includes('gmail_messages') ?
-      <InboxConversations key={organizationId + ':whatsapp'} scope={{ organizationId, userId }} permissions={permissions} channel="WHATSAPP" heading="WhatsApp Business"/> :
+      <InboxConversations key={organizationId + ':whatsapp'} scope={{ organizationId, userId }} permissions={permissions} channel="WHATSAPP"/> :
     selected ?
       <CommunicationHistory key={userId+':'+organizationId+':'+selected.connectionId} permissions={permissions} scope={{ organizationId, userId }}
         inbox={selected} canManage={canManage} onSyncComplete={syncStatus=>{

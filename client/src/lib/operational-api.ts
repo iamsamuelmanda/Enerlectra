@@ -98,7 +98,7 @@ export type OperationalQueueItem = {
   }>;
 };
 
-export async function getOrganizationContext(scope?: ApiWriteScope) {
+export async function getOrganizationContext(scope?: ApiWriteScope, signal?: AbortSignal) {
   return apiGet<{
     organizationId: string;
     canManage: boolean;
@@ -106,7 +106,7 @@ export async function getOrganizationContext(scope?: ApiWriteScope) {
     operatingContext: OrganizationOperatingContext;
     capabilityActivation: CapabilityActivation[];
     canReadNotifications?: boolean;
-  }>('/organization/context', scope);
+  }>('/organization/context', scope, signal);
 }
 
 export async function updateOrganizationContext(body: {
@@ -438,8 +438,8 @@ export async function listIntegrationSourceRecords(connectionId: string, resourc
 export type WorkspaceCapability = { key: string; label: string; providerKey: string; connectionId: string; connectionName: string; rendererKey: 'connected-records'; resourceKeys: string[]; access: 'READ'; canReply?: boolean; savedOnly?: boolean; requiredPermission: string; lastSyncAt: string | null };
 export type WorkspaceConnectionStatus = { connectionId: string; connectorKey: string; providerKey: string; displayName: string; status: string; syncStatus: string | null; readiness: 'AVAILABLE' | 'PARTIAL' | 'NOT_AVAILABLE'; grantedRead: boolean; availableCapabilityKeys: string[]; missingRequirements: string[]; lastSyncAt: string | null };
 export type WorkspaceCapabilityRegistryEntry = { key: string; kind: 'NATIVE' | 'CONNECTED'; label: string; enabled: boolean; readiness: 'AVAILABLE' | 'PARTIAL' | 'NOT_AVAILABLE'; access: 'INTERNAL' | 'READ' | 'RESTRICTED'; authorized: boolean; requiredPermission: string; supportedWorkflows: string[]; missingWorkflows: string[]; explanation: string; rendererKey: 'native-workspace' | 'connected-records'; routeKey?: string; providerKey?: string; connectionId?: string; connectionName?: string; resourceKeys?: string[]; lastSyncAt?: string | null; savedOnly?: boolean; sheetsPicker?: boolean };
-export async function listWorkspaceCapabilities() {
-  return apiGet<{ organizationId: string; capabilities: WorkspaceCapability[]; registry: { entries: WorkspaceCapabilityRegistryEntry[]; nativeCapabilities: WorkspaceCapabilityRegistryEntry[]; connectedCapabilities: WorkspaceCapability[]; connections: WorkspaceConnectionStatus[]; connectionsVisible: boolean }; generatedAt: string }>('/workspace/capabilities');
+export async function listWorkspaceCapabilities(scope?: ApiWriteScope, signal?: AbortSignal) {
+  return apiGet<{ organizationId: string; capabilities: WorkspaceCapability[]; registry: { entries: WorkspaceCapabilityRegistryEntry[]; nativeCapabilities: WorkspaceCapabilityRegistryEntry[]; connectedCapabilities: WorkspaceCapability[]; connections: WorkspaceConnectionStatus[]; connectionsVisible: boolean }; generatedAt: string }>('/workspace/capabilities', scope, signal);
 }
 
 export type IntegrationEventRecord = { id: string; source_event_id: string; event_type: string; occurred_at: string; received_at: string; status: string; attempt_count: number; processed_at: string|null; last_error_code: string|null; };
@@ -471,7 +471,7 @@ export async function completeWhatsAppEmbeddedSignup(body: { state: string; code
     '/integrations/connections/whatsapp/embedded-signup/callback', body
   );
 }
-export async function startGoogleOAuth(id: string, capabilities: Array<'gmail_read'|'drive_files'|'sheets_read'|'gmail_send'>, attemptId: string, scope?: ApiWriteScope) {
+export async function startGoogleOAuth(id: string, capabilities: Array<'gmail_read'|'drive_files'|'sheets_read'|'gmail_send'|'calendar'>, attemptId: string, scope?: ApiWriteScope) {
   return apiPost<{ authorizationUrl: string; expiresInSeconds: number; requestedCapabilities: string[]; returnMode?: 'SETTINGS_BOUND' }>('/integrations/connections/' + encodeURIComponent(id) + '/google/oauth-url', { capabilities, attemptId }, scope);
 }
 export async function completeGoogleConnection(id: string, attemptId: string) {
@@ -512,7 +512,7 @@ export type IntegrationIdentityLink = {
   } | null;
 };
 export type IntegrationReconciliationCase = {
-  id: string; source_record_id: string; canonical_entity_type: string | null; canonical_entity_id: string | null;
+  id: string; source_record_id: string; entity_type?: string | null; canonical_entity_type: string | null; canonical_entity_id: string | null;
   conflict_key: string; conflict_kind: string; source_value: Record<string, unknown> | null;
   canonical_value: Record<string, unknown> | null; evidence: Record<string, unknown>; status: string; created_at: string;
 };
@@ -732,12 +732,12 @@ export async function recordPaygoToken(accountId: string, body: { id:string; tok
 export async function closePaygoAccount(accountId: string, body: { status:'REPOSSESSED'|'CANCELLED'; reason:string }) { return apiPost<{ account: PaygoAccount }>('/paygo/accounts/' + encodeURIComponent(accountId) + '/close', body); }
 
 // Quotes and invoices (migration 240).
-export type Quote = { id:string; quote_number:string; customer_id:string|null; prospect_party_id?:string|null; prospectName?:string|null; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
+export type Quote = { customerReply?:'APPROVED'|'DECLINED'|null; id:string; quote_number:string; customer_id:string|null; prospect_party_id?:string|null; prospectName?:string|null; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
 export type Invoice = { id:string; invoice_number:string; customer_id:string; site_id:string|null; quote_id:string|null; status:'ISSUED'|'VOID'; issue_date:string; due_date:string; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; collection_obligation_id:string; void_reason:string|null; created_at:string; updated_at:string; paid:number; outstanding:number; paymentStatus:'UNPAID'|'PART_PAID'|'PAID'|'OVERDUE'|'VOID'; collectionStatus:string|null; customerName?:string|null };
 export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
 export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number };
 export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean }>('/sales/summary'); }
-export type QuoteEnquiry = {id:string;channel:string;text:string|null;at:string};
+export type QuoteEnquiry = {id:string;channel:string;text:string|null;at:string;connectionId?:string|null;contactId?:string|null};
 export async function getQuoteEnquiry(messageId:string,recipient:{customerId?:string;prospectId?:string}) { return apiGet<{enquiry:QuoteEnquiry;organizationId:string}>('/sales/quote-enquiry/'+encodeURIComponent(messageId)+'?'+new URLSearchParams(recipient as Record<string,string>).toString()); }
 export async function getQuote(quoteId: string) { return apiGet<{ quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null }>('/sales/quotes/' + encodeURIComponent(quoteId)); }
 export async function getInvoice(invoiceId: string) { return apiGet<{ invoice: Invoice; lines: SalesLine[]; creditNotes?: CreditNote[] }>('/sales/invoices/' + encodeURIComponent(invoiceId)); }
@@ -746,7 +746,7 @@ export async function setQuoteStatus(quoteId: string, body: { status:'SENT'|'DEC
 export async function acceptQuote(quoteId: string, body: { invoiceId:string; acceptedByName:string; acceptanceReference?:string; dueDate?:string }) { return apiPost<{ invoice: Invoice }>('/sales/quotes/' + encodeURIComponent(quoteId) + '/accept', body); }
 export async function createInvoice(body: { id:string; customerId:string; siteId?:string; dueDate?:string; notes?:string; lines:SalesLineInput[] }) { return apiPost<{ invoice: Invoice }>('/sales/invoices', body); }
 export async function voidInvoice(invoiceId: string, body: { reason:string }) { return apiPost<{ invoice: Invoice }>('/sales/invoices/' + encodeURIComponent(invoiceId) + '/void', body); }
-export type StockImportResult = { row:number; sku:string; product:'created'|'existing'|'failed'; received?:number; error?:string };
+export type StockImportResult = { row:number; sku:string; product:'created'|'existing'|'failed'; received?:number; kept?:boolean; error?:string };
 export async function importStock(body: { importId:string; rows: Array<Record<string, unknown>> }) { return apiPost<{ results: StockImportResult[]; imported:number; failed:number }>('/stock/import', body); }
 export type PaygoImportResult = { row:number; accountNumber:string; status?:string; error?:string };
 export async function importPaygoAccounts(body: { importId:string; rows: Array<Record<string, unknown>> }) { return apiPost<{ results: PaygoImportResult[]; imported:number; failed:number }>('/paygo/import', body); }

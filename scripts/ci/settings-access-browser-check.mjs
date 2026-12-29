@@ -22,6 +22,13 @@ try {
   }, {storageKey, session});
   let fail = true;
   let ownerReads = 0;
+  let ownerInventoryReads = 0;
+  let homeBriefReads = 0;
+  let holdProfile = false;
+  let releaseProfile;
+  let profileStarted;
+  const profileWait = new Promise(resolve => { releaseProfile = resolve; });
+  const profileRequest = new Promise(resolve => { profileStarted = resolve; });
   let wrongDeniedOrgReads = 0;
   let waitForFirst;
   const releaseFirst = new Promise(resolve => { waitForFirst = resolve; });
@@ -36,15 +43,20 @@ try {
       case '/api/onboarding/organizations': return route.fulfill({json:{organizations:orgs}});
       case '/api/organization/context': {
         if (org === 'owner-org' && ++ownerReads === 1) await releaseFirst;
+        if (org === 'owner-org' && holdProfile) { profileStarted(); await profileWait; }
         if (org === 'owner-org' && fail) return route.fulfill({status:503,json:{error:'Temporary outage'}});
         const canManage = org === 'owner-org';
-        const permissions = canManage ? ['organization.manage', 'recommendation.read', 'audit.read', 'action.authorize']
+        const permissions = canManage ? ['organization.manage','payments.manage', 'recommendation.read', 'audit.read', 'action.authorize']
           : org === 'people-org' ? ['organization.members.manage'] : [];
         return route.fulfill({json:{organizationId:org, canManage, permissions, canReadNotifications:canManage,
           operatingContext:{profileName:'Sample operating profile', capabilities:[], profileConfiguration:{}}, capabilityActivation:[]}});
       }
       case '/api/workspace/capabilities':
+        if (org === 'owner-org') ownerInventoryReads++;
         return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[],connections:[]}}});
+      case '/api/intelligence/ellie/brief':
+        homeBriefReads++;
+        return route.fulfill({json:{organizationId:org,summary:{openSituations:0,activeWork:0}}});
       case '/api/organization/billing':
         if (org !== 'owner-org') return route.fulfill({status:403,json:{error:'MEMBERSHIP_NOT_FOUND',message:'MEMBERSHIP_NOT_FOUND'}});
         return route.fulfill({json:{profile:null,subscription:null,invoices:[],canManage:true}});
@@ -64,6 +76,7 @@ try {
   await page.getByText('Checking your settings access…').waitFor();
   assert.equal(await denied.count(), 0);
   assert.equal(await people.count(), 0);
+  assert.equal(ownerInventoryReads, 0, 'the secondary inventory must not compete with the first permission read');
   waitForFirst();
   await page.getByText('We couldn’t check your settings access.').waitFor();
   assert.equal(await denied.count(), 0);
@@ -71,6 +84,21 @@ try {
   fail = false;
   await page.getByRole('button', { name:'Try again', exact:true }).click();
   await people.waitFor();
+  // Reproduce the failing direct navigation on a phone with a slow context
+  // response. The real operating-model form must render before secondary data.
+  await page.setViewportSize({width:390,height:844});
+  holdProfile = true;
+  await page.goto(settings('organisation'), {waitUntil:'domcontentloaded'});
+  await profileRequest;
+  const inventoryBeforeProfile = ownerInventoryReads;
+  await page.getByText('Checking your settings access…').waitFor();
+  await page.waitForTimeout(350);
+  assert.equal(ownerInventoryReads, inventoryBeforeProfile, 'slow business profile should have exclusive startup priority');
+  assert.equal(homeBriefReads, 0, 'direct Settings navigation must not start a Home feed');
+  holdProfile = false;
+  releaseProfile();
+  await page.getByRole('form', {name:'Business profile configuration'}).getByRole('heading',{name:'Operating model'}).waitFor();
+  await page.setViewportSize({width:1280,height:720});
   await page.getByRole('button', {name:'All settings', exact:false}).click();
   if (process.env.SETTINGS_SHOTS) {
     await page.setViewportSize({width:390,height:844});
@@ -84,7 +112,7 @@ try {
     await page.setViewportSize({width:1280,height:720});
     await page.getByRole('button', {name:'All settings', exact:false}).click();
   }
-  await page.locator('.settings-content').getByRole('button', {name:/^Tools/}).click();
+  await page.locator('.settings-content').getByRole('button', {name:/^Connections/}).click();
   await page.locator('.connections-center').waitFor();
   const switcher = page.getByRole('button', {name:'Switch organisation'});
   await switcher.click();
@@ -107,7 +135,7 @@ try {
   await denied.waitFor();
   assert.equal(await people.count(), 0);
   await page.goto(settings('connections'), { waitUntil:'domcontentloaded' });
-  await page.getByText('Your membership does not grant permission to manage external connections.').waitFor();
+  await page.getByText('You don’t have access to manage tools. Ask your workspace administrator.').waitFor();
   assert.equal(await page.locator('.connections-center').count(), 0);
   assert.equal(wrongDeniedOrgReads, 0);
   await switcher.click();
@@ -119,7 +147,7 @@ try {
   await page.goto(settings('people'), { waitUntil:'domcontentloaded' });
   await people.waitFor();
   await page.goto(settings('connections'), { waitUntil:'domcontentloaded' });
-  await page.getByText('Your membership does not grant permission to manage external connections.').waitFor();
+  await page.getByText('You don’t have access to manage tools. Ask your workspace administrator.').waitFor();
   assert.deepEqual(pageErrors, []);
   console.log('PASS: Settings distinguishes waiting, recoverable failure and denial. Owner, Viewer and delegated People access remain scoped after organisation switches.');
 } finally {

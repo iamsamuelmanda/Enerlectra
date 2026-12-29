@@ -35,7 +35,7 @@ const storageKey = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token
 
 const organization = { id: 'org-1', name: 'Acme Energy', roles: ['OWNER'] };
 const permissions = [
-  'organization.read', 'organization.manage', 'organization.members.manage', 'work.read', 'work.execute',
+  'organization.read', 'organization.manage','payments.manage', 'organization.members.manage', 'work.read', 'work.execute',
   'work.assign', 'customer.read', 'customer.write', 'relationship.read', 'relationship.write', 'site.read',
   'site.write', 'asset.read', 'asset.write', 'audit.read', 'action.authorize', 'recommendation.read', 'recommendation.generate', 'situation.read',
 ];
@@ -259,8 +259,8 @@ function pathOf(page) {
 }
 
 const AUTH_SCREEN = /SECURE WORKSPACE ACCESS/;
-const ERROR_SCREEN = /Something went wrong|This situation is not in the current organization queue|Capability not found|Could not load this|Work could not be loaded|Tools could not be loaded/;
-const LOADING_TEXT = /Loading capability permissions|Loading work…|Checking work…|Loading related work…|Loading…|Synchronizing…/;
+const ERROR_SCREEN = /Something went wrong|This situation is not in the current organization queue|Page not found|Could not load this|Work could not be loaded|Tools could not be loaded/;
+const LOADING_TEXT = /Opening…|Loading capability permissions|Loading work…|Checking work…|Loading related work…|Loading…|Synchronizing…/;
 
 // A responsive check is only meaningful when the intended screen is actually on show: the URL must
 // match, the screen's own content must be visible, loading must have finished, and the page must not
@@ -304,7 +304,7 @@ async function run() {
   try {
     const toolGroups = [
       ['PAYGO_CREDIT_OPERATIONS', 'PAYGo & credit operations', ['PAYGOPS', 'PaygOps']],
-      ['MESSAGING', 'Communications', ['GOOGLE_WORKSPACE', 'Google Workspace'], ['WHATSAPP_BUSINESS', 'WhatsApp Business']],
+      ['MESSAGING', 'Communications', ['GOOGLE_WORKSPACE', 'Google'], ['WHATSAPP_BUSINESS', 'WhatsApp Business']],
       ['MOBILE_MONEY', 'Payments', ['FLUTTERWAVE', 'Flutterwave']],
       ['ACCOUNTING_ERP', 'Accounting & ERP', ['ODOO', 'Odoo']],
       ['ASSET_MONITORING', 'Asset monitoring', ['SOLARMAN', 'SOLARMAN']],
@@ -333,7 +333,7 @@ async function run() {
         check(name+' is not advertised at '+width, await directory.getByText(name,{exact:true}).count()===0);
       }
       check('Google and WhatsApp appear once at '+width,
-        await directory.getByRole('article',{name:'Google Workspace',exact:true}).count()===1
+        await directory.getByRole('article',{name:'Google',exact:true}).count()===1
         && await directory.getByRole('article',{name:'WhatsApp Business',exact:true}).count()===1);
       check('Tools fit the viewport at '+width, await directory.evaluate(element => element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= window.innerWidth + 1));
       check('Tools are a flat SVG-led list at '+width, await directory.evaluate(element => {
@@ -349,7 +349,7 @@ async function run() {
         await page.getByText('Existing Odoo record',{exact:true}).isVisible() && await page.getByText(/New connections aren’t available/).isVisible()
         && await page.getByRole('button',{name:/Resume|Connect Odoo|Set up Odoo/i}).count()===0);
       await page.getByRole('button',{name:'All tools'}).click();
-      await directory.getByRole('button',{name:'Connect Google Workspace'}).click();
+      await directory.getByRole('button',{name:'Connect Google'}).click();
       check('Ready tool reaches existing consent entry at '+width, await page.getByRole('button',{name:'Connect Gmail'}).isVisible());
       await page.getByRole('button',{name:'All tools'}).click();
       await page.getByRole('button',{name:'Manage existing Lenco connections'}).click();
@@ -368,8 +368,8 @@ async function run() {
           .map(item => ({...item, category:'PRODUCTIVITY'})),
       }});
       await page.goto(origin + '/workspace/settings/connections', {waitUntil:'domcontentloaded'});
-      await page.getByRole('button',{name:'Set up Google Workspace'}).waitFor();
-      check('Old catalogue response preserves Google setup under Communications', await page.getByRole('region',{name:'Communications',exact:true}).getByText('Google Workspace',{exact:true}).isVisible());
+      await page.getByRole('button',{name:'Set up Google'}).waitFor();
+      check('Old catalogue response preserves Google setup under Communications', await page.getByRole('region',{name:'Communications',exact:true}).getByText('Google',{exact:true}).isVisible());
       await context.close();
     }
     for (const width of [320, 1360]) {
@@ -586,7 +586,7 @@ async function run() {
     // Journey 3c — operational and administrative Connected tools share one canonical permission gate.
     {
       const memberPermissions = permissions.filter(item => item !== 'organization.manage' && item !== 'organization.members.manage');
-      const denial = 'Your membership does not grant permission to manage external connections.';
+      const denial = 'You don’t have access to manage tools. Ask your workspace administrator.';
       const { context, page, pageErrors } = await openWorkspace(browser, { canManage: false, permissions: memberPermissions });
       await page.goto(`${origin}/workspace/connections`, { waitUntil: 'networkidle' });
       await page.getByText(denial).first().waitFor({ timeout: 20_000 });
@@ -685,7 +685,7 @@ async function run() {
         marker: page => page.getByText('ORGANISATION SETTINGS').first(),
         ready: page => page.waitForFunction(() =>
           document.querySelectorAll('.home-loader').length === 0
-          && !/Loading capability permissions/.test(document.body.innerText),
+          && !/Opening…|Loading capability permissions/.test(document.body.innerText),
         null, { timeout: 20_000 }),
       },
       {

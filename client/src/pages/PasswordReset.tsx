@@ -62,7 +62,7 @@ export default function PasswordReset() {
           </>}
         </div>
       </section>
-      <aside className="auth-aside"><div className="auth-aside-content"><span className="aside-icon"><Bolt size={25} fill="currentColor"/></span><h2>Secure access. Verified authority.</h2><p>Password recovery restores account access; organization permissions remain controlled by active membership.</p></div><div className="auth-aside-foot"><ShieldCheck size={15}/> PRIVATE ORGANIZATION WORKSPACES</div></aside>
+      <aside className="auth-aside"><div className="auth-aside-content"><span className="aside-icon"><Bolt size={25} fill="currentColor"/></span><h2>Secure access. Verified authority.</h2><p>A new password lets you back in. What you can see in each business stays the same.</p></div><div className="auth-aside-foot"><ShieldCheck size={15}/> PRIVATE ORGANIZATION WORKSPACES</div></aside>
     </main>
   </div>;
 }

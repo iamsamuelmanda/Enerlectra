@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { apiErrorMessage } from './api-error-message';
 
 type ApiErrorPayload = { error?: string; message?: string; code?: string; confirmedNotSent?: boolean };
 
@@ -39,8 +40,7 @@ function presentApiError(details: ApiErrorPayload | undefined, status: number): 
   if (details?.code === 'ELLIE_PROVIDER_REQUEST_FAILED') {
     return new ApiRequestError('Ellie could not reach its configured AI provider. Please try again shortly; if this continues, contact your workspace administrator.', status, details.code);
   }
-  const message = details?.error || details?.message || `Request failed with status ${status}`;
-  return new ApiRequestError(details?.code ? `${message} (${details.code})` : message, status, details?.code, details?.confirmedNotSent === true);
+  return new ApiRequestError(apiErrorMessage(details, status), status, details?.code, details?.confirmedNotSent === true);
 }
 
 async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: unknown, scope?: ApiWriteScope, readSignal?: AbortSignal): Promise<T> {
@@ -56,7 +56,7 @@ async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH'
   }
 
   if (!isOrganizationDiscoveryPath(path) && !organizationId) {
-    throw new Error('Choose an organization before continuing. (ORGANIZATION_CONTEXT_REQUIRED)');
+    throw new ApiRequestError('Choose a workspace before continuing.', 400, 'ORGANIZATION_CONTEXT_REQUIRED');
   }
 
   const requestId = crypto.randomUUID();
@@ -104,7 +104,7 @@ export async function apiPostBinary<T>(path: string, blob: Blob, fallbackContent
   const accessToken = data.session?.access_token;
   if (!accessToken) throw new ApiRequestError('Your session has expired. Sign in again.', 401, 'UNAUTHENTICATED');
   const organizationId = getActiveOrganizationId();
-  if (!organizationId) throw new Error('Choose an organization before continuing. (ORGANIZATION_CONTEXT_REQUIRED)');
+  if (!organizationId) throw new ApiRequestError('Choose a workspace before continuing.', 400, 'ORGANIZATION_CONTEXT_REQUIRED');
   const requestId = crypto.randomUUID();
   const response = await fetch(`/api${path}`, {
     method: 'POST',

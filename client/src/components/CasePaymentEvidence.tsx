@@ -1,3 +1,4 @@
+import { plainMoney, plainTime } from '@/lib/calendar-days';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiRequestError, apiGet, apiPost } from '@/lib/api';
 
@@ -19,8 +20,8 @@ const states: Record<string, string> = { NOT_TRACKED:'Not recorded', PENDING:'Pe
 const paymentState = (payment: Payment) => payment.paymentStatus === 'REVERSED' ? 'Reversal reported' :
   payment.paymentStatus === 'CONFIRMED' && ['MATCHED','PARTIALLY_MATCHED','RESOLVED'].includes(payment.reconciliationStatus) ?
     'Verified against an imported merchant statement' : payment.recordedByStaff ? 'Recorded by staff' : 'Payment check';
-const money = (payment: Payment) => payment.currency + ' ' + Number(payment.amount).toFixed(2);
-const when = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-GB') : '';
+const money = (payment: Payment) => payment.currency + ' ' + plainMoney(Number(payment.amount));
+const when = (iso: string | null) => iso ? plainTime(iso) : '';
 
 export default function CasePaymentEvidence({ caseId, source='support' }: { caseId: string; source?:'support'|'customer'|'invoice' }) {
   const paths={support:'customer-support/records',customer:'customers',invoice:'invoices'};
@@ -76,7 +77,7 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
 
   const acknowledgement=(payment:Payment)=>{
     const content=[evidence.businessName,'Payment acknowledgement',money(payment),when(payment.paidAt),
-      payment.reference ? 'Reference: '+payment.reference : null,payment.balance ? 'Remaining balance: '+payment.balance.currency+' '+payment.balance.remaining.toFixed(2) : null,paymentState(payment),'Not a tax invoice.']
+      payment.reference ? 'Reference: '+payment.reference : null,payment.balance ? 'Remaining balance: '+payment.balance.currency+' '+plainMoney(payment.balance.remaining) : null,paymentState(payment),'Not a tax invoice.']
       .filter(Boolean).join('\n');
     setAck(content);setAckPayment(payment);
   };
@@ -114,7 +115,7 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
       <ul>{evidence.records.map(payment=><li key={payment.id}>
         <p><strong>{money(payment)}</strong> · {paymentState(payment)}</p>
         {payment.reference && <p>Reference: {payment.reference}</p>}
-        {payment.balance && <p>{payment.balance.title}: {payment.balance.currency} {payment.balance.paid.toFixed(2)} applied · {payment.balance.remaining.toFixed(2)} still owed</p>}
+        {payment.balance && <p>{payment.balance.title}: {payment.balance.currency} {plainMoney(payment.balance.paid)} applied · {plainMoney(payment.balance.remaining)} still owed</p>}
         <p>Token or credit: {states[payment.tokenStatus]??'Not recorded'}</p>
         {(payment.receipts??[]).map((receipt,index)=><p key={index} className="muted">{receiptLine(receipt)} · {when(receipt.at)}</p>)}
         <p>{payment.paymentStatus==='REVERSED' ? payment.corrected?'Finance corrected the balance. The original record is retained.':'Ask finance to review any amount already applied.' :

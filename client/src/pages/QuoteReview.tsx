@@ -1,3 +1,4 @@
+import { plainTime, plainMoney } from '@/lib/calendar-days';
 import {useEffect,useState,type FormEvent} from 'react';
 
 type Decision='APPROVED'|'DECLINED';
@@ -39,7 +40,7 @@ export default function QuoteReview(){
   catch(e){setError(e instanceof Error?e.message:'Could not confirm your response.');}
   finally{setBusy(false);}
  };
- const money=(amount:number)=>review?.currency+' '+Number(amount).toFixed(2);
+ const money=(amount:number)=>review?.currency+' '+plainMoney(Number(amount));
  return <div className="mx-auto my-10 max-w-2xl px-5">
   <p className="mb-3 text-sm font-medium">Enerlectra · Quote review</p>
   {receipt?<section className="panel form-stack">
@@ -51,7 +52,7 @@ export default function QuoteReview(){
     <b>{line.description}</b><p>{line.quantity} × {money(line.unitPrice)} · {money(line.lineTotal)}</p>
    </li>)}</ul>
    <p>Subtotal {money(review.subtotal)} · VAT {money(review.tax)}<br/><strong>Total {money(review.total)}</strong></p>
-   <p>Reply before {new Date(review.expiresAt).toLocaleString('en-GB')}.</p>
+   <p>Reply before {plainTime(review.expiresAt)}.</p>
    {!decision?<div className="button-row">
     <button type="button" className="button button-dark" onClick={()=>setDecision('APPROVED')}>Approve this quote</button>
     <button type="button" className="button button-light" onClick={()=>setDecision('DECLINED')}>Decline this quote</button>

@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { canCheckSavedGmail, discoverWorkspaceCapabilityRegistry, type WorkspaceConnectionProjection, type WorkspaceCapabilityRegistryEntry, type WorkspaceCapability } from '../services/workspaceCapabilityDiscovery.js';
 import { getSheetsPickerPublicConfig,sheetsPickerEnabled } from '../services/googleSheetsPickerProvider.js';
+import { calendarAllowed } from '../services/googleCalendar.js';
 import { buildWorkAreaToolGuidance, recommendProvidersForWorkArea } from '../services/capabilityProviderRecommendations.js';
 
 function bearer(req: Request): string {
@@ -92,6 +93,17 @@ export function createWorkspaceCapabilitiesRouter(db: SupabaseClient): Router {
               if(proof)registry.connectedCapabilities.push(capability);
             }
           }
+        }
+      }
+      if (tenant.permissions.includes('work.assign')) {
+        for (const connection of connections.filter(c => c.provider_key === 'GOOGLE_WORKSPACE' && c.status === 'ACTIVE' && c.access_scopes?.read === true &&
+          c.credential_ciphertext && calendarAllowed(c.configuration, tenant.organizationId))) {
+          const capability: WorkspaceCapability = { key: 'google.calendar', label: 'Google Calendar', providerKey: 'GOOGLE_WORKSPACE', connectionId: connection.id,
+            connectionName: connection.display_name || 'Google', rendererKey: 'connected-records', resourceKeys: ['google_calendar'], access: 'READ',
+            requiredPermission: 'work.assign', lastSyncAt: null };
+          registry.connectedCapabilities.push(capability);
+          registry.entries.push({ ...capability, kind: 'CONNECTED', enabled: true, readiness: 'AVAILABLE', authorized: true,
+            supportedWorkflows: ['google_calendar'], missingWorkflows: [], explanation: 'Your business calendar opens here.' });
         }
       }
       const requestedCapabilityKey = typeof req.query.capabilityKey === 'string'

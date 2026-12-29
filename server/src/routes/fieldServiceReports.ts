@@ -35,8 +35,8 @@ export function createFieldServiceReportsRouter(authDb:SupabaseClient,serviceDb:
  async function withActors(reports:any[]){
   const actorIds=[...new Set(reports.flatMap(report=>[report.recorded_by_actor_id,report.performed_by_actor_id]).filter(Boolean))];
   if(!actorIds.length)return reports;
-  const {data,error}=await serviceDb.from('actors').select('id,display_name').in('id',actorIds);if(error)throw error;
-  const names=new Map((data??[]).map(actor=>[actor.id,actor.display_name]));
+  const {data,error}=await serviceDb.from('actors').select('id,display_name,email').in('id',actorIds);if(error)throw error;
+  const names=new Map((data??[]).map(actor=>[actor.id,actor.display_name?.trim()||actor.email]));
   return reports.map(report=>({...report,recorded_by_name:names.get(report.recorded_by_actor_id)||'Team member',performed_by_name:names.get(report.performed_by_actor_id)||'Assigned technician'}));
  }
  router.get<Params>('/',async(req,res)=>{try{

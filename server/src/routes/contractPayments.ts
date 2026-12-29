@@ -10,7 +10,7 @@ const errors:Record<string,[number,string]>={
  CONTRACT_PAYMENT_TERM_CONFLICT:[409,'That payment reference was already used for different terms. Refresh and try again.'],
  CONTRACT_PAYMENT_INVALID:[422,'Check the payment description, amount, currency, date and agreement reference.'],
  CONTRACT_PAYMENTS_LOCKED:[409,'Payment terms cannot be changed on an ended contract.'],
- CONTRACT_PAYMENT_ALREADY_ISSUED:[409,'This payment is already in Collections. Its agreed terms cannot be changed here.'],
+ CONTRACT_PAYMENT_ALREADY_ISSUED:[409,'This payment is already in Payment follow-ups. Its agreed terms cannot be changed here.'],
  CONTRACT_PAYMENT_ACTIVE_REQUIRED:[409,'Activate the contract before adding its payments to Collections.'],
  CONTRACT_PAYMENT_CUSTOMER_REQUIRED:[409,'This contract needs a customer before its payments can be added to Collections.'],
  CONTRACT_PAYMENT_CANCELLED:[409,'A cancelled payment term cannot be added to Collections.'],

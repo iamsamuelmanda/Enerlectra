@@ -15,7 +15,11 @@ test('role catalogue is tenant-authorized and reads canonical role-permission re
   assert.match(contextRoute, /capabilityStatuses: Object\.fromEntries/);
   assert.match(contextRoute, /capabilityConfiguration: Object\.fromEntries/);
   assert.match(contextRoute, /includeDisabledConfiguration \|\| row\.status === 'ENABLED'/);
-  assert.match(contextRoute, /loadCapabilitySettings\(t\.organizationId, t\.permissions\.includes\('organization\.manage'\)\)/);
+  const contextResolver = await read('server/src/platform/tenant/resolver.ts');
+  const getContext = contextRoute.slice(contextRoute.indexOf("router.get('/'"), contextRoute.indexOf("router.put('/'"));
+  assert.match(getContext, /tenant\(req, true\)/);
+  assert.doesNotMatch(getContext, /loadCapabilitySettings\(/, 'GET must reuse the verified resolver read');
+  assert.match(contextResolver, /input\.includeDisabledCapabilityConfigurationForManage && permissions\.includes\('organization\.manage'\)/);
   assert.match(contextRoute, /loadCapabilitySettings\(t\.organizationId, true\)/);
 });
 

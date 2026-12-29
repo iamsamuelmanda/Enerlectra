@@ -112,8 +112,11 @@ export const CONNECTOR_PLUGINS: readonly ConnectorPlugin[] = [
   { key: 'gmail-send', providerKey: 'GOOGLE_WORKSPACE', name: 'Gmail sending', jobs: ['EMAIL_AND_FILES'],
     adds: 'Compose email and reply inside Enerlectra from the approved business account.',
     setup: 'ONE_TAP', status: 'AVAILABLE', steps: ['Connect Gmail, then separately approve email sending.'], whoPays: 'Free.' },
+  { key: 'google-calendar', providerKey: 'GOOGLE_WORKSPACE', name: 'Google Calendar', jobs: ['EMAIL_AND_FILES'],
+    adds: 'See your business calendar next to your visits, add events, and put a visit on the calendar.',
+    setup: 'ONE_TAP', status: 'AVAILABLE', steps: ['Sign in with Google and allow calendar access.'], whoPays: 'Free.' },
   { key: 'mcp-app', providerKey: 'MCP_APP', name: 'Any app with an MCP address', jobs: ['OTHER_APPS'],
-    adds: 'Its tools appear in Connected tools on Home, and Ellie can use the ones that only look things up. Every tool starts off; you choose.',
+    adds: 'Its tools appear under Tools on Home, and Ellie can use the ones that only look things up. Every tool starts off; you choose.',
     setup: 'WITH_HELP', status: 'AVAILABLE',
     steps: ['Ask the app’s provider for its MCP address and a key.', 'Add them here; Enerlectra checks the app answers.', 'Switch on the tools your team may use.'],
     whoPays: 'Free in Enerlectra. Your account with that app stays as it is.' },
@@ -152,6 +155,7 @@ export type ConnectionRow = {
 export type PluginState = 'NOT_CONNECTED' | 'SETTING_UP' | 'TESTING' | 'CONNECTED' | 'WORKING' | 'NEEDS_ATTENTION';
 import { platformStopped, smsLiveVerified } from './liveSending.js';
 import { gmailSender } from './gmailOutbound.js';
+import { GOOGLE_CALENDAR_SCOPE } from './googleCalendar.js';
 import { getSheetsPickerPublicConfig, sheetsPickerEnabled } from './googleSheetsPickerProvider.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -234,12 +238,14 @@ function googleToolAuthorized(pluginKey: string, row: ConnectionRow) {
   // The Picker grant is separate and per-file, not broad spreadsheets.readonly.
   if(pluginKey==='gmail-send')return row.actionEvidence?.gmailSendAuthorized===true;
   if(pluginKey==='google-sheets')return row.actionEvidence?.sheetsPickerAuthorized===true;
+  if(pluginKey==='google-calendar')return scopes.includes(GOOGLE_CALENDAR_SCOPE);
   return scopes.includes('https://www.googleapis.com/auth/gmail.readonly');
 }
 
 /** A completed action, never account authentication or generic sync health. */
 function lastWorked(plugin: ConnectorPlugin, row: ConnectionRow): number | null {
   if (plugin.key === 'gmail-send') return time(row.actionEvidence?.gmailSentAt);
+  if (plugin.key === 'google-calendar') return null; // Connected; we don't record each opening.
   if (plugin.key === 'gmail') return time(row.actionEvidence?.gmailReadAt);
   if (plugin.key === 'google-sheets') return time(row.actionEvidence?.sheetsOpenedAt);
   if (plugin.providerKey === 'WHATSAPP_BUSINESS') return time(row.actionEvidence?.whatsappMessageAt);
@@ -267,7 +273,7 @@ export function pluginState(plugin: ConnectorPlugin, connections: readonly Conne
   if ((plugin.providerKey === 'PAWAPAY_MOBILE_MONEY' && (platformStopped('PAWAPAY_LIVE') || process.env.PAWAPAY_COLLECTION_STOP === 'true')) ||
       (['PHONE_SMS_GATEWAY','AFRICAS_TALKING_SMS'].includes(plugin.providerKey) && platformStopped('SMS'))) return { state: 'NEEDS_ATTENTION', connectionId: ready.id, lastWorkedAt: null };
   if (!live) return { state: 'TESTING', connectionId: ready.id, lastWorkedAt: null };
-  if (ready.last_error_code && !(plugin.key === 'google-sheets' && ready.last_error_code.startsWith('GMAIL_'))) return { state: 'NEEDS_ATTENTION', connectionId: ready.id, lastWorkedAt: null };
+  if (ready.last_error_code && !(['google-sheets','google-calendar'].includes(plugin.key) && ready.last_error_code.startsWith('GMAIL_'))) return { state: 'NEEDS_ATTENTION', connectionId: ready.id, lastWorkedAt: null };
   const observed = lastWorked(plugin, ready);
   const identityBoundSince = plugin.providerKey === 'PAWAPAY_MOBILE_MONEY'
     ? time(ready.configuration?.verified_at)
@@ -299,6 +305,7 @@ export function connectorJobsFor(input: { enabledWorkAreas: readonly string[]; c
         .filter(plugin => !plugin.providerKey || !listed || listed.has(plugin.providerKey))
         .filter(plugin => !capabilities || plugin.key !== 'google-sheets' || capabilities.has('GOOGLE_WORKSPACE:sheets_picker'))
         .filter(plugin => plugin.key !== 'gmail-send' || capabilities?.has('GOOGLE_WORKSPACE:gmail_send') === true)
+        .filter(plugin => plugin.key !== 'google-calendar' || capabilities?.has('GOOGLE_WORKSPACE:calendar') === true)
         .map(plugin => ({ plugin, ...pluginState(plugin, input.connections, input.connectedApps ?? 0, input.now) }))
         .filter(entry => !DEVELOPER_SETUP.has(entry.plugin.providerKey ?? '') || entry.state !== 'NOT_CONNECTED')
         .filter(entry => { if (placed.has(entry.plugin.key)) return false; placed.add(entry.plugin.key); return true; })

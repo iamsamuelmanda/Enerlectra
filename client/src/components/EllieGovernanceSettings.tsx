@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 import { getOrganizationContext, updateOrganizationContext, type OrganizationOperatingContext } from '@/lib/operational-api';
 
 const CONSEQUENCE_CLASSES = [
-  { key: 'OPERATIONAL', label: 'Operational proposals', description: 'Evidence-backed follow-up work and operational changes currently proposed by Ellie' },
+  { key: 'OPERATIONAL', label: 'Suggest work', description: 'Follow-ups, visits and changes Ellie thinks your business needs' },
 ] as const;
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -77,22 +77,21 @@ export default function EllieGovernanceSettings() {
     }
   };
 
-  if (loading) return <section className="panel settings-single-column"><p className="muted">Loading Ellie governance settings…</p></section>;
+  if (loading) return <section className="panel settings-single-column"><p className="muted">Loading Ellie’s settings…</p></section>;
   if (loadError) return <section className="panel settings-single-column"><div className="notice">{loadError}</div><button type="button" className="button button-light" onClick={() => void load()}>Retry</button></section>;
-  if (!canManage) return <section className="panel settings-single-column"><div className="notice">Your membership does not grant permission to change Ellie governance policies.</div></section>;
+  if (!canManage) return <section className="panel settings-single-column"><div className="notice">Only an owner can change what Ellie may do.</div></section>;
 
   return <section className="panel settings-single-column">
     
-    <h2>Autonomy and action controls</h2>
-    <p className="muted">Choose whether Ellie is allowed to propose operational follow-up actions for this organisation. Blocked classes are stopped by the server before an Ellie action proposal is created.</p>
-    <div className="notice"><b>Human approval remains mandatory.</b> Every consequential Ellie action that is not blocked still requires a separate authorised human decision before execution. These controls do not grant Ellie autonomous execution rights.</div>
+    <h2>What Ellie may do</h2>
+    <p className="muted">Choose whether Ellie can suggest work for your team.</p>
+    <div className="notice"><b>A person always decides.</b> Ellie can suggest, but nothing happens until someone on your team approves it.</div>
     <div className="settings-list">
       {CONSEQUENCE_CLASSES.map(item => <label className="settings-row" key={item.key}>
         <span><b>{item.label}</b><small>{item.description}</small></span>
-        <span className="settings-toggle"><input type="checkbox" checked={!blocked.includes(item.key)} onChange={event => toggle(item.key, !event.target.checked)} aria-label={'Allow Ellie to propose '+item.label+' actions'}/><span>{blocked.includes(item.key) ? 'Blocked' : 'Allowed with approval'}</span></span>
+        <span className="settings-toggle"><input type="checkbox" checked={!blocked.includes(item.key)} onChange={event => toggle(item.key, !event.target.checked)} aria-label={'Let Ellie '+item.label.toLowerCase()}/><span>{blocked.includes(item.key) ? 'Off' : 'On, with approval'}</span></span>
       </label>)}
     </div>
-    <p className="muted">Ellie currently proposes operational follow-up actions only. Additional consequence classes will appear here when the corresponding agent capabilities are introduced. Human-created work remains governed by normal organisation permissions and approval workflow.</p>
-    <div className="button-row"><button type="button" className="button button-dark" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save Ellie policy'}</button><button type="button" className="button button-light" disabled={saving} onClick={() => void load()}>Reload</button></div>
+    <div className="button-row"><button type="button" className="button button-dark" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save'}</button><button type="button" className="button button-light" disabled={saving} onClick={() => void load()}>Reload</button></div>
   </section>;
 }

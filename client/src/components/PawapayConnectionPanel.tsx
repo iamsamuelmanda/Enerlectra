@@ -59,7 +59,7 @@ export default function PawapayConnectionPanel({ items, onChanged }: { items: In
   return <div className="panel settings-grid">
     <div className="eyebrow">MOBILE MONEY</div>
     <h2>{connection.display_name}</h2>
-    <p><span className="status">{verified ? `Verified · ${configuration.environment === 'production' ? 'Live' : 'Sandbox'}` : 'Token not verified'}</span></p>
+    <p><span className="status">{verified ? `Verified · ${configuration.environment === 'production' ? 'Live' : 'Sandbox'}` : connection.authorization_required ? 'Add your API token' : 'Token not checked yet'}</span></p>
 
     <form className="settings-grid" onSubmit={event => { event.preventDefault(); void run('token', async () => {
       await savePawapayToken(connection.id, token, environment); setToken('');
@@ -69,7 +69,7 @@ export default function PawapayConnectionPanel({ items, onChanged }: { items: In
       <label className="field-wrap"><span>Token type</span><select className="field" value={environment} onChange={event => setEnvironment(event.target.value as PawapayEnvironment)}><option value="sandbox">Sandbox (test money)</option><option value="production">Live</option></select></label>
       <div className="connection-actions">
         <button className="button button-dark" disabled={Boolean(busy) || token.trim().length < 20}>{busy === 'token' ? 'Checking with pawaPay…' : 'Save and verify'}</button>
-        {!verified && <button type="button" className="button button-light" disabled={Boolean(busy)} onClick={() => void run('verify', async () => { await verifyPawapayConnection(connection.id); await onChanged(); })}>Verify saved token</button>}
+        {!verified && !connection.authorization_required && <button type="button" className="button button-light" disabled={Boolean(busy)} onClick={() => void run('verify', async () => { await verifyPawapayConnection(connection.id); await onChanged(); })}>Verify saved token</button>}
       </div>
     </form>
     <p className="muted">In the pawaPay dashboard, set the deposit callback URL to <code>{callbackUrl}</code></p>

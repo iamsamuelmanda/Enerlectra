@@ -14,9 +14,10 @@ export default function HomePaymentAttention({ organizationId, heading = 'Paymen
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     setFailed(false);
     setRows([]);
-    apiGet<{ organizationId: string; rows: Item[] }>('/capability-operations/payment-attention')
+    apiGet<{ organizationId: string; rows: Item[] }>('/capability-operations/payment-attention', undefined, controller.signal)
       .then(result => {
         if (active && result.organizationId === organizationId && Array.isArray(result.rows)) {
           setRows(result.rows);
@@ -25,7 +26,7 @@ export default function HomePaymentAttention({ organizationId, heading = 'Paymen
       .catch(() => {
         if (active) setFailed(true);
       });
-    return () => { active = false; };
+    return () => { active = false; controller.abort(); };
   }, [organizationId, attempt]);
 
   if (failed) {

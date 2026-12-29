@@ -687,3 +687,19 @@ test('background demand tick reads a single explicit same-buyer equipment PDF an
  const pdf=verifyDemandPdf({...leadBase,buyer_notice_url:doc},[['Bill of quantities','Description | Model | Unit | Quantity','Hybrid inverter | PMP482505012 | Each | 2','Closing date: 15 January 2027 at 10:00'].join('\n')],NOW);
  assert.equal(pdf.status,'REVIEW');assert.equal(pdf.checks.find(c=>c.code==='published_by_buyer').equipment.rows.length,1);
 });
+
+// 28 Dec 2026: a ZPPA e-GP notice added by a person was picked up by this buyer-page check and marked
+// discovery-only. Portal notices are read against their own page by portalTick; this path leaves them alone.
+test('a lead from an official portal source is left for the portal reader', async () => {
+  const store = memoryStore();
+  store.db.sources.push({ id: 's-zppa', name: 'ZPPA e-GP latest tenders', kind: 'OFFICIAL_PORTAL', buyer_name: 'ZPPA', buyer_domain: 'eprocure.zppa.org.zm',
+    list_url: 'https://eprocure.zppa.org.zm/epps/home.do', permission: 'PUBLIC_NOTICE_PAGES', enabled: true });
+  const notice = 'https://eprocure.zppa.org.zm/epps/cft/prepareViewCfTWS.do?resourceId=33463076';
+  store.db.leads.push({ id: 'lead-zppa', source_id: 's-zppa', found_url: notice, buyer_notice_url: notice, buyer_domain: 'eprocure.zppa.org.zm', buyer_domain_basis: 'SOURCE',
+    title: null, province: null, districts: [], work_kind: null, approx_kva: null, response_email: null, first_deadline: null, requirements: [], status: 'FOUND', status_reasons: [], outcome: null });
+  const fetched = [];
+  const result = await demandTick({ store, sender: fakeSender(), config: demandConfig(ENV), fetchText: async url => { fetched.push(url); return { ok: false, status: 404, text: async () => '' }; } }, NOW);
+  assert.equal(store.db.leads.find(l => l.id === 'lead-zppa').status, 'FOUND', 'Untouched, for the portal reader');
+  assert.equal(result.verified.REVIEW ?? 0, 0);
+  assert.ok(!fetched.includes(notice));
+});

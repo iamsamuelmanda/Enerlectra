@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { lusakaLabel, type Requirement, type WorkKind } from './marketDemandLeads.js';
 import { publicEquipmentRows, type EquipmentRequirement } from './marketEquipmentRequirements.js';
 import { requirementLabel } from './marketDemandMatch.js';
+import { portalTerms } from './marketPortalNotices.js';
 
 // Enerlectra Market: open opportunities, kept apart from Market news.
 //
@@ -19,15 +20,18 @@ export type OpportunityLead = {
   id: string; title: string | null; buyer_name: string | null; buyer_notice_url: string | null; province: string | null;
   districts: string[] | null; work_kind: string | null; approx_kva: number | string | null; requirements: string[] | null;
   first_deadline: string | null; checks: CheckResult[] | null; status: string; verified_at: string | null; updated_at: string | null;
+  tender_reference?: string | null; submission_route?: string | null; scope?: string | null;
 };
-export type Route = 'EMAIL_PACK' | 'TENDER' | 'EOI' | 'RFQ' | 'DIRECT' | 'NOTICE';
+export type Route = 'EMAIL_PACK' | 'EGP' | 'TENDER' | 'EOI' | 'RFQ' | 'DIRECT' | 'NOTICE';
 export type Opportunity = {
   id: string; title: string; buyer: string | null; noticeUrl: string; where: string | null;
   forWho: string; requirements: string[]; respondBy: string; respondByLabel: string; nextStep: string; route: Route; checkedAt: string | null; equipment?: EquipmentRequirement[];
+  /** Official portal tenders: the reference, the scope and the terms as the notice states them, and what it leaves unknown. */
+  reference?: string; scope?: string; submission?: string; terms?: string[]; unknown?: string[];
 };
 
 /** Lead states reached only after full verification. REVIEW (discovery, PDF-only, unread notices), FOUND, REJECTED and CLOSED never are. */
-export const LISTED_STATUSES = ['VERIFIED', 'OFFERING', 'NO_FIT', 'INTRODUCED'] as const;
+export const LISTED_STATUSES = ['VERIFIED', 'LISTED', 'OFFERING', 'NO_FIT', 'INTRODUCED'] as const;
 /** Checks that must each have passed: read on the buyer's site, live with time to act, and the submission route named there. */
 const REQUIRED_PASSES = ['published_by_buyer', 'live_with_time', 'channel_named'];
 /** Checks that mark a lead as discovery or PDF-only: amendments and the submission route were left for a person. */
@@ -76,6 +80,7 @@ export function cacheSecondsFor(list: Pick<Opportunity, 'respondBy'>[], now: Dat
 export function routeOf(lead: Pick<OpportunityLead, 'checks'>): Route {
   const checks = checksOf(lead);
   if (checks.some(c => c.code === 'invites_pack_request' && c.result === 'PASS')) return 'EMAIL_PACK';
+  if (checks.some(c => c.code === 'tender_reference' && c.result === 'PASS') && checks.some(c => c.code === 'channel_named' && /EGP|e-GP/i.test(c.evidence))) return 'EGP';
   const discovery = checks.find(c => c.code === 'discovery_only')?.evidence ?? '';
   if (/^Formal tender/i.test(discovery)) return 'TENDER';
   if (/^Expression of interest/i.test(discovery)) return 'EOI';
@@ -86,6 +91,7 @@ export function routeOf(lead: Pick<OpportunityLead, 'checks'>): Route {
 
 const NEXT_STEP: Record<Route, (by: string) => string> = {
   EMAIL_PACK: by => `Ask the buyer for the bid documents by email before ${by}, as the notice says.`,
+  EGP: by => `Register as a supplier on ZPPA e-GP, get the bid documents there and submit online before ${by}.`,
   TENDER: by => `Bid through the official process in the notice before ${by}.`,
   EOI: by => `Send an expression of interest by the route in the notice before ${by}.`,
   RFQ: by => `Send a quotation by the route in the notice before ${by}.`,
@@ -125,10 +131,16 @@ export function toOpportunity(lead: OpportunityLead,now=new Date()): Opportunity
     requirements: (lead.requirements ?? []).filter(r => REQUIREMENTS.has(r)).map(r => requirementLabel(r as Requirement)),
     respondBy, respondByLabel: label, nextStep: NEXT_STEP[route](label), route,
     checkedAt: lead.verified_at ?? lead.updated_at,
+    ...(route === 'EGP' ? {
+      ...(lead.tender_reference ? { reference: lead.tender_reference } : {}),
+      ...(lead.scope ? { scope: lead.scope } : {}),
+      ...(lead.submission_route ? { submission: lead.submission_route } : {}),
+      terms: portalTerms(lead.checks ?? []).stated, unknown: portalTerms(lead.checks ?? []).unknown,
+    } : {}),
   };
 }
 
-const COLUMNS = 'id,title,buyer_name,buyer_notice_url,province,districts,work_kind,approx_kva,requirements,first_deadline,checks,status,verified_at,updated_at';
+const COLUMNS = 'id,title,buyer_name,buyer_notice_url,province,districts,work_kind,approx_kva,requirements,first_deadline,checks,status,verified_at,updated_at,tender_reference,submission_route,scope';
 
 /** Open opportunities, soonest deadline first. */
 export async function openOpportunities(db: SupabaseClient, now = new Date(), limit = 30): Promise<Opportunity[]> {

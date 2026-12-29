@@ -12,6 +12,9 @@ const sources:Source[]=[
  {key:'COMMISSIONING_EQUIPMENT',capability:'COMMISSIONING',table:'asset_commissioning_records',permission:'site.read',fields:['assetId'],equipment:true},
 ];
 const sampleLimit=10;
+// An overdue record is usually an old one, so the newest-first sample alone can miss exactly what needs attention.
+const overdueLimit=5;
+const settledStatuses=['ABORTED','ARCHIVED','CANCELLED','CLOSED','COMPLETED','EXPIRED','FAILED','IGNORED','INSTALLED','PAID','REJECTED','RESOLVED','TERMINATED','WAIVED','WRITTEN_OFF'];
 function visibility(source:Source,permissions:readonly string[],enabled:readonly string[]):'VISIBLE'|'RESTRICTED'|'NOT_ENABLED'{
  if(!enabled.includes(source.capability))return 'NOT_ENABLED';
  if(!permissions.includes(source.permission)||(source.equipment&&!permissions.includes('asset.read')))return 'RESTRICTED';
@@ -109,11 +112,23 @@ export async function loadNativeOperationalEvidence(db:SupabaseClient,organizati
    let query=db.from(source.table).select(columns,{count:'exact'}).eq('organization_id',organizationId)
     .order(source.equipment?'recorded_at':'updated_at',{ascending:false}).order('id').limit(sampleLimit);
    if(source.equipment)query=query.order('revision',{referencedTable:'corrections',ascending:false}).limit(1,{referencedTable:'corrections'});
-   const {data,count}=await readOrganizationData('native-source',async()=>{
+   const {data:recent,count}=await readOrganizationData('native-source',async()=>{
     const result=await query;
     if(result.error)throw result.error;
     return result;
    });
+   let data=recent as any[]|null;
+   if(!source.equipment&&typeof count==='number'&&count>sampleLimit){
+    const settled=source.key==='COMMISSIONING'?[...settledStatuses,'ACCEPTED']:settledStatuses;
+    const overdue=await db.from(source.table).select(columns).eq('organization_id',organizationId)
+     .lt('due_at',new Date().toISOString()).not('status','in','('+settled.join(',')+')')
+     .order('due_at',{ascending:true}).order('id').limit(overdueLimit);
+    // The recent sample is still true without this; do not lose it to a failed second read.
+    if(!overdue.error&&overdue.data?.length){
+     const first=overdue.data as any[],ids=new Set(first.map(row=>row.id));
+     data=[...first,...(recent as any[]??[]).filter(row=>!ids.has(row.id))].slice(0,sampleLimit);
+    }
+   }
    const actionWork=source.key==='CONTRACT_MANAGEMENT'&&permissions.includes('work.read')&&data?.length
     ?await db.from('contract_action_work_links').select('contract_id,action_id,work:work_items!inner(id,status,due_at,completed_at)').eq('organization_id',organizationId).in('contract_id',data.map((row:any)=>row.id))
     :{data:[],error:null};

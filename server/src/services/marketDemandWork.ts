@@ -106,7 +106,11 @@ export async function demandTick(deps: TickDeps, now: Date): Promise<TickReport>
   const { store, config } = deps;
 
   if (config.watch) {
-    const sources = (await store.sources()).filter(s => s.enabled && s.kind === 'BUYER_PAGE' && s.permission === 'ROBOTS_ALLOWED_PAGES');
+    const all = await store.sources();
+    const sources = all.filter(s => s.enabled && s.kind === 'BUYER_PAGE' && s.permission === 'ROBOTS_ALLOWED_PAGES');
+    // Official portal tenders are read by portalTick (marketPortalNotices.ts) against their own notice page.
+    // The buyer-page checks here would mark them discovery-only, so leave them alone.
+    const portal = new Set(all.filter(s => s.kind === 'OFFICIAL_PORTAL').map(s => s.id));
     for (const source of sources) {
       const { candidates } = await findCandidates(source, deps.fetchText).catch(() => ({ candidates: [] }));
       for (const c of candidates) {
@@ -117,6 +121,7 @@ export async function demandTick(deps: TickDeps, now: Date): Promise<TickReport>
     const earlier = deps.readPdf ? await store.pendingPdfReviews?.(5) ?? [] : [];
     const due=await store.dueNoticeReviews?.(3,new Date(now.getTime()-24*3600000).toISOString())??[];
     for (const lead of [...found, ...earlier,...due]) {
+      if (lead.source_id && portal.has(lead.source_id)) continue;
       if(lead.status==='VERIFIED'&&!sources.some(s=>s.id===lead.source_id&&s.buyer_domain===lead.buyer_domain))continue;
       let verification: Verification;
       if (lead.buyer_notice_url && isDemandPdf(lead.buyer_notice_url)) {

@@ -4,12 +4,11 @@ import { readFile } from 'node:fs/promises';
 
 test('BYOT connection management is reachable from Settings, not the workspace navigation', async () => {
   const consoleSource = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
-  assert.match(consoleSource, /\['connections', 'Tools'/);
+  assert.match(consoleSource, /\['connections', 'Connections'/);
   assert.match(consoleSource, /settings-rail/);
   assert.match(consoleSource, /Back to all settings/);
   assert.match(consoleSource, /settings-back-row/);
   const connections = await readFile(new URL('../client/src/components/ConnectionsCenter.tsx', import.meta.url), 'utf8');
-  assert.match(connections, /<GoogleToolIcon tool="gmail"\/><div><h2>Gmail<\/h2>/);
   assert.match(connections, /New Lenco connections are no longer offered/);
   assert.match(connections, /Manage connection/);
   assert.match(connections, /All tools/);

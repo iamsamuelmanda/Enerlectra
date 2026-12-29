@@ -33,7 +33,7 @@ try {
       if(!p.startsWith('/api/'))return route.continue();
       if(p==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:scope,name:'QA Gmail',roles:['OWNER']}]}});
       if(p==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,
-        permissions:['organization.manage','communication.read','communication.send'],operatingContext:{capabilities:[]},capabilityActivation:[]}});
+        permissions:['organization.manage','payments.manage','communication.read','communication.send'],operatingContext:{capabilities:[]},capabilityActivation:[]}});
       if(p==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[capability],
         registry:{entries:[],connections:[],connectedCapabilities:[capability]}}});
       if(p==='/api/communications/messages')return route.fulfill({json:{messages:mode==='empty'?[]:[original],nextBefore:null}});
@@ -72,8 +72,8 @@ try {
     await composer.getByLabel('Subject').fill('Equipment');
     await composer.getByLabel('Message',{exact:true}).fill('Can you supply a battery?');
     await composer.getByRole('button',{name:'Send email'}).click();
-    await composer.getByText('Email sent.',{exact:true}).waitFor();
-    await composer.getByRole('button',{name:'Close',exact:true}).click();
+    await page.getByRole('status').getByText('Email sent.',{exact:true}).waitFor();
+    assert.equal(await composer.count(),0);
     await page.locator('summary').filter({hasText:'Prior imported inspection'}).click();
     await page.getByRole('button',{name:'Reply',exact:true}).click();
     composer=page.getByRole('form',{name:'Reply to email'});
@@ -87,7 +87,7 @@ try {
 
     await page.getByRole('button',{name:'Sync now',exact:true}).click();
     await page.getByRole('alert').getByText('Gmail access needs attention.',{exact:false}).waitFor();
-    assert.equal(await page.getByRole('link',{name:'Check Google access in Settings'}).getAttribute('href'),'/workspace/settings/connections');
+    await page.getByRole('alert').getByRole('button',{name:'Fix Gmail'}).waitFor();
     assert.equal(await page.getByText('Internal provider detail').count(),0);
     assert.equal(await page.getByText('Prior imported inspection').count(),1);
     assert.equal(await page.getByText('Last synced',{exact:false}).count(),1);

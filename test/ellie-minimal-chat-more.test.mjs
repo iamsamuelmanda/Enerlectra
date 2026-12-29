@@ -20,11 +20,10 @@ test('Home and Ellie stay in main navigation, while Settings lives under More', 
   assert.ok(nav);
   for (const id of ['overview', 'ellie', 'more']) assert.ok(nav.includes("nav('" + id + "')"));
   assert.ok(!nav.includes("nav('settings')"));
-  assert.ok(nav.includes('<Home size={22}'));
+  assert.ok(nav.includes('<HousePlug size={22}'));
   assert.ok(nav.includes('<LayoutGrid size={22}'));
   assert.match(nav, /<EllieFlowmark/);
   assert.match(app, /navigate\('\/workspace\/more'\)/);
-  assert.match(app, /<Link to="\/workspace\/settings"><Settings2/);
   assert.match(app, /<EllieGovernanceSettings/);
   assert.match(app, /<EllieVoiceSettings/);
 });

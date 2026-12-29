@@ -285,7 +285,7 @@ test('the connected messaging API reads only the selected connection within the 
 });
 
 test('native-tool guidance separates ready routes, missing authority and planned tools', () => {
-  const owner = ['organization.read','organization.manage','communication.read','customer.read','payment.read'];
+  const owner = ['organization.read','organization.manage','payments.manage','communication.read','customer.read','payment.read'];
   const capabilities = ['CUSTOMER_SUPPORT','PAYMENT_RECONCILIATION'];
   const fakePaygOps = gmailConnection({provider_key:'PAYGOPS',id:'synthetic-nonexistent-account'});
   const connections = [gmailConnection(), fakePaygOps];

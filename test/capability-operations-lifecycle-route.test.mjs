@@ -433,7 +433,7 @@ test('the person who ran the tests is told before accepting, unless the small-te
   assert.equal(await acceptance(), null);
   serviceDb.tables.commissioning_runs[0].status = 'PASSED';
   authDb.tables.role_permissions = authDb.tables.role_permissions.filter(row => row.permissions.key !== 'organization.manage');
-  assert.equal(await acceptance(), null, 'people without authority are not offered acceptance');
+  assert.equal(await acceptance(), 'OWNER', 'people without authority are told the owner accepts');
 });
 
 test('commissioning links a completed installation at the chosen site and rejects a mismatched handover',async()=>{

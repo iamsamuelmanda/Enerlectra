@@ -1,6 +1,7 @@
 import { GMAIL_SEND_SCOPE, GMAIL_READ_SCOPE, gmailSendingEnabled } from '../services/gmailOutbound.js';
 import {GOOGLE_SHEETS_READ_SCOPE,googleSheetsEnabled,parseGoogleSheetsRange,sheetsSelection,succeededSheetsSelection,sheetsSnapshotId} from '../services/googleSheetsRange.js';
 import { providerAuthorizationMissing } from '../services/workspaceCapabilityDiscovery.js';
+import { GOOGLE_CALENDAR_SCOPE, googleCalendarEnabled } from '../services/googleCalendar.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -523,10 +524,10 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (attempt === undefined) return res.status(409).json({ error: 'Reload Enerlectra before continuing Google connection.', code: 'GOOGLE_CONNECTION_RELOAD_REQUIRED' });
       if (!isConnectionAttemptId(attempt)) return res.status(400).json({ error: 'Invalid connection request', code: 'GOOGLE_RETURN_ATTEMPT_INVALID' });
       const requestedCapabilities = req.body?.capabilities ?? ['gmail_read'];
-      const supportedCapabilities = ['gmail_read',...(googleSheetsEnabled(t.organizationId)?['sheets_read']:[]),...(gmailSendingEnabled(t.organizationId)?['gmail_send']:[])];
+      const supportedCapabilities = ['gmail_read',...(googleSheetsEnabled(t.organizationId)?['sheets_read']:[]),...(gmailSendingEnabled(t.organizationId)?['gmail_send']:[]),...(googleCalendarEnabled(t.organizationId)?['calendar']:[])];
       if (!Array.isArray(requestedCapabilities) || requestedCapabilities.length === 0 ||
           requestedCapabilities.some((capability: unknown) => typeof capability !== 'string' || !supportedCapabilities.includes(capability)) ||
-          new Set(requestedCapabilities).size !== requestedCapabilities.length || (requestedCapabilities.includes('gmail_send') && !requestedCapabilities.includes('gmail_read'))) {
+          new Set(requestedCapabilities).size !== requestedCapabilities.length || (['gmail_send','calendar'].some(key => requestedCapabilities.includes(key)) && !requestedCapabilities.includes('gmail_read'))) {
         return res.status(400).json({ error: 'Only enabled Google capabilities can be authorized. Send permission requires Gmail read access.', code: 'GOOGLE_CAPABILITIES_NOT_ENABLED' });
       }
       const { data: connection, error } = await serviceDb.from('integration_connections').select('id,provider_key,status,credential_ciphertext,sync_status').eq('id', req.params.connectionId).eq('organization_id', t.organizationId).maybeSingle();
@@ -542,7 +543,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (latestError) return res.status(500).json({ error: 'Could not prepare account authorization' });
       const configuration = object(latest?.configuration) ? latest.configuration : {};
       const { error: pendingError } = await serviceDb.from('integration_connections').update({
-        configuration: { ...configuration, pending_google_oauth: { nonce, expires_at: expiresAt, code_verifier_ciphertext: encryptConnectorCredentials({ code_verifier: codeVerifier }), attempt_id: attempt, actor_id: t.actorId, phase: 'AWAITING_PROVIDER', sheets_requested: requestedCapabilities.includes('sheets_read'), gmail_send_requested: requestedCapabilities.includes('gmail_send') } },
+        configuration: { ...configuration, pending_google_oauth: { nonce, expires_at: expiresAt, code_verifier_ciphertext: encryptConnectorCredentials({ code_verifier: codeVerifier }), attempt_id: attempt, actor_id: t.actorId, phase: 'AWAITING_PROVIDER', sheets_requested: requestedCapabilities.includes('sheets_read'), gmail_send_requested: requestedCapabilities.includes('gmail_send'), calendar_requested: requestedCapabilities.includes('calendar') } },
         ...(connection.credential_ciphertext ? {} : { sync_status: 'PENDING_AUTH' }),
         updated_at: new Date().toISOString(),
       }).eq('id', connection.id).eq('organization_id', t.organizationId);
@@ -552,6 +553,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (requestedCapabilities.includes('gmail_read')) googleScopes.add('https://www.googleapis.com/auth/gmail.readonly');
       if (requestedCapabilities.includes('sheets_read')) googleScopes.add(GOOGLE_SHEETS_READ_SCOPE);
       if (requestedCapabilities.includes('gmail_send')) googleScopes.add(GMAIL_SEND_SCOPE);
+      if (requestedCapabilities.includes('calendar')) googleScopes.add(GOOGLE_CALENDAR_SCOPE);
       const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
       url.search = new URLSearchParams({
         client_id: clientId,
@@ -698,7 +700,19 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const sheetsRequested = pending.sheets_requested === true;
       const existingSubject = object(configuration.provider_identity) ? configuration.provider_identity.subject : undefined;
       const gmailSendRequested = pending.gmail_send_requested===true;
-      if(gmailSendRequested && (!gmailSendingEnabled(state.organizationId) || !existingSubject || existingSubject!==auth.providerIdentity.subject ||
+      // First sign-in asks for everything at once. Whatever the person leaves unticked in Google simply stays off;
+      // reading Gmail is the only part required. Adding access later must keep the account and what it already allows.
+      const addingAccess = Boolean(existingSubject);
+      const calendarRequested = pending.calendar_requested === true;
+      const sendingAllowed = gmailSendRequested && gmailSendingEnabled(state.organizationId) && auth.providerIdentity.emailVerified===true &&
+        Boolean(auth.providerIdentity.email) && [GMAIL_SEND_SCOPE,GMAIL_READ_SCOPE].every(scope => auth.grantedScopes.includes(scope));
+      if (calendarRequested && addingAccess && (existingSubject !== auth.providerIdentity.subject || !auth.grantedScopes.includes(GOOGLE_CALENDAR_SCOPE) ||
+          [GMAIL_READ_SCOPE, GMAIL_SEND_SCOPE, GOOGLE_SHEETS_READ_SCOPE].some(scope => Array.isArray(configuration.granted_provider_scopes) &&
+            configuration.granted_provider_scopes.includes(scope) && !auth.grantedScopes.includes(scope)))) {
+        await markFailed();
+        return res.status(409).json({ error: 'Use the same Google account, keep what it already allows, and tick calendar access.', code: 'GOOGLE_CALENDAR_CONSENT_MISMATCH' });
+      }
+      if(gmailSendRequested && addingAccess && (!gmailSendingEnabled(state.organizationId) || existingSubject!==auth.providerIdentity.subject ||
           auth.providerIdentity.emailVerified!==true || !auth.providerIdentity.email || !auth.grantedScopes.includes(GMAIL_SEND_SCOPE) ||
           !auth.grantedScopes.includes(GMAIL_READ_SCOPE) ||
           (Array.isArray(configuration.granted_provider_scopes) && configuration.granted_provider_scopes.includes(GOOGLE_SHEETS_READ_SCOPE) && !auth.grantedScopes.includes(GOOGLE_SHEETS_READ_SCOPE)))){
@@ -716,8 +730,8 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const { pending_google_oauth: _pending, ...restConfiguration } = configuration;
       const { data: consumed, error } = await serviceDb.from('integration_connections').update({
         credential_ciphertext: encryptConnectorCredentials(JSON.parse(auth.credentialRef)),
-        configuration: { ...restConfiguration, ...(gmailSendRequested?{gmail_send_authorized_subject:auth.providerIdentity.subject}:{}), ...(state.attemptId ? { latest_google_oauth_attempt: { attempt_id: state.attemptId, actor_id: state.actorId } } : {}), provider_identity: { subject: auth.providerIdentity.subject, ...(auth.providerIdentity.email ? { email: auth.providerIdentity.email } : {}), ...(typeof auth.providerIdentity.emailVerified === 'boolean' ? { email_verified: auth.providerIdentity.emailVerified } : {}) }, granted_provider_scopes: auth.grantedScopes, authorized_at: new Date().toISOString() },
-        ...((sheetsRequested || gmailSendRequested) && previousSyncStatus ? {} : { sync_status: 'CONNECTED', last_error_code: null }),
+        configuration: { ...restConfiguration, ...(sendingAllowed?{gmail_send_authorized_subject:auth.providerIdentity.subject}:{}), ...(state.attemptId ? { latest_google_oauth_attempt: { attempt_id: state.attemptId, actor_id: state.actorId } } : {}), provider_identity: { subject: auth.providerIdentity.subject, ...(auth.providerIdentity.email ? { email: auth.providerIdentity.email } : {}), ...(typeof auth.providerIdentity.emailVerified === 'boolean' ? { email_verified: auth.providerIdentity.emailVerified } : {}) }, granted_provider_scopes: auth.grantedScopes, authorized_at: new Date().toISOString() },
+        ...((sheetsRequested || (addingAccess && (gmailSendRequested || calendarRequested))) && previousSyncStatus ? {} : { sync_status: 'CONNECTED', last_error_code: null }),
         updated_at: new Date().toISOString(),
       }).eq('id', state.connectionId).eq('organization_id', state.organizationId).eq('provider_key', 'GOOGLE_WORKSPACE').eq('status', 'ACTIVE')
               .eq('configuration->pending_google_oauth->>nonce', String(state.nonce))
@@ -726,7 +740,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (!consumed) return res.status(409).json({ error: 'Google authorization state was already consumed', code: 'GOOGLE_OAUTH_STATE_REPLAYED' });
       // Adding Sheets access does not run Gmail or import new records. The first Sheets
       // read needs a deliberate, identity-bound, bounded range selected by the user.
-      if (gmailSendRequested) return res.json({connected:true,syncStatus:previousSyncStatus??'CONNECTED'});
+      if (addingAccess && (gmailSendRequested || calendarRequested)) return res.json({connected:true,syncStatus:previousSyncStatus??'CONNECTED'});
       if (sheetsRequested) return res.json({ connected: true, syncStatus: previousSyncStatus ?? 'CONNECTED', sheetsRangeRequired: true });
       let initialSync: Awaited<ReturnType<typeof syncIntegrationConnection>> | null = null;
       try {
@@ -1355,8 +1369,9 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (connectionError) return res.status(500).json({ error: 'Connection lookup failed', code: 'INTEGRATION_CONNECTION_LOOKUP_FAILED' });
       if (!connection) return res.status(404).json({ error: 'Connection not found' });
       const { data: sourceRecords, error: sourceError } = await serviceDb.from('integration_source_records')
-        .select('id').eq('organization_id', t.organizationId).eq('connection_id', connection.id).limit(500);
+        .select('id,entity_type').eq('organization_id', t.organizationId).eq('connection_id', connection.id).limit(500);
       if (sourceError) return res.status(500).json({ error: 'Could not load source records', code: 'INTEGRATION_SOURCE_RECORD_LOOKUP_FAILED' });
+      const entityTypes = new Map((sourceRecords ?? []).map((record: any) => [record.id, record.entity_type]));
       const sourceIds = (sourceRecords ?? []).map((record: any) => record.id);
       if (!sourceIds.length) return res.json({ cases: [], identityLinks: [], organizationId: t.organizationId });
       const [{ data: cases, error: casesError }, { data: identityLinks, error: linksError }] = await Promise.all([
@@ -1376,7 +1391,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const assetIds = links.filter((link: any) => link.canonical_entity_type === 'ASSET').map((link: any) => link.canonical_entity_id);
       const siteIds = links.filter((link: any) => link.canonical_entity_type === 'SITE').map((link: any) => link.canonical_entity_id);
       const [customers, assets, sites] = await Promise.all([
-        customerIds.length ? serviceDb.from('customers').select('id,email,phone').eq('organization_id', t.organizationId).in('id', customerIds) : Promise.resolve({ data: [], error: null }),
+        customerIds.length ? serviceDb.from('customers').select('id,name,email,phone').eq('organization_id', t.organizationId).in('id', customerIds) : Promise.resolve({ data: [], error: null }),
         assetIds.length ? serviceDb.from('assets').select('id,asset_type,manufacturer,model,serial_number').eq('organization_id', t.organizationId).in('id', assetIds) : Promise.resolve({ data: [], error: null }),
         siteIds.length ? serviceDb.from('sites').select('id,name,address').eq('organization_id', t.organizationId).in('id', siteIds) : Promise.resolve({ data: [], error: null }),
       ]);
@@ -1389,7 +1404,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
         ...link,
         canonicalRecord: canonicalById.get(link.canonical_entity_type + ':' + link.canonical_entity_id) ?? null,
       }));
-      return res.json({ cases: cases ?? [], identityLinks: enrichedLinks, organizationId: t.organizationId });
+      return res.json({ cases: (cases ?? []).map((item: any) => ({ ...item, entity_type: entityTypes.get(item.source_record_id) ?? null })), identityLinks: enrichedLinks, organizationId: t.organizationId });
     } catch (error) { return tenantError(error, res, 'Could not load identity review'); }
   });
 

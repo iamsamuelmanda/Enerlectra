@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { Bell, X } from 'lucide-react';
 import {
-  isUnreadNotification, notificationRecordPath, NOTIFICATION_HISTORY,
+  isUnreadNotification, notificationRecordLink, NOTIFICATION_HISTORY,
   type WorkspaceNotificationFeed,
 } from '@/lib/workspace-notifications';
+import PhoneAlerts from './PhoneAlerts';
 import './workspace-notifications.css';
 
 export function NotificationFeedStatus({ feed, compact, onRetryAccess }: {
@@ -47,6 +49,14 @@ export default function WorkspaceNotificationBell({ feed }: { feed: WorkspaceNot
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
+  // Someone working in Enerlectra hears about a visit as it arrives, not when they next look at the bell.
+  const told = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (feed.phase !== 'ready') return;
+    const visits = feed.unread.filter(item => item.notification_type === 'VISIT_ASSIGNED').map(item => [item.id + item.created_at, item] as const);
+    if (told.current) for (const [key, item] of visits) if (!told.current.has(key)) toast(item.title, { duration: 8000 });
+    told.current = new Set([...(told.current ?? []), ...visits.map(([key]) => key)]);
+  }, [feed.phase, feed.unread]);
   const unread = feed.unread.length;
   const name = unread ? 'Notifications, unread recent updates' : 'Notifications';
   return <div className="workspace-notification-bell" ref={root} onBlur={event => {
@@ -64,12 +74,13 @@ export default function WorkspaceNotificationBell({ feed }: { feed: WorkspaceNot
       <NotificationFeedStatus feed={feed} compact/>
       {feed.phase === 'ready' && feed.unread.length > 0 && <ul>
         {feed.items.filter(isUnreadNotification).slice(0, 4).map(item => {
-          const href = notificationRecordPath(item);
-          return <li key={item.id}>{href
-            ? <Link to={href}><strong>{item.title}</strong><span>Open contract action</span></Link>
-            : <strong>{item.title}</strong>}</li>;
+          const link = notificationRecordLink(item);
+          return <li key={item.id}>{link
+            ? <Link to={link.to}><strong>{item.title}</strong><span>{item.notification_type === 'VISIT_ASSIGNED' ? item.body + ' ' : ''}{link.label}</span></Link>
+            : <><strong>{item.title}</strong>{item.notification_type === 'VISIT_ASSIGNED' && <span>{item.body}</span>}</>}</li>;
         })}
       </ul>}
+      <PhoneAlerts offerOnly/>
       <Link className="workspace-notification-all" to={NOTIFICATION_HISTORY} onClick={() => setOpen(false)}>View notification history</Link>
     </section>}
   </div>;

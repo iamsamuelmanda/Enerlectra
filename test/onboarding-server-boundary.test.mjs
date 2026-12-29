@@ -89,6 +89,6 @@ test('active organization context stays tab-scoped while Supabase authentication
 test('inactive actor is treated as an existing-account access issue, not first-time onboarding', async () => {
   const source = await read('../client/src/pages/Console.tsx');
   assert.match(source, /organizationLoadError\.includes\('ACTOR_INACTIVE'\)/);
-  assert.match(source, /Do not create another account/);
-  assert.match(source, /Ask Enerlectra support to review your existing account access/);
+  assert.match(source, /You don’t need a new account/);
+  assert.match(source, /Ask your workspace owner or Enerlectra to switch it back on/);
 });

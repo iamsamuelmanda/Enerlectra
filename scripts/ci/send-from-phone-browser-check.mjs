@@ -15,7 +15,7 @@ const obligationId = '44b86676-c53d-492e-984f-64c76628fca3';
 const user = { id: '6360a776-a1c4-4314-a479-96cd70dd6c58', email: 'owner@example.invalid', aud: 'authenticated' };
 const session = { access_token: 'fixture-only', refresh_token: 'fixture-only', expires_at: Math.floor(Date.now() / 1000) + 3600, user };
 const text = 'Hello Mwila, this is Sunrise Solar. Your payment of ZMW 350.00 for March instalment is due on 20 Dec 2026.';
-const permissions = ['organization.manage', 'customer.read', 'customer.write', 'communication.read', 'communication.send',
+const permissions = ['organization.manage','payments.manage', 'customer.read', 'customer.write', 'communication.read', 'communication.send',
   'collection.read', 'collection.write', 'payment.read', 'payment.write', 'work.read', 'work.execute','site.read','work.assign', 'financial.read', 'financial.write'];
 const installId='44b86676-c53d-492e-984f-64c76628fca6';
 const installRecord={id:installId,organization_id:org,customer_id:customerId,title:'Fixture installation',status:'INSTALLED',details:{},evidence:[],created_at:new Date().toISOString(),updated_at:new Date().toISOString()};

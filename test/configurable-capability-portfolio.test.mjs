@@ -18,8 +18,8 @@ test('each capability can be selected without selecting another capability', () 
     const unselected = rows.filter(row => row.key !== key);
     assert.equal(selected.length, 1);
     assert.ok(unselected.length === ORGANIZATION_CAPABILITY_KEYS.length - 1);
-    assert.match(selected[0].explanation, /^(?!Not enabled)/);
-    assert.ok(unselected.every(row => /Not enabled for this organisation/.test(row.explanation)));
+    assert.match(selected[0].explanation, /^(?!Not set up)/);
+    assert.ok(unselected.every(row => /^Not set up for your business yet/.test(row.explanation)));
   }
 });
 

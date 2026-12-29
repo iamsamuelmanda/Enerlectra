@@ -24,7 +24,7 @@ const capabilities = [
   ['COLLECTIONS','Payment follow-ups'], ['CUSTOMER_SUPPORT','Customer support'], ['REMOTE_SERVICE','Remote service'],
   ['MONITORING','Monitoring'], ['CONTRACT_MANAGEMENT','Contracts'], ['PORTFOLIO_REPORTING','Reports'],
 ];
-const owner = ['organization.manage','customer.read','customer.write','relationship.read','relationship.write',
+const owner = ['organization.manage','payments.manage','customer.read','customer.write','relationship.read','relationship.write',
   'site.read','site.write','asset.read','asset.write','work.read','work.execute','work.assign','situation.read','event.read'];
 const browser = await chromium.launch({...(process.env.BROWSER_PATH?{executablePath:process.env.BROWSER_PATH}:{}),args:['--no-sandbox']});
 

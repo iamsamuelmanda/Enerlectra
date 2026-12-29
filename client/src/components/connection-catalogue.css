@@ -81,10 +81,11 @@
 
 /* Tools, not a card catalogue. One account, one management action, verified work per capability. */
 .tools-directory{min-width:0;margin-bottom:1.5rem}
-.tools-directory-header{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 0 15px;border-bottom:1px solid var(--line,#dfe3da)}
-.tools-directory-header h2{font-size:1.25rem;line-height:1.15;margin:0 0 6px;font-weight:750}
-.tools-directory-header p{font-size:.88rem;line-height:1.45;margin:0;color:var(--muted,#526052)}
-.tools-directory-header>span{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;color:var(--muted,#526052)}
+.tools-directory-section+.tools-directory-section{margin-top:1.75rem}
+.tools-directory-section h2{font-size:1.05rem;line-height:1.2;margin:0;padding:8px 0 10px;border-bottom:1px solid var(--line,#dfe3da);font-weight:750}
+.tools-directory-intro{margin:0 0 1rem;line-height:1.5;color:var(--muted,#526052)}
+.tools-problem{margin:8px 0 0;font-size:.84rem;line-height:1.45;color:#963c25;max-width:46rem}
+.tools-directory-action.is-next{background:#1c2b20;color:#fff;border-radius:8px;padding:0 14px}
 .tools-directory-list{display:flex;flex-direction:column}
 .tools-directory-row{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:start;padding:13px 0;border-bottom:1px solid var(--line,#dfe3da);min-width:0}
 .tools-directory-icon{display:grid;place-items:center;width:36px;height:36px;color:#425d49}
@@ -105,7 +106,7 @@
 .tools-directory-action:focus-visible,.tools-help:focus-visible{outline:2px solid #315737;outline-offset:2px}
 .tools-setup-details{font-size:.8rem;margin-top:8px}
 .tools-setup-details summary{min-height:32px;cursor:pointer;padding:7px 0;font-weight:650}
-.tools-setup-details ol{margin:2px 0 8px;padding-left:20px;line-height:1.5}
+.tools-setup-details ol{list-style:decimal;margin:2px 0 8px;padding-left:20px;line-height:1.5}
 .tools-help{display:inline-flex;min-height:32px;align-items:center;color:#315737;font-size:.8rem;font-weight:650;text-underline-offset:2px}
 .tools-state{padding:16px 0;line-height:1.5}
 .tools-state p{margin:4px 0 10px}
@@ -113,9 +114,23 @@
  .tools-directory-row{grid-template-columns:30px minmax(0,1fr);gap:4px 10px;padding:10px 0}
  .tools-directory-icon{width:30px;height:30px}
  .tools-directory-action{grid-column:2;justify-self:start;padding-left:0}
+ .tools-directory-action.is-next{padding-left:14px}
  .tools-directory-body h3{font-size:1rem}
 }
 
 .tools-detail p{margin:4px 0;font-size:.82rem;line-height:1.4;color:var(--muted,#526052)}
 .tools-detail .tools-cost{font-size:.75rem}
 .tools-detail+.tools-detail{margin-top:9px}
+
+.tools-assurance{display:flex;gap:8px;align-items:flex-start;margin:0;font-size:.82rem;line-height:1.5;color:var(--muted,#526052)}
+.tools-assurance svg{flex:0 0 auto;margin-top:2px}
+
+/* One connected account: its status, its actions, then anything opened below it. */
+.connections-center .connection-row{padding:14px 0;border-top:1px solid var(--line,#dfe3da);min-width:0;overflow-wrap:anywhere}
+.connections-center .connection-row p{margin:4px 0 0}
+.connections-center .connection-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.connections-center .connection-account-options{flex-basis:100%}
+.connections-center .connection-history{margin-top:14px;padding-top:14px;border-top:1px solid var(--line,#dfe3da)}
+.connections-center .connection-history .connection-row:first-of-type{border-top:0}
+.connections-center .connection-history .field-wrap{margin-top:10px}
+.connections-center .tools-assurance{margin-top:16px}

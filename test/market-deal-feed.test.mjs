@@ -40,7 +40,8 @@ test('a deal record keeps only what the story states', () => {
   const story = { title: 'Zambian solar firm raises $12 million to expand mini-grids', excerpt: 'SunCo raised $12 million from Norfund.' };
   const deal = readDeal(JSON.stringify({ publish: true, dealType: 'financing', headline: 'SunCo raises $12m for Zambian mini-grids',
     summary: 'SunCo raised $12 million from Norfund.', whyItMatters: 'More mini-grid capital in Zambia.', amountText: '$12 million', amountUsd: 12000000,
-    countries: ['Zambia', 'Zambia'], technologies: ['Mini-grid'], parties: ['SunCo', 'Norfund'], relevance: 92 }), story);
+    countries: ['Zambia', 'Zambia'], technologies: ['Mini-grid'], parties: ['SunCo', 'Norfund'], relevance: 92,
+    evidence: 'Zambian solar firm raises $12 million to expand mini-grids', locations: ['Zambia'], primarilyEnergy: true }), story);
   assert.equal(deal.publish, true); assert.equal(deal.dealType, 'FINANCING'); assert.equal(deal.amountText, '$12 million');
   assert.equal(deal.amountUsd, 12000000); assert.deepEqual(deal.countries, ['Zambia']); assert.deepEqual(deal.technologies, ['mini-grid']);
   const invented = readDeal('Sure! {"publish":true,"dealType":"FINANCING","headline":"x","summary":"y","amountText":"$90 million","amountUsd":90000000,"relevance":80}', story);
@@ -106,7 +107,7 @@ test('Ellie publishes deals, skips the rest, and stops at the daily limit', asyn
     { id: 'a', status: 'NEW', attempts: 0, source_title: 'SunCo raises $12 million', source_excerpt: 'SunCo raised $12 million for mini-grids in Zambia.', publisher: 'ESI', published_at: '2026-12-15' },
     { id: 'b', status: 'NEW', attempts: 0, source_title: 'Solar conference opens', source_excerpt: '', publisher: 'ESI', published_at: '2026-12-15' },
     { id: 'c', status: 'NEW', attempts: 2, source_title: 'Broken', source_excerpt: '', publisher: 'ESI', published_at: '2026-12-15' }]);
-  const answers = { 'SunCo raises $12 million': '{"publish":true,"dealType":"FINANCING","headline":"SunCo raises $12m","summary":"SunCo raised $12 million.","whyItMatters":"Capital.","amountText":"$12 million","relevance":90,"countries":["Zambia"]}',
+  const answers = { 'SunCo raises $12 million': '{"publish":true,"dealType":"FINANCING","headline":"SunCo raises $12m","summary":"SunCo raised $12 million.","whyItMatters":"Capital.","amountText":"$12 million","relevance":90,"countries":["Zambia"],"locations":["Zambia"],"evidence":"SunCo raised $12 million for mini-grids in Zambia"}',
     'Solar conference opens': '{"publish":false,"skipReason":"An event, not a deal","relevance":10}', Broken: 'nonsense' };
   const adapter = { provider: 'test', complete: async ({ messages }) => ({ content: answers[JSON.parse(messages[1].content).title], model: 'm', provider: 'test' }) };
   const readSource = async () => ({ url: 'https://esi.example.com/story', title: '', text: '' });
@@ -185,7 +186,9 @@ test('the Market website shows only live deals, nothing hand-written', async () 
     await assert.rejects(access(new URL('../website/market/' + gone, import.meta.url)));
   const config = JSON.parse(await readFile(new URL('../website/vercel.json', import.meta.url), 'utf8'));
   assert.ok(config.rewrites.some(r => r.source === '/api/market/:path*' && r.destination === 'https://enerlectra.onrender.com/api/public/market/:path*'));
-  assert.ok(config.rewrites.some(r => r.has?.[0]?.value === 'market.enerlectra.com' && r.destination === '/market/'));
+  // Vercel serves website/index.html before it reads rewrites, so the Market address needs a redirect.
+  assert.ok(config.redirects.some(r => r.source === '/' && r.has?.[0]?.value === 'market.enerlectra.com' && r.destination === '/market/' && r.permanent === false));
+  assert.equal(config.rewrites.some(r => r.source === '/'), false);
   const csp = config.headers.flatMap(h => h.headers).find(h => h.key === 'Content-Security-Policy').value;
   assert.doesNotMatch(csp, /workers\.dev/);
 });
@@ -199,16 +202,17 @@ test('only African deals are published, and countries must be named in the story
   const brazil = readDeal('{"publish":true,"dealType":"PRICE","headline":"Module prices rise","summary":"Prices rose.","countries":["Brazil"],"relevance":70}',
     { title: 'Solar module prices on the rise in Brazil', excerpt: '' });
   assert.equal(brazil.publish, false);
-  const sa = readDeal('{"publish":true,"dealType":"PROJECT","headline":"Mulilo closes Rooikoppies","summary":"Financial close.","countries":["South Africa"],"relevance":80}',
-    { title: 'Mulilo reaches financial close on 308 MWh Rooikoppies battery project', excerpt: 'The South Africa project ...' });
+  const sa = readDeal('{"publish":true,"dealType":"PROJECT","headline":"Mulilo closes Rooikoppies","summary":"Financial close.","countries":["South Africa"],"locations":["South Africa"],"relevance":80,"evidence":"Mulilo reaches financial close on the 308 MWh Rooikoppies battery project in South Africa"}',
+    { title: 'Mulilo reaches financial close on 308 MWh Rooikoppies battery project', excerpt: 'Mulilo reaches financial close on the 308 MWh Rooikoppies battery project in South Africa.' });
   assert.equal(sa.publish, true); assert.deepEqual(sa.countries, ['South Africa']);
-  const regional = readDeal('{"publish":true,"dealType":"GRANT","headline":"AfDB and DFC co-finance","summary":"A framework.","countries":["Africa"],"relevance":70}',
+  const regional = readDeal('{"publish":true,"dealType":"GRANT","headline":"AfDB and DFC co-finance","summary":"A framework.","countries":["Africa"],"locations":["Africa"],"relevance":70,"evidence":"AfDB and DFC sign a two-year framework to co-finance African projects"}',
     { title: 'AfDB and DFC sign a two-year framework to co-finance African projects', excerpt: '' });
-  assert.equal(regional.publish, true, 'Africa-wide deals count');
+  assert.equal(regional.publish, false, 'An Africa-wide framework with no energy asset or country in it is held for a person');
+  assert.equal(regional.outcome, 'HOLD');
   assert.deepEqual(readDeal('{"publish":true,"dealType":"FINANCING","headline":"x","summary":"y","countries":["Kenya","Ghana"],"relevance":80}',
     { title: 'Kenyan and Ghanaian solar firms raise funds', excerpt: '' }).countries, ['Kenya', 'Ghana'], 'Adjective forms count');
-  const drc = readDeal('{"publish":true,"dealType":"PROJECT","headline":"x","summary":"y","countries":["Democratic Republic of the Congo"],"relevance":80}',
-    { title: 'Solar mini-grid funded in the DRC', excerpt: '' });
+  const drc = readDeal('{"publish":true,"dealType":"PROJECT","headline":"x","summary":"y","countries":["Democratic Republic of the Congo"],"locations":["Democratic Republic of the Congo"],"relevance":80,"evidence":"A solar mini-grid in the DRC was funded by the regional fund this week"}',
+    { title: 'Solar mini-grid funded in the DRC', excerpt: 'A solar mini-grid in the DRC was funded by the regional fund this week.' });
   assert.deepEqual(drc.countries, ['Democratic Republic of the Congo']); assert.equal(drc.publish, true);
 });
 
@@ -224,20 +228,22 @@ test('the same deal reported by two outlets is published once', async () => {
     'Another deal by the same company stays');
   const db = memoryDb([{ id: 'old', status: 'PUBLISHED', collected_at: new Date().toISOString(), headline: 'Mulilo Achieves Financial Close for 77 MW Rooikoppies Battery Storage Project', parties: ['Mulilo'], amount_text: null },
     { id: 'new', status: 'NEW', attempts: 0, source_title: 'Mulilo reaches financial close on 308 MWh Rooikoppies battery project in South Africa', source_excerpt: '', published_at: '2026-12-16' }]);
-  const adapter = { provider: 't', complete: async () => ({ content: '{"publish":true,"dealType":"PROJECT","headline":"Mulilo reaches financial close on 308 MWh Rooikoppies battery project","summary":"Financial close.","countries":["South Africa"],"parties":["Mulilo"],"relevance":80}', model: 'm', provider: 't' }) };
+  const adapter = { provider: 't', complete: async () => ({ content: '{"publish":true,"dealType":"PROJECT","headline":"Mulilo reaches financial close on 308 MWh Rooikoppies battery project","summary":"Financial close.","countries":["South Africa"],"locations":["South Africa"],"parties":["Mulilo"],"relevance":80,"evidence":"Mulilo reaches financial close on 308 MWh Rooikoppies battery project in South Africa"}', model: 'm', provider: 't' }) };
   const result = await reviewMarketItems(db, { adapter, env: {}, readSource: async () => ({ url: 'https://x.example.com/a', title: '', text: '' }) });
   assert.equal(result.published, 0);
   assert.equal(db.rows[1].duplicate_of, 'old');
-  assert.equal(db.rows[1].status, 'SKIPPED'); assert.equal(db.rows[1].skip_reason, 'Same deal already published');
+  assert.equal(db.rows[1].status, 'HELD', 'The second report is kept as evidence beside the card, never pruned');
+  assert.equal(db.rows[1].skip_reason, 'Same deal already published');
 });
 
 // --- QA report 18 Dec 2026 (Appendix B2): the live mistakes, as regressions. ---
-const card = (fields) => JSON.stringify({ publish: true, headline: 'h', summary: 's', relevance: 80, countries: [], ...fields });
+const card = (fields) => JSON.stringify({ publish: true, headline: 'h', summary: 's', relevance: 80, countries: [], locations: fields.countries ?? [], ...fields });
+const said = (story) => ({ evidence: story.text.split(/(?<=\.)\s/)[0] });
 
 test('a loan or approved financing is never published as a grant', () => {
   const afdb = { title: 'AfDB approves $400 million loan to Nigeria for power sector reform', excerpt: '',
     text: 'The African Development Bank Group has approved a $400 million loan to Nigeria to support power sector reforms.' };
-  const deal = readDeal(card({ dealType: 'GRANT', amountText: '$400 million', countries: ['Nigeria'] }), afdb);
+  const deal = readDeal(card({ dealType: 'GRANT', amountText: '$400 million', countries: ['Nigeria'], ...said(afdb) }), afdb);
   assert.equal(deal.dealType, 'FINANCING'); assert.equal(deal.publish, true); assert.equal(deal.amountUsd, 400_000_000);
   const egypt = { title: 'Egypt: AfDB approves financing for renewables', excerpt: '', text: 'The Bank approved up to US$100 million in financing for the programme in Egypt.' };
   assert.equal(readDeal(card({ dealType: 'GRANT', amountText: 'US$100 million', countries: ['Egypt'] }), egypt).dealType, 'FINANCING');
@@ -246,7 +252,7 @@ test('a loan or approved financing is never published as a grant', () => {
   assert.equal(unclear.publish, false, 'When the source does not say what kind of money it is, nothing is guessed');
   assert.equal(unclear.skipReason, 'The source does not establish the deal type');
   const grant = { title: 'USADF grant for Zambian solar cooperative', excerpt: '', text: 'USADF awarded a $250,000 grant to a solar cooperative in Zambia.' };
-  assert.equal(readDeal(card({ dealType: 'GRANT', amountText: '$250,000', countries: ['Zambia'] }), grant).dealType, 'GRANT', 'A real grant stays a grant');
+  assert.equal(readDeal(card({ dealType: 'GRANT', amountText: '$250,000', countries: ['Zambia'], ...said(grant) }), grant).dealType, 'GRANT', 'A real grant stays a grant');
 });
 
 test('tenders are published only as open calls with a stated deadline', () => {
@@ -255,9 +261,9 @@ test('tenders are published only as open calls with a stated deadline', () => {
   const coverage = readDeal(card({ dealType: 'TENDER', countries: ['Zambia'] }), shortlist, { now });
   assert.equal(coverage.publish, false); assert.equal(coverage.skipReason, 'Tender coverage without an open deadline');
   const open = { title: 'REA invites bids for solar mini-grids', excerpt: '', text: 'The Rural Electrification Authority invites bids for 12 solar mini-grids in Zambia. Bids close on 30 January 2027 at 10:00.' };
-  const call = readDeal(card({ dealType: 'TENDER', tenderDeadline: '30 January 2027', countries: ['Zambia'] }), open, { now });
+  const call = readDeal(card({ dealType: 'TENDER', tenderDeadline: '30 January 2027', countries: ['Zambia'], ...said(open) }), open, { now });
   assert.equal(call.publish, true); assert.equal(call.tenderDeadline, '30 January 2027');
-  const invented = readDeal(card({ dealType: 'TENDER', tenderDeadline: '15 March 2027', countries: ['Zambia'] }), open, { now });
+  const invented = readDeal(card({ dealType: 'TENDER', tenderDeadline: '15 March 2027', countries: ['Zambia'], ...said(open) }), open, { now });
   assert.equal(invented.tenderDeadline, null, 'A deadline not in the source is dropped'); assert.equal(invented.publish, false);
   const closed = { ...open, text: open.text.replace('30 January 2027', '30 November 2026') };
   assert.equal(readDeal(card({ dealType: 'TENDER', tenderDeadline: '30 November 2026', countries: ['Zambia'] }), closed, { now }).skipReason, 'The tender has closed');

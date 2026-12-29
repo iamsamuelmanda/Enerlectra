@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getActiveOrganizationId } from '@/lib/api';
+import { ApiRequestError, getActiveOrganizationId } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error-message';
 import { supabase } from '@/lib/supabase';
 import toast from 'react-hot-toast';
 
@@ -12,7 +13,7 @@ async function request<T>(path:string,init:RequestInit={}):Promise<T>{
  const {data}=await supabase.auth.getSession();const token=data.session?.access_token;
  if(!token)throw new Error('Your session expired. Sign in again.');
  const response=await fetch('/api/organization/billing'+path,{...init,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Organization-ID':getActiveOrganizationId()||'',...(init.headers||{})}});
- const body=await response.json();if(!response.ok)throw new Error(body?.code||body?.error||'Billing request failed');return body as T;
+ const body=await response.json();if(!response.ok)throw new ApiRequestError(apiErrorMessage(body, response.status), response.status, body?.code);return body as T;
 }
 const emptyProfile:Profile={legal_name:'',billing_email:'',billing_phone:'',tax_identifier:'',billing_address:'',currency:'ZMW'};
 function money(amount:number,currency:string){try{return new Intl.NumberFormat(undefined,{style:'currency',currency}).format(amount);}catch{return currency+' '+amount.toFixed(2);}}
@@ -23,7 +24,7 @@ export default function OrganizationBillingSettings(){
  const [invoiceDescription,setInvoiceDescription]=useState(''),[invoiceAmount,setInvoiceAmount]=useState(''),[invoiceDue,setInvoiceDue]=useState('');
  const [payment,setPayment]=useState<Record<string,{amount:string;method:string;reference:string;notes:string}>>({});
  const [busy,setBusy]=useState(true),[saving,setSaving]=useState(''),[denied,setDenied]=useState(false);
- const load=useCallback(async()=>{setBusy(true);try{const result=await request<BillingData>('');setData(result);setProfile({...emptyProfile,...result.profile});if(result.profile?.currency)setCurrency(result.profile.currency);if(result.subscription){setPlanName(result.subscription.plan_name);setInterval(result.subscription.billing_interval);setAmount(String(result.subscription.amount));setCurrency(result.subscription.currency);}}catch(e){const message=e instanceof Error?e.message:'';if(/MEMBERSHIP_NOT_FOUND|permission|forbidden|403/i.test(message)){setDenied(true);return;}toast.error('Could not load billing. Try again in a moment.');}finally{setBusy(false);}},[]);
+ const load=useCallback(async()=>{setBusy(true);try{const result=await request<BillingData>('');setData(result);setProfile({...emptyProfile,...result.profile});if(result.profile?.currency)setCurrency(result.profile.currency);if(result.subscription){setPlanName(result.subscription.plan_name);setInterval(result.subscription.billing_interval);setAmount(String(result.subscription.amount));setCurrency(result.subscription.currency);}}catch(e){if(e instanceof ApiRequestError&&(e.status===403||e.code==='MEMBERSHIP_NOT_FOUND')){setDenied(true);return;}toast.error('Could not load billing. Try again in a moment.');}finally{setBusy(false);}},[]);
  useEffect(()=>{void load();},[load]);
  const saveProfile=async()=>{setSaving('profile');try{const result=await request<{profile:Profile}>('/profile',{method:'PUT',body:JSON.stringify({legalName:profile.legal_name,billingEmail:profile.billing_email,billingPhone:profile.billing_phone,taxIdentifier:profile.tax_identifier,billingAddress:profile.billing_address,currency:profile.currency})});setProfile(result.profile);toast.success('Billing profile saved.');await load();}catch(e){toast.error(e instanceof Error?e.message:'Could not save billing profile');}finally{setSaving('');}};
  const createSubscription=async()=>{const n=Number(amount);if(!Number.isFinite(n)||n<=0){toast.error('Enter a valid subscription amount.');return;}setSaving('subscription');try{await request('/subscription',{method:'POST',body:JSON.stringify({planName,billingInterval:interval,amount:n,currency,periodStart:new Date().toISOString().slice(0,10)})});toast.success('Subscription configured. Issue its first invoice to activate it.');await load();}catch(e){toast.error(e instanceof Error?e.message:'Could not configure subscription');}finally{setSaving('');}};

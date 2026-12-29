@@ -42,6 +42,12 @@ begin
  update public.communication_contacts set topics=array['ENQUIRY','QUOTE'] where id=contact;
  begin update public.communication_contacts set topics=array['GOSSIP'] where id=contact; raise exception 'bad topic';
  exception when check_violation then null; end;
+ -- An email sender keeps their email; digits in the address are not a phone number (migration 287).
+ contact:=gen_random_uuid();
+ insert into public.communication_contacts(id,organization_id,channel,external_contact_id,verification_status) values(contact,org,'EMAIL','email:Mwila99@Example.test','UNMATCHED');
+ party:=public.save_conversation_prospect(org,owner,contact,'Mwila Phiri');
+ select * into c from public.parties where id=party;
+ assert c.email='mwila99@example.test' and c.phone is null, 'An email prospect keeps their email, not a made-up phone';
  raise notice 'conversation prospects: ok';
 end $test$;
 rollback;

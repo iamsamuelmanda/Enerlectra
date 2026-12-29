@@ -8,6 +8,7 @@ import {
   INVITATION_PATH, clearPendingInvitation, invitationFromHash, invitationProblem,
   invitationToken, pendingInvitation, retainInvitation,
 } from '@/lib/invitation-recovery';
+import { MAX_NAME_LENGTH, personName } from '@/lib/person-name';
 import { workspaceRoleDetails } from '@/lib/workspace-role-presentation';
 
 type JoinedWorkspace = { id: string; userId: string; name?: string; roles?: string[] };
@@ -20,6 +21,8 @@ export default function AcceptOrganizationInvitation() {
     location.hash ? invitationFromHash(location.hash) : pendingInvitation()?.token ?? '');
   const [manualEntry, setManualEntry] = useState(!token);
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState('');
+  const askName = Boolean(user) && !personName(user?.user_metadata);
   const joinedHeading = useRef<HTMLHeadingElement>(null);
   const [joined, setJoined] = useState<JoinedWorkspace | null>(null);
   const [problem, setProblem] = useState<ReturnType<typeof invitationProblem> | null>(null);
@@ -51,7 +54,7 @@ export default function AcceptOrganizationInvitation() {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const candidate = invitationToken(token.trim());
-    if (!candidate || !user || problem?.needsSignIn || busy) return;
+    if (!candidate || !user || problem?.needsSignIn || busy || (askName && !name.trim())) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -69,6 +72,9 @@ export default function AcceptOrganizationInvitation() {
       }
       const { data: current } = await supabase.auth.getSession();
       if (current.session?.user.id !== user.id) { setProblem(invitationProblem(null, 401)); return; }
+      // After joining, because the team-visible name belongs to the member record that joining creates.
+      // A failure here must not undo the join: the name can still be set in Preferences.
+      if (askName) await supabase.auth.updateUser({ data: { full_name: name.trim() } }).catch(() => undefined);
       clearPendingInvitation();
       firstWorkIntent().clearSignup(user.id);
       const id: string = body.organization_id;
@@ -121,9 +127,15 @@ export default function AcceptOrganizationInvitation() {
             <input className="field" value={token} autoComplete="off" autoCapitalize="none" spellCheck={false}
               maxLength={256} onChange={e => { setToken(e.target.value); setProblem(null); }} />
           </label>}
+          {!needsSignIn && askName && <label className="field-wrap">
+            <span className="field-label">Your name</span>
+            <input className="field" value={name} required autoComplete="name" maxLength={MAX_NAME_LENGTH}
+              placeholder="e.g. Chanda Mwale" onChange={e => setName(e.target.value)} />
+            <small className="muted">Your team sees this next to the work you do.</small>
+          </label>}
           {needsSignIn ? <button type="button" className="button button-dark full-button min-h-11"
             disabled={!candidate || busy} onClick={switchAccount}>{user ? 'Switch account' : 'Sign in with invited email'}</button> :
-            <button type="submit" className="button button-dark full-button min-h-11" disabled={!candidate || busy}>
+            <button type="submit" className="button button-dark full-button min-h-11" disabled={!candidate || busy || (askName && !name.trim())}>
               {busy ? 'Accepting invitation…' : 'Accept invitation'}
             </button>}
           {!!user && !needsSignIn && <button type="button" className="button button-light full-button min-h-11"
