@@ -33,6 +33,7 @@ try {
       localStorage.setItem(key, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org);
     }, { key: storageKey, session, org });
     let connection = null, reads = 0, refuse = true, failLink = true;
+    let empty = false;
     const signIns = [], links = [], created = [], statuses = [];
     const devices = [{ id: 'dev-1', kind: 'INVERTER', model: 'MultiPlus-II', serialNumber: null }, { id: 'dev-2', kind: 'BATTERY', model: 'Battery 5.1', serialNumber: 'BAT-9' }, { id: 'dev-3', kind: 'GATEWAY', model: 'Gateway', serialNumber: null }]
       .map(d => ({ siteName: 'Chilenje clinic', manufacturer: maker.maker, online: true, lastReportedAt: '2026-12-29T07:00:00Z', equipment: null, ...d }));
@@ -57,7 +58,7 @@ try {
       }
       if (p === '/api/integrations/equipment/' + providerKey) {
         if (connection && ++reads > 1) connection.lastCheckedAt = '2026-12-29T07:01:00Z';
-        const shown = connection?.lastCheckedAt ? devices : [];
+        const shown = connection?.lastCheckedAt && !empty ? devices : [];
         return route.fulfill({ json: { organizationId: org, providerKey, maker: maker.maker, fields: maker.fields, connection, deviceCount: shown.length, devices: shown } });
       }
       const link = /^\/api\/integrations\/equipment\/devices\/([^/]+)\/equipment$/.exec(p);
@@ -127,6 +128,27 @@ try {
     await setup.getByRole('button', { name: 'Disconnect ' + maker.maker }).click();
     await signIn.waitFor();
     assert.deepEqual(statuses, [{ status: 'REVOKED' }]);
+
+    // An account with nothing in it is connected, and says so plainly.
+    empty = true;
+    for (const [label, text] of Object.entries(maker.fill)) await setup.getByLabel(label).fill(text);
+    await signIn.click();
+    await found.getByText('No systems were found in this account. When one is added in ' + maker.maker + ', it appears here by itself.').waitFor({ timeout: 15000 });
+    await setup.getByText(/Last checked/).waitFor();
+    assert.equal(await setup.getByRole('alert').count(), 0);
+    await shot('empty');
+
+    // When the maker ends the sign-in, a person can sign in again or disconnect.
+    Object.assign(connection, { needsSignIn: true, problem: maker.maker + ' ended the sign-in. Faults are not coming in until you sign in again.' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    if (!await setup.isVisible().catch(() => false)) await page.getByRole('button', { name: new RegExp('(Manage|Open|Continue|Start setup).*' + maker.name) }).first().click();
+    await setup.getByText('ended the sign-in').waitFor();
+    await signIn.waitFor();
+    await shot('ended');
+    await setup.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await setup.getByRole('button', { name: 'Disconnect ' + maker.maker }).click();
+    await setup.getByText('ended the sign-in').waitFor({ state: 'detached' });
+    assert.equal(statuses.length, 2);
     assert.deepEqual(errors, []);
     await context.close();
   }));

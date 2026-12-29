@@ -11,6 +11,8 @@ import type { EquipmentAdapters } from '../services/equipment/checker.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** A check saves devices just before it finishes; a device not seen by then was not in the account's latest list. */
+const SEEN_IN_LAST_LIST_MS = 15 * 60_000;
 export const EQUIPMENT_SIGN_IN_WAKE = 'equipment-sign-in';
 
 const signInProblems = (maker: string): Record<string, { status: number; error: string }> => ({
@@ -61,9 +63,14 @@ export function createEquipmentConnectionsRouter(authDb: SupabaseClient, db: Sup
     if (error) throw error;
     const base = { organizationId: t.organizationId, providerKey: adapter.providerKey, maker: adapter.manufacturer, fields: adapter.credentialFields };
     if (!connection) return res.json({ ...base, connection: null, devices: [], deviceCount: 0 });
+    const { data: checks, error: checksError } = await db.from('equipment_connection_checks').select('devices_checked_at')
+      .eq('organization_id', t.organizationId).eq('connection_id', connection.id).maybeSingle();
+    if (checksError) throw checksError;
+    // Systems the maker no longer lists for this account are not shown. Their equipment records and faults stay.
+    const seenSince = new Date(checks?.devices_checked_at ? Date.parse(checks.devices_checked_at) - SEEN_IN_LAST_LIST_MS : 0).toISOString();
     const { data: devices, error: deviceError, count } = await db.from('equipment_connection_devices')
       .select('id,site_name,manufacturer,model,serial_number,device_kind,online,last_reported_at,asset_id,asset:assets(id,asset_type,manufacturer,model,serial_number)', { count: 'exact' })
-      .eq('organization_id', t.organizationId).eq('connection_id', connection.id)
+      .eq('organization_id', t.organizationId).eq('connection_id', connection.id).gte('last_seen_at', seenSince)
       .order('asset_id', { ascending: true, nullsFirst: true }).order('site_name').order('id').limit(200);
     if (deviceError) throw deviceError;
     const configuration = object(connection.configuration) ? connection.configuration : {};

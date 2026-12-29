@@ -121,7 +121,7 @@ export default function EquipmentConnectionSetup({ providerKey, scope, onChanged
         {connection.problem ? <p><b>{connection.problem}</b></p>
           : firstCheck ? <p><b>Signed in as {connection.account}.</b> {waits >= STOP_WAITING_AFTER ? 'The first check is taking longer than usual. You can leave this page; it carries on by itself.' : 'Fetching your systems…'}</p>
           : <p><b>Signed in as {connection.account}.</b> Last checked {when(connection.lastCheckedAt)}. {signInEnds ? 'You will need to sign in again by ' + signInEnds + '.' : ''}</p>}
-        {!form && !asking && <div className="connection-actions"><button className="button button-light" type="button" onClick={() => setEditing(true)}>Sign in again</button><button className="button button-light" type="button" onClick={() => setAsking(true)}>Disconnect</button></div>}
+        {!editing && !asking && <div className="connection-actions">{!form && <button className="button button-light" type="button" onClick={() => setEditing(true)}>Sign in again</button>}<button className="button button-light" type="button" onClick={() => setAsking(true)}>Disconnect</button></div>}
       </div>}
       {asking && connection && <div role="group" aria-label={'Disconnect ' + maker}>
         <p>Stop receiving faults from {maker}? The faults already on your equipment stay.</p>
@@ -139,7 +139,7 @@ export default function EquipmentConnectionSetup({ providerKey, scope, onChanged
     </section>
     {connection && !firstCheck && <section className="panel equipment-found-panel" aria-label="Equipment found">
       <h2>Equipment found</h2>
-      {view.deviceCount === 0 ? <p className="muted">{connection.lastCheckedAt ? 'No systems were found in this account.' : 'Nothing has been read from this account yet.'}</p>
+      {view.deviceCount === 0 ? <p className="muted">{connection.lastCheckedAt ? 'No systems were found in this account. When one is added in ' + maker + ', it appears here by itself.' : 'Nothing has been read from this account yet.'}</p>
         : <p className="muted">{unmatched.length ? 'Match each one to its equipment record, so its faults reach the right customer.' : 'Every unit is matched to its equipment record.'}</p>}
       {unmatched.length > 0 && <ul className="equipment-found" aria-label="Not matched yet">{unmatched.map(device => <DeviceRow key={device.id} device={device} onChanged={load}/>)}</ul>}
       {matched.length > 0 && <details open={unmatched.length === 0}><summary>Matched ({matched.length})</summary><ul className="equipment-found" aria-label="Matched">{matched.map(device => <DeviceRow key={device.id} device={device} onChanged={load}/>)}</ul></details>}

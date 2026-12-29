@@ -19,9 +19,10 @@ const sec = ms => Math.floor(ms / 1000);
 function victron(state) {
   return async (url, init) => {
     const path = new URL(url).pathname; state.requests += 1;
+    if (state.refuse) return json({}, state.refuse);
     if (state.ended || init.headers['x-authorization'] !== 'Token ' + state.secret) return json({ success: false, error_code: 'invalid_token' }, 401);
     if (path.endsWith('/users/me')) return json({ success: true, user: { id: state.account, name: 'CI installer' } });
-    if (path.endsWith('/installations')) return json({ success: true, records: [{ idSite: 101, name: 'Synthetic shop' }] });
+    if (path.endsWith('/installations')) return json({ success: true, records: state.empty ? [] : [{ idSite: 101, name: 'Synthetic shop' }] });
     if (path.endsWith('/system-overview')) return json({ success: true, records: { devices: [{ name: 'Gateway', productName: 'Cerbo GX', lastConnection: sec(Date.now()) },
       { name: 'VE.Bus System', productName: 'MultiPlus-II', instance: 276, lastConnection: sec(Date.now()) }] } });
     return state.faults.length ? json({ success: true, records: state.faults.map(f => ({ idAlarm: f.id, idSite: 101, instance: 276, device: 'VE.Bus System', description: 'Overload', nameEnum: 'Alarm', idDataAttribute: 42, started: sec(f.start), cleared: f.end ? sec(f.end) : null, isActive: f.end ? 0 : 1 })) })
@@ -31,17 +32,18 @@ function victron(state) {
 function deye(state) {
   return async (url, init) => {
     const path = new URL(url).pathname; state.requests += 1;
+    if (state.refuse) return json({}, state.refuse);
     const ok = extra => json({ code: '1000000', success: true, ...extra });
     if (path.endsWith('/account/token')) return ok({ accessToken: 'Bearer ' + state.secret, expiresIn: '5183999', uid: state.account });
     if (state.ended || init.headers.authorization !== 'Bearer ' + state.secret) return json({ code: '2101019', success: false });
     if (path.endsWith('/account/info')) return ok({ orgInfoList: [] });
-    if (path.endsWith('/listWithDevice')) return ok({ stationTotal: 1, stationList: [{ id: 101, name: 'Synthetic shop', deviceListItems: [
+    if (path.endsWith('/listWithDevice')) return state.empty ? ok({ stationTotal: 0, stationList: [] }) : ok({ stationTotal: 1, stationList: [{ id: 101, name: 'Synthetic shop', deviceListItems: [
       { deviceSn: state.serial, deviceType: 'INVERTER', connectStatus: 1, collectionTime: sec(Date.now()) }, { deviceSn: 'LOG-' + state.serial, deviceType: 'COLLECTOR', connectStatus: 1 }] }] });
     return ok({ total: state.faults.length, stationAlertItems: state.faults.map(f => ({ alertId: String(f.id), deviceSn: state.serial, alertName: 'Overload', alertCode: '18', level: 2, impact: 1, status: f.end ? 0 : 1, alertStartTime: sec(f.start), alertEndTime: f.end ? sec(f.end) : null })) });
   };
 }
 
-test('signed-in Peekaboo: two makers’ systems feed one equipment record from sign-in to a checked repair', { skip: !protectedCandidate, timeout: 600_000 }, async () => {
+test('signed-in Peekaboo: two makers’ systems feed one equipment record from sign-in to a checked repair', { skip: !protectedCandidate, timeout: 900_000 }, async () => {
   const local = process.env.ONBOARDING_TEST_API_URL, url = process.env.SUPABASE_TEST_URL;
   assert.equal(url, 'https://nbtsjtemfvnrnohmbzie.supabase.co'); assert.equal(local, 'http://127.0.0.1:4173');
   const plain = { auth: { persistSession: false, autoRefreshToken: false } };
@@ -199,6 +201,64 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
       await as('/integrations/connections/' + connectionId + '/status', 'PUT', { status: 'REVOKED' });
       await due(connectionId);
       assert.equal((await claim()).length, 0);
+      const disconnected = await ok(admin.from('integration_connections').select('status,credential_ciphertext').eq('id', connectionId).single());
+      assert.deepEqual(disconnected, { status: 'REVOKED', credential_ciphertext: null }, 'the saved sign-in is deleted, not only switched off');
+      assert.deepEqual((({ connection, devices, deviceCount }) => ({ connection, devices, deviceCount }))(await maker(form, 'GET')), { connection: null, devices: [], deviceCount: 0 });
+      assert.equal((await alerts()).length, 1, 'faults already on the equipment stay');
+
+      // Another business connects its own account, which has nothing in it: connected, checked, no equipment, no error.
+      const theirs = (path, method, data, statuses) => maker(path, method, data, statuses, stranger, otherOrg);
+      const older = async (table, column, id, hours) => ok(admin.from(table).update({ [column]: new Date(Date.now() - hours * 3600_000).toISOString() }).eq('connection_id', id));
+      state.empty = true;
+      const other = (await theirs(form + '/sign-in', 'POST', system.entered(state))).connectionId;
+      assert.notEqual(other, connectionId);
+      assert.deepEqual(await check(system, other), { code: null, created: 0, changed: 0, closed: true });
+      view = await theirs(form, 'GET');
+      assert.equal(view.connection.problem, null); assert.equal(view.connection.needsSignIn, false); assert.ok(view.connection.lastCheckedAt);
+      assert.equal(view.deviceCount, 0); assert.deepEqual(view.devices, []);
+      assert.equal((await ok(admin.from('monitoring_alerts').select('id').eq('organization_id', otherOrg).eq('source_connection_id', other))).length, 0);
+
+      // A system added later appears by itself, with the fault it already has.
+      state.empty = false; await older('equipment_connection_checks', 'devices_checked_at', other, 2);
+      assert.deepEqual(await check(system, other), { code: null, created: 1, changed: 1, closed: true });
+      assert.equal((await theirs(form, 'GET')).deviceCount, 2);
+      const found = await ok(admin.from('monitoring_alerts').select('source_occurrences,source_cleared_at').eq('organization_id', otherOrg).eq('source_connection_id', other));
+      assert.deepEqual(found, [{ source_occurrences: 2, source_cleared_at: null }], 'an alarm that stopped and came back is one fault, still open');
+
+      // The maker is down, then asks for fewer requests: say so, keep the equipment and sign-in, wait longer each time, then recover.
+      const schedule = () => ok(admin.from('equipment_connection_checks').select('failure_count,next_check_at').eq('connection_id', other).single());
+      for (const [refuse, code, failures] of [[503, 'EQUIPMENT_UNAVAILABLE', 1], [429, 'EQUIPMENT_RATE_LIMITED', 2]]) {
+        state.refuse = refuse;
+        assert.deepEqual(await check(system, other), { code, created: 0, changed: 0, closed: true });
+        view = await theirs(form, 'GET');
+        assert.match(view.connection.problem, /did not finish. Enerlectra keeps trying/); assert.equal(view.connection.needsSignIn, false); assert.equal(view.deviceCount, 2);
+        const planned = await schedule();
+        assert.equal(planned.failure_count, failures); assert.ok(Date.parse(planned.next_check_at) > Date.now() + (failures * 15 - 2) * 60_000, 'the wait grows');
+      }
+      state.refuse = 0;
+      assert.equal((await check(system, other)).code, null);
+      assert.equal((await theirs(form, 'GET')).connection.problem, null); assert.equal((await schedule()).failure_count, 0);
+
+      // Nobody can touch another business's connection.
+      await as('/integrations/connections/' + other + '/status', 'PUT', { status: 'REVOKED' }, [404]);
+
+      // Connecting the same account again after disconnecting picks up where it left off, beside the other business's.
+      state.account -= 100;
+      assert.equal((await maker(form + '/sign-in', 'POST', system.entered(state))).connectionId, connectionId);
+      assert.equal((await check(system, connectionId)).code, null);
+      view = await maker(form, 'GET');
+      assert.equal(view.devices.find(d => d.kind === 'INVERTER').equipment.id, unit.id, 'the match is kept'); assert.equal((await alerts()).length, 1, 'no repeated fault');
+      const both = await ok(admin.from('integration_connections').select('organization_id,credential_ciphertext').in('id', [connectionId, other]));
+      assert.equal(new Set(both.map(c => c.organization_id)).size, 2); assert.equal(new Set(both.map(c => c.credential_ciphertext)).size, 2);
+      const seen = new Set(view.devices.map(d => d.id));
+      assert.ok((await theirs(form, 'GET')).devices.every(d => !seen.has(d.id)), 'each business has its own devices');
+
+      // Systems taken out of the maker's account are no longer shown.
+      state.empty = true;
+      await older('equipment_connection_checks', 'devices_checked_at', other, 2); await older('equipment_connection_devices', 'last_seen_at', other, 2);
+      assert.equal((await check(system, other)).code, null);
+      assert.equal((await theirs(form, 'GET')).deviceCount, 0);
+      state.empty = false;
     }
     const shapes = await ok(admin.from('monitoring_alerts').select('source_channel,evidence_class,identity_status,title,severity,status,source_occurrences,details').eq('organization_id', org).eq('source_channel', 'ADAPTER').order('created_at'));
     assert.equal(shapes.length, 2);
