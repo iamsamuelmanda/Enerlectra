@@ -10,6 +10,7 @@ import { RateLimiterMemory } from 'rate-limiter-flexible';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient } from '@supabase/supabase-js';
+import { boundedFetch } from './platform/supabase/bounded-fetch.js';
 import crypto from 'node:crypto';
 import prometheus from 'prom-client';
 import pino from 'pino';
@@ -228,6 +229,7 @@ if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
 
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
+  global: { fetch: boundedFetch },
 });
 logger.info('Canonical Supabase connected');
 

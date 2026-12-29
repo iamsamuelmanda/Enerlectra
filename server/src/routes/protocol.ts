@@ -1,6 +1,7 @@
 // server/routes/protocol.ts
 import { Router } from 'express';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { boundedFetch } from '../platform/supabase/bounded-fetch.js';
 
 const router = Router();
 
@@ -14,7 +15,7 @@ function getSupabase(): SupabaseClient {
     if (!url || !key) {
       throw new Error('Missing Supabase configuration');
     }
-    supabase = createClient(url, key);
+    supabase = createClient(url, key, { global: { fetch: boundedFetch } });
   }
   return supabase;
 }
