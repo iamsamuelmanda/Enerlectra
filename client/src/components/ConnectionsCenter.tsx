@@ -9,7 +9,7 @@ import GoogleSheetConnectionSetup from './GoogleSheetConnectionSetup';
 import EquipmentConnectionSetup from './EquipmentConnectionSetup';
 import PawapayConnectionPanel from './PawapayConnectionPanel';
 import { BusinessPhoneSetup, SmsConnectionSetup, WhatsAppTestNumberConnect } from './CustomerMessagingSettings';
-import ProviderIcon from '@/components/ProviderIcon';
+import ProviderIcon, { hasProviderLogo } from '@/components/ProviderIcon';
 import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { subscribeToVisibleRecordReads } from '@/lib/visible-record-revalidation';
 import { getActiveOrganizationId } from '@/lib/api';
@@ -533,7 +533,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
           <div className="connections-catalogue-actions"><button className="connections-catalogue-action" type="button" aria-label={`Manage existing ${providerName(key)} connections`} onClick={()=>openProvider(key)}>Manage</button></div>
         </li>)}</ul>
       </section>}
-    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);setSelected(null);setNotice('');setConfirmDisconnect('');if(!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}}><ArrowLeft size={15}/> All tools</button><span className="muted">{providerName(activeProvider)}</span></div>}
+    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);setSelected(null);setNotice('');setConfirmDisconnect('');if(!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}}><ArrowLeft size={15}/> All tools</button><span className="settings-back-tool">{hasProviderLogo(activeProvider) && <span aria-hidden="true"><ProviderIcon providerKey={activeProvider}/></span>}{providerName(activeProvider)}</span></div>}
     {activeProvider==='LENCO_MOBILE_MONEY'&&<div className="panel connections-provider-detail"><div className="connections-provider-heading"><ProviderMark provider="LENCO_MOBILE_MONEY"/><div><h2>Existing Lenco connections</h2></div></div><p>New Lenco connections are no longer offered. Review the activity and records for this organisation’s existing connections below.</p></div>}
     {activeProvider==='PAWAPAY_MOBILE_MONEY'&&!viewingExistingOnly&&<PawapayConnectionPanel items={items} onChanged={()=>load(true)}/>}
     {viewingExistingOnly && <p className="muted">Review this organisation’s existing account. New connections aren’t available.</p>}
