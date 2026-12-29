@@ -1,3 +1,4 @@
+import { GOOGLE_SIGN_IN_AGAIN_CODES } from '@/lib/connection-status';
 import GmailCompose from './GmailCompose';
 import ConnectTool from './ConnectTool';
 import EmailEnquiryQuote from './EmailEnquiryQuote';
@@ -20,10 +21,10 @@ type Contact = { id:string; connection_id:string|null; channel:string; external_
 type MessagePage = { messages:Message[]; nextBefore:string|null };
 type ContactList = { contacts:Contact[] };
 type MessageContact = NonNullable<Message['contact']>;
-type GmailSyncFeedback = { kind: 'confirmed' | 'partial' | 'access' | 'unconfirmed'; message: string };
+type GmailSyncFeedback = { kind: 'confirmed' | 'partial' | 'access' | 'sign-in' | 'unconfirmed'; message: string };
+const signInMessage='Google needs you to sign in again. New email isn’t coming in. Email already here is safe.';
 const googleAccessCodes = new Set([
-  'CREDENTIAL_EXPIRED', 'CREDENTIAL_REVOKED', 'INTEGRATION_CREDENTIALS_MISSING',
-  'INTEGRATION_AUTHORIZATION_PENDING', 'GOOGLE_REFRESH_TOKEN_MISSING',
+  'INTEGRATION_CREDENTIALS_MISSING', 'INTEGRATION_AUTHORIZATION_PENDING',
   'GOOGLE_GMAIL_READ_SCOPE_REQUIRED', 'CONNECTOR_READ_SCOPE_NOT_GRANTED',
 ]);
 
@@ -190,7 +191,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
       if(result.status==='PARTIAL'){
         setGmailFeedback({kind:'partial',message:result.moreAvailable
           ? result.identityResolution?.failed ? 'This Gmail batch is available. More messages can be synced, and some still need to be matched to contacts.'
-            : 'This Gmail batch is ready. Select Sync messages again to load the next batch.'
+            : 'This Gmail batch is ready. Choose Sync now to load the next batch.'
           : 'Gmail was checked, but some messages still need to be matched to the right contacts.'});
       } else if(result.status==='SUCCEEDED'){
         setGmailFeedback({kind:'confirmed',message:result.recordsSeen===0
@@ -205,7 +206,9 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     } catch(e) {
       if(!sameWorkspace())return;
       if(e instanceof ApiRequestError && e.code==='REQUEST_SCOPE_CHANGED')return;
-      if(e instanceof ApiRequestError && googleAccessCodes.has(e.code??'')){
+      if(e instanceof ApiRequestError && GOOGLE_SIGN_IN_AGAIN_CODES.has(e.code??'')){
+        setGmailFeedback({kind:'sign-in',message:signInMessage});
+      } else if(e instanceof ApiRequestError && googleAccessCodes.has(e.code??'')){
         setGmailFeedback({kind:'access',message:'Gmail access needs attention. New email couldn’t be checked.'});
       } else if(e instanceof ApiRequestError && e.code==='GMAIL_SYNC_IN_PROGRESS'){
         setGmailFeedback({kind:'unconfirmed',message:'Gmail is already being checked. Imported messages are still available.'});
@@ -214,7 +217,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
       } else if(e instanceof ApiRequestError && e.code==='GOOGLE_GMAIL_API_NOT_ENABLED'){
         setGmailFeedback({kind:'unconfirmed',message:'Gmail isn’t enabled for this connection. Signing in to Google again won’t fix it.'});
       } else {
-        setGmailFeedback({kind:'unconfirmed',message:'Couldn’t confirm that Gmail was checked. Try Sync messages again or check the connection in Settings.'});
+        setGmailFeedback({kind:'unconfirmed',message:'Couldn’t confirm that Gmail was checked. Try Sync now again in a moment.'});
       }
     } finally {syncInProgress.current=false;setSyncing(false);}
   }
@@ -312,18 +315,21 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     .some(text=>typeof text==='string'&&text.toLowerCase().includes(term))) : messages;
 
   return <section className="communication-history">
-    <header className="page-title"><div>{!inbox&&<h2>Call and meeting notes</h2>}<p>{inbox ? (isEmail?'Read, reply, and turn an enquiry into a quote.':'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{isEmail ? canManage && <button className="button button-light" type="button" onClick={()=>void syncEmail()} disabled={syncing}><RefreshCw size={15}/> {syncing?'Syncing…':'Sync now'}</button> : <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
+    <header className="page-title"><div>{!inbox&&<h2>Call and meeting notes</h2>}<p>{inbox ? (isEmail?(inbox.canReply?'Read, reply, and turn an enquiry into a quote.':'Read email and turn an enquiry into a quote.'):'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{isEmail ? canManage && !inbox?.signInNeeded && <button className="button button-light" type="button" onClick={()=>void syncEmail()} disabled={syncing}><RefreshCw size={15}/> {syncing?'Syncing…':'Sync now'}</button> : <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
     {(error||historyError)&&<div className="evidence-alert evidence-error" role="alert"><AlertCircle size={16}/>{historyError||error} <button type="button" className="text-link" onClick={()=>void refresh()}>Try loading again</button></div>}
     {notice&&<div className="evidence-alert evidence-success"><CheckCircle2 size={16}/>{notice}</div>}
     {inbox && !isEmail && <label className="field-wrap"><span className="field-label">Conversation</span><select className="field" value={contactFilter} disabled={sendingWhatsApp} onChange={event=>{const id=event.target.value;++messageRequest.current;setContactFilter(id);setWhatsappContactId(id);setWhatsappText('');setMessages([]);setNextBefore(null);setLoadingEarlier(false);setReplyWindow(undefined);setLoading(true);setError('');setHistoryError('');setNotice('');}}><option value="">All conversations</option>{Array.from(contactOptions.values()).map(contact=><option key={contact.id} value={contact.id}>{contact.display_name || contact.external_contact_id.replace(/^wa:/,'+')}</option>)}</select></label>}
     {inbox && !isEmail && !canSendWhatsApp && <p className="muted">You can read messages. Replies aren’t available with your current access or connection.</p>}
     {isEmail && <div className="form-stack"><p className="muted">{inbox?.lastSyncAt ? 'Last synced '+new Date(inbox.lastSyncAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Not synced yet'}.</p>
-      {gmailFeedback && <p role={['access','unconfirmed'].includes(gmailFeedback.kind)?'alert':'status'}>
+      {gmailFeedback && gmailFeedback.kind!=='sign-in' && <div role={['access','unconfirmed'].includes(gmailFeedback.kind)?'alert':'status'}>
         {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<ConnectTool label="Fix Gmail" provider="GOOGLE_WORKSPACE"/>}
-      </p>}
+      </div>}
+      {(gmailFeedback?.kind==='sign-in' || (!gmailFeedback && inbox?.signInNeeded)) && <div role="alert" className="google-sign-in-again"><p><AlertCircle size={18} aria-hidden="true"/>
+        <span>{canManage?signInMessage:'New email isn’t coming in. The owner needs to sign in to Google again. Email already here is safe.'}</span></p>
+        {canManage&&<ConnectTool label="Sign in to Google again" provider="GOOGLE_WORKSPACE" signIn className="button button-dark"/>}</div>}
       <label className="field-wrap"><span className="field-label">Search email</span><input className="field" value={emailQuery} onChange={event=>setEmailQuery(event.target.value)}/></label></div>}
     {isEmail&&scope&&connectionId&&inbox?.canReply&&permissions.includes('communication.send')&&<GmailCompose scope={scope} connectionId={connectionId} onSent={loadMessages}/>}
-    {isEmail&&!inbox?.canReply&&<p className="muted">Reading is available. Sending needs separate Gmail permission from your organisation.</p>}
+    {isEmail&&!inbox?.canReply&&!inbox?.signInNeeded&&<p className="muted">You can read email here. Replying from Enerlectra isn’t turned on, so reply in Gmail.</p>}
     {isEmail&&scope&&connectionId&&permissions.includes('customer.read')&&<GmailOwnerRoutingCues key={scope.organizationId+':'+connectionId} organizationId={scope.organizationId} connectionId={connectionId} lastSyncAt={inbox?.lastSyncAt}/>}
     <div className="communication-layout">
       <div className="communication-main">

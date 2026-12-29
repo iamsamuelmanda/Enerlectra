@@ -135,7 +135,10 @@ test('live read opens any visible tab, first by default, with more rows on reque
  const first=await readLiveSheetsPickerTab(config,input,book.fetch);
  assert.deepEqual(first.tabs.map(t=>t.title),['Panels','Batteries']);
  assert.equal(first.tab.title,'Panels');assert.deepEqual(first.values,[['Item'],['450W panel']]);
- assert.equal(first.rowEnd,200);assert.equal(first.columnEnd,52);assert.equal(first.more,true);
+ assert.equal(first.rowEnd,200);assert.equal(first.columnEnd,52);
+ assert.equal(first.more,false,'hundreds of empty rows are not more rows to show');
+ const long=workbook({'5:0:0':'Item','5:450:0':'Far below'});
+ assert.equal((await readLiveSheetsPickerTab(config,input,long.fetch)).more,true,'a row after a gap is never hidden');
  const second=await readLiveSheetsPickerTab(config,{...input,sheetId:6},book.fetch);
  assert.deepEqual(second.values,[['Battery']]);assert.equal(second.rowEnd,10);assert.equal(second.more,false);
  assert.equal((await readLiveSheetsPickerTab(config,{...input,rows:5000},book.fetch)).rowEnd,2000);

@@ -153,10 +153,10 @@ export default function HomeMorningBrief({
   const hasBusinessOverview = roleMode === 'OWNER_OPERATOR' || roleMode === 'OPS_LEAD';
   const summaryParts: string[] = [];
   if (hasBusinessOverview && summary && typeof summary === 'object') {
-    if (typeof summary.openSituations === 'number' && Number.isFinite(summary.openSituations) && summary.openSituations >= 0) {
+    if (typeof summary.openSituations === 'number' && Number.isFinite(summary.openSituations) && summary.openSituations > 0) {
       summaryParts.push(`${summary.openSituations} open issue${summary.openSituations === 1 ? '' : 's'}`);
     }
-    if (typeof summary.activeWork === 'number' && Number.isFinite(summary.activeWork) && summary.activeWork >= 0) {
+    if (typeof summary.activeWork === 'number' && Number.isFinite(summary.activeWork) && summary.activeWork > 0) {
       summaryParts.push(`${summary.activeWork} active task${summary.activeWork === 1 ? '' : 's'}`);
     }
   }

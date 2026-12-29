@@ -1,3 +1,4 @@
+import { GOOGLE_SIGN_IN_AGAIN_CODES } from './googleSignIn.js';
 import { decryptConnectorCredentials } from './integrationCredentialVault.js';
 import { googleWorkspaceAdapter } from './googleWorkspaceAdapter.js';
 
@@ -72,7 +73,8 @@ async function accessToken(ciphertext: string): Promise<string> {
   try { current = decryptConnectorCredentials(ciphertext); } catch { throw new CalendarError('CALENDAR_SIGN_IN_AGAIN', 409); }
   if (typeof current.access_token === 'string' && current.access_token && (!current.expires_at || current.expires_at > Date.now() + 30000)) return current.access_token;
   const next = await googleWorkspaceAdapter.refreshCredentials(JSON.stringify(current));
-  if (next.status !== 'CONNECTED') throw new CalendarError('CALENDAR_SIGN_IN_AGAIN', 409);
+  if (next.status !== 'CONNECTED') throw GOOGLE_SIGN_IN_AGAIN_CODES.has(next.reasonCode)
+    ? new CalendarError('CALENDAR_SIGN_IN_AGAIN', 409) : new CalendarError('CALENDAR_UNAVAILABLE', 503);
   return String(JSON.parse(next.credentialRef).access_token);
 }
 

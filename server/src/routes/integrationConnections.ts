@@ -1,3 +1,4 @@
+import { GOOGLE_SIGN_IN_AGAIN_CODES } from '../services/googleSignIn.js';
 import { GMAIL_SEND_SCOPE, GMAIL_READ_SCOPE, gmailSendingEnabled } from '../services/gmailOutbound.js';
 import {GOOGLE_SHEETS_READ_SCOPE,googleSheetsEnabled,parseGoogleSheetsRange,sheetsSelection,succeededSheetsSelection,sheetsSnapshotId} from '../services/googleSheetsRange.js';
 import { providerAuthorizationMissing } from '../services/workspaceCapabilityDiscovery.js';
@@ -702,7 +703,9 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const gmailSendRequested = pending.gmail_send_requested===true;
       // First sign-in asks for everything at once. Whatever the person leaves unticked in Google simply stays off;
       // reading Gmail is the only part required. Adding access later must keep the account and what it already allows.
-      const addingAccess = Boolean(existingSubject);
+      // When Google ended the old permission, coming back is a fresh sign-in, not adding to what is already allowed.
+      const signingInAgain = previousSyncStatus === 'ERROR';
+      const addingAccess = Boolean(existingSubject) && !signingInAgain;
       const calendarRequested = pending.calendar_requested === true;
       const sendingAllowed = gmailSendRequested && gmailSendingEnabled(state.organizationId) && auth.providerIdentity.emailVerified===true &&
         Boolean(auth.providerIdentity.email) && [GMAIL_SEND_SCOPE,GMAIL_READ_SCOPE].every(scope => auth.grantedScopes.includes(scope));
@@ -731,7 +734,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const { data: consumed, error } = await serviceDb.from('integration_connections').update({
         credential_ciphertext: encryptConnectorCredentials(JSON.parse(auth.credentialRef)),
         configuration: { ...restConfiguration, ...(sendingAllowed?{gmail_send_authorized_subject:auth.providerIdentity.subject}:{}), ...(state.attemptId ? { latest_google_oauth_attempt: { attempt_id: state.attemptId, actor_id: state.actorId } } : {}), provider_identity: { subject: auth.providerIdentity.subject, ...(auth.providerIdentity.email ? { email: auth.providerIdentity.email } : {}), ...(typeof auth.providerIdentity.emailVerified === 'boolean' ? { email_verified: auth.providerIdentity.emailVerified } : {}) }, granted_provider_scopes: auth.grantedScopes, authorized_at: new Date().toISOString() },
-        ...((sheetsRequested || (addingAccess && (gmailSendRequested || calendarRequested))) && previousSyncStatus ? {} : { sync_status: 'CONNECTED', last_error_code: null }),
+        ...((sheetsRequested || (addingAccess && (gmailSendRequested || calendarRequested))) && previousSyncStatus && !signingInAgain ? {} : { sync_status: 'CONNECTED', last_error_code: null }),
         updated_at: new Date().toISOString(),
       }).eq('id', state.connectionId).eq('organization_id', state.organizationId).eq('provider_key', 'GOOGLE_WORKSPACE').eq('status', 'ACTIVE')
               .eq('configuration->pending_google_oauth->>nonce', String(state.nonce))
@@ -741,7 +744,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       // Adding Sheets access does not run Gmail or import new records. The first Sheets
       // read needs a deliberate, identity-bound, bounded range selected by the user.
       if (addingAccess && (gmailSendRequested || calendarRequested)) return res.json({connected:true,syncStatus:previousSyncStatus??'CONNECTED'});
-      if (sheetsRequested) return res.json({ connected: true, syncStatus: previousSyncStatus ?? 'CONNECTED', sheetsRangeRequired: true });
+      if (sheetsRequested && !signingInAgain) return res.json({ connected: true, syncStatus: previousSyncStatus ?? 'CONNECTED', sheetsRangeRequired: true });
       let initialSync: Awaited<ReturnType<typeof syncIntegrationConnection>> | null = null;
       try {
         initialSync = await syncIntegrationConnection(serviceDb, state.connectionId, { GOOGLE_WORKSPACE: googleWorkspaceAdapter }, { pageSize: 25, maxPagesPerResource: 1, resourceKey: 'gmail_messages' });
@@ -908,7 +911,9 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
     } catch (error) {
       const code = error instanceof Error && /^[A-Z0-9_]{3,80}$/.test(error.message) ? error.message : 'INTEGRATION_SYNC_FAILED';
       if (code === 'GMAIL_SYNC_IN_PROGRESS') return res.status(409).json({ error: 'Gmail is already being checked.', code });
-      return res.status(502).json({ error: 'Integration sync failed', code });
+      console.warn('[integrations] sync did not finish', { code });
+      if (GOOGLE_SIGN_IN_AGAIN_CODES.has(code)) return res.status(409).json({ error: 'Google needs you to sign in again.', code });
+      return res.status(502).json({ error: 'New messages couldn’t be checked. Try again in a moment.', code });
     }
   });
 

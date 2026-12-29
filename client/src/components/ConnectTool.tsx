@@ -8,7 +8,7 @@ import { conversationScope } from './CustomerConversation';
 const ConnectionsCenter = lazy(() => import('./ConnectionsCenter'));
 
 /** The same steps as Settings › Connections, opened inside whatever screen the person is on. */
-function ConnectPanel({ provider, onClose, onConnected }: { provider?: ConnectProvider; onClose: () => void; onConnected: (name: string) => void }) {
+function ConnectPanel({ provider, signIn, onClose, onConnected }: { provider?: ConnectProvider; signIn?: boolean; onClose: () => void; onConnected: (name: string) => void }) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [scope, setScope] = useState<ApiWriteScope | null>(null);
@@ -30,7 +30,7 @@ function ConnectPanel({ provider, onClose, onConnected }: { provider?: ConnectPr
     <div className="button-row"><button type="button" className="button button-light" onClick={onClose}>Close</button></div>
     {failed && <p role="alert">Sign in again to connect a tool.</p>}
     {scope?.userId && scope.organizationId && <Suspense fallback={<p role="status">Loading…</p>}>
-      <ConnectionsCenter canManage userId={scope.userId} organizationId={scope.organizationId} provider={provider} returnTo={here}
+      <ConnectionsCenter canManage userId={scope.userId} organizationId={scope.organizationId} provider={provider} returnTo={here} signIn={signIn}
         onConnectionsChanged={changed} onConnected={finished}
         onOpenWhatsApp={openMessages('whatsapp.inbox')} onOpenGoogleReader={openMessages('google.gmail')} />
     </Suspense>}
@@ -38,12 +38,12 @@ function ConnectPanel({ provider, onClose, onConnected }: { provider?: ConnectPr
 }
 
 /** Connect or fix a tool where the person already is. */
-export default function ConnectTool({ label, provider, className = 'button button-light' }: { label: string; provider?: ConnectProvider; className?: string }) {
+export default function ConnectTool({ label, provider, signIn, className = 'button button-light' }: { label: string; provider?: ConnectProvider; /** Go straight to Google when it only needs a new sign-in. */ signIn?: boolean; className?: string }) {
   const [open, setOpen] = useState(false);
   const [connected, setConnected] = useState('');
   const close = useCallback(() => setOpen(false), []);
   const finished = useCallback((name: string) => { setConnected(name); setOpen(false); }, []);
-  if (open) return <ConnectPanel provider={provider} onClose={close} onConnected={finished} />;
+  if (open) return <ConnectPanel provider={provider} signIn={signIn} onClose={close} onConnected={finished} />;
   return <>{connected && <p role="status">{connected} is connected.</p>}<button type="button" className={className} onClick={() => { setConnected(''); setOpen(true); }}><Plug size={16} aria-hidden="true" /> {label}</button></>;
 }
 

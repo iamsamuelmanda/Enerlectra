@@ -1,3 +1,4 @@
+import { fitEllieContext } from '../enerlectra-core/src/ai/ellie.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {NATIVE_RECORD_DOMAINS} from '../server/src/services/nativeRecordDomains.ts';
@@ -290,4 +291,23 @@ test('an overdue record older than the newest ten still reaches Ellie, and a fai
  assert.deepEqual(second.settled.slice(0,2),['status','in']);assert.match(second.settled[2],/CLOSED/);assert.doesNotMatch(second.settled[2],/OPEN|IN_PROGRESS/);
  const failed=await loadNativeOperationalEvidence(overdueDatabase({message:'unavailable'}),org,['customer.read'],['CUSTOMER_SUPPORT']);
  assert.equal(failed.evidence.length,10);assert.ok(failed.coverage.some(item=>item.sourceKey==='CUSTOMER_SUPPORT'&&item.visibility==='VISIBLE'));
+});
+
+test('an overdue record survives when the context is shortened for a small model window',async()=>{
+ const db=database();
+ for(const definition of Object.values(NATIVE_RECORD_DOMAINS)){
+  const row=db.rows[definition.table][0];
+  db.rows[definition.table]=Array.from({length:10},(_,index)=>({...row,id:row.id+'-'+index}));
+ }
+ Object.assign(db.rows.customer_support_cases[1],{title:'Paid, no token yet',due_at:'2026-12-16T00:00:00Z'});
+ Object.assign(db.rows.customer_support_cases[2],{status:'CLOSED',due_at:'2026-12-10T00:00:00Z'});
+ const result=await loadNativeOperationalEvidence(db,org,permissions,keys);
+ const full=JSON.stringify(context(result));
+ assert.ok(full.length>50000,'the case being tested is a context that has to be shortened');
+ const fitted=JSON.parse(fitEllieContext(full,50000)).operationalDigest.nativeEvidence;
+ assert.ok(fitted.length<result.evidence.length);
+ assert.equal(fitted[0].metadata.recordId,'CUSTOMER_SUPPORT-record-1');
+ assert.ok(new Set(fitted.map(item=>item.metadata.sourceKey)).size>=Math.min(fitted.length-1,14),'the other work areas are still represented');
+ assert.equal(result.evidence.filter(item=>item.metadata.status==='CLOSED').length,1);
+ assert.notEqual(result.evidence[1].metadata.status,'CLOSED','a settled record is not treated as overdue');
 });

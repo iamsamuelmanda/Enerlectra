@@ -275,7 +275,7 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
    {canEdit&&(newTab?<form className="sheets-app-newrow" aria-label="New tab" onSubmit={e=>{e.preventDefault();void createTab();}}>
     <label>Tab name<input required maxLength={100} value={newTab.title} disabled={Boolean(busy)} onChange={e=>setNewTab({...newTab,title:e.target.value})}/></label>
     <div className="sheets-app-newrow-actions"><button type="submit" className="button" disabled={Boolean(busy)}>Create tab</button><button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>setNewTab(null)}>Cancel</button></div>
-   </form>:<button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>setNewTab({title:'',requestId:crypto.randomUUID()})}><Plus size={15} aria-hidden="true"/>New tab</button>)}
+   </form>:null)}
    <p className="sheets-app-meta">{canEdit?'Live from Google Sheets. Select a cell to change it.':'Live from Google Sheets.'}
     {readAt&&<> Read at {new Date(readAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}.</>}</p>
    <label className="sheets-app-search"><Search size={16} aria-hidden="true"/><input aria-label="Find in this spreadsheet" placeholder="Find a name, amount or record" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -295,14 +295,14 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
        </td>;})}
      </tr>;})}</tbody></table>
    </div>}
-   {!!values.length&&!matchingRows.length&&search.trim()&&<p role="status">No matching records in the loaded rows.</p>}
+   {values.length===1&&!sheet.more&&<p role="status">{canEdit?'No rows yet. Add the first one below.':'No rows yet.'}</p>}
+   {values.length>1&&!matchingRows.length&&search.trim()&&<p role="status">No matching records in the loaded rows.</p>}
    {canEdit&&(newColumn!==null?<form className="sheets-app-newrow" aria-label="Add column" onSubmit={async e=>{
      e.preventDefault();if(!newColumn.trim())return;const column=values.length?width:0;
      if(await write(0,column,[newColumn.trim()],['']))setNewColumn(null);
     }}><label>Column name<input required maxLength={100} value={newColumn} onChange={e=>setNewColumn(e.target.value)}/></label>
     <div className="sheets-app-newrow-actions"><button className="button" type="submit" disabled={Boolean(busy)}>Save column</button><button type="button" className="button button-light" onClick={()=>setNewColumn(null)}>Cancel</button></div></form>:
-    <button type="button" className="button button-light" disabled={Boolean(busy)||(values.length>0&&width>=sheet.columnEnd)} onClick={()=>setNewColumn('')}><Plus size={15} aria-hidden="true"/>Add a column</button>)}
-   {sheet.more&&<button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>void openFile(sheet.id,sheet.tab.id,sheet.rowEnd+200)}>Show more rows</button>}
+    null)}
    {canEdit&&values.length>0&&width>0&&(newRow?<form className="sheets-app-newrow" aria-label="New row" onSubmit={async e=>{
      e.preventDefault();
      if(await write(nextRow,0,newRow,newRow.map(()=>'')))setNewRow(null);
@@ -313,9 +313,15 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
       <button type="button" className="button button-light" onClick={()=>setNewRow(null)}><X size={15} aria-hidden="true"/>Cancel</button>
      </div>
     </form>:
-    <button type="button" className="button button-light" disabled={Boolean(busy)||tabFull||sheet.more}
-     title={tabFull?'This tab has no empty rows left.':sheet.more?'Show all rows first.':undefined}
-     onClick={()=>setNewRow(Array.from({length:width},()=>''))}><Plus size={15} aria-hidden="true"/>Add a row</button>)}
+    null)}
+   <div className="sheets-app-actions">
+    {canEdit&&values.length>0&&!newRow&&<button type="button" className="button button-dark" disabled={Boolean(busy)||tabFull||sheet.more}
+     onClick={()=>setNewRow(Array.from({length:width},()=>''))}><Plus size={15} aria-hidden="true"/>Add a row</button>}
+    {sheet.more&&<button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>void openFile(sheet.id,sheet.tab.id,sheet.rowEnd+200)}>Show more rows</button>}
+    {canEdit&&newColumn===null&&<button type="button" className="button button-light" disabled={Boolean(busy)||(values.length>0&&width>=sheet.columnEnd)} onClick={()=>setNewColumn('')}><Plus size={15} aria-hidden="true"/>Add a column</button>}
+    {canEdit&&!newTab&&<button type="button" className="button button-light" disabled={Boolean(busy)} onClick={()=>setNewTab({title:'',requestId:crypto.randomUUID()})}><Plus size={15} aria-hidden="true"/>New tab</button>}
+   </div>
+   {canEdit&&values.length>0&&(sheet.more||tabFull)&&<p className="sheets-app-meta">{sheet.more?'To add a row, show all the rows first.':'This tab has no empty rows left.'}</p>}
   </section>}
   {canManage&&status?.authorized&&error&&<button type="button" className="text-link" disabled={Boolean(busy)} onClick={()=>void authorize()}>Reconnect Google Sheets</button>}
  </section>;

@@ -101,7 +101,20 @@ try {
     await page.getByRole('button',{name:'Manage Google'}).click();
     const googleRow=page.locator('article.connection-row').filter({hasText:'Field support Gmail'});
     await googleRow.getByRole('button',{name:'Open Gmail',exact:true}).waitFor();
-    for(const name of ['Review Google access','Sync Gmail','Recent activity','Review linked records','Pause','Disconnect']){
+    assert.equal(await googleRow.getByRole('button',{name:'Sign in to Google again'}).count(),0);
+    const well=google;
+    google={...google,sync_status:'ERROR',last_error_code:'GOOGLE_REFRESH_FAILED'};
+    await page.goto(origin+'/workspace/settings/connections',{waitUntil:'domcontentloaded'});
+    await page.getByRole('button',{name:/^(Manage|Fix) Google$/}).click();
+    await googleRow.getByRole('button',{name:'Sign in to Google again',exact:true}).waitFor();
+    await googleRow.getByText('new email isn’t coming in',{exact:false}).waitFor();
+    assert.equal(await page.getByText('Gmail ready',{exact:false}).count(),0,'A broken account is never called ready');
+    if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/connection-sign-in-'+page.viewportSize().width+'.png'});
+    google=well;
+    await page.goto(origin+'/workspace/settings/connections',{waitUntil:'domcontentloaded'});
+    await page.getByRole('button',{name:/^(Manage|Fix) Google$/}).click();
+    await googleRow.getByRole('button',{name:'Open Gmail',exact:true}).waitFor();
+    for(const name of ['Review Google access','Recent activity','Review linked records','Pause','Disconnect']){
       assert.equal(await googleRow.getByRole('button',{name,exact:true}).count(),0);
     }
     await googleRow.getByText('Manage connection',{exact:true}).click();
