@@ -61,7 +61,7 @@ try{for(const width of [390,1280]){
  assert.equal(await page.getByLabel('Proof *').inputValue(),'Photo 3');
  await save.click();
  // The tester is told why they cannot accept, instead of being refused after filling in a form.
- await page.getByRole('heading',{name:'Someone else needs to accept this'}).waitFor();
+ await page.getByRole('heading',{name:'You ran these checks yourself'}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Accept commissioning run'}).count(),0);
  assert.deepEqual(moves.map(move=>move.status),['REQUIRES_RETEST']);
  assert.equal(saves.length,2);assert.deepEqual(saves[0],saves[1]);
@@ -70,7 +70,7 @@ try{for(const width of [390,1280]){
  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/accept-'+width+'.png',fullPage:true});
  acceptance='ALLOWED';await page.reload();
  await page.getByRole('button',{name:'Accept commissioning run'}).waitFor();
- assert.equal(await page.getByRole('heading',{name:'Someone else needs to accept this'}).count(),0);
+ assert.equal(await page.getByRole('heading',{name:'You ran these checks yourself'}).count(),0);
  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  await context.close();console.log('Commissioning retest and acceptance checks passed at '+width+'px');
 }}finally{await browser.close();}

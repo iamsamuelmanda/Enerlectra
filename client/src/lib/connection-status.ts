@@ -129,9 +129,9 @@ export function gmailSetupRequired(connection: { missingRequirements: string[]; 
 
 export function connectedReaderError(error: unknown): string {
   if ((error as { code?: unknown } | null)?.code === 'INTEGRATION_CREDENTIALS_MISSING') {
-    return 'Finish Google sign-in in Connected tools before syncing messages.';
+    return 'Finish Google sign-in in Settings, Connections, before getting messages.';
   }
-  return 'Could not load messages. Check the connection in Connected tools, then try again.';
+  return 'Could not load messages. Check it in Settings, Connections, then try again.';
 }
 
 /** Received history remains readable while an authorized import is pending or degraded. */

@@ -32,7 +32,7 @@ export function ConnectedAppsSettings() {
   if (failed || !apps) return null; // The tools above still work; this section appears once it loads.
   return <section className="connected-apps panel" aria-labelledby="connected-apps-title">
     <div className="connections-catalogue-heading"><h2 id="connected-apps-title">Apps connected by MCP address</h2>
-      <p className="muted">Connect an app with its address and key, then choose which of its tools your team may use. They appear in Connected tools on Home. Tools that only look things up can be used by Ellie too.</p></div>
+      <p className="muted">Connect an app with its address and key, then choose which of its tools your team may use. They appear under Tools on Home. Tools that only look things up can be used by Ellie too.</p></div>
     {apps.map((app) => <article className="connected-app" key={app.id} aria-label={app.name}>
       <div className="connected-app-head"><div><strong>{app.name}</strong><p className="muted">{app.url}{app.status === 'ERROR' && app.lastError ? ' · ' + app.lastError : ''}</p></div>
         <div className="button-row">

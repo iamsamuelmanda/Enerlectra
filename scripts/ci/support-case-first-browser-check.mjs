@@ -306,7 +306,7 @@ try {
     const bookVisit=page.getByRole('button',{name:'Book a visit',exact:true});
     const newVisit=page.getByRole('form',{name:'Book a visit',exact:true});
     assert.equal(await newVisit.count(),0);
-    assert.equal(await page.getByText('Separate job',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Add another job',{exact:true}).count(),0);
     await bookVisit.click();
     const visitPurpose=newVisit.getByLabel(/Visit purpose/);
     assert.equal(await visitPurpose.evaluate(el=>document.activeElement===el),true);
@@ -440,7 +440,7 @@ try {
     await page.getByText('Saved supplier payment',{exact:true}).waitFor();
     const paymentForm=page.getByRole('form',{name:'Start payment check',exact:true});
     assert.equal(await paymentForm.count(),0);
-    assert.equal(await page.getByText('Separate job',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Add another job',{exact:true}).count(),0);
 
     await page.getByRole('button',{name:'View details',exact:true}).click();
     const paymentView=page.getByRole('region',{name:'Payment reconciliation'});

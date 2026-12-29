@@ -116,7 +116,7 @@ export const CONNECTOR_PLUGINS: readonly ConnectorPlugin[] = [
     adds: 'See your business calendar next to your visits, add events, and put a visit on the calendar.',
     setup: 'ONE_TAP', status: 'AVAILABLE', steps: ['Sign in with Google and allow calendar access.'], whoPays: 'Free.' },
   { key: 'mcp-app', providerKey: 'MCP_APP', name: 'Any app with an MCP address', jobs: ['OTHER_APPS'],
-    adds: 'Its tools appear in Connected tools on Home, and Ellie can use the ones that only look things up. Every tool starts off; you choose.',
+    adds: 'Its tools appear under Tools on Home, and Ellie can use the ones that only look things up. Every tool starts off; you choose.',
     setup: 'WITH_HELP', status: 'AVAILABLE',
     steps: ['Ask the app’s provider for its MCP address and a key.', 'Add them here; Enerlectra checks the app answers.', 'Switch on the tools your team may use.'],
     whoPays: 'Free in Enerlectra. Your account with that app stays as it is.' },

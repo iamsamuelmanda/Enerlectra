@@ -196,10 +196,10 @@ export default function StockOperations({ permissions, products, locations, faul
 
     <section className="native-capability-section">
       <header><div><div className="eyebrow">PROCUREMENT</div><h2>Buying from suppliers</h2></div><span className="muted">{orders.filter(order => ['ORDERED', 'PARTLY_RECEIVED'].includes(order.status)).length} on order</span></header>
-      <p className="muted">Ordering needs purchasing access. Receiving against an order is done by whoever keeps the stock.</p>
+      <p className="muted">{canOrder ? 'Order from a supplier, then receive the goods here when they arrive.' : 'Receive goods here when they arrive. Someone who can buy for the business places the orders.'}</p>
       {orders.length === 0 ? <p className="muted">No purchase orders yet.</p> : <div className="native-record-list">{orders.map(order => <article key={order.id} style={{ flexWrap: 'wrap' }}>
         <div className="native-record-copy" style={{ flex: '1 1 240px', minWidth: 0 }}><b>{order.po_number} · {order.supplierName || 'Supplier'}</b>
-          <small>{orderStatus[order.status]} · {order.currency} {Number(order.total).toLocaleString()}{order.expected_on ? ' · expected ' + new Date(order.expected_on).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</small>
+          <small>{orderStatus[order.status]} · {Number(order.total) > 0 ? order.currency + ' ' + Number(order.total).toLocaleString() : 'no price yet'}{order.expected_on ? ' · expected ' + new Date(order.expected_on).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</small>
           <small>{order.lines.map(line => productName(line.product_id) + ' ' + Number(line.quantity_received) + '/' + Number(line.quantity_ordered)).join(' · ')}</small>
           {order.notes && <small>{order.notes}</small>}
           {order.closed_reason && <small>{order.closed_reason}</small>}

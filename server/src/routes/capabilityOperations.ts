@@ -101,6 +101,8 @@ function validPaymentAmount(value:unknown, allowZero=false):value is number {
   && (allowZero ? value>=0 : value>0) && value<1e12
   && Number(value.toFixed(2))===value;
 }
+// The same role words the Team page uses.
+const TEAM_ROLE_WORDS:Record<string,string>={Operator:'Operations coordinator',Technician:'Field technician',Finance:'Finance & collections'};
 export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb:SupabaseClient){
  const router=Router(),resolver=createTenantContextResolver(authDb);
  router.use('/contracts/:contractId/payment-terms',createContractPaymentsRouter(authDb,serviceDb));
@@ -467,7 +469,8 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
     const roles=(row.membership_roles??[]) as {is_primary:boolean;roles:{name?:string}|null}[];
     const role=roles.find(binding=>binding.is_primary)?.roles?.name??
       roles.map(binding=>binding.roles?.name).filter((name):name is string=>!!name).sort()[0]??'';
-    return {actorId:row.actor_id,name,role,email,label:role?name+' · '+role:name};
+    const shownRole=TEAM_ROLE_WORDS[role]??role;
+    return {actorId:row.actor_id,name,role,email,label:shownRole?name+' · '+shownRole:name};
   });
   const seen=new Map<string,number>();for(const m of members)seen.set(m.label,(seen.get(m.label)??0)+1);
   for(const m of members)if((seen.get(m.label)??0)>1&&m.email&&m.name!==m.email)m.label=m.label+' · '+m.email;
@@ -1442,7 +1445,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
     .order('performed_at', {ascending:false}).order('id', {ascending:false}).range((page-1)*20, page*20-1);
    if (result.error) throw result.error;
    // Say before the form is filled in that the person who ran the tests cannot accept them.
-   let acceptance: 'ALLOWED' | 'SOMEONE_ELSE' | null = null;
+   let acceptance: 'ALLOWED' | 'SOMEONE_ELSE' | 'OWNER' | null = run.data.status === 'PASSED' ? 'OWNER' : null;
    if (run.data.status === 'PASSED' && tenant.permissions.includes('organization.manage')) {
     const own = await serviceDb.from('commissioning_test_results').select('id')
      .eq('organization_id', tenant.organizationId).eq('commissioning_run_id', req.params.id).eq('performed_by', tenant.actorId).limit(1);

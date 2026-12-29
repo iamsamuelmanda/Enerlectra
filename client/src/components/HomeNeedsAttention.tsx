@@ -135,7 +135,7 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
     })}</ul>}
     {loading && <p role="status" className="home-facelift-note">Checking what needs your attention…</p>}
     {failed.length > 0 && <p role="alert" className="home-facelift-note">Could not check {failed.map(key => feeds[key].label).join(', ')}. <button type="button" className="home-facelift-text-button" onClick={retryFailed}>Try again</button></p>}
-    {!loading && !failed.length && !availableRows.length && !more.length && <div className="cp-clear-state"><span className="cp-clear-mark" aria-hidden="true">{enabled ? '✓' : '–'}</span><p className="home-facelift-note">{enabled ? 'All caught up right now.' : 'Nothing assigned to your role here.'}</p></div>}
+    {!loading && !failed.length && !availableRows.length && !more.length && <div className="cp-clear-state"><span className="cp-clear-mark" aria-hidden="true">{enabled ? '✓' : '–'}</span><p className="home-facelift-note">{enabled ? 'Nothing is waiting on you right now.' : 'Nothing assigned to your role here.'}</p></div>}
     {otherAttentionAreas.length > 0 && <p className="home-facelift-note text-xs">More deadlines live inside Work areas below.</p>}
     {uniqueRows.length > initialLimit && <button type="button" className="home-facelift-text-button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Show fewer' : 'Show more'}</button>}
     {more.length > 0 && (expanded || uniqueRows.length <= initialLimit) && <ul className="home-facelift-source-links">{more.map(source => <li key={source.key}><Link to={source.href}>See more in {source.label}</Link></li>)}</ul>}

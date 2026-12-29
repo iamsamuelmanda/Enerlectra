@@ -15,3 +15,5 @@ export function onDay(item: { start: string; end: string; allDay: boolean }, key
   const start = dayKey(new Date(item.start)), end = dayKey(new Date(Math.max(Date.parse(item.start), Date.parse(item.end) - 1)));
   return start <= key && key <= end;
 }
+/** 2026-12-29 as people write it: 29 Dec 2026. */
+export const plainDay = (key: string) => /^\d{4}-\d{2}-\d{2}/.test(key) ? dayFrom(key.slice(0, 10)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : key;
