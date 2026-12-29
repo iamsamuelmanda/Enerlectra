@@ -98,7 +98,7 @@ export function scopeNativeCoverage(coverage:readonly EllieNativeCoverage[],evid
 }
 
 const settledFor=(key:unknown)=>key==='COMMISSIONING'?[...settledStatuses,'ACCEPTED']:settledStatuses;
-function isOverdue(item:EllieEvidence){
+export function isOverdue(item:EllieEvidence){
  const {dueAt,status,sourceKey}=item.metadata??{};
  return typeof dueAt==='string'&&Date.parse(dueAt)<Date.now()&&!settledFor(sourceKey).includes(String(status));
 }
