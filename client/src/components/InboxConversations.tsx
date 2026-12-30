@@ -122,9 +122,9 @@ export default function InboxConversations({ scope, permissions, emptyFallback, 
       const result = await apiGet<Partial<{ conversations: Conversation[]; newContacts: Conversation[]; syncWarnings: SyncWarning[]; smsMode: SmsMode }>>('/communications/conversations', scope);
       // One list, newest first: customers and new people together, like WhatsApp.
       const all = [...(Array.isArray(result?.conversations) ? result.conversations : []), ...(Array.isArray(result?.newContacts) ? result.newContacts : [])]
-        .filter((item) => !channel || item.channels.includes(channel))
+        .filter((item) => !channel || (item.channels[0] === channel && item.last.channel === channel))
         .sort((a, b) => Date.parse(b.last.at) - Date.parse(a.last.at));
-      setData({ conversations: all, syncWarnings: Array.isArray(result?.syncWarnings) ? result.syncWarnings : [], smsMode: result?.smsMode === 'CONNECTED' ? 'CONNECTED' : 'PHONE' });
+      setData({ conversations: all, syncWarnings: Array.isArray(result?.syncWarnings) ? result.syncWarnings.filter(warning => !channel || (channel === 'WHATSAPP' ? warning.kind === 'WHATSAPP_SYNC_PROBLEM' : warning.kind === 'SMS_PHONE_SILENT')) : [], smsMode: result?.smsMode === 'CONNECTED' ? 'CONNECTED' : 'PHONE' });
       setFailed(false);
     } catch { setFailed(true); }
   }, [scope, channel]);

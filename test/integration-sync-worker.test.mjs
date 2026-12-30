@@ -211,3 +211,34 @@ test('bounded Gmail import commits 25 messages and its continuation without fail
   persistError = false;
   await assert.rejects(() => syncIntegrationConnection(db, 'c1', { GOOGLE_WORKSPACE: adapter }, { pageSize: 25, maxPagesPerResource: 1 }), /CONNECTOR_SYNC_PAGE_BUDGET_EXCEEDED/);
 });
+
+test('Gmail scheduler rotates accounts, honors grants, slows idle or failed accounts, and skips expired credentials', async () => {
+  const {createGmailSyncCycle}=await import('../server/src/services/gmailSyncScheduler.ts');
+  const rows=Array.from({length:7},(_,index)=>({id:String(index+1),last_sync_at:null,last_error_code:index===4?'CREDENTIAL_REVOKED':null}));
+  let now=1000000;
+  const attempted=[], errors=[];
+  const db={from(table){
+    assert.equal(table,'integration_connections');
+    let after='';
+    const q={select(columns){assert.equal(columns,'id,last_sync_at,last_error_code');return q;},
+      eq(field,value){assert.ok([['provider_key','GOOGLE_WORKSPACE'],['status','ACTIVE'],['access_scopes->>read','true']].some(pair=>pair[0]===field&&pair[1]===value));return q;},
+      contains(field,value){assert.equal(field,'configuration');assert.deepEqual(value,{granted_provider_scopes:['https://www.googleapis.com/auth/gmail.readonly']});return q;},
+      not(field,operator,value){assert.deepEqual([field,operator,value],['credential_ciphertext','is',null]);return q;},
+      order(field){assert.equal(field,'id');return q;},
+      limit(limit){assert.equal(limit,5);return q;},
+      gt(field,id){assert.equal(field,'id');after=id;return q;},
+      then(resolve){resolve({data:rows.filter(row=>row.id>after).slice(0,5),error:null});}
+    };return q;
+  }};
+  const sync=async (_db,id,_adapter,options)=>{
+    attempted.push(id);
+    assert.deepEqual(options,{resourceKey:'gmail_messages',pageSize:25,maxPagesPerResource:1,automatic:true});
+    if(id==='2')throw new Error('PROVIDER_UNAVAILABLE');
+    return {recordsSeen:id==='1'?1:0};
+  };
+  const cycle=createGmailSyncCycle(db,error=>errors.push(error.message),sync,()=>now);
+  await cycle();assert.deepEqual(attempted,['1','2','3','4']);
+  now+=60000;await cycle();assert.deepEqual(attempted,['1','2','3','4','6','7']);
+  now+=60000;await cycle();assert.deepEqual(attempted,['1','2','3','4','6','7','1']);
+  assert.deepEqual(errors,['PROVIDER_UNAVAILABLE']);
+});
