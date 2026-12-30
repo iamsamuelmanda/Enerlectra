@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { CheckCircle2, Copy, KeyRound, Mic, MicOff, X } from 'lucide-react';
 import {
@@ -393,7 +394,7 @@ export default function QuickPaymentSheet({
                 ) : loadError ? (
                   <p className="quick-pay-error" role="alert">{loadError}</p>
                 ) : filteredAccounts.length === 0 ? (
-                  <p className="muted">No open PAYGo accounts found.</p>
+                  <p className="muted">No open PAYGo accounts found. This form is for PAYGo payments. For an invoice, open it in <Link to="/workspace/capabilities/SALES" onClick={onClose}>Quotes and invoices</Link>.</p>
                 ) : (
                   <div className="quick-pay-account-list" role="group" aria-label="Choose PAYGo account">
                     {filteredAccounts.slice(0, 6).map(acc => (

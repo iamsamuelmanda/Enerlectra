@@ -34,3 +34,17 @@ export function recommendedWorkAreas(models: readonly string[], offered: readonl
 export function workAreasAfterTurningOn(enabled: readonly string[], recommended: readonly string[]): string[] {
   return [...new Set([...enabled, ...recommended])];
 }
+
+/** A readable list of the chosen models. */
+export function modelNames(labels: readonly string[]): string {
+  return labels.length < 2 ? labels.join('') : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
+}
+
+/** The saved profile name holds 120 characters, and all six models together are longer than that. */
+export function profileNameForModels(labels: readonly string[], limit = 120): string {
+  for (let shown = labels.length; shown > 0; shown--) {
+    const name = shown === labels.length ? modelNames(labels) : `${labels.slice(0, shown).join(', ')} and ${labels.length - shown} more`;
+    if (name.length <= limit) return name;
+  }
+  return modelNames(labels).slice(0, limit);
+}
