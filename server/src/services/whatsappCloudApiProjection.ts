@@ -41,6 +41,7 @@ export async function persistWhatsAppCloudApiMessageProjection(db:SupabaseClient
   else if(['image','video','audio','document','sticker'].includes(type)) {
     content.mediaId=text(typedContent.id);content.mimeType=text(typedContent.mime_type);
     content.caption=text(typedContent.caption);content.filename=text(typedContent.filename);
+    content.sha256=text(typedContent.sha256);content.voice=type==='audio'&&typedContent.voice===true;
     textBody=text(typedContent.caption);
   } else if(type==='location') {
     content.latitude=typeof typedContent.latitude==='number'?typedContent.latitude:null;

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ApiRequestError, apiGet, apiPost, type ApiWriteScope } from '@/lib/api';
+import { ApiRequestError, apiGet, apiPost, apiSendWhatsAppMedia, type ApiWriteScope } from '@/lib/api';
+import { WhatsAppMessageMedia, WhatsAppAttachmentComposer } from './WhatsAppMedia';
+import type { Attachment } from '@/lib/whatsapp-media';
 import { listCustomers } from '@/lib/operational-api';
 
 /**
@@ -27,7 +29,7 @@ export type Conversation = {
 };
 type SyncWarning = { connectionId: string; kind: 'SMS_PHONE_SILENT' | 'WHATSAPP_SYNC_PROBLEM'; since: string | null };
 type Message = { id: string; channel: string; direction: 'INBOUND' | 'OUTBOUND'; text_body: string | null; delivery_status: string; occurred_at: string;
-  message_type?: string; content?: { latitude?: unknown; longitude?: unknown; name?: unknown; address?: unknown } | null };
+  message_type?: string; content?: { latitude?: unknown; longitude?: unknown; name?: unknown; address?: unknown; mediaId?: unknown; filename?: unknown; voice?: unknown } | null };
 /** What a message says, including a location the customer sent. */
 const messageText = (message: Message) => {
   if (message.text_body) return message.text_body;
@@ -35,6 +37,7 @@ const messageText = (message: Message) => {
     const place = [message.content?.name, message.content?.address].filter((part) => typeof part === 'string' && part.trim()).join(', ');
     return 'Sent a location' + (place ? ': ' + place : '') + '. You can use it as the site’s pin on the site.';
   }
+  if (['image','video','audio','document','sticker'].includes(message.message_type??'')) return '';
   return '(no text)';
 };
 
@@ -184,6 +187,10 @@ export function ConversationThread({ conversation, scope, permissions, smsMode, 
   const suggestion = useSmsSuggestion(channel === 'SMS' ? conversation.customerId : null, scope);
   const [text, setText] = useState(startingText);
   const [busy, setBusy] = useState(false);
+  const [attachment, setAttachment] = useState<Attachment|null>(null);
+  const [recording, setRecording] = useState(false);
+  const pendingMedia=useRef<{attachment:Attachment;caption:string;key:string}|null>(null);
+  const sendingMedia=useRef(false);
   const [error, setError] = useState('');
   // A send whose outcome is unknown is retried with the same key, so it can never go out twice.
   const pending = useRef<{ key: string; text: string } | null>(null);
@@ -213,7 +220,30 @@ export function ConversationThread({ conversation, scope, permissions, smsMode, 
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const body = text.trim();
-    if (!body || blocked) return;
+    if (blocked || recording || sendingMedia.current || busy) return;
+    if (channel==='WHATSAPP'&&attachment) {
+      const caption=attachment.kind==='audio'?'':body;
+      if(caption.length>1024){setError('Attachment captions must be at most 1,024 characters.');return;}
+      const same=pendingMedia.current?.attachment===attachment&&pendingMedia.current.caption===caption;
+      const key=same?pendingMedia.current!.key:crypto.randomUUID();
+      pendingMedia.current={attachment,caption,key};sendingMedia.current=true;setBusy(true);setError('');
+      try{
+        const result=await apiSendWhatsAppMedia<{message:{delivery_status:string}}>(attachment.file,{
+          contactId:conversation.replyContacts.WHATSAPP!,idempotencyKey:key,kind:attachment.kind,mimeType:attachment.mimeType,filename:attachment.file.name.slice(0,180),caption,voice:attachment.voice,
+        },scope);
+        const status=result.message.delivery_status;
+        if(status==='FAILED'){pendingMedia.current=null;setError('WhatsApp did not send the attachment. You can try again.');}
+        else if(status==='UNKNOWN'||status==='QUEUED'){setError('Attachment delivery is not confirmed yet. Check the conversation; trying this same file and caption again checks the same attempt.');}
+        else {pendingMedia.current=null;setAttachment(null);if(attachment.kind!=='audio')setText('');}
+        await load();void onChanged();
+      }catch(e){
+        if(e instanceof ApiRequestError&&e.confirmedNotSent)pendingMedia.current=null;
+        setError(e instanceof Error?e.message:'Could not confirm attachment status.');
+        await load();
+      }finally{sendingMedia.current=false;setBusy(false);}
+      return;
+    }
+    if (!body) return;
     setBusy(true); setError('');
     const reuse = pending.current && pending.current.text === body ? pending.current.key : null;
     const requestId = reuse ?? crypto.randomUUID();
@@ -245,16 +275,18 @@ export function ConversationThread({ conversation, scope, permissions, smsMode, 
     {failed && !messages && <p role="alert">Could not load this conversation. <button type="button" className="button button-light" onClick={() => void load()}>Try again</button></p>}
     {!messages && !failed && <p role="status">Loading…</p>}
     {messages && <ol className="inbox-messages">{messages.map((message) => <li key={message.id} className={message.direction === 'INBOUND' ? 'is-in' : 'is-out'}>
-      <p>{messageText(message)}</p>
+      {channel==='WHATSAPP'&&message.message_type&&['image','video','audio','document','sticker'].includes(message.message_type)&&<WhatsAppMessageMedia id={message.id} kind={message.message_type} mediaId={message.content?.mediaId} filename={message.content?.filename} voice={message.content?.voice} scope={scope}/>}
+      {messageText(message)&&<p>{messageText(message)}</p>}
       <small>{CHANNEL[message.channel] ?? message.channel} · {when(message.occurred_at)}{message.direction === 'OUTBOUND' ? ' · ' + (STATUS[message.delivery_status] ?? message.delivery_status) : ''}</small>
     </li>)}<li ref={endRef} className="chat-end" aria-hidden="true" /></ol>}
     {canSend && canReplyHere && fromPhone ? <PhoneSmsReply conversation={conversation} scope={scope} suggestion={suggestion} onSaved={async () => { await load(); void onChanged(); }} />
     : canSend && canReplyHere ? <form className="chat-reply" onSubmit={(event) => void send(event)}>
       {blocked ? <p className="muted chat-blocked">{blocked}</p> : <>
+        {channel==='WHATSAPP'&&messages!==null&&whatsappWindowOpen&&<WhatsAppAttachmentComposer attachment={attachment} onSelected={setAttachment} onRecording={setRecording} disabled={busy}/>}
         <textarea className="field" rows={2} aria-label={'Message by ' + CHANNEL[channel]} placeholder={'Message by ' + CHANNEL[channel]}
-          maxLength={channel === 'SMS' ? 459 : 4096} value={text} onChange={(event) => setText(event.target.value)}
+          maxLength={channel === 'SMS' ? 459 : 4096} disabled={recording||attachment?.kind==='audio'||busy} value={text} onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
-        <button className="button button-dark" disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send'}</button>
+        <button className="button button-dark" disabled={busy || recording || (!attachment&&!text.trim())}>{busy ? 'Sending…' : 'Send'}</button>
         {channel === 'SMS' && <SuggestButton suggestion={suggestion} text={text} setText={setText} />}
       </>}
       {suggestion.notice && <p className="muted chat-suggested">{suggestion.notice}</p>}

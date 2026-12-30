@@ -47,6 +47,8 @@ function messageContent(message: JsonObject): JsonObject {
     summary.mimeType = textValue(content.mime_type);
     summary.caption = textValue(content.caption);
     summary.filename = textValue(content.filename);
+    summary.sha256 = textValue(content.sha256);
+    summary.voice = type === 'audio' && content.voice === true;
   } else if (type === 'location') {
     summary.latitude = typeof content.latitude === 'number' ? content.latitude : null;
     summary.longitude = typeof content.longitude === 'number' ? content.longitude : null;
