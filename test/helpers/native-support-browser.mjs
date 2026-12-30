@@ -5,6 +5,7 @@ import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { assertTestDatabase } from '../support/test-database.mjs';
 
 const run = promisify(execFile);
 const fixture = fileURLToPath(new URL('../fixtures/native-support-browser/', import.meta.url));
@@ -112,7 +113,7 @@ export async function waitForWorkspaceSignInForm(page, origin) {
 }
 
 export async function openNativeSupportBrowser({ backend, organizationId, caseId, url, anon }) {
-  assert.equal(new URL(url).origin,'https://nbtsjtemfvnrnohmbzie.supabase.co');
+  assertTestDatabase(url);
   assert.equal(new URL(backend).hostname,'127.0.0.1');
   assert.ok(anon.startsWith('sb_publishable_') || JSON.parse(Buffer.from(anon.split('.')[1],'base64url').toString()).role==='anon',
     'Browser requires a public anon credential');

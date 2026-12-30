@@ -1,0 +1,6 @@
+{
+  "name": "enerlectra-isolated-test-stack",
+  "private": true,
+  "description": "Pinned Supabase command line for the throwaway signed-in test database.",
+  "dependencies": { "supabase": "3.8.0" }
+}

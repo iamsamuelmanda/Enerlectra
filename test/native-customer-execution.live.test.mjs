@@ -8,11 +8,12 @@ import {createClient} from '@supabase/supabase-js';
 import {createAgentStepHandlers} from '../server/src/services/agentRuntimeWorker.ts';
 import {createEllieActionAdapters} from '../server/src/services/agentActionAdapters.ts';
 import {finishAgentStep,releaseAgentRun} from '../server/src/services/agentRuntimeStore.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('native customer execution survives a lost response through the shared approval and receipt runtime without synthetic Work',{
  skip:process.env.REQUIRE_LIVE_INTEGRATION!=='true',
 },async()=>{
- const url=process.env.SUPABASE_TEST_URL;assert.equal(new URL(url).origin,'https://nbtsjtemfvnrnohmbzie.supabase.co');
+ const url=process.env.SUPABASE_TEST_URL;assertTestDatabase(url);
  const appApi=new URL(process.env.ONBOARDING_TEST_API_URL);
  assert.equal(appApi.hostname,'127.0.0.1');
  assert.equal(appApi.protocol,'http:');
