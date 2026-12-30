@@ -103,6 +103,8 @@ export function createGoogleSheetsPickerRouter(authDb:SupabaseClient,db:Supabase
   noStore(res);
   try {
    const scope=await context(req), attempt=randomUUID();
+   if(req.body?.dataUseNotice!=='google-workspace-data-use-v1')throw problem('SHEETS_PICKER_DATA_USE_NOTICE_REQUIRED');
+   const dataUseConsent={version:'google-workspace-data-use-v1',accepted_at:now(),actor_id:scope.actor};
    if(!frontendReturn(scope.connection,attempt,'returned'))throw problem('SHEETS_PICKER_NOT_ENABLED');
    const secret=randomBytes(32).toString('base64url');
    const consent=beginSheetsPickerGrant(getSheetsPickerConfig()!,secret,scope.subject);
@@ -111,7 +113,7 @@ export function createGoogleSheetsPickerRouter(authDb:SupabaseClient,db:Supabase
    await db.from(requests).delete().eq('organization_id',scope.org).eq('connection_id',scope.connection).lt('expires_at',now());
    const {error}=await db.from(requests).insert({id:attempt,purpose:'AUTH',status:'STARTED',organization_id:scope.org,
     connection_id:scope.connection,actor_id:scope.actor,google_subject:scope.subject,state_digest:digest(secret),
-    private_payload:encryptConnectorCredentials({verifier:consent.verifier,nonce:consent.nonce}),expires_at:expiry()});
+    private_payload:encryptConnectorCredentials({verifier:consent.verifier,nonce:consent.nonce,dataUseConsent}),expires_at:expiry()});
    if(error)throw problem('SHEETS_PICKER_STORAGE_UNAVAILABLE');
    return res.json({authorizationUrl:consent.authorizationUrl,attempt});
   }catch(error){return fail(res,error);}
@@ -151,7 +153,9 @@ export function createGoogleSheetsPickerRouter(authDb:SupabaseClient,db:Supabase
    if(claimError||!claim)throw problem('SHEETS_PICKER_INVALID_RETURN');
    const info=decryptConnectorCredentials(data.private_payload),version=randomUUID();
    if(typeof info.code!=='string'||typeof info.verifier!=='string'||typeof info.nonce!=='string')throw problem('SHEETS_PICKER_INVALID_RETURN');
-   const sealed=await finishSheetsPickerGrant(getSheetsPickerConfig()!,{code:info.code,nonce:info.nonce,verifier:info.verifier,
+   const grantConsent=info.dataUseConsent as {version?:string;actor_id?:string;accepted_at?:string}|undefined;
+   if(!grantConsent||grantConsent.version!=='google-workspace-data-use-v1'||grantConsent.actor_id!==scope.actor||typeof grantConsent.accepted_at!=='string')throw problem('SHEETS_PICKER_DATA_USE_NOTICE_REQUIRED');
+   const sealed=await finishSheetsPickerGrant(getSheetsPickerConfig()!,{code:info.code,nonce:info.nonce,verifier:info.verifier,dataUseConsent:grantConsent,
     binding:{org:scope.org,connection:scope.connection,subject:scope.subject,version}});
    const checked=await context(req);
    if(checked.subject!==scope.subject||checked.actor!==scope.actor)throw problem('SHEETS_PICKER_ACCESS_DENIED');

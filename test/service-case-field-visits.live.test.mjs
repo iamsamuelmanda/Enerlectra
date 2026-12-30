@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
 import {ORGANIZATION_CAPABILITY_KEYS} from '../server/src/services/organizationCapabilityRegistry.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 test('support and warranty cases arrange attributable field visits without duplicate execution or automatic case resolution',{skip:process.env.REQUIRE_LIVE_INTEGRATION!=='true'},async()=>{
- const url=process.env.SUPABASE_TEST_URL;assert.equal(new URL(url).hostname,'nbtsjtemfvnrnohmbzie.supabase.co');
+ const url=process.env.SUPABASE_TEST_URL;assertTestDatabase(url);
  const admin=createClient(url,process.env.SUPABASE_TEST_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}}),base=process.env.ONBOARDING_TEST_API_URL,users=[],orgs=[],sessions=[];
  async function request(w,path,method='GET',body,expected=200){const r=await fetch(base+'/api'+path,{method,headers:{Authorization:'Bearer '+w.token,'X-Organization-ID':w.org,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});const data=await r.json();assert.equal(r.status,expected,JSON.stringify(data));return data;}
  async function workspace(label){const email='ci-case-visits-'+crypto.randomUUID()+'@example.invalid',password='Visits!Aa9-'+crypto.randomUUID();const created=await admin.auth.admin.createUser({email,password,email_confirm:true});assert.ifError(created.error);users.push(created.data.user.id);const client=createClient(url,process.env.SUPABASE_TEST_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false}});sessions.push(client);const signed=await client.auth.signInWithPassword({email,password});assert.ifError(signed.error);const w={token:signed.data.session.access_token,org:'',email};const r=await request(w,'/onboarding/organizations','POST',{name:'CI Case visits '+label+' '+crypto.randomUUID(),intent:'OWNER'},201);w.org=r.organization.id;orgs.push(w.org);return w;}

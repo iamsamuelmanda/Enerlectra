@@ -5,18 +5,16 @@ import { createClient } from '@supabase/supabase-js';
 import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizationCapabilityRegistry.ts';
 import { openNativeSupportBrowser } from './helpers/native-support-browser.mjs';
 import { canRunProtectedPaymentCandidate } from './helpers/protected-payment-ci.mjs';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 const protectedCandidate = canRunProtectedPaymentCandidate(process.env);
 
 test('signed-in Peekaboo: no-token case, statement replay and reversal, real quote stock holds', {
   skip: !protectedCandidate, timeout: 600_000,
 }, async t => {
-  const origin = 'https://nbtsjtemfvnrnohmbzie.supabase.co';
   const local = 'http://127.0.0.1:4173';
   const url = process.env.SUPABASE_TEST_URL, anon = process.env.SUPABASE_TEST_ANON_KEY;
-  assert.equal(url, origin);
-  // The candidate job passes only the URL and keys to this suite; the URL above pins the project.
-  if (process.env.SUPABASE_TEST_PROJECT_REF) assert.equal(process.env.SUPABASE_TEST_PROJECT_REF, 'nbtsjtemfvnrnohmbzie');
+  assertTestDatabase(url);
   assert.equal(process.env.ONBOARDING_TEST_API_URL, local);
   const admin = createClient(url, process.env.SUPABASE_TEST_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const session = createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } });

@@ -1,6 +1,7 @@
 // server/src/middleware/auth.ts
 import { Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
+import { boundedFetch } from '../platform/supabase/bounded-fetch.js';
 
 if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
   throw new Error('Supabase configuration missing for auth middleware');
@@ -9,6 +10,7 @@ if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
 const supabase = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
+  { global: { fetch: boundedFetch } },
 );
 
 export const requireAuth = async (
@@ -29,6 +31,7 @@ export const requireAuth = async (
 
     const { data: { user }, error } = await supabase.auth.getUser(token);
 
+    if (error?.name === 'AuthRetryableFetchError') return res.status(503).json({ error: 'Your sign-in could not be checked just now. Try again.' });
     if (error || !user) {
       console.error('Token verification failed:', error?.message);
       return res.status(401).json({ error: 'Invalid or expired token' });

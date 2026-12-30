@@ -6,10 +6,11 @@ import './connection-catalogue.css';
 import { ArrowLeft, Plug, ShieldCheck, Play, Pause } from 'lucide-react';
 import LinkedRecordsReview from './LinkedRecordsReview';
 import GoogleSheetConnectionSetup from './GoogleSheetConnectionSetup';
+import GoogleDataUseConsent from './GoogleDataUseConsent';
 import EquipmentConnectionSetup from './EquipmentConnectionSetup';
 import PawapayConnectionPanel from './PawapayConnectionPanel';
 import { BusinessPhoneSetup, SmsConnectionSetup, WhatsAppTestNumberConnect } from './CustomerMessagingSettings';
-import ProviderIcon from '@/components/ProviderIcon';
+import ProviderIcon, { hasProviderLogo } from '@/components/ProviderIcon';
 import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { subscribeToVisibleRecordReads } from '@/lib/visible-record-revalidation';
 import { getActiveOrganizationId } from '@/lib/api';
@@ -117,6 +118,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
   const [confirmDisconnect, setConfirmDisconnect] = useState('');
   const [statusFeedback, setStatusFeedback] = useState<{id: string; message: string; uncertain?: boolean} | null>(null);
   const [startingGoogle, setStartingGoogle] = useState(false);
+  const [googleConsent,setGoogleConsent]=useState<{connectionId:string;capabilities:Array<'gmail_read'|'drive_files'|'sheets_read'|'gmail_send'|'calendar'>}|null>(null);
   const googleSetupWrite = useRef(false);
   const load = useCallback(async (quiet = false) => {
     if (!canManage || getActiveOrganizationId() !== organizationId ||
@@ -233,6 +235,16 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
     }
   }, [canManage, userId, organizationId, finishGoogle]);
   const beginGoogleAuthorization = async (connectionId: string, capabilities: Array<'gmail_read'|'drive_files'|'sheets_read'|'gmail_send'|'calendar'> = ['gmail_read']) => {
+    if (!scopeActive.current || getActiveOrganizationId() !== organizationId) return;
+    setGoogleConsent({connectionId,capabilities});
+  };
+  const confirmGoogleAuthorization = async () => {
+    const request=googleConsent;
+    setGoogleConsent(null);
+    if(!request||!scopeActive.current||getActiveOrganizationId()!==organizationId)return;
+    setStartingGoogle(true);
+    try {
+    const {connectionId,capabilities}=request;
     const attemptId = window.crypto.randomUUID();
     if (!saveConnectionAttempt(window.sessionStorage, { userId, organizationId }, 'GOOGLE_WORKSPACE', connectionId, attemptId, Date.now() + 10 * 60 * 1000, returnTo)) {
       throw new Error('This browser could not save your connection progress. Enable session storage to continue.');
@@ -242,6 +254,11 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
     if (!scopeActive.current || getActiveOrganizationId() !== organizationId) return;
     if (authorization.returnMode !== 'SETTINGS_BOUND') throw new Error('Google connection setup is updating. Try again shortly.');
     window.location.assign(authorization.authorizationUrl);
+    } catch(error) {
+      if(scopeActive.current&&getActiveOrganizationId()===organizationId)toast.error(error instanceof Error?error.message:'Could not start Google authorization');
+    } finally {
+      if(scopeActive.current&&getActiveOrganizationId()===organizationId)setStartingGoogle(false);
+    }
   };
   useLayoutEffect(()=>{if(activeProvider&&!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}},[activeProvider,returnTo]);
   const connectGoogle = async (requested:Array<'gmail_read'|'sheets_read'|'gmail_send'|'calendar'>=['gmail_read']) => {
@@ -522,6 +539,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
 
   if(!canManage)return <div className="panel"><p>You don’t have access to manage tools. Ask your workspace administrator.</p></div>;
   return <div className="connections-center" aria-busy={busy}>
+    {googleConsent&&<GoogleDataUseConsent capabilities={googleConsent.capabilities} onCancel={()=>setGoogleConsent(null)} onConfirm={()=>void confirmGoogleAuthorization()}/> }
     {!loaded && !loadFailed && <p role="status">Loading connected apps…</p>}
     {loadFailed && <div className="notice"><p role="alert">{loaded ? 'Could not check for updates. Showing the last loaded connections.' : 'Could not load connected apps.'}</p><button type="button" className="button button-light" onClick={() => void load()} disabled={busy}>Try again</button></div>}
     {loaded && <>
@@ -533,7 +551,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
           <div className="connections-catalogue-actions"><button className="connections-catalogue-action" type="button" aria-label={`Manage existing ${providerName(key)} connections`} onClick={()=>openProvider(key)}>Manage</button></div>
         </li>)}</ul>
       </section>}
-    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);setSelected(null);setNotice('');setConfirmDisconnect('');if(!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}}><ArrowLeft size={15}/> All tools</button><span className="muted">{providerName(activeProvider)}</span></div>}
+    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);setSelected(null);setNotice('');setConfirmDisconnect('');if(!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}}><ArrowLeft size={15}/> All tools</button><span className="settings-back-tool">{hasProviderLogo(activeProvider) && <span aria-hidden="true"><ProviderIcon providerKey={activeProvider}/></span>}{providerName(activeProvider)}</span></div>}
     {activeProvider==='LENCO_MOBILE_MONEY'&&<div className="panel connections-provider-detail"><div className="connections-provider-heading"><ProviderMark provider="LENCO_MOBILE_MONEY"/><div><h2>Existing Lenco connections</h2></div></div><p>New Lenco connections are no longer offered. Review the activity and records for this organisation’s existing connections below.</p></div>}
     {activeProvider==='PAWAPAY_MOBILE_MONEY'&&!viewingExistingOnly&&<PawapayConnectionPanel items={items} onChanged={()=>load(true)}/>}
     {viewingExistingOnly && <p className="muted">Review this organisation’s existing account. New connections aren’t available.</p>}

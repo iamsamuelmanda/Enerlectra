@@ -5,12 +5,13 @@ import {createClient} from '@supabase/supabase-js';
 import {ORGANIZATION_CAPABILITY_KEYS as capabilityKeys} from '../server/src/services/organizationCapabilityRegistry.ts';
 import {capabilitySelectionPayload} from '../client/src/lib/capability-selection.ts';
 import { defaultAgentStepHandlers, processAgentRunWithLease } from '../server/src/services/agentRuntimeWorker.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('authenticated native workflows retain operational handoffs and closure evidence', {
   skip:process.env.REQUIRE_LIVE_INTEGRATION !== 'true',
 }, async()=>{
   const url=process.env.SUPABASE_TEST_URL;
-  assert.equal(new URL(url).hostname,'nbtsjtemfvnrnohmbzie.supabase.co','Use only the designated test project');
+  assertTestDatabase(url);
   const admin=createClient(url,process.env.SUPABASE_TEST_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
   const base=process.env.ONBOARDING_TEST_API_URL;
   assert.ok(base,'An authenticated test API is required');
@@ -32,10 +33,18 @@ test('authenticated native workflows retain operational handoffs and closure evi
     return {token,organizationId:body.organization.id,userId:created.data.user.id};
   }
   async function request(identity,path,method='GET',body,expected=200){
-    const response=await fetch(base+'/api'+path,{
+    const send=()=>fetch(base+'/api'+path,{
       method,headers:{Authorization:'Bearer '+identity.token,'X-Organization-ID':identity.organizationId,'Content-Type':'application/json'},
       ...(body===undefined?{}:{body:JSON.stringify(body)}),
     });
+    let response=await send();
+    // The app answers 503 with Retry-After when the shared test database stalls. Do what it says,
+    // for reads only, so a stall is not reported as a product failure. Anything else still fails.
+    for(let again=0;again<2&&method==='GET'&&expected===200&&response.status===503&&response.headers.has('retry-after');again++){
+      await response.body?.cancel();
+      await new Promise(resolve=>setTimeout(resolve,Number(response.headers.get('retry-after'))*1000));
+      response=await send();
+    }
     const data=await response.json();
     assert.equal(response.status,expected,JSON.stringify(data));
     return data;

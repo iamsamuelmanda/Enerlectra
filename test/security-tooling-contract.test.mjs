@@ -157,7 +157,8 @@ test('GitHub protected acceptance only releases isolated test secrets after exac
   assert.match(gate, /refs\/heads\/prepare\/current-platform-clean-history-24dec/);
   assert.match(gate, /vars\.PEEKABOO_GATES_ENABLED == 'true'/);
   assert.match(gate, /environment: peekaboo-verification/);
-  for (const job of ['root-tests','core-checks','client-checks','security-audit','secret-candidate-scan','secret-history-scan','sast-semgrep','snapshot-secret-scan']) assert.match(gate, new RegExp('needs:.*' + job));
+  assert.match(gate, /needs\.release-scope\.outputs\.hosted == 'required'/);
+  for (const job of ['root-tests','core-checks','client-checks','security-audit','secret-candidate-scan','secret-history-scan','sast-semgrep','snapshot-secret-scan','isolated-signed-in','release-scope']) assert.match(gate, new RegExp('needs:.*' + job));
   assert.doesNotMatch(workflow.slice(0, workflow.indexOf('  authenticated-peekaboo:')), /secrets\.PEEKABOO/);
   assert.match(script, /nbtsjtemfvnrnohmbzie\.supabase\.co/);
   assert.match(script, /GITHUB_REF_PROTECTED/);

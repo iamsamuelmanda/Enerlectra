@@ -6,6 +6,7 @@ import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizatio
 import { openNativeSupportBrowser } from './helpers/native-support-browser.mjs';
 
 import { canRunProtectedPaymentCandidate } from './helpers/protected-payment-ci.mjs';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 const protectedCandidate = canRunProtectedPaymentCandidate(process.env);
 
@@ -15,11 +16,9 @@ const protectedCandidate = canRunProtectedPaymentCandidate(process.env);
 test('signed-in Peekaboo: customer approval to invoice, installation, commissioning and warranty without retyping', {
   skip: !protectedCandidate, timeout: 600_000,
 }, async t => {
-  const origin = 'https://nbtsjtemfvnrnohmbzie.supabase.co';
   const local = 'http://127.0.0.1:4173';
   const url = process.env.SUPABASE_TEST_URL, anon = process.env.SUPABASE_TEST_ANON_KEY;
-  assert.equal(url, origin);
-  if (process.env.SUPABASE_TEST_PROJECT_REF) assert.equal(process.env.SUPABASE_TEST_PROJECT_REF, 'nbtsjtemfvnrnohmbzie');
+  assertTestDatabase(url);
   assert.equal(process.env.ONBOARDING_TEST_API_URL, local);
   const admin = createClient(url, process.env.SUPABASE_TEST_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const run = randomUUID(), label = 'CI Synthetic Quote To Commissioning ' + run;

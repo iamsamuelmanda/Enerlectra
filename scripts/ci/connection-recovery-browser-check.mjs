@@ -137,6 +137,7 @@ try {
     await page.getByRole('button',{name:'All tools',exact:true}).click();
     await page.getByRole('button',{name:'Connect Google',exact:true}).click();
     await page.getByRole('button',{name:/Connect Gmail|Connect Google again/}).click();
+    await page.getByRole('dialog',{name:'Before connecting Google'}).getByRole('button',{name:'Agree and continue to Google'}).click();
     await page.getByText('Fixture paused before external authorization',{exact:false}).waitFor();
     assert.deepEqual(paths,['create','/api/integrations/connections/fresh-google/google/oauth-url']);
     await page.getByRole('button',{name:'All tools',exact:true}).click();
