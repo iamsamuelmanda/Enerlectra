@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  checkPawapayPayment, createPawapayConnection, listPawapayPayments, requestPawapayPayment, savePawapayToken, verifyPawapayConnection,
+  checkPawapayPayment, createPawapayConnection, listPawapayPayments, requestPawapayPayment, savePawapayToken, updateIntegrationAccessScopes, verifyPawapayConnection,
   type IntegrationConnection, type PawapayCollection, type PawapayEnvironment,
 } from '@/lib/operational-api';
 
@@ -72,7 +72,7 @@ export default function PawapayConnectionPanel({ items, onChanged }: { items: In
         {!verified && !connection.authorization_required && <button type="button" className="button button-light" disabled={Boolean(busy)} onClick={() => void run('verify', async () => { await verifyPawapayConnection(connection.id); await onChanged(); })}>Verify saved token</button>}
       </div>
     </form>
-    <p className="muted">In the pawaPay dashboard, set the deposit callback URL to <code>{callbackUrl}</code></p>
+    <p className="muted">In the pawaPay dashboard, set the deposit callback URL to <code style={{ overflowWrap: 'anywhere' }}>{callbackUrl}</code></p>
 
     {verified && connection.access_scopes?.proposed_write === true && <form className="settings-grid" onSubmit={event => { event.preventDefault(); void run('pay', async () => {
       const result = await requestPawapayPayment(connection.id, { requestKey: crypto.randomUUID(), amountZmw: Number(amount), phone: phone.replace(/[\s-]/g, '').replace(/^\+/, '').replace(/^0/, '260'), operator });
@@ -85,6 +85,14 @@ export default function PawapayConnectionPanel({ items, onChanged }: { items: In
       <label className="field-wrap"><span>Network</span><select className="field" value={operator} onChange={event => setOperator(event.target.value as Operator)}>{enabled.map(key => <option key={key} value={key}>{operatorNames[key]}</option>)}</select></label>
       <button className="button button-dark" disabled={Boolean(busy) || !amount || !phone || !enabled.includes(operator)}>{busy === 'pay' ? 'Sending…' : 'Send payment request'}</button>
     </form>}
+
+    {verified && connection.access_scopes?.proposed_write !== true && <section className="settings-grid">
+      <h3>Request payments</h3>
+      <p className="muted">This workspace can’t ask customers to pay through pawaPay yet.</p>
+      <div className="connection-actions"><button type="button" className="button button-dark" disabled={Boolean(busy)} onClick={() => void run('allow', async () => {
+        await updateIntegrationAccessScopes(connection.id, { read: true, proposed_write: true }); await onChanged();
+      })}>{busy === 'allow' ? 'Turning on…' : 'Turn on payment requests'}</button></div>
+    </section>}
 
     {message && <p role="status">{message}</p>}
 

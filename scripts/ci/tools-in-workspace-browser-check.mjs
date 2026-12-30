@@ -13,10 +13,11 @@ const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh
 const owner = ['organization.read', 'organization.manage','payments.manage', 'sales.read', 'sales.write', 'customer.read', 'customer.write', 'site.read', 'site.write', 'communication.read', 'communication.send', 'relationship.read', 'relationship.write', 'recommendation.read'];
 const keys = ['SALES', 'CUSTOMER_MANAGEMENT', 'SITE_MANAGEMENT'];
 const at = new Date().toISOString();
+const pawapayAccount = id(70);
 const shot = async (page, name) => { if (process.env.JOBS_SHOT_DIR) await page.screenshot({ path: process.env.JOBS_SHOT_DIR + '/tools-ws-' + name + '.png', fullPage: true }); };
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 
-async function open(width, permissions, { broken = false, mixed = false } = {}) {
+async function open(width, permissions, { broken = false, mixed = false, pawapay = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
   const state = { prospects: [], links: [], quotes: [], sent: [], quote: null, lines: [], party: null };
   const canManage = permissions.includes('organization.manage');
@@ -30,6 +31,19 @@ async function open(width, permissions, { broken = false, mixed = false } = {}) 
     if (u.origin === auth && p.startsWith('/auth/v1/')) return json(user);
     if (u.origin !== base) return route.abort();
     if (!p.startsWith('/api/')) return route.continue();
+    if (pawapay && p === '/api/integrations/connections/jobs') return json({ organizationId: org, jobs: [{ key: 'GET_PAID', title: 'Your customers pay you', example: 'A customer pays by mobile money.', workAreas: ['COLLECTIONS'],
+      freeWay: { title: 'Record payments', how: 'Upload your statement.', status: 'AVAILABLE' }, tools: [{ key: 'pawapay', providerKey: 'PAWAPAY_MOBILE_MONEY', name: 'Mobile money collection (pawaPay)',
+        adds: 'Collects payments.', setup: 'WITH_HELP', steps: [], whoPays: 'Your business pays its own pawaPay account.', status: 'AVAILABLE', state: 'CONNECTED', connectionId: pawapayAccount }] }] });
+    if (pawapay && p === '/api/integrations/connections/catalogue') return json({ categories: [{ key: 'MOBILE_MONEY', label: 'Payments', description: '' }],
+      integrations: [{ providerKey: 'PAWAPAY_MOBILE_MONEY', name: 'pawaPay', category: 'MOBILE_MONEY', connectionMethod: 'fixture', availability: 'SETUP_REQUIRED', capabilities: [], description: '' }] });
+    if (pawapay && p === '/api/integrations/connections') return json({ organizationId: org, connections: [{ id: pawapayAccount, organization_id: org, connector_key: 'pawapay', provider_key: 'PAWAPAY_MOBILE_MONEY',
+      display_name: 'pawaPay', status: 'ACTIVE', sync_status: 'HEALTHY', data_categories: ['payments'], access_scopes: { read: true, proposed_write: state.canAsk === true, execute: false },
+      configuration: { environment: 'sandbox', account_verified: true, enabled_operators: ['airtel', 'mtn', 'zamtel'] } }] });
+    if (pawapay && p === '/api/integrations/connections/' + pawapayAccount + '/scopes') {
+      assert.deepEqual([req.method(), req.postDataJSON()], ['PUT', { accessScopes: { read: true, proposed_write: true } }]);
+      state.canAsk = true; return json({ connection: { id: pawapayAccount } });
+    }
+    if (pawapay && p === '/api/integrations/connections/' + pawapayAccount + '/pawapay/collections') return json({ collections: [] });
     if (p === '/api/onboarding/organizations') return json({ organizations: [{ id: org, name: 'Fixture Solar', roles: [canManage ? 'OWNER' : 'MEMBER'] }] });
     if (p === '/api/organization/context') return json({ organizationId: org, canManage, permissions, capabilityActivation: keys.map(key => ({ key, state: 'AVAILABLE', supportedWorkflows: [], missingWorkflows: [], explanation: 'Fixture' })), operatingContext: { profileName: 'Installer', capabilities: keys, capabilityConfiguration: {}, capabilityStatuses: Object.fromEntries(keys.map(key => [key, 'ENABLED'])), policies: {} } });
     if (p === '/api/workspace/capabilities') return json({ organizationId: org, capabilities: messageTools, registry: { connectionsVisible: true,
@@ -86,6 +100,26 @@ async function open(width, permissions, { broken = false, mixed = false } = {}) 
 const noOverflow = async page => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No sideways scrolling');
 
 try {
+  // Setup lives in Settings. Home only opens tools that are already allowed, and never shows a setup form.
+  await Promise.all([390, 1280].map(async width => {
+    const { page, context, errors } = await open(width, owner, { pawapay: true });
+    await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+    const home = page.getByRole('region', { name: 'Tools', exact: true });
+    await home.getByRole('button', { name: 'Gmail' }).waitFor();
+    assert.equal(await home.getByText(/Connect a tool|Fix it|API token/).count(), 0, 'No setup on Home');
+    await page.goto(base + '/workspace/settings/connections?tool=pawapay', { waitUntil: 'domcontentloaded' });
+    const tools = page.locator('#workspace-content');
+    // An account connected without payment requests says so, and the owner turns them on there.
+    await tools.getByText('This workspace can’t ask customers to pay through pawaPay yet.').waitFor();
+    assert.equal(await tools.getByRole('button', { name: 'Send payment request' }).count(), 0);
+    await noOverflow(page); await shot(page, 'pawapay-off-' + width);
+    await tools.getByRole('button', { name: 'Turn on payment requests' }).click();
+    await tools.getByRole('button', { name: 'Send payment request' }).waitFor();
+    assert.equal(await tools.getByRole('button', { name: 'Turn on payment requests' }).count(), 0);
+    const address = await tools.locator('code').first().evaluate(node => { const card = node.closest('.panel').getBoundingClientRect(); return node.getBoundingClientRect().right <= card.right; });
+    assert.ok(address, 'The callback address stays inside its card');
+    assert.deepEqual(errors, []); await context.close();
+  }));
   await Promise.all([390, 1280].map(async width => {
     const { page, context, state, errors } = await open(width, owner, { broken: true });
     await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
@@ -94,8 +128,7 @@ try {
     assert.deepEqual((await menu.allInnerTexts()).map(text => text.trim()), ['Home', 'Ellie', 'More'], 'Ellie stays in the middle');
     const tools = page.getByRole('region', { name: 'Tools', exact: true });
     await tools.getByText('WhatsApp Business').waitFor();
-    await tools.getByRole('button', { name: 'Fix it' }).waitFor();
-    assert.equal(await tools.getByRole('link').count(), 0, 'Fixing a tool doesn’t send anyone to Settings');
+    assert.equal(await tools.getByRole('link', { name: 'Open in Settings' }).getAttribute('href'), '/workspace/settings/connections?tool=whatsapp', 'A tool is fixed in Settings');
     assert.equal(await tools.getByText(/coming soon/i).count(), 0);
     await noOverflow(page); await shot(page, 'list-' + width);
     await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
@@ -150,7 +183,7 @@ try {
     await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
     const tools = page.getByRole('region', { name: 'Tools', exact: true });
     await tools.getByRole('button', { name: 'Gmail', exact: true }).waitFor();
-    assert.equal(await tools.getByRole('button', { name: /Fix it|Connect/ }).count(), 0);
+    assert.equal(await tools.getByRole('link').count(), 0);
     await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
     await page.getByText('Solar for my shop').click();
     await page.getByText('Please quote a 5 kVA system for my shop.').last().waitFor();

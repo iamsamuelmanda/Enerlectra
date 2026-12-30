@@ -15,7 +15,7 @@ import ProviderIcon, { hasProviderLogo } from '@/components/ProviderIcon';
 import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { subscribeToVisibleRecordReads } from '@/lib/visible-record-revalidation';
 import { getActiveOrganizationId } from '@/lib/api';
-import { connectionSetupFocus, dropConnectionAttempt, getConnectionAttempt, resolveConnectionReturn, saveConnectionAttempt, setConnectionSetupFocus } from '@/lib/connection-return';
+import { connectionSetupFocus, dropConnectionAttempt, getConnectionAttempt, resolveConnectionReturn, saveConnectionAttempt, setConnectionSetupFocus, settingsTool } from '@/lib/connection-return';
 import { canOpenGmailReader, canOpenWhatsAppHistory, googleSignInNeeded, googleAccountAccessLabel, googleCompletionFailure, googleConsentCapabilities, connectionStatusLabel as describeConnectionStatus, connectionStatusDetail as describeConnectionStatusDetail, connectionScopeLabel } from '@/lib/connection-status';
 import { Link } from 'react-router-dom';
 import {
@@ -88,7 +88,9 @@ const credentialFields: Partial<Record<ProviderKey, Array<{key:string;label:stri
   LENCO_MOBILE_MONEY: [],
 };
 
-export default function ConnectionsCenter({ provider, returnTo, signIn = false, onConnected, canManage, userId, organizationId, onOpenWhatsApp, onOpenGoogleReader, onConnectionsChanged }: { /** Open straight on one service. */ provider?: ProviderKey; /** Set when shown inside another screen: where to come back to after signing in. */ returnTo?: string; /** The person already pressed "Sign in to Google again": go straight there. */ signIn?: boolean; onConnected?: (name: string) => void; canManage: boolean; userId: string; organizationId: string; onOpenWhatsApp?: (connectionId: string) => void; onOpenGoogleReader?: (connectionId: string) => void; onConnectionsChanged?: () => void }) {
+export default function ConnectionsCenter({ canManage, userId, organizationId, onOpenWhatsApp, onOpenGoogleReader, onConnectionsChanged }: { canManage: boolean; userId: string; organizationId: string; onOpenWhatsApp?: (connectionId: string) => void; onOpenGoogleReader?: (connectionId: string) => void; onConnectionsChanged?: () => void }) {
+  // Someone who pressed "Sign in to Google again" elsewhere goes straight there.
+  const [signIn] = useState(() => new URL(window.location.href).searchParams.get('signIn') === '1');
   const [catalogue,setCatalogue]=useState<ByocCatalogueItem[]>([]);
   const [items,setItems]=useState<IntegrationConnection[]>([]);
   const [busy,setBusy]=useState(false);
@@ -104,7 +106,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
   const googleAccess:Array<'gmail_read'|'gmail_send'|'calendar'>=['gmail_read',...(gmailSendOffered?['gmail_send' as const]:[]),...(calendarOffered?['calendar' as const]:[])];
   const allows=(item:IntegrationConnection,scope:string)=>Array.isArray(item.configuration?.granted_provider_scopes)&&(item.configuration!.granted_provider_scopes as unknown[]).includes('https://www.googleapis.com/auth/'+scope);
   const [jobProviders,setJobProviders]=useState<string[]|null|undefined>(undefined);
-  const [activeProvider,setActiveProvider]=useState<ProviderKey|null>(() => provider ?? (new URL(window.location.href).searchParams.has('microsoft')?'MICROSOFT_365':connectionSetupFocus(new URL(window.location.href))));
+  const [activeProvider,setActiveProvider]=useState<ProviderKey|null>(() => new URL(window.location.href).searchParams.has('microsoft')?'MICROSOFT_365':settingsTool(new URL(window.location.href)));
   const [read,setRead]=useState(true);
   const [credentials,setCredentials]=useState<Record<string,string>>({});
   const [selected,setSelected]=useState<IntegrationConnection|null>(null);
@@ -192,7 +194,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
           ? 'Google authorized. Recent messages are ready in Gmail Reader. More messages are available to sync.'
           : 'Google authorized. Review the account and Gmail sync status below.');
       await load();
-      if (currentScopeForRefresh()) { onConnectionsChanged?.(); if (!result.sheetsRangeRequired && result.syncStatus !== 'DEGRADED') onConnected?.('Google'); }
+      if (currentScopeForRefresh()) onConnectionsChanged?.();
     } catch (error) {
       if (getActiveOrganizationId() !== organizationId) return;
       const failure = googleCompletionFailure(error);
@@ -202,7 +204,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
     } finally {
       finishingGoogle.current = null;
     }
-  }, [userId, organizationId, load, currentScopeForRefresh, onConnectionsChanged, onConnected]);
+  }, [userId, organizationId, load, currentScopeForRefresh, onConnectionsChanged]);
   useEffect(() => {
     if (!canManage || !userId || !organizationId) return;
     const url = new URL(window.location.href);
@@ -252,7 +254,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
     try {
     const {connectionId,capabilities}=request;
     const attemptId = window.crypto.randomUUID();
-    if (!saveConnectionAttempt(window.sessionStorage, { userId, organizationId }, 'GOOGLE_WORKSPACE', connectionId, attemptId, Date.now() + 10 * 60 * 1000, returnTo)) {
+    if (!saveConnectionAttempt(window.sessionStorage, { userId, organizationId }, 'GOOGLE_WORKSPACE', connectionId, attemptId, Date.now() + 10 * 60 * 1000)) {
       throw new Error('This browser could not save your connection progress. Enable session storage to continue.');
     }
     setConnectionSetupFocus('GOOGLE_WORKSPACE');
@@ -266,7 +268,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
       if(scopeActive.current&&getActiveOrganizationId()===organizationId)setStartingGoogle(false);
     }
   };
-  useLayoutEffect(()=>{if(activeProvider&&!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}},[activeProvider,returnTo]);
+  useLayoutEffect(()=>{if(activeProvider){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}},[activeProvider]);
   const connectGoogle = async (requested:Array<'gmail_read'|'sheets_read'|'gmail_send'|'calendar'>=['gmail_read']) => {
     if (!canManage || googleSetupWrite.current || statusWrite.current || getActiveOrganizationId() !== organizationId) return;
     googleSetupWrite.current = true;
@@ -381,7 +383,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
       setNotice('Meta is sending your contacts and earlier messages. They will appear in Messages as they arrive.');
     }
     await load();
-    if (currentScopeForRefresh()) { onConnectionsChanged?.(); if (!syncFailed) onConnected?.('WhatsApp'); }
+    if (currentScopeForRefresh()) onConnectionsChanged?.();
   };
   const create=async(e:React.FormEvent)=>{
     e.preventDefault();
@@ -426,6 +428,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
   useEffect(() => {
     if (toSignIn.length !== 1 || signInStarted.current) return;
     signInStarted.current = true;
+    const url = new URL(window.location.href); url.searchParams.delete('signIn'); window.history.replaceState(window.history.state, '', url);
     void signInAgain(toSignIn[0]);
   });
   const currentScope = () => scopeActive.current && getActiveOrganizationId() === organizationId;
@@ -557,7 +560,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
           <div className="connections-catalogue-actions"><button className="connections-catalogue-action" type="button" aria-label={`Manage existing ${providerName(key)} connections`} onClick={()=>openProvider(key)}>Manage</button></div>
         </li>)}</ul>
       </section>}
-    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);const clearMicrosoft=new URL(window.location.href);clearMicrosoft.searchParams.delete('microsoft');clearMicrosoft.searchParams.delete('microsoft_attempt');window.history.replaceState(window.history.state,'',clearMicrosoft);setSelected(null);setNotice('');setConfirmDisconnect('');if(!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}}><ArrowLeft size={15}/> All tools</button><span className="settings-back-tool">{hasProviderLogo(activeProvider) && <span aria-hidden="true"><ProviderIcon providerKey={activeProvider}/></span>}{providerName(activeProvider)}</span></div>}
+    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);const clearMicrosoft=new URL(window.location.href);clearMicrosoft.searchParams.delete('microsoft');clearMicrosoft.searchParams.delete('microsoft_attempt');window.history.replaceState(window.history.state,'',clearMicrosoft);setSelected(null);setNotice('');setConfirmDisconnect('');window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}><ArrowLeft size={15}/> All tools</button><span className="settings-back-tool">{hasProviderLogo(activeProvider) && <span aria-hidden="true"><ProviderIcon providerKey={activeProvider}/></span>}{providerName(activeProvider)}</span></div>}
     {activeProvider==='LENCO_MOBILE_MONEY'&&<div className="panel connections-provider-detail"><div className="connections-provider-heading"><ProviderMark provider="LENCO_MOBILE_MONEY"/><div><h2>Existing Lenco connections</h2></div></div><p>New Lenco connections are no longer offered. Review the activity and records for this organisation’s existing connections below.</p></div>}
     {activeProvider==='MICROSOFT_365'&&<Microsoft365Settings key={userId+':'+organizationId} scope={{userId,organizationId}} onChanged={()=>load(true)}/>}
     {activeProvider==='PAWAPAY_MOBILE_MONEY'&&!viewingExistingOnly&&<PawapayConnectionPanel items={items} onChanged={()=>load(true)}/>}

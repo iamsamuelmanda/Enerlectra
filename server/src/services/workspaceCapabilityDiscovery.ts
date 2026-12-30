@@ -326,12 +326,15 @@ export function discoverWorkspaceCapabilityRegistry(
     if (authorizationMissing) missingRequirements.push('PROVIDER_AUTHORIZATION_REQUIRED');
     if (!syncHealthy) missingRequirements.push('SYNC_NOT_HEALTHY');
     if (!grantedRead) missingRequirements.push('READ_SCOPE_NOT_GRANTED');
-    if (active && syncHealthy && grantedRead && availableCapabilityKeys.length === 0) {
+    // Payment accounts and SMS senders do their job inside Payments and Messages. They have no
+    // screen of their own, so having nothing to open is not a fault.
+    const opensOwnTool = connection.provider_key === MS_PROVIDER || WORKSPACE_BINDINGS.some(binding => binding.providerKey === connection.provider_key);
+    if (opensOwnTool && active && syncHealthy && grantedRead && availableCapabilityKeys.length === 0) {
       missingRequirements.push('NO_CATALOGUE_CAPABILITY_AVAILABLE_FOR_CURRENT_SCOPES_AND_PERMISSIONS');
     }
     const readiness = !active ? 'NOT_AVAILABLE' as const
       : (authorizationMissing || !syncHealthy || !grantedRead) ? 'PARTIAL' as const
-      : availableCapabilityKeys.length ? 'AVAILABLE' as const : 'NOT_AVAILABLE' as const;
+      : availableCapabilityKeys.length || !opensOwnTool ? 'AVAILABLE' as const : 'NOT_AVAILABLE' as const;
     return {
       connectionId: connection.id,
       connectorKey: connection.connector_key,
