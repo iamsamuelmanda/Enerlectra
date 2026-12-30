@@ -74,7 +74,7 @@ async function persistPage(db: SupabaseClient, input: {
   if (error) throw new Error('INTEGRATION_SYNC_PAGE_PERSIST_FAILED');
 }
 
-type SyncOptions = { pageSize?: number; maxPagesPerResource?: number; resourceKey?: 'google_sheets' | 'gmail_messages' };
+type SyncOptions = { pageSize?: number; maxPagesPerResource?: number; resourceKey?: 'google_sheets' | 'gmail_messages'; automatic?: boolean };
 
 // Initial and manually triggered Gmail batches use the same cursor. Do not let
 // double-clicks or concurrent requests compete over it within this server process.
@@ -101,6 +101,9 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
   if (connectionError || !connection) throw new Error('INTEGRATION_CONNECTION_NOT_FOUND');
   const row = connection as ConnectionRow;
   if (row.status !== 'ACTIVE') throw new Error('INTEGRATION_CONNECTION_NOT_ACTIVE');
+  if (options.automatic && (row.provider_key !== 'GOOGLE_WORKSPACE' || row.access_scopes?.read !== true ||
+    !Array.isArray(row.configuration?.granted_provider_scopes) || !row.configuration.granted_provider_scopes.includes('https://www.googleapis.com/auth/gmail.readonly')))
+    throw new Error('CONNECTOR_READ_SCOPE_NOT_GRANTED');
   if (options.resourceKey === 'google_sheets' && (row.provider_key !== 'GOOGLE_WORKSPACE' || !googleSheetsEnabled(row.organization_id))) throw new Error('GOOGLE_SHEETS_NOT_ENABLED');
   let credentialRef = row.credential_ciphertext ? JSON.stringify(decryptConnectorCredentials(row.credential_ciphertext)) : '';
   // A cancelled scope update must not disable a previously authorized account.
@@ -129,7 +132,7 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
     credentialRef = refreshed.credentialRef;
     const { error: credentialUpdateError } = await db.from('integration_connections')
       .update({ credential_ciphertext: encryptConnectorCredentials(JSON.parse(credentialRef)), updated_at: new Date().toISOString() })
-      .eq('id', row.id).eq('organization_id', row.organization_id);
+      .eq('id', row.id).eq('organization_id', row.organization_id).eq('credential_ciphertext', row.credential_ciphertext);
     if (credentialUpdateError) throw new Error('CREDENTIAL_REFERENCE_UPDATE_FAILED');
     health = await adapter.healthCheck(credentialRef);
   }

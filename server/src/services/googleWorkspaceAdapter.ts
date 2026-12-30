@@ -185,18 +185,63 @@ export const googleWorkspaceAdapter: ConnectorAdapter<Record<string, unknown>> =
     }
     if (resource.key !== 'gmail_messages') throw new Error('GOOGLE_RESOURCE_UNSUPPORTED');
     if (!hasScope(c, GOOGLE_SCOPES.gmailRead)) throw new Error('GOOGLE_GMAIL_READ_SCOPE_REQUIRED');
-    const query = new URLSearchParams({ maxResults: String(Math.max(1, Math.min(pageSize, 100))), ...(cursor ? { pageToken: cursor } : {}) });
-    let list: Record<string, unknown>;
+    // A Gmail list token is a historical position, not an incremental checkpoint.
+    // Track the live history stream independently of the historical list.
+    const size = Math.max(1, Math.min(pageSize, 100));
+    type Checkpoint = { v: 2; historyId: string; historyPage: string | null; endId: string | null;
+      pending: string[]; tail: string | null; tailDone: boolean };
+    let checkpoint: Checkpoint | undefined;
     try {
-      list = await googleGet(`${API}/messages?${query}`, c.access_token);
-    } catch (error) {
-      // Opaque cursors may expire or disagree with changed paging parameters.
-      // A narrowly identified invalid token can safely restart from newest; persistence upserts IDs.
-      if (!cursor || !(error instanceof Error) || error.message !== 'GOOGLE_GMAIL_PAGE_TOKEN_INVALID') throw error;
-      query.delete('pageToken');
-      list = await googleGet(`${API}/messages?${query}`, c.access_token);
+      const value = JSON.parse(cursor ?? 'null');
+      if (value?.v === 2 && typeof value.historyId === 'string' && Array.isArray(value.pending)) checkpoint = value;
+    } catch { /* legacy list cursor: restart safely from current head */ }
+    const bootstrap = async (): Promise<Checkpoint> => {
+      const profile = await googleGet(`${API}/profile`, c.access_token);
+      if (typeof profile.historyId !== 'string' || !/^\d+$/.test(profile.historyId)) throw new Error('GOOGLE_GMAIL_HISTORY_ID_MISSING');
+      return { v: 2, historyId: profile.historyId, historyPage: null, endId: null, pending: [], tail: null, tailDone: false };
+    };
+    const ids: Array<{id:string}> = [];
+    if (!checkpoint) checkpoint = await bootstrap();
+    else {
+      let state = checkpoint;
+      // Read one history page only, never advance its checkpoint before every
+      // associated message is persisted. Persist pending IDs atomically with records.
+      if (!state.pending.length) {
+        const query = new URLSearchParams({ startHistoryId: state.historyId, historyTypes: 'messageAdded', maxResults: '25' });
+        if (state.historyPage) query.set('pageToken', state.historyPage);
+        try {
+          const data = await googleGet(`${API}/history?${query}`, c.access_token);
+          if (typeof data.historyId !== 'string' || !/^\d+$/.test(data.historyId)) throw new Error('GOOGLE_GMAIL_HISTORY_ID_MISSING');
+          const additions = Array.isArray(data.history) ? data.history.flatMap((entry:any) =>
+            Array.isArray(entry.messagesAdded) ? entry.messagesAdded.map((event:any)=>event.message?.id) : []) : [];
+          state.pending = [...new Set<string>(additions.filter((id:unknown):id is string=>typeof id==='string'&&!!id))];
+          state.historyPage = typeof data.nextPageToken === 'string' ? data.nextPageToken : null;
+          state.endId = state.historyPage ? null : data.historyId;
+        } catch (error) {
+          if (!(error instanceof Error) || !['GOOGLE_RESOURCE_NOT_FOUND','GOOGLE_GMAIL_PAGE_TOKEN_INVALID'].includes(error.message)) throw error;
+          checkpoint = state = await bootstrap();
+        }
+      }
+      ids.push(...state.pending.splice(0,size).map(id=>({id})));
+      if (!state.pending.length && state.endId) { state.historyId = state.endId; state.endId = null; }
     }
-    const ids = Array.isArray(list.messages) ? list.messages.slice(0, pageSize) as Array<{ id: string }> : [];
+    // Reserve an independent bounded historical page each pass. New messages
+    // always come from history first, even while a many-page import is unfinished.
+    if (!checkpoint.tailDone) {
+      const query = new URLSearchParams({maxResults:String(size)});
+      if (checkpoint.tail) query.set('pageToken',checkpoint.tail);
+      let list: Record<string,unknown>;
+      try { list = await googleGet(`${API}/messages?${query}`, c.access_token); }
+      catch (error) {
+        if (!checkpoint.tail || !(error instanceof Error) || error.message !== 'GOOGLE_GMAIL_PAGE_TOKEN_INVALID') throw error;
+        query.delete('pageToken');
+        list = await googleGet(`${API}/messages?${query}`, c.access_token);
+      }
+      if (Array.isArray(list.messages)) ids.push(...list.messages.slice(0,size).filter((entry:any)=>typeof entry.id==='string'));
+      checkpoint.tail = typeof list.nextPageToken==='string' ? list.nextPageToken : null;
+      checkpoint.tailDone = !checkpoint.tail;
+    }
+    const uniqueIds = [...new Map(ids.map(entry=>[entry.id,entry])).values()];
     const records: Record<string, unknown>[] = [];
     const fetchMessage = async ({ id }: { id: string }) => {
       const message = await googleGet(`${API}/messages/${encodeURIComponent(id)}?format=full`, c.access_token);
@@ -209,16 +254,22 @@ export const googleWorkspaceAdapter: ConnectorAdapter<Record<string, unknown>> =
         textBody:extracted.textBody, attachments:extracted.attachments,
       };
     };
-    for (let offset = 0; offset < ids.length; offset += 4) {
+    for (let offset = 0; offset < uniqueIds.length; offset += 4) {
       // Drain all in-flight reads before retrying: Promise.all rejection otherwise
       // starts the retry while sibling detail requests are still using the provider.
-      const batch = await Promise.allSettled(ids.slice(offset, offset + 4).map(fetchMessage));
+      const batch = await Promise.allSettled(uniqueIds.slice(offset, offset + 4).map(fetchMessage));
       for (const result of batch) {
-        if (result.status === 'rejected') throw result.reason;
-        records.push(result.value);
+        if (result.status === 'rejected') {
+          // A message may have been permanently deleted since the list/history read.
+          if (result.reason instanceof Error && result.reason.message === 'GOOGLE_RESOURCE_NOT_FOUND') continue;
+          throw result.reason;
+        }
+        // Gmail's normal message listing omits Spam and Trash. History may
+        // include newly added messages carrying those labels; keep the same scope.
+        if (!result.value.labelIds.some(label => label === 'SPAM' || label === 'TRASH')) records.push(result.value);
       }
     }
-    return { records, nextCursor: typeof list.nextPageToken === 'string' ? list.nextPageToken : null, watermark: new Date().toISOString(), hasMore: typeof list.nextPageToken === 'string' };
+    return { records, nextCursor: JSON.stringify(checkpoint), watermark: new Date().toISOString(), hasMore: !checkpoint.tailDone || !!checkpoint.historyPage || checkpoint.pending.length > 0 };
   },
   normalize({ resource, record, observedAt }): NormalizedConnectorRecord {
     const id = String(record.id ?? '');
