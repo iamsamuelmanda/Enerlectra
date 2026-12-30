@@ -1,3 +1,4 @@
+import { microsoft365Enabled, MS_PROVIDER } from './microsoft365.js';
 import { EQUIPMENT_ADAPTERS, equipmentConnectionsEnabled } from './equipment/index.js';
 import { googleCalendarEnabled } from './googleCalendar.js';
 import {gmailSendingEnabled} from './gmailOutbound.js';
@@ -74,6 +75,27 @@ const providerCatalog: readonly MarketplaceProvider[] = [
       { key: 'calendar', label: 'See and plan on Google Calendar', availability: 'PLANNED', access: 'WRITE' },
     ],
     productBoundary: 'One Google account connection; Gmail reading and optional sending use separate scopes. Selected spreadsheet editing and creation use per-file consent only when configured. Other Workspace services are not available.',
+  },
+  {
+    providerKey: MS_PROVIDER,
+    name: 'Microsoft 365',
+    category: 'MESSAGING',
+    workAreas: [workArea.relationships, workArea.support, workArea.installation],
+    connectionMethod: 'ONE_MICROSOFT_ACCOUNT_OAUTH',
+    availability: 'SETUP_REQUIRED',
+    description: 'Use the Outlook mailbox, selected business OneDrive and Excel files, and calendar your team already works with.',
+    existingAccountRequired: true,
+    accountCreationByEnerlectra: false,
+    authorizationModel: 'Microsoft Entra organizational-account OAuth with delegated, explicitly chosen permissions. No tenant-wide application permissions.',
+    regions: ['GLOBAL'],
+    capabilities: [
+      { key: 'outlook_read', label: 'Read Outlook email', availability: 'AVAILABLE', access: 'READ' },
+      { key: 'outlook_send', label: 'Send and reply to Outlook email', availability: 'AVAILABLE', access: 'WRITE' },
+      { key: 'onedrive_files', label: 'Choose business OneDrive files', availability: 'AVAILABLE', access: 'READ' },
+      { key: 'excel_workbooks', label: 'Read and edit selected Excel workbooks', availability: 'AVAILABLE', access: 'WRITE' },
+      { key: 'microsoft_calendar', label: 'Read and edit the connected account’s appointments', availability: 'AVAILABLE', access: 'WRITE' },
+    ],
+    productBoundary: 'Direct bounded Graph access to a dedicated business account only: no shared mailboxes, other users, tenant-wide directory, SharePoint team libraries, Word editing, automatic sends or meeting invitations. Excel requires the delegated Files.ReadWrite scope, but Enerlectra only opens and edits files chosen by the workspace owner.',
   },
   {
     providerKey: 'LENCO_MOBILE_MONEY',
@@ -351,7 +373,7 @@ function sheetsCapabilityAvailable(key:string,organizationId?:string) {
 }
 export function listMarketplaceProviders(organizationId?: string): MarketplaceProvider[] {
   const pawapayListed = process.env.PAWAPAY_STOP !== 'true';
-  return providerCatalog.filter(provider => !Object.hasOwn(EQUIPMENT_ADAPTERS, provider.providerKey) || equipmentConnectionsEnabled(organizationId)).filter(provider => provider.userFacing !== false || (pawapayListed && provider.providerKey === 'PAWAPAY_MOBILE_MONEY')).map(provider => ({
+  return providerCatalog.filter(provider => provider.providerKey!==MS_PROVIDER || microsoft365Enabled(organizationId)).filter(provider => !Object.hasOwn(EQUIPMENT_ADAPTERS, provider.providerKey) || equipmentConnectionsEnabled(organizationId)).filter(provider => provider.userFacing !== false || (pawapayListed && provider.providerKey === 'PAWAPAY_MOBILE_MONEY')).map(provider => ({
     ...provider,
     regions: [...provider.regions],
     workAreas: provider.workAreas.map(area => ({ ...area })),
@@ -360,6 +382,7 @@ export function listMarketplaceProviders(organizationId?: string): MarketplacePr
 }
 
 export function getMarketplaceProvider(providerKey: string, organizationId?: string): MarketplaceProvider | undefined {
+  if(providerKey===MS_PROVIDER&&!microsoft365Enabled(organizationId))return undefined;
   const provider=providerCatalog.find(item => item.providerKey === providerKey);
   return provider ? {...provider,capabilities:provider.capabilities.map(capability=>(sheetsCapabilityAvailable(capability.key,organizationId)||(capability.key==='gmail_send' && gmailSendingEnabled(organizationId)) || (capability.key==='calendar' && googleCalendarEnabled(organizationId)))?{...capability,availability:'AVAILABLE'}:capability)} : undefined;
 }

@@ -44,6 +44,7 @@ try {
     'scripts/ci/connection-recovery-browser-check.mjs',
     'scripts/ci/google-sheet-workspace-browser-check.mjs',
     'scripts/ci/google-sheets-picker-browser-check.mjs',
+    'scripts/ci/microsoft365-browser-check.mjs',
     'scripts/ci/market-live-browser-check.mjs',
     'scripts/ci/send-from-phone-browser-check.mjs',
     'scripts/ci/connector-jobs-browser-check.mjs',
