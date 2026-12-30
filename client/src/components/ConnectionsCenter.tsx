@@ -605,7 +605,7 @@ export default function ConnectionsCenter({ canManage, userId, organizationId, o
         const manage = <details className="connection-diagnostics connection-account-options">
               <summary>Manage connection</summary>
               <div className="connection-actions">
-                {active && isGoogle && Boolean(item.configuration?.provider_identity) && !googleNeedsSignIn && <button className="button button-light" disabled={blocked} onClick={()=>void google(item,['gmail_read'])}>Review Google access</button>}
+                {active && isGoogle && Boolean(item.configuration?.provider_identity) && !googleNeedsSignIn && <button className="button button-light" disabled={blocked} onClick={()=>void signInAgain(item)}>Review Google access</button>}
                 <button className="button button-light" onClick={()=>void historyFor(item)}>Recent activity</button>
                 <button className="button button-light" onClick={()=>void reviewFor(item)} disabled={reviewBusy===item.id}>{reviewBusy===item.id?'Loading review…':'Review linked records'}</button>
               </div>

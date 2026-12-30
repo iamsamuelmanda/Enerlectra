@@ -606,7 +606,26 @@ export type CollectionReminder={id:string;reminder_at:string;note:string;status:
 export async function listCollectionReminders(){return apiGet<{reminders:Array<CollectionReminder&{obligation_id:string}>}>('/collections/reminders');}
 export type PaymentRequest={attemptId:string;amount:number;currency:string;status:string;failureReason:string|null;operator:'mtn'|'airtel'|'zamtel';phoneEnding:string;testMoney: boolean; reversed?: boolean;createdAt:string};
 export type PaymentRequestOptions={options:Array<{connectionId:string;name:string;operators:PaymentRequest['operator'][];testMoney:boolean}>;amountLeft:number;currency:string;phone:string|null;requests:PaymentRequest[]};
-export async function getPaymentRequests(obligationId:string){return apiGet<PaymentRequestOptions>('/collections/payment-options?obligationId='+encodeURIComponent(obligationId));}
+// Amounts owed shown on the same page are asked for together, up to 20 at a time, so their buttons appear at once.
+const paymentRequestQueue=new Map<string,Array<{resolve:(value:PaymentRequestOptions)=>void;reject:(error:unknown)=>void}>>();
+async function readPaymentRequests(){
+  const waiting=[...paymentRequestQueue];paymentRequestQueue.clear();
+  for(let start=0;start<waiting.length;start+=20){
+    const group=waiting.slice(start,start+20);
+    void (async()=>{
+      try{
+        const views=group.length===1
+          ?{[group[0][0]]:await apiGet<PaymentRequestOptions>('/collections/payment-options?obligationId='+encodeURIComponent(group[0][0]))}
+          :(await apiGet<{views:Record<string,PaymentRequestOptions>}>('/collections/payment-options?obligationIds='+group.map(([id])=>encodeURIComponent(id)).join(','))).views;
+        for(const [id,callers] of group)for(const caller of callers)if(views[id])caller.resolve(views[id]);else caller.reject(new Error('This amount owed was not found.'));
+      }catch(error){for(const [,callers] of group)for(const caller of callers)caller.reject(error);}
+    })();
+  }
+}
+export function getPaymentRequests(obligationId:string){return new Promise<PaymentRequestOptions>((resolve,reject)=>{
+  if(!paymentRequestQueue.size)setTimeout(()=>void readPaymentRequests(),0);
+  paymentRequestQueue.set(obligationId,[...(paymentRequestQueue.get(obligationId)??[]),{resolve,reject}]);
+});}
 export async function askForPayment(obligationId:string,body:{requestKey:string;connectionId:string;amount:number;phone:string;operator:string}){return apiPost<{request:{attemptId:string;status:string;failureReason:string|null}}>('/collections/obligations/'+encodeURIComponent(obligationId)+'/payment-requests',body);}
 export async function checkPaymentRequest(attemptId:string){return apiPost<{request:{attemptId:string;status:string;failureReason:string|null;canStopWaiting?:boolean}}>('/collections/payment-requests/'+encodeURIComponent(attemptId)+'/check',{});}
 export async function stopWaitingForPayment(attemptId:string){return apiPost<{request:{status:string}}>('/collections/payment-requests/'+encodeURIComponent(attemptId)+'/stop-waiting',{});}

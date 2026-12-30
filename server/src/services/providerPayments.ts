@@ -58,36 +58,40 @@ export async function paymentRequestOptions(db: SupabaseClient, organizationId: 
   });
 }
 
-/** Everything the "ask for payment" screen needs for one amount owed. */
-export async function paymentRequestView(db: SupabaseClient, organizationId: string, obligationId: string, showPhone: boolean, options: PaymentProviderOptions = {}) {
-  const { data: owed, error } = await db.from('collection_obligations').select('id,customer_id,amount_due,amount_allocated,currency,status')
-    .eq('organization_id', organizationId).eq('id', obligationId).maybeSingle();
+/** Everything the "ask for payment" screen needs, for the amounts owed on one page. Amounts that are not this business's are left out. */
+export const PAYMENT_VIEWS_AT_ONCE = 20;
+export async function paymentRequestViews(db: SupabaseClient, organizationId: string, obligationIds: string[], showPhone: boolean, options: PaymentProviderOptions = {}) {
+  const { data, error } = await db.from('collection_obligations').select('id,customer_id,amount_due,amount_allocated,currency,status')
+    .eq('organization_id', organizationId).in('id', obligationIds);
   if (error) throw error;
-  if (!owed) return null;
-  const [accounts, attempts, customer, reversed] = await Promise.all([
+  const owed = (data ?? []) as Row[];
+  if (!owed.length) return {};
+  const ids = owed.map(row => row.id);
+  const [accounts, attempts, customers, reversed] = await Promise.all([
     paymentRequestOptions(db, organizationId, options),
-    db.from('collection_attempts').select('id,connection_id,provider_reference,amount_requested,currency,status,failure_code,created_at')
-      .eq('organization_id', organizationId).eq('obligation_id', obligationId).not('connection_id', 'is', null).order('created_at', { ascending: false }).limit(10),
-    showPhone ? db.from('customers').select('phone').eq('organization_id', organizationId).eq('id', owed.customer_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
-    db.from('collection_allocations').select('attempt_id').eq('organization_id', organizationId).eq('obligation_id', obligationId).not('reversed_at', 'is', null),
+    db.from('collection_attempts').select('id,obligation_id,connection_id,provider_reference,amount_requested,currency,status,failure_code,created_at')
+      .eq('organization_id', organizationId).in('obligation_id', ids).not('connection_id', 'is', null).order('created_at', { ascending: false }),
+    showPhone ? db.from('customers').select('id,phone').eq('organization_id', organizationId).in('id', [...new Set(owed.map(row => row.customer_id))]) : Promise.resolve({ data: [], error: null }),
+    db.from('collection_allocations').select('attempt_id').eq('organization_id', organizationId).in('obligation_id', ids).not('reversed_at', 'is', null),
   ]);
   if (attempts.error) throw attempts.error;
   if (reversed.error) throw reversed.error;
-  const references = (attempts.data ?? []).map((row: Row) => row.provider_reference).filter(Boolean);
+  const recent = new Map(ids.map(id => [id, ((attempts.data ?? []) as Row[]).filter(row => row.obligation_id === id).slice(0, 10)]));
+  const references = [...recent.values()].flat().map(row => row.provider_reference).filter(Boolean);
   const sent = references.length ? await db.from('integration_mobile_money_collections').select('connection_id,reference,operator,phone,environment,status,failure_reason')
     .eq('organization_id', organizationId).in('reference', references) : { data: [], error: null };
   // Before the database change there are no requests to show.
   const collections = sent.error ? [] : (sent.data ?? []) as Row[];
-  return {
-    options: owed.currency === 'ZMW' && ['OPEN', 'PARTIALLY_PAID'].includes(owed.status) ? accounts : [],
-    amountLeft: Math.max(0, Math.round((Number(owed.amount_due) - Number(owed.amount_allocated)) * 100) / 100), currency: owed.currency,
-    phone: (customer.data as Row | null)?.phone ?? null,
-    requests: (attempts.data ?? []).flatMap((row: Row) => {
-      const item = collections.find(value => value.reference === row.provider_reference && value.connection_id === row.connection_id);
-      return item ? [{ attemptId: row.id, amount: Number(row.amount_requested), currency: row.currency, status: row.status, failureReason: row.failure_code ?? item.failure_reason,
-        operator: item.operator, phoneEnding: String(item.phone ?? '').slice(-3), testMoney: item.environment === 'sandbox', reversed: (reversed.data ?? []).some((value: Row) => value.attempt_id === row.id), createdAt: row.created_at }] : [];
+  return Object.fromEntries(owed.map(row => [String(row.id), {
+    options: row.currency === 'ZMW' && ['OPEN', 'PARTIALLY_PAID'].includes(row.status) ? accounts : [],
+    amountLeft: Math.max(0, Math.round((Number(row.amount_due) - Number(row.amount_allocated)) * 100) / 100), currency: row.currency,
+    phone: ((customers.data ?? []) as Row[]).find(customer => customer.id === row.customer_id)?.phone ?? null,
+    requests: (recent.get(row.id) ?? []).flatMap(attempt => {
+      const item = collections.find(value => value.reference === attempt.provider_reference && value.connection_id === attempt.connection_id);
+      return item ? [{ attemptId: attempt.id, amount: Number(attempt.amount_requested), currency: attempt.currency, status: attempt.status, failureReason: attempt.failure_code ?? item.failure_reason,
+        operator: item.operator, phoneEnding: String(item.phone ?? '').slice(-3), testMoney: item.environment === 'sandbox', reversed: (reversed.data ?? []).some((value: Row) => value.attempt_id === attempt.id), createdAt: attempt.created_at }] : [];
     }),
-  };
+  }]));
 }
 
 async function loadConnection(db: SupabaseClient, organizationId: string, connectionId: string) {

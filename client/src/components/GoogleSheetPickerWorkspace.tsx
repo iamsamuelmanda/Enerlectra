@@ -12,7 +12,7 @@ type SavedFile={id:string;title:string;addedAt:string;openedAt:string|null};
 type Library={organizationId:string;connectionId:string;files?:SavedFile[]};
 type Sheet={id:string;title:string;tabs:Tab[];tab:Tab&{rowCount:number;columnCount:number};values:string[][];rowEnd:number;columnEnd:number;more:boolean};
 type Live={organizationId:string;connectionId:string;canEdit:boolean;sheet:Sheet;readAt:string};
-type Saved={organizationId:string;connectionId:string;saved:{id:string;tab:Tab;row:number;column:number;values:string[]}};
+type Saved={organizationId:string;connectionId:string;saved:{id:string;tab:Tab;row:number;column:number;values:string[]};checkedAt?:string};
 type Status={organizationId:string;connectionId:string;authorized:boolean;configuration:PickerConfig;accountHint:string};
 type Busy='status'|'authorize'|'picker'|'open'|'save'|'remove'|'create'|null;
 const attemptShape=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -211,7 +211,13 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
     result.saved.values.forEach((v,i)=>{next[row][column+i]=v;});
     return {...prior,values:next};
    });
-   setNotice('Saved to Google Sheets.');
+   // The server reads the cells back from Google after writing, so this is Google's own copy, not ours.
+   const cells=result.saved.values.length===1?columnName(result.saved.column)+(result.saved.row+1):
+    columnName(result.saved.column)+(result.saved.row+1)+' to '+columnName(result.saved.column+result.saved.values.length-1)+(result.saved.row+1);
+   const shown=result.saved.values.length===1?(result.saved.values[0]?'“'+result.saved.values[0]+'”':'an empty cell'):'the new row';
+   const checked=result.checkedAt&&!Number.isNaN(Date.parse(result.checkedAt))?result.checkedAt:new Date().toISOString();
+   setReadAt(checked);
+   setNotice('Saved. Google Sheets confirms '+shown+' in '+(result.saved.tab.title?result.saved.tab.title+', ':'')+cells+', checked at '+new Date(checked).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'.');
    return true;
   }catch(err){
    if(current()){setError(providerError(err));if(err instanceof ApiRequestError&&err.code==='SHEETS_PICKER_CELL_CHANGED')await openFile(sheet.id,sheet.tab.id,sheet.rowEnd,true);}
