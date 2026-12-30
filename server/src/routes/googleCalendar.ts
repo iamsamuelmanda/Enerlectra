@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
+import { recordAudit } from '../services/audit.js';
+import { googleSubjectEvidence } from '../services/googleActionEvidence.js';
 import { CalendarError, calendarEventId, openCalendar, parseEventInput } from '../services/googleCalendar.js';
 import { calendarConnections, DEFAULT_ZONE, isPlanned, jobEvent, jobsBetween, jobsVisible, OFF_CALENDAR, PLANNED, plannedColumns, toJob, withSites, type PlannedKey } from '../services/calendarJobs.js';
 import { fieldVisitAssigneeScope } from '../services/fieldVisitAccess.js';
@@ -31,7 +33,17 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
     const rows = await connections(tenant);
     const row = connectionId ? rows.find((item: any) => item.id === connectionId) : rows[0];
     if (!row) throw new CalendarError('CALENDAR_NOT_CONNECTED', 404);
-    return openCalendar(row.credential_ciphertext as string);
+    return { google:await openCalendar(row.credential_ciphertext as string), row };
+  }
+  async function recordCalendarAction(tenant: Tenant, row: any, operation: 'CREATE'|'UPDATE'|'DELETE'|'ADD_JOB') {
+    const subjectHash=googleSubjectEvidence(row.configuration);
+    if(!subjectHash)return;
+    await recordAudit(db,{
+      organizationId:tenant.organizationId,actorId:tenant.actorId,action:'GOOGLE_CALENDAR_ACTION_COMPLETED',
+      resourceType:'INTEGRATION_CONNECTION',resourceId:row.id,outcome:'SUCCESS',
+      correlationId:tenant.correlationId,requestId:tenant.requestId,source:tenant.source,
+      metadata:{google_subject_hash:subjectHash,operation},
+    });
   }
 
   function jobQuery(tenant: Tenant, key: PlannedKey) {
@@ -58,14 +70,14 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
   router.get('/status', run(async (req, res, tenant) => {
     const rows = await connections(tenant), job = String(req.query.job ?? '');
     // A job someone already added says so when it is opened again, instead of offering to add it twice.
-    const added = rows.length > 0 && UUID.test(job) && await (await calendar(tenant, null)).has(calendarEventId('job', job)).catch(() => false);
+    const added = rows.length > 0 && UUID.test(job) && await (await calendar(tenant, null)).google.has(calendarEventId('job', job)).catch(() => false);
     return res.json({ organizationId: tenant.organizationId, connected: rows.length > 0, added });
   }));
   router.get('/', run(async (req, res, tenant) => {
     const from = Date.parse(String(req.query.from ?? '')), to = Date.parse(String(req.query.to ?? ''));
     if (Number.isNaN(from) || Number.isNaN(to) || to <= from || to - from > MAX_DAYS * 86400000) return res.status(400).json({ error: 'Choose a shorter range of days.', code: 'CALENDAR_RANGE_INVALID' });
     const [start, end] = [new Date(from).toISOString(), new Date(to).toISOString()];
-    const google = await calendar(tenant, req.query.connection);
+    const {google} = await calendar(tenant, req.query.connection);
     const [{ events, incomplete }, jobs] = await Promise.all([google.list(start, end), jobsBetween(db, tenant, start, end, zone(req.query.timeZone), fieldVisitAssigneeScope(tenant))]);
     const byId = new Map(events.map(event => [event.id, event]));
     const shown = jobs.map(job => {
@@ -80,18 +92,24 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
   router.post('/events', run(async (req, res, tenant) => {
     const input = parseEventInput(req.body);
     if (!input || !UUID.test(String(req.body?.attemptId ?? ''))) return res.status(400).json({ error: 'Add a title, a start and an end that comes after it.', code: 'CALENDAR_EVENT_INVALID' });
-    const event = await (await calendar(tenant, req.body.connection)).put(calendarEventId('new', req.body.attemptId), input);
+    const {google,row}=await calendar(tenant,req.body.connection);
+    const event = await google.put(calendarEventId('new', req.body.attemptId), input);
+    if(event)await recordCalendarAction(tenant,row,'CREATE');
     return res.status(201).json({ organizationId: tenant.organizationId, event });
   }));
   router.patch('/events/:id', run(async (req, res, tenant) => {
     const input = parseEventInput(req.body);
     if (!input || !EVENT_ID.test(String(req.params.id))) return res.status(400).json({ error: 'Add a title, a start and an end that comes after it.', code: 'CALENDAR_EVENT_INVALID' });
-    const event = await (await calendar(tenant, req.body.connection)).change(String(req.params.id), input);
+    const {google,row}=await calendar(tenant,req.body.connection);
+    const event = await google.change(String(req.params.id), input);
+    if(event)await recordCalendarAction(tenant,row,'UPDATE');
     return res.json({ organizationId: tenant.organizationId, event });
   }));
   router.post('/events/:id/delete', run(async (req, res, tenant) => {
     if (!EVENT_ID.test(String(req.params.id))) return res.status(400).json({ error: 'That event can’t be opened.', code: 'CALENDAR_EVENT_INVALID' });
-    await (await calendar(tenant, req.body?.connection)).remove(String(req.params.id));
+    const {google,row}=await calendar(tenant,req.body?.connection);
+    await google.remove(String(req.params.id));
+    await recordCalendarAction(tenant,row,'DELETE');
     return res.json({ organizationId: tenant.organizationId, deleted: true });
   }));
   router.post('/jobs/:capability/:id', run(async (req, res, tenant) => {
@@ -102,7 +120,9 @@ export function createGoogleCalendarRouter(db: SupabaseClient): Router {
     if (!data) return res.status(404).json({ error: 'That job can’t be found.', code: 'CALENDAR_JOB_NOT_FOUND' });
     const job = toJob(key, (await withSites(db, tenant.organizationId, [data]))[0], zone(req.body?.timeZone));
     if (!job || OFF_CALENDAR.includes(job.status)) return res.status(409).json({ error: 'Set the day for this job first.', code: 'CALENDAR_JOB_NOT_PLANNED' });
-    await (await calendar(tenant, req.body?.connection)).put(calendarEventId('job', id), jobEvent(job));
+    const {google,row}=await calendar(tenant,req.body?.connection);
+    const event=await google.put(calendarEventId('job', id), jobEvent(job));
+    if(event)await recordCalendarAction(tenant,row,'ADD_JOB');
     return res.json({ organizationId: tenant.organizationId, added: true });
   }));
   return router;

@@ -213,6 +213,8 @@ test('native Gmail route reserves the send before provider call; repeated/change
      assert.deepEqual((await call('POST',path,uncertain)).body,missed.body);
      assert.equal(providerCalls,2);
      assert.equal(rows.communication_messages.filter(r=>r.provenance?.source==='GMAIL_NATIVE_SEND').length,2);
+     const {googleSubjectEvidence}=await import('../server/src/services/googleActionEvidence.ts');
+     assert.ok(rows.communication_messages.filter(r=>r.provenance?.source==='GMAIL_NATIVE_SEND').every(r=>r.provenance.gmail_sender_subject_hash===googleSubjectEvidence(connection.configuration)));
    });
    await serve(['communication.read'],async(call,rows)=>{
      rows.integration_connections.push(connection);
