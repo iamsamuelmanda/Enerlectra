@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('organisation actions retain tenant authority, immutable approval and event provenance without synthetic Work',{
   skip:process.env.REQUIRE_LIVE_INTEGRATION!=='true',
 },async()=>{
   const url=process.env.SUPABASE_TEST_URL;
-  assert.equal(new URL(url).hostname,'nbtsjtemfvnrnohmbzie.supabase.co');
+  assertTestDatabase(url);
   const base=process.env.ONBOARDING_TEST_API_URL;
   const admin=createClient(url,process.env.SUPABASE_TEST_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
   const users=[],orgs=[],sessions=[];

@@ -1,0 +1,65 @@
+# Trial only: the signed-in tests on a throwaway database built for each run. It releases nothing, holds no
+# secrets, and leaves the release checks in candidate-ci.yml as they are.
+name: Isolated signed-in trial
+on:
+  push:
+    branches: [migration/gitlab-isolated-signed-in]
+permissions:
+  contents: read
+concurrency:
+  group: isolated-signed-in-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  isolated-signed-in:
+    name: isolated-signed-in (fault ${{ matrix.fault }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, tenant-isolation, action-integrity, anonymous-access]
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install exact dependencies
+        run: |
+          npm ci
+          npm --prefix client ci
+          npm --prefix scripts/ci/isolated-stack ci
+          npx --no-install playwright install --with-deps chromium
+      - name: Build a new test database
+        run: bash scripts/ci/isolated-stack/start.sh "$RUNNER_TEMP/stack" "$RUNNER_TEMP/stack-keys" "${{ matrix.fault }}"
+      - name: Refuse a hosted project in isolated mode
+        env:
+          SUPABASE_TEST_MODE: isolated
+          SUPABASE_TEST_PROJECT_REF: isolated-test-stack
+          SUPABASE_TEST_URL: https://nbtsjtemfvnrnohmbzie.supabase.co
+          SUPABASE_TEST_ANON_KEY: not-a-key
+          SUPABASE_TEST_SERVICE_ROLE_KEY: not-a-key
+        run: |
+          if bash scripts/ci/github-peekaboo-acceptance.sh > "$RUNNER_TEMP/refused.log" 2>&1; then echo 'A hosted address was accepted.' >&2; exit 1; fi
+          grep -q 'no fixtures started' "$RUNNER_TEMP/refused.log"
+          echo 'A hosted address was refused before any test data was written.'
+      - name: Run the signed-in tests
+        env:
+          SUPABASE_TEST_MODE: isolated
+          SUPABASE_TEST_PROJECT_REF: isolated-test-stack
+          SUPABASE_TEST_URL: http://127.0.0.1:54321
+        run: |
+          set -a; . "$RUNNER_TEMP/stack-keys"; set +a
+          code=0; bash scripts/ci/github-peekaboo-acceptance.sh 2>&1 | tee "$RUNNER_TEMP/signed-in.log" || code=$?
+          bash scripts/ci/isolated-stack/verdict.sh "${{ matrix.fault }}" "$code" "$RUNNER_TEMP/signed-in.log"
+      - name: Remove the test database
+        if: always()
+        run: npx --prefix scripts/ci/isolated-stack --no-install supabase stop --no-backup --workdir "$RUNNER_TEMP/stack" || true

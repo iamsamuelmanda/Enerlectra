@@ -7,6 +7,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createAgentStepHandlers, processAgentRunWithLease } from '../server/src/services/agentRuntimeWorker.ts';
 import { hasActiveOrganizationMembership } from '../server/src/services/agentRuntimeAuthorization.ts';
 import { createEllieActionAdapters } from '../server/src/services/agentActionAdapters.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 const supabaseUrl = process.env.SUPABASE_TEST_URL || process.env.SUPABASE_URL;
 const anonKey = process.env.SUPABASE_TEST_ANON_KEY || process.env.SUPABASE_ANON_KEY;
@@ -16,7 +17,7 @@ const required = process.env.REQUIRE_AGENT_TENANT_TESTS === 'true';
 
 test('authenticated agent automation APIs enforce organization isolation', { skip: !required && !(supabaseUrl && anonKey && serviceRoleKey) }, async () => {
   assert.ok(supabaseUrl && anonKey && serviceRoleKey, 'Peekaboo test Supabase credentials are required');
-  assert.equal(new URL(supabaseUrl).hostname, 'nbtsjtemfvnrnohmbzie.supabase.co', 'disposable Peekaboo only');
+  assertTestDatabase(supabaseUrl);
   assert.equal(new URL(apiUrl).hostname, '127.0.0.1', 'loopback candidate API only');
   const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } });
   const liveHandlers = createAgentStepHandlers(createEllieActionAdapters(admin));
@@ -1745,7 +1746,7 @@ test('authenticated agent automation APIs enforce organization isolation', { ski
 
     // Native event-to-Home acceptance. Refuse any target other than Peekaboo.
     // This fixture makes no payment, sends no message and never opens chat.
-    assert.equal(new URL(supabaseUrl).hostname, 'nbtsjtemfvnrnohmbzie.supabase.co');
+    assertTestDatabase(supabaseUrl);
     assert.equal(new URL(apiUrl).hostname, '127.0.0.1');
     const homeOwner = await createWorkspace('NativeHome');
     const homePath = '/api/intelligence/ellie/home-attention';

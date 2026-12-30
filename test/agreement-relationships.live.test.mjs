@@ -5,13 +5,14 @@ import { createClient } from '@supabase/supabase-js';
 import { createFixtureLedger, describeCleanupReport, FIXTURE_KIND } from './support/synthetic-fixture-ledger.mjs';
 import { createSyntheticTenant, signInSyntheticIdentity } from './support/synthetic-tenant-fixture.mjs';
 import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizationCapabilityRegistry.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('real sign-in: agreement contact revisions drive Support and Warranty without changing payment or case state', {
   skip: process.env.REQUIRE_AGREEMENT_RELATIONSHIP_TESTS !== 'true' && process.env.REQUIRE_PARTY_RELATIONSHIP_TESTS !== 'true',
   timeout: 240000,
 }, async (t) => {
   const url=process.env.SUPABASE_TEST_URL;
-  assert.equal(new URL(url).origin,'https://nbtsjtemfvnrnohmbzie.supabase.co');
+  assertTestDatabase(url);
   const base=new URL(process.env.ONBOARDING_TEST_API_URL);
   assert.ok(['127.0.0.1','localhost'].includes(base.hostname),'Use the isolated candidate server');
   const options={auth:{persistSession:false,autoRefreshToken:false}};

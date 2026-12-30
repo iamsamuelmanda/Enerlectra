@@ -27,10 +27,13 @@
 //      identified, the suite throws. It never skips, because a skipped suite
 //      must never be reported as a successful authenticated verification.
 
-export const DESIGNATED_VERIFICATION_PROJECT_REF = 'nbtsjtemfvnrnohmbzie';
+import { assertTestDatabase, testDatabaseMode, HOSTED_TEST_REF } from './test-database.mjs';
+
+export const DESIGNATED_VERIFICATION_PROJECT_REF = HOSTED_TEST_REF;
 
 export const VERIFICATION_PROJECT_KIND = 'peekaboo-verification';
 export const PRODUCTION_PROJECT_KIND = 'production';
+export const ISOLATED_PROJECT_KIND = 'isolated-stack';
 
 const REQUIRED_VARIABLES = [
   'SUPABASE_TEST_URL',
@@ -102,6 +105,12 @@ export function resolveLiveTestTarget({ env = process.env, requireVariable } = {
   };
 
   if (missing.length) return failure(`missing ${missing.join(', ')}`);
+
+  // A throwaway stack on this machine. Chosen explicitly, and never a way to reach a hosted project.
+  if (testDatabaseMode(env) === 'isolated') {
+    assertTestDatabase(url, env);
+    return { configured: true, failure: null, missing, url, anonKey, serviceRoleKey, projectRef: declaredRef, projectKind: ISOLATED_PROJECT_KIND };
+  }
 
   const urlRef = projectRefFromUrl(url);
   if (!urlRef) return failure(`SUPABASE_TEST_URL is not a canonical Supabase project URL`);
