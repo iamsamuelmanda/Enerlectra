@@ -233,17 +233,95 @@ jobs:
         working-directory: source
         run: |
           docker run --rm -v "$PWD:/src:ro" --entrypoint gitleaks zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /src --config /src/.gitleaks.toml --redact --no-banner --verbose
+  isolated-signed-in:
+    # Every signed-in test on a throwaway database built for this run, and again with one protection removed on
+    # purpose: the release stops unless the tests notice. No secrets, no shared data.
+    name: isolated-signed-in (fault ${{ matrix.fault }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, tenant-isolation, action-integrity, anonymous-access]
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install exact dependencies
+        run: |
+          npm ci
+          npm --prefix client ci
+          npm --prefix scripts/ci/isolated-stack ci
+          npx --no-install playwright install --with-deps chromium
+      - name: Build a new test database
+        run: bash scripts/ci/isolated-stack/start.sh "$RUNNER_TEMP/stack" "$RUNNER_TEMP/stack-keys" "${{ matrix.fault }}"
+      - name: Refuse a hosted project in isolated mode
+        env:
+          SUPABASE_TEST_MODE: isolated
+          SUPABASE_TEST_PROJECT_REF: isolated-test-stack
+          SUPABASE_TEST_URL: https://nbtsjtemfvnrnohmbzie.supabase.co
+          SUPABASE_TEST_ANON_KEY: not-a-key
+          SUPABASE_TEST_SERVICE_ROLE_KEY: not-a-key
+        run: |
+          if bash scripts/ci/github-peekaboo-acceptance.sh > "$RUNNER_TEMP/refused.log" 2>&1; then echo 'A hosted address was accepted.' >&2; exit 1; fi
+          grep -q 'no fixtures started' "$RUNNER_TEMP/refused.log"
+          echo 'A hosted address was refused before any test data was written.'
+      - name: Run the signed-in tests
+        env:
+          SUPABASE_TEST_MODE: isolated
+          SUPABASE_TEST_PROJECT_REF: isolated-test-stack
+          SUPABASE_TEST_URL: http://127.0.0.1:54321
+        run: |
+          set -a; . "$RUNNER_TEMP/stack-keys"; set +a
+          code=0; bash scripts/ci/github-peekaboo-acceptance.sh 2>&1 | tee "$RUNNER_TEMP/signed-in.log" || code=$?
+          bash scripts/ci/isolated-stack/verdict.sh "${{ matrix.fault }}" "$code" "$RUNNER_TEMP/signed-in.log"
+      - name: Remove the test database
+        if: always()
+        run: npx --prefix scripts/ci/isolated-stack --no-install supabase stop --no-backup --workdir "$RUNNER_TEMP/stack" || true
+  release-scope:
+    # Does anything since the last release that passed touch the database or sign-in? Any doubt means yes.
+    # On a working branch this only tells you what the release will need.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      hosted: ${{ steps.scope.outputs.hosted }}
+    steps:
+      - name: Check out exact revision with its history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether the hosted check is needed
+        id: scope
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/release-scope.mjs
   authenticated-peekaboo:
-    # Disabled until a protected environment with isolated test-only credentials exists.
+    # The short hosted check, only for releases that touch the database or sign-in, and only after a person approves it.
     # Only the canonical deployment branch and the explicitly protected, reviewer-gated isolated verification branch may run.
     if: >-
       github.repository == 'iamsamuelmanda/Enerlectra' &&
       github.ref_protected == true &&
       (github.ref == 'refs/heads/prepare/current-platform-clean-history-24dec' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/migration/gitlab-release-verification') &&
-      vars.PEEKABOO_GATES_ENABLED == 'true'
-    needs: [root-tests, core-checks, client-checks, security-audit, secret-candidate-scan, secret-history-scan, sast-semgrep, snapshot-secret-scan]
+      vars.PEEKABOO_GATES_ENABLED == 'true' &&
+      needs.release-scope.outputs.hosted == 'required'
+    needs: [root-tests, core-checks, client-checks, security-audit, secret-candidate-scan, secret-history-scan, sast-semgrep, snapshot-secret-scan, isolated-signed-in, release-scope]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     concurrency:
       group: peekaboo-authenticated-only-one
       cancel-in-progress: false
@@ -266,8 +344,18 @@ jobs:
         working-directory: source
         run: |
           npm ci
-          npm --prefix client ci
-          npx --no-install playwright install --with-deps chromium
+          npm --prefix scripts/ci/isolated-stack ci
+      - name: List what this release's database contains
+        working-directory: source
+        env:
+          SUPABASE_TEST_MODE: isolated
+          SUPABASE_TEST_PROJECT_REF: isolated-test-stack
+          SUPABASE_TEST_URL: http://127.0.0.1:54321
+        run: |
+          bash scripts/ci/isolated-stack/start.sh "$RUNNER_TEMP/stack" "$RUNNER_TEMP/stack-keys"
+          set -a; . "$RUNNER_TEMP/stack-keys"; set +a
+          node scripts/ci/database-surface.mjs save "$RUNNER_TEMP/database-surface.json"
+          scripts/ci/isolated-stack/node_modules/.bin/supabase stop --no-backup --workdir "$RUNNER_TEMP/stack"
       - name: Verify the exact candidate in the isolated Peekaboo project
         working-directory: source
         env:
@@ -275,4 +363,20 @@ jobs:
           SUPABASE_TEST_PROJECT_REF: nbtsjtemfvnrnohmbzie
           SUPABASE_TEST_ANON_KEY: ${{ secrets.PEEKABOO_ANON_KEY }}
           SUPABASE_TEST_SERVICE_ROLE_KEY: ${{ secrets.PEEKABOO_SERVICE_ROLE_KEY }}
-        run: bash scripts/ci/github-peekaboo-acceptance.sh
+        run: DATABASE_SURFACE_FILE="$RUNNER_TEMP/database-surface.json" bash scripts/ci/github-peekaboo-acceptance.sh
+  release-verdict:
+    # A skipped hosted check only counts when release-scope said it was not needed.
+    if: >-
+      always() &&
+      (github.ref == 'refs/heads/prepare/current-platform-clean-history-24dec' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/migration/gitlab-release-verification')
+    needs: [isolated-signed-in, release-scope, authenticated-peekaboo]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Decide
+        run: bash scripts/ci/release-verdict.sh "${{ needs.isolated-signed-in.result }}" "${{ needs.release-scope.result }}" "${{ needs.release-scope.outputs.hosted }}" "${{ needs.authenticated-peekaboo.result }}"

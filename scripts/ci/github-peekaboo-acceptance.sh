@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# GitHub-only wrapper for the existing protected signed-in GitLab acceptance suite.
-# Only the isolated Peekaboo project may be used; never inherit production credentials.
-# SUPABASE_TEST_MODE=isolated runs the same tests against a throwaway stack on this machine instead. It is a
-# separate job with no secrets, and it refuses every hosted address (test/support/test-database.mjs).
+# The signed-in tests, on GitHub only, in one of two places.
+#   isolated  every signed-in test, on a throwaway stack on this machine. Runs for every release, holds no
+#             secrets, and refuses every hosted address (test/support/test-database.mjs).
+#   hosted    a short check on the shared Peekaboo project, for releases that touch the database or sign-in:
+#             does it have this release's database, does sign-in work, and are businesses kept apart?
+# Only these two databases may be used; never inherit production credentials.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true ]]
 [[ "${GITHUB_REPOSITORY:-}" == iamsamuelmanda/Enerlectra ]]
@@ -47,7 +49,7 @@ party_test_env=(
   "REQUIRE_PARTY_RELATIONSHIP_TESTS=true"
   "ONBOARDING_TEST_API_URL=http://127.0.0.1:4173"
 )
-if [ -f test/platform-payment-peekaboo.live.test.mjs ]; then
+if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
   env "${party_test_env[@]}" node --input-type=module -e '
     import { canRunProtectedPaymentCandidate } from "./test/helpers/protected-payment-ci.mjs";
     if (!canRunProtectedPaymentCandidate(process.env)) throw new Error("Protected payment candidate environment is incomplete; no fixtures started.");
@@ -91,6 +93,11 @@ if (!response.ok) throw new Error('Peekaboo server credential preflight rejected
 console.log('Peekaboo server credential verified before fixture writes.');
 NODE
 
+if [[ "${SUPABASE_TEST_MODE:-hosted}" == hosted ]]; then
+  SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_TEST_PROJECT_REF="$test_ref" \
+    node scripts/ci/database-surface.mjs compare "${DATABASE_SURFACE_FILE:?Missing the list of what this release needs}"
+fi
+
 SUPABASE_URL="$test_url" SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" ELLIE_NOTIFICATIONS_ENABLED=true PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED=true AGREEMENT_OPERATING_RELATIONSHIPS_ENABLED=true EQUIPMENT_CONNECTIONS_ENABLED=true DISABLE_AGENT_WORKER=true DISABLE_INTEGRATION_EVENT_WORKER=true \
   node --import tsx -r tsconfig-paths/register ./server/src/index.ts > /tmp/enerlectra-live-test-server.log 2>&1 &
 server_pid=$!
@@ -133,12 +140,11 @@ for (let i = 0; ; i++) {
 NODE
 
 # A visitor who is not signed in holds no table permissions at all (migration 292).
-if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
-  env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
-    node --test-reporter=tap --test test/anonymous-table-access.live.test.mjs | tee /tmp/isolated-anonymous.tap
-  node scripts/ci/assert-complete-tap.mjs /tmp/isolated-anonymous.tap
-fi
+env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" SUPABASE_TEST_PROJECT_REF="$test_ref" \
+  node --test-reporter=tap --test test/anonymous-table-access.live.test.mjs | tee /tmp/anonymous-access.tap
+node scripts/ci/assert-complete-tap.mjs /tmp/anonymous-access.tap
 
+if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
 env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
   SUPABASE_TEST_SERVICE_ROLE_KEY="$test_service" SUPABASE_URL="$test_url" \
   SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" \
@@ -151,6 +157,7 @@ env SUPABASE_TEST_URL="$test_url" SUPABASE_TEST_ANON_KEY="$test_anon" \
   test/v2-ellie-context-builder.test.mjs test/ellie-inference-boundary.test.mjs \
   test/ellie-learning-retrieval.test.mjs test/customer-operational-issue.test.mjs test/v2-ellie-tenant-isolation.test.mjs | tee /tmp/peekaboo-main.tap
 node scripts/ci/assert-complete-tap.mjs /tmp/peekaboo-main.tap
+fi
 
 # Migration 203 tenant-access hardening acceptance and the Ellie generation
 # authorisation boundary. Both suites are credential-gated, create only
@@ -185,13 +192,12 @@ do
   }
 done
 
-# Optional domain-specific live suites run only for candidates that carry them.
-if [ -f test/party-relationship-api.live.test.mjs ]; then
+# The customer, equipment, quote and payment journeys, through a real browser.
+if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
   env "${party_test_env[@]}" \
     node --import tsx --test-reporter=tap --test test/party-relationship-api.live.test.mjs | tee /tmp/peekaboo-party.tap
   node scripts/ci/assert-complete-tap.mjs /tmp/peekaboo-party.tap
 fi
 
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-printf 'Protected Peekaboo acceptance completed for exact commit %s
-' "$GITHUB_SHA"
+printf 'Signed-in acceptance (%s) completed for exact commit %s\n' "${SUPABASE_TEST_MODE:-hosted}" "$GITHUB_SHA"

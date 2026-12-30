@@ -6,7 +6,7 @@ fault="$1"; code="$2"; log="$3"
 case "$fault" in
   none)
     [[ "$code" == 0 ]] || { echo "The signed-in tests failed (exit $code)." >&2; exit 1; }
-    grep -q '^Protected Peekaboo acceptance completed for exact commit' "$log"
+    grep -q '^Signed-in acceptance (isolated) completed for exact commit' "$log"
     echo 'Every signed-in test passed.'; exit 0 ;;
   tenant-isolation) reason='DETECTOR: a suspended actor must not observe tenant customer records' ;;
   action-integrity) reason='not ok [0-9]+ - check 5 ' ;;
