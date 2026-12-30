@@ -19,6 +19,12 @@ function database(permissions=['sales.read','sales.write','customer.read'],enabl
  return db;
 }
 function call(db,method,url,body){const headers={authorization:'Bearer fixture','x-organization-id':org};return new Promise((resolve,reject)=>{let status=200;createSalesRouter(db).handle({method,url,headers,body,query:{},header:key=>headers[key.toLowerCase()],get:()=>undefined},{locals:{},set(){return this;},status(n){status=n;return this;},json(data){resolve({status,data});}},reject);});}
+test('a credit note lowers what an invoice still asks the customer for',async()=>{
+ const invoice=async change=>{const db=database();Object.assign(db.rows.collection_obligations[0],change);const r=await call(db,'GET','/summary');const found=r.data.invoices.find(i=>i.id===inv);return [found.paid,found.credited,found.outstanding,found.paymentStatus,r.data.outstanding];};
+ assert.deepEqual(await invoice({amount_due:899.9}),[250,100.1,649.9,'PART_PAID',649.9]);
+ assert.deepEqual(await invoice({amount_due:250,status:'PAID'}),[250,750,0,'PAID',0]);
+ assert.deepEqual(await invoice({amount_allocated:0,status:'CANCELLED'}),[0,1000,0,'CREDITED',0]);
+});
 test('the summary shows what is paid, overdue and still to collect from the invoice obligations',async()=>{
  const db=database(),r=await call(db,'GET','/summary');assert.equal(r.status,200);
  assert.equal(r.data.quotes[0].customerName,'Kabwe Farms');
