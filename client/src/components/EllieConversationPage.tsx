@@ -1,7 +1,7 @@
 import EllieMarketReview from '@/components/EllieMarketReview';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, ChevronDown, ListChecks, Mic, Plus, Send, Volume2 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { apiGet, apiPost, apiPostAudio } from '@/lib/api';
 import EvidenceIntake from '@/components/EvidenceIntake';
 import EllieFlowmark from '@/components/EllieFlowmark';
@@ -59,7 +59,14 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
   const activeConversationRef = useRef('');
   const restoreEpoch = useRef(0);
   const [conversationLoading, setConversationLoading] = useState(false);
-  const [message, setMessage] = useState('');
+  // A question carried here from another screen waits in the box; the person still sends it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [message, setMessage] = useState(() => (searchParams.get('prompt') ?? '').slice(0, 2000));
+  useEffect(() => {
+    if (!searchParams.has('prompt')) return;
+    const rest = new URLSearchParams(searchParams); rest.delete('prompt');
+    setSearchParams(rest, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [pendingQuestion, setPendingQuestion] = useState('');
   const pendingArticle = useRef<HTMLElement>(null);
   useEffect(() => {

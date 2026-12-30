@@ -383,14 +383,13 @@ export default function Console() {
     window.addEventListener(CONNECTIONS_CHANGED, changed);
     return () => window.removeEventListener(CONNECTIONS_CHANGED, changed);
   }, [loadWorkspaceCapabilities]);
-  // Authorize and load the route's operating model first. The inventory is
-  // secondary; starting it in parallel duplicates the same tenant queries
-  // while the settings form has not yet received its essential response.
+  // The list of workspaces, this workspace's access and its tools are asked for together. Each is a long trip
+  // to the server, which checks membership on every one, so waiting for one before asking the next only adds delay.
   const contextReadyForRoute = contextReadRoute?.scope === permissionScope && contextReadRoute.path === path && permissionStatus === 'ready';
   useEffect(() => {
-    if (session?.user.id && organizationsReady && organizationId && contextReadyForRoute) void loadWorkspaceCapabilities();
+    if (session?.user.id && organizationId) void loadWorkspaceCapabilities();
     return () => { capabilityController.current?.abort(); };
-  }, [session?.user.id, organizationsReady, organizationId, contextReadyForRoute, loadWorkspaceCapabilities]);
+  }, [session?.user.id, organizationId, loadWorkspaceCapabilities]);
 
   const loadQueue = useCallback(async () => {
     if (!organizationId) return;
@@ -500,9 +499,9 @@ export default function Console() {
   }, [session, organizationsReady, organizationId, path, loadQueue, loadWorkCentre, loadWorkspaceCapabilities, contextReadyForRoute]);
 
   useEffect(() => {
-    if (session && organizationsReady && organizationId) void loadOperatingContext();
+    if (session && organizationId) void loadOperatingContext();
     return () => { contextController.current?.abort(); };
-  }, [session, organizationsReady, organizationId, path, loadOperatingContext]);
+  }, [session, organizationId, path, loadOperatingContext]);
 
   useEffect(() => {
     if (session && organizationsReady && organizationId && (path === '/workspace/customers')) void loadCustomers();

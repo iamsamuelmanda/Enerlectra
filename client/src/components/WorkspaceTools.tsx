@@ -78,7 +78,7 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
           <span className="home-connected-tool-name"><GoogleToolIcon tool="calendar" /> {tools.calendars.length > 1 && item.connectionName ? 'Google Calendar · ' + item.connectionName : 'Google Calendar'}</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>)}
         {whatsapp && <li><button type="button" onClick={() => onOpenCapability(whatsapp.key, 'CONNECTED', whatsapp.connectionId)}>
-          <span className="home-connected-tool-name"><span aria-hidden="true"><ProviderIcon providerKey="WHATSAPP_BUSINESS" /></span> WhatsApp Business</span><ChevronRight size={16} aria-hidden="true" />
+          <span className="home-connected-tool-name"><span className="home-work-provider" aria-hidden="true"><ProviderIcon providerKey="WHATSAPP_BUSINESS" /></span> WhatsApp Business</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
         {tools.canOpenMessages && <li><button type="button" onClick={onOpenMessages}>
           <span className="home-connected-tool-name"><MessageSquare size={20} aria-hidden="true" /> Messages</span><ChevronRight size={16} aria-hidden="true" />
@@ -87,8 +87,8 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
           <span className="home-connected-tool-name"><MapPin size={20} aria-hidden="true" /> Google Maps</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
         {others.map(item => <li key={item.key + ':' + item.connectionId}><button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
-          <span aria-hidden="true" className="home-work-provider"><ProviderIcon providerKey={item.providerKey || item.key} /></span>
-          <span>{item.label}{item.connectionName ? <small>{item.connectionName}</small> : null}</span><ChevronRight size={16} aria-hidden="true" />
+          <span className="home-connected-tool-name"><span aria-hidden="true" className="home-work-provider"><ProviderIcon providerKey={item.providerKey || item.key} /></span>
+          <span>{item.label}{item.connectionName ? <small>{item.connectionName}</small> : null}</span></span><ChevronRight size={16} aria-hidden="true" />
         </button></li>)}
         <ConnectedAppItems apps={apps} open={openAppTool} onOpen={setOpenAppTool} />
       </ul>
