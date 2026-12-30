@@ -34,6 +34,7 @@ import { createOrganizationBillingRouter } from './routes/organizationBilling.js
 import { createResourcesRouter } from './routes/resources.js';
 import { createEvidenceDocumentsRouter } from './routes/evidenceDocuments.js';
 import { createGoogleCalendarRouter } from './routes/googleCalendar.js';
+import { createMicrosoft365Router } from './routes/microsoft365.js';
 import { createCommunicationHistoryRouter } from './routes/communicationHistory.js';
 import { createMessageSupportLinksRouter } from './routes/messageSupportLinks.js';
 import { createWhatsAppSupportCasesRouter } from './routes/whatsappSupportCases.js';
@@ -487,6 +488,7 @@ app.use('/api/resources', createResourcesRouter(supabase));
 app.use('/api/evidence/documents', createEvidenceDocumentsRouter(supabase));
 app.use('/api/communications', createCommunicationHistoryRouter(supabase));
 app.use('/api/calendar', createGoogleCalendarRouter(supabase));
+app.use('/api/microsoft', createMicrosoft365Router(supabase));
 app.use('/api/communications', createMessageSupportLinksRouter(supabase));
 app.use('/api/communications', createWhatsAppSupportCasesRouter(supabase));
 app.use('/api/communications', createMessageSupportRoutingRouter(supabase));

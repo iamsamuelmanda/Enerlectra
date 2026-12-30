@@ -1115,6 +1115,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
         .select('provider_key,configuration').eq('id', req.params.connectionId).eq('organization_id', t.organizationId).maybeSingle();
       if (lookupError) return res.status(500).json({ error: 'Connection lookup failed' });
       if (!existing) return res.status(404).json({ error: 'Connection not found' });
+      if (existing.provider_key === 'MICROSOFT_365') return res.status(409).json({error:'Use Microsoft sign-in.',code:'MICROSOFT_OAUTH_REQUIRED'});
       if (existing.provider_key === PHONE_SMS_PROVIDER_KEY) return res.status(409).json({ error: 'Connect the business phone from its own setup panel', code: 'PHONE_USE_CONNECT_ROUTE' });
       if (existing.provider_key === 'PAWAPAY_MOBILE_MONEY') return res.status(409).json({ error: 'Save pawaPay tokens from the pawaPay connection panel', code: 'PAWAPAY_USE_DEDICATED_CREDENTIALS_ROUTE' });
       if (existing.provider_key === 'LENCO_MOBILE_MONEY' && typeof credentials.api_token !== 'string') return res.status(400).json({ error: 'Lenco requires api_token', code: 'LENCO_API_TOKEN_REQUIRED' });
@@ -1296,6 +1297,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
         .eq('organization_id', t.organizationId).maybeSingle();
       if (lookupError) return res.status(500).json({ error: 'Connection lookup failed' });
       if (!existing) return res.status(404).json({ error: 'Connection not found' });
+      if (existing.provider_key === 'MICROSOFT_365') return res.status(409).json({error:'Manage Microsoft from its own connection panel.',code:'MICROSOFT_OAUTH_REQUIRED'});
       let providerAuthorizationRevoked: boolean | null = null;
       if (req.body.status === 'REVOKED') {
         if (existing.provider_key === 'GOOGLE_WORKSPACE' && existing.credential_ciphertext) {
@@ -1332,6 +1334,9 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const t = await tenant(req);
       if (!canManage(t.permissions, res)) return;
       if (object(req.body) && Object.keys(req.body).length) return res.status(400).json({ error: 'Request body must be empty' });
+      const existing = await serviceDb.from('integration_connections').select('provider_key').eq('id',req.params.connectionId).eq('organization_id',t.organizationId).maybeSingle();
+      if(existing.error) return res.status(500).json({error:'Connection lookup failed'});
+      if(existing.data?.provider_key==='MICROSOFT_365')return res.status(409).json({error:'Use Microsoft sign-in.',code:'MICROSOFT_OAUTH_REQUIRED'});
       const credential = crypto.randomBytes(32).toString('base64url');
       const credentialDigest = crypto.createHash('sha256').update(credential, 'utf8').digest('hex');
       const { data, error } = await serviceDb.from('integration_connections')

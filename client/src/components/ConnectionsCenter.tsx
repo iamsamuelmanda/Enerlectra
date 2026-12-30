@@ -6,6 +6,7 @@ import './connection-catalogue.css';
 import { ArrowLeft, Plug, ShieldCheck, Play, Pause } from 'lucide-react';
 import LinkedRecordsReview from './LinkedRecordsReview';
 import GoogleSheetConnectionSetup from './GoogleSheetConnectionSetup';
+import Microsoft365Settings from './Microsoft365Settings';
 import GoogleDataUseConsent from './GoogleDataUseConsent';
 import EquipmentConnectionSetup from './EquipmentConnectionSetup';
 import PawapayConnectionPanel from './PawapayConnectionPanel';
@@ -28,12 +29,13 @@ import {
 type ProviderKey = ByocCatalogueItem['providerKey'];
 const providerNames: Partial<Record<ProviderKey, string>> = {
   LENCO_MOBILE_MONEY: 'Lenco',
+  MICROSOFT_365: 'Microsoft 365',
   CUSTOM_WEBHOOK: 'Signed webhook',
 };
 /** Equipment makers share one sign-in screen, which also shows their account and its equipment. */
 const isEquipmentMaker = (key: ProviderKey | null) => key === 'VICTRON_VRM' || key === 'DEYE_CLOUD';
 const canOpenProviderSetup = (app: ByocCatalogueItem) => app.availability !== 'COMING_SOON'
-  && (app.providerKey === 'GOOGLE_WORKSPACE' || app.providerKey === 'WHATSAPP_BUSINESS' || app.providerKey === 'AFRICAS_TALKING_SMS' || app.providerKey === 'PHONE_SMS_GATEWAY' || app.providerKey === 'PAWAPAY_MOBILE_MONEY' || app.providerKey === 'MCP_APP' || isEquipmentMaker(app.providerKey));
+  && (app.providerKey === 'MICROSOFT_365' || app.providerKey === 'GOOGLE_WORKSPACE' || app.providerKey === 'WHATSAPP_BUSINESS' || app.providerKey === 'AFRICAS_TALKING_SMS' || app.providerKey === 'PHONE_SMS_GATEWAY' || app.providerKey === 'PAWAPAY_MOBILE_MONEY' || app.providerKey === 'MCP_APP' || isEquipmentMaker(app.providerKey));
 
 let metaSdkLoadPromise: Promise<void> | null = null;
 function loadMetaSdk(): Promise<void> {
@@ -102,7 +104,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
   const googleAccess:Array<'gmail_read'|'gmail_send'|'calendar'>=['gmail_read',...(gmailSendOffered?['gmail_send' as const]:[]),...(calendarOffered?['calendar' as const]:[])];
   const allows=(item:IntegrationConnection,scope:string)=>Array.isArray(item.configuration?.granted_provider_scopes)&&(item.configuration!.granted_provider_scopes as unknown[]).includes('https://www.googleapis.com/auth/'+scope);
   const [jobProviders,setJobProviders]=useState<string[]|null|undefined>(undefined);
-  const [activeProvider,setActiveProvider]=useState<ProviderKey|null>(() => provider ?? connectionSetupFocus(new URL(window.location.href)));
+  const [activeProvider,setActiveProvider]=useState<ProviderKey|null>(() => provider ?? (new URL(window.location.href).searchParams.has('microsoft')?'MICROSOFT_365':connectionSetupFocus(new URL(window.location.href))));
   const [read,setRead]=useState(true);
   const [credentials,setCredentials]=useState<Record<string,string>>({});
   const [selected,setSelected]=useState<IntegrationConnection|null>(null);
@@ -555,8 +557,9 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
           <div className="connections-catalogue-actions"><button className="connections-catalogue-action" type="button" aria-label={`Manage existing ${providerName(key)} connections`} onClick={()=>openProvider(key)}>Manage</button></div>
         </li>)}</ul>
       </section>}
-    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);setSelected(null);setNotice('');setConfirmDisconnect('');if(!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}}><ArrowLeft size={15}/> All tools</button><span className="settings-back-tool">{hasProviderLogo(activeProvider) && <span aria-hidden="true"><ProviderIcon providerKey={activeProvider}/></span>}{providerName(activeProvider)}</span></div>}
+    {activeProvider && <div className="settings-back-row"><button type="button" className="button button-light" onClick={()=>{setActiveProvider(null);setConnectionSetupFocus(null);const clearMicrosoft=new URL(window.location.href);clearMicrosoft.searchParams.delete('microsoft');clearMicrosoft.searchParams.delete('microsoft_attempt');window.history.replaceState(window.history.state,'',clearMicrosoft);setSelected(null);setNotice('');setConfirmDisconnect('');if(!returnTo){window.scrollTo({top:0,left:0,behavior:'auto'});document.querySelector<HTMLElement>('.main-area')?.scrollTo({top:0,left:0,behavior:'auto'});}}}><ArrowLeft size={15}/> All tools</button><span className="settings-back-tool">{hasProviderLogo(activeProvider) && <span aria-hidden="true"><ProviderIcon providerKey={activeProvider}/></span>}{providerName(activeProvider)}</span></div>}
     {activeProvider==='LENCO_MOBILE_MONEY'&&<div className="panel connections-provider-detail"><div className="connections-provider-heading"><ProviderMark provider="LENCO_MOBILE_MONEY"/><div><h2>Existing Lenco connections</h2></div></div><p>New Lenco connections are no longer offered. Review the activity and records for this organisation’s existing connections below.</p></div>}
+    {activeProvider==='MICROSOFT_365'&&<Microsoft365Settings key={userId+':'+organizationId} scope={{userId,organizationId}} onChanged={()=>load(true)}/>}
     {activeProvider==='PAWAPAY_MOBILE_MONEY'&&!viewingExistingOnly&&<PawapayConnectionPanel items={items} onChanged={()=>load(true)}/>}
     {viewingExistingOnly && <p className="muted">Review this organisation’s existing account. New connections aren’t available.</p>}
     {activeProvider==='GOOGLE_WORKSPACE'&&!viewingExistingOnly&&canStartGoogle&&<div className="panel connections-provider-detail">
@@ -583,7 +586,7 @@ export default function ConnectionsCenter({ provider, returnTo, signIn = false, 
       else setNotice('No current Google attempt. Continue the connection to start again.');
     }}>Check connection status</button>}</div>}
     {selected&&credentialFields[selected.provider_key as ProviderKey]&&<div className="panel"><h2>{selected.display_name}</h2>{credentialFields[selected.provider_key as ProviderKey]!.map(f=><label className="field-wrap" key={f.key}><span>{f.label}</span><input className="field" type={f.secret?'password':'text'} value={credentials[f.key]||''} onChange={e=>setCredentials(x=>({...x,[f.key]:e.target.value}))}/></label>)}<button className="button button-dark" onClick={()=>void storeCredentials()}>Save connection securely</button></div>}
-    {activeProvider && !(isEquipmentMaker(activeProvider) && !viewingExistingOnly) && visibleProviderItems.length > 0 && <div className="panel">
+    {activeProvider && activeProvider!=='MICROSOFT_365' && !(isEquipmentMaker(activeProvider) && !viewingExistingOnly) && visibleProviderItems.length > 0 && <div className="panel">
       <div className="panel-head"><div><h2>{activeProvider==='GOOGLE_WORKSPACE'?'Google account':'Accounts'}</h2></div></div>
       {visibleProviderItems.map(item=>{
         const isGoogle = item.provider_key==='GOOGLE_WORKSPACE';

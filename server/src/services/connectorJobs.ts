@@ -109,6 +109,10 @@ export const CONNECTOR_PLUGINS: readonly ConnectorPlugin[] = [
   { key: 'google-sheets', providerKey: 'GOOGLE_WORKSPACE', name: 'Google Sheets', jobs: ['SPREADSHEETS'],
     adds: 'Choose existing spreadsheets, create new ones, edit and save rows inside Enerlectra.',
     setup: 'ONE_TAP', status: 'AVAILABLE', steps: ['Connect your Google account, choose only the spreadsheets you want to use here.'], whoPays: 'Free.' },
+  { key: 'microsoft365', providerKey: 'MICROSOFT_365', name: 'Microsoft 365', jobs: ['SPREADSHEETS','EMAIL_AND_FILES','OTHER_APPS'],
+    adds: 'Open the connected business Outlook mailbox, selected Excel and OneDrive files, and Microsoft Calendar as separate tools.',
+    setup: 'ONE_TAP', status: 'AVAILABLE',
+    steps: ['Sign in with the Microsoft work account your business uses.', 'Choose the tools and allow their access.'], whoPays: 'Your existing Microsoft 365 business plan.' },
   { key: 'gmail', providerKey: 'GOOGLE_WORKSPACE', name: 'Gmail', jobs: ['EMAIL_AND_FILES'],
     adds: 'Customer emails come into Enerlectra and can be linked to their support cases.',
     setup: 'ONE_TAP', status: 'AVAILABLE', steps: ['Sign in with Google and allow Enerlectra to read your business email.'], whoPays: 'Free.' },
@@ -315,6 +319,7 @@ export function connectorJobsFor(input: { enabledWorkAreas: readonly string[]; c
       tools: CONNECTOR_PLUGINS
         .filter(plugin => plugin.status === 'AVAILABLE' && plugin.jobs.includes(job.key))
         .filter(plugin => !plugin.providerKey || !listed || listed.has(plugin.providerKey))
+        .filter(plugin => plugin.key !== 'microsoft365' || listed?.has('MICROSOFT_365') === true)
         .filter(plugin => !capabilities || plugin.key !== 'google-sheets' || capabilities.has('GOOGLE_WORKSPACE:sheets_picker'))
         .filter(plugin => plugin.key !== 'gmail-send' || capabilities?.has('GOOGLE_WORKSPACE:gmail_send') === true)
         .filter(plugin => plugin.key !== 'google-calendar' || capabilities?.has('GOOGLE_WORKSPACE:calendar') === true)

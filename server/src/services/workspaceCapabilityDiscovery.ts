@@ -1,3 +1,4 @@
+import { microsoft365Enabled, MICROSOFT_TOOLS, MS_PROVIDER, hasMsScope, msScopes, msRecord, MS_NOTICE } from './microsoft365.js';
 import { googleSignInNeeded } from './googleSignIn.js';
 import {gmailSender} from './gmailOutbound.js';
 import {GOOGLE_SHEETS_READ_SCOPE,sheetsSelection,succeededSheetsSelection} from './googleSheetsRange.js';
@@ -61,7 +62,7 @@ const WORKSPACE_BINDINGS = [
 
 // ACTIVE is a lifecycle state, not evidence that provider sign-in completed.
 export function providerAuthorizationMissing(connection: { provider_key: string; credential_ciphertext?: string | null }): boolean {
-  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'PAWAPAY_MOBILE_MONEY'].includes(connection.provider_key) &&
+  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'PAWAPAY_MOBILE_MONEY', MS_PROVIDER].includes(connection.provider_key) &&
     (typeof connection.credential_ciphertext !== 'string' || connection.credential_ciphertext.trim() === '');
 }
 
@@ -102,6 +103,18 @@ export function discoverConnectedWorkspaceCapabilities(
     const scopes = grantedScopes(connection.configuration);
     const provider = getMarketplaceProvider(connection.provider_key, connection.organization_id);
     if (!provider) continue;
+    // Microsoft is a live, bounded Graph reader rather than an imported-record adapter.
+    // It never enters the generic record reader nor Ellie merely because the connection exists.
+    if (connection.provider_key === MS_PROVIDER && microsoft365Enabled(connection.organization_id) &&
+        connection.sync_status === 'HEALTHY' && msRecord(connection.configuration?.provider_identity).subject &&
+        msRecord(connection.configuration?.microsoft_data_use_consent).version === MS_NOTICE) {
+      for (const tool of MICROSOFT_TOOLS) {
+        if (!granted.has(tool.permission) || !hasMsScope(msScopes(connection.configuration?.granted_provider_scopes), tool.scope)) continue;
+        result.push({key:tool.key,label:tool.label,providerKey:MS_PROVIDER,connectionId:connection.id,
+          connectionName:connection.display_name||'Microsoft 365',rendererKey:'connected-records',resourceKeys:[tool.resource],
+          access:'READ',requiredPermission:tool.permission,lastSyncAt:null});
+      }
+    }
     for (const binding of WORKSPACE_BINDINGS) {
       if (binding.providerKey !== connection.provider_key || !granted.has(binding.requiredPermission)) continue;
       const sheets = binding.catalogueKey==='sheets_read' ? succeededSheetsSelection(connection.configuration) : null;
