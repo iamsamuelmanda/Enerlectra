@@ -608,7 +608,7 @@ export type CollectionPaymentActivity={id:string;reversed_at?:string|null;paymen
 export async function listCollectionObligations(recordId?:string){return apiGet<{obligations:CollectionObligation[]}>('/collections/obligations'+(recordId?'?recordId='+encodeURIComponent(recordId):''));}
 export type CollectionReminder={id:string;reminder_at:string;note:string;status:'SCHEDULED'|'COMPLETED'|'CANCELLED';resolution_note:string|null;evidence_reference:string|null};
 export async function listCollectionReminders(){return apiGet<{reminders:Array<CollectionReminder&{obligation_id:string}>}>('/collections/reminders');}
-export type PaymentRequest={attemptId:string;amount:number;currency:string;status:string;failureReason:string|null;operator:'mtn'|'airtel'|'zamtel';phoneEnding:string;testMoney:boolean;createdAt:string};
+export type PaymentRequest={attemptId:string;amount:number;currency:string;status:string;failureReason:string|null;operator:'mtn'|'airtel'|'zamtel';phoneEnding:string;testMoney: boolean; reversed?: boolean;createdAt:string};
 export type PaymentRequestOptions={options:Array<{connectionId:string;name:string;operators:PaymentRequest['operator'][];testMoney:boolean}>;amountLeft:number;currency:string;phone:string|null;requests:PaymentRequest[]};
 export async function getPaymentRequests(obligationId:string){return apiGet<PaymentRequestOptions>('/collections/payment-options?obligationId='+encodeURIComponent(obligationId));}
 export async function askForPayment(obligationId:string,body:{requestKey:string;connectionId:string;amount:number;phone:string;operator:string}){return apiPost<{request:{attemptId:string;status:string;failureReason:string|null}}>('/collections/obligations/'+encodeURIComponent(obligationId)+'/payment-requests',body);}

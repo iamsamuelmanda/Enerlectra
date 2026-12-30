@@ -128,6 +128,11 @@ test('payments: asked, confirmed, settled, reconciled and receipted once, whiche
       assert.deepEqual(await owed(id), { amount_allocated: 0, status: 'OPEN' }); assert.deepEqual(await findings(made.id), []);
       const events = await ok(admin.from('collection_events').select('event_type').eq('obligation_id', id));
       assert.equal(events.filter(item => item.event_type === 'PAYMENT_REVERSED').length, 1);
+      assert.equal((await view(id)).requests.find(item => item.status === 'SUCCEEDED').reversed, true, 'a reversed payment no longer reads as paid');
+      // A name another business already uses is explained, not reported as a failure code.
+      const taken = await admin.from('organizations').select('name').eq('id', org).single();
+      const again = await fetch(local + '/api/onboarding/organizations', { method: 'POST', headers: { authorization: 'Bearer ' + stranger.token, 'content-type': 'application/json' }, body: JSON.stringify({ name: taken.data.name, intent: 'OWNER' }) });
+      assert.equal(again.status, 409); assert.equal((await again.json()).code, 'ORGANIZATION_NAME_TAKEN');
     });
 
     await t.test('failed: nothing is owed less, the reason is kept, and the customer can be asked again', async () => {

@@ -64,13 +64,15 @@ export async function paymentRequestView(db: SupabaseClient, organizationId: str
     .eq('organization_id', organizationId).eq('id', obligationId).maybeSingle();
   if (error) throw error;
   if (!owed) return null;
-  const [accounts, attempts, customer] = await Promise.all([
+  const [accounts, attempts, customer, reversed] = await Promise.all([
     paymentRequestOptions(db, organizationId, options),
     db.from('collection_attempts').select('id,connection_id,provider_reference,amount_requested,currency,status,failure_code,created_at')
       .eq('organization_id', organizationId).eq('obligation_id', obligationId).not('connection_id', 'is', null).order('created_at', { ascending: false }).limit(10),
     showPhone ? db.from('customers').select('phone').eq('organization_id', organizationId).eq('id', owed.customer_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    db.from('collection_allocations').select('attempt_id').eq('organization_id', organizationId).eq('obligation_id', obligationId).not('reversed_at', 'is', null),
   ]);
   if (attempts.error) throw attempts.error;
+  if (reversed.error) throw reversed.error;
   const references = (attempts.data ?? []).map((row: Row) => row.provider_reference).filter(Boolean);
   const sent = references.length ? await db.from('integration_mobile_money_collections').select('connection_id,reference,operator,phone,environment,status,failure_reason')
     .eq('organization_id', organizationId).in('reference', references) : { data: [], error: null };
@@ -83,7 +85,7 @@ export async function paymentRequestView(db: SupabaseClient, organizationId: str
     requests: (attempts.data ?? []).flatMap((row: Row) => {
       const item = collections.find(value => value.reference === row.provider_reference && value.connection_id === row.connection_id);
       return item ? [{ attemptId: row.id, amount: Number(row.amount_requested), currency: row.currency, status: row.status, failureReason: row.failure_code ?? item.failure_reason,
-        operator: item.operator, phoneEnding: String(item.phone ?? '').slice(-3), testMoney: item.environment === 'sandbox', createdAt: row.created_at }] : [];
+        operator: item.operator, phoneEnding: String(item.phone ?? '').slice(-3), testMoney: item.environment === 'sandbox', reversed: (reversed.data ?? []).some((value: Row) => value.attempt_id === row.id), createdAt: row.created_at }] : [];
     }),
   };
 }
