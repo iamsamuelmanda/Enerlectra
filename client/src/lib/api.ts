@@ -143,3 +143,33 @@ export async function apiPostBinary<T>(path: string, blob: Blob, fallbackContent
 export async function apiPostAudio<T>(path: string, audio: Blob): Promise<T> {
   return apiPostBinary<T>(path, audio, 'audio/webm');
 }
+
+/** Authenticated, tenant-pinned media access; never put bearer tokens in an attachment URL. */
+async function mediaScope(scope:ApiWriteScope){
+  const organizationId=getActiveOrganizationId();
+  const {data,error}=await supabase.auth.getSession();
+  if(error)throw error;
+  if(!data.session?.access_token)throw new ApiRequestError('Your session has expired. Sign in again.',401,'UNAUTHENTICATED');
+  if(scope.userId!==data.session.user.id||scope.organizationId!==organizationId||organizationId!==getActiveOrganizationId())
+    throw new ApiRequestError('The signed-in account or business changed. Reopen the conversation.',409,'REQUEST_SCOPE_CHANGED');
+  const id=crypto.randomUUID();
+  return {Authorization:'Bearer '+data.session.access_token,'X-Organization-ID':organizationId,'X-Request-ID':id,'X-Correlation-ID':id};
+}
+export async function apiSendWhatsAppMedia<T>(attachment:Blob,metadata:{contactId:string;idempotencyKey:string;kind:string;mimeType:string;filename:string;caption:string;voice:boolean},scope:ApiWriteScope):Promise<T>{
+  const header=encodeURIComponent(JSON.stringify(metadata));
+  if(header.length>6000)throw new ApiRequestError('The attachment name or caption is too long. Shorten it and send again.',400,'WHATSAPP_MEDIA_INVALID',true);
+  const headers=await mediaScope(scope);
+  const response=await reach('/communications/whatsapp/media/send',{method:'POST',headers:{...headers,Accept:'application/json','Content-Type':'application/octet-stream','X-WhatsApp-Media':header},body:attachment,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(65000)});
+  const payload=await response.json().catch(()=>undefined);
+  if(!response.ok)throw presentApiError(payload,response.status);
+  if(!payload)throw new Error('Could not confirm the attachment status. Check the conversation before retrying.');
+  return payload as T;
+}
+export async function apiOpenWhatsAppMedia(messageId:string,scope:ApiWriteScope,signal?:AbortSignal):Promise<Blob>{
+  const headers=await mediaScope(scope);
+  const response=await reach('/communications/whatsapp/media/'+encodeURIComponent(messageId),{method:'GET',headers:{...headers,Accept:'*/*'},credentials:'same-origin',cache:'no-store',signal:signal??AbortSignal.timeout(25000)});
+  if(!response.ok){const payload=await response.json().catch(()=>undefined);throw presentApiError(payload,response.status);}
+  const blob=await response.blob();
+  await mediaScope(scope);signal?.throwIfAborted();
+  return blob;
+}

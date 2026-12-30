@@ -55,7 +55,9 @@ function formatPreviewSummary(doc: PreviewDoc) {
   ].join('\n');
 }
 
+import AskForPayment, { usePaymentRequests } from './AskForPayment';
 export default function SalesWorkspace({ permissions, organizationName, customers, sites, collectionsOn = false }: { permissions: string[]; organizationName: string; collectionsOn?: boolean; customers: Customer[]; sites: Site[] }) {
+  const paymentRequests = usePaymentRequests(collectionsOn && permissions.includes('organization.manage'));
   const canReceivePayments = collectionsOn && permissions.includes('payments.manage');
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -381,6 +383,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         />
       )}
       <p className="muted">Receipts and payment follow-up for this invoice are in Payment follow-ups.</p>
+      {canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.currency === 'ZMW' && openInvoice.invoice.collection_obligation_id && <AskForPayment key={'ask:' + openInvoice.invoice.id} payments={paymentRequests} amountLeft={Number(openInvoice.invoice.outstanding)} phone={customers.find(item => item.id === openInvoice.invoice.customer_id)?.phone}/>}
       <CasePaymentEvidence key={openInvoice.invoice.id} caseId={openInvoice.invoice.id} source="invoice" receivePath={canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && Number(openInvoice.invoice.outstanding) > 0 ? '/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id) + '&pay=1' : undefined}/>
       <InvoiceAfterSales invoice={openInvoice.invoice} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
       <div className="button-row flex flex-wrap gap-2">

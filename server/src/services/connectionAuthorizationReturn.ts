@@ -23,7 +23,7 @@ export function connectionAuthorizationReturnUrl(
 
 export function publicConnectionConfiguration(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const { pending_google_oauth: _google, pending_meta_signup: _meta,
+  const { pending_google_oauth: _google, pending_meta_signup: _meta, pending_microsoft_oauth: _microsoft, microsoft_completed_attempt: _microsoftCompleted,
     latest_google_oauth_attempt: _attempt, last_google_oauth_failure: _lastGoogleFailure, ...publicConfiguration } = value as Record<string,unknown>;
   return withoutLiveTestSecrets(publicConfiguration);
 }

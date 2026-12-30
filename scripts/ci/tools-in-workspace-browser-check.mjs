@@ -13,28 +13,53 @@ const session = { access_token: 'fixture-token', refresh_token: 'fixture-refresh
 const owner = ['organization.read', 'organization.manage','payments.manage', 'sales.read', 'sales.write', 'customer.read', 'customer.write', 'site.read', 'site.write', 'communication.read', 'communication.send', 'relationship.read', 'relationship.write', 'recommendation.read'];
 const keys = ['SALES', 'CUSTOMER_MANAGEMENT', 'SITE_MANAGEMENT'];
 const at = new Date().toISOString();
+const pawapayAccount = id(70);
 const shot = async (page, name) => { if (process.env.JOBS_SHOT_DIR) await page.screenshot({ path: process.env.JOBS_SHOT_DIR + '/tools-ws-' + name + '.png', fullPage: true }); };
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 
-async function open(width, permissions, { broken = false, mixed = false } = {}) {
+async function open(width, permissions, { broken = false, mixed = false, pawapay = false, allTools = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
   const state = { prospects: [], links: [], quotes: [], sent: [], quote: null, lines: [], party: null };
   const canManage = permissions.includes('organization.manage');
   const gmail = { key: 'google.gmail', label: 'Gmail inbox', providerKey: 'GOOGLE_WORKSPACE', connectionId: connection, connectionName: 'Office', rendererKey: 'connected-records',
     resourceKeys: ['gmail_messages'], access: 'READ', canReply: true, requiredPermission: 'communication.read', lastSyncAt: at };
   const wa = { key: 'whatsapp.inbox', label: 'WhatsApp inbox', providerKey: 'WHATSAPP_BUSINESS', connectionId: whatsapp, connectionName: 'Office WhatsApp', rendererKey: 'connected-records', resourceKeys: ['whatsapp_messages'], access: 'READ', canReply: true, requiredPermission: 'communication.read', lastSyncAt: at };
-  const messageTools = mixed ? [gmail, wa] : [gmail];
+  const messageTools = mixed || allTools ? [gmail, wa] : [gmail];
+  if (allTools) messageTools.push(
+    ...[
+      ['google.sheets', 'Google Sheets', 'GOOGLE_WORKSPACE', 'google_sheets'],
+      ['google.calendar', 'Google Calendar', 'GOOGLE_WORKSPACE', 'google_calendar'],
+      ['pawapay.collection', 'pawaPay', 'PAWAPAY_MOBILE_MONEY', 'payment_requests'],
+      ['sms.send', 'Africa’s Talking SMS', 'AFRICAS_TALKING_SMS', 'sms_messages'],
+      ['victron.monitoring', 'Victron', 'VICTRON_VRM', 'equipment_monitoring'],
+      ['deye.monitoring', 'Deye', 'DEYE_CLOUD', 'equipment_monitoring'],
+    ].map(([key, label, providerKey, resource], i) => ({ ...gmail, key, label, providerKey, connectionId: id(20 + i), connectionName: '', resourceKeys: [resource], requiredPermission: 'organization.read' }))
+  );
   await context.addInitScript(({ storageKey, session, org }) => { localStorage.setItem(storageKey, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org); }, { storageKey, session, org });
   await context.route('**/*', async route => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, json = data => route.fulfill({ json: data });
     if (u.origin === auth && p.startsWith('/auth/v1/')) return json(user);
     if (u.origin !== base) return route.abort();
     if (!p.startsWith('/api/')) return route.continue();
+    if (pawapay && p === '/api/integrations/connections/jobs') return json({ organizationId: org, jobs: [{ key: 'GET_PAID', title: 'Your customers pay you', example: 'A customer pays by mobile money.', workAreas: ['COLLECTIONS'],
+      freeWay: { title: 'Record payments', how: 'Upload your statement.', status: 'AVAILABLE' }, tools: [{ key: 'pawapay', providerKey: 'PAWAPAY_MOBILE_MONEY', name: 'Mobile money collection (pawaPay)',
+        adds: 'Collects payments.', setup: 'WITH_HELP', steps: [], whoPays: 'Your business pays its own pawaPay account.', status: 'AVAILABLE', state: 'CONNECTED', connectionId: pawapayAccount }] }] });
+    if (pawapay && p === '/api/integrations/connections/catalogue') return json({ categories: [{ key: 'MOBILE_MONEY', label: 'Payments', description: '' }],
+      integrations: [{ providerKey: 'PAWAPAY_MOBILE_MONEY', name: 'pawaPay', category: 'MOBILE_MONEY', connectionMethod: 'fixture', availability: 'SETUP_REQUIRED', capabilities: [], description: '' }] });
+    if (pawapay && p === '/api/integrations/connections') return json({ organizationId: org, connections: [{ id: pawapayAccount, organization_id: org, connector_key: 'pawapay', provider_key: 'PAWAPAY_MOBILE_MONEY',
+      display_name: 'pawaPay', status: 'ACTIVE', sync_status: 'HEALTHY', data_categories: ['payments'], access_scopes: { read: true, proposed_write: state.canAsk === true, execute: false },
+      configuration: { environment: 'sandbox', account_verified: true, enabled_operators: ['airtel', 'mtn', 'zamtel'] } }] });
+    if (pawapay && p === '/api/integrations/connections/' + pawapayAccount + '/scopes') {
+      assert.deepEqual([req.method(), req.postDataJSON()], ['PUT', { accessScopes: { read: true, proposed_write: true } }]);
+      state.canAsk = true; return json({ connection: { id: pawapayAccount } });
+    }
+    if (pawapay && p === '/api/integrations/connections/' + pawapayAccount + '/pawapay/collections') return json({ collections: [] });
     if (p === '/api/onboarding/organizations') return json({ organizations: [{ id: org, name: 'Fixture Solar', roles: [canManage ? 'OWNER' : 'MEMBER'] }] });
     if (p === '/api/organization/context') return json({ organizationId: org, canManage, permissions, capabilityActivation: keys.map(key => ({ key, state: 'AVAILABLE', supportedWorkflows: [], missingWorkflows: [], explanation: 'Fixture' })), operatingContext: { profileName: 'Installer', capabilities: keys, capabilityConfiguration: {}, capabilityStatuses: Object.fromEntries(keys.map(key => [key, 'ENABLED'])), policies: {} } });
     if (p === '/api/workspace/capabilities') return json({ organizationId: org, capabilities: messageTools, registry: { connectionsVisible: true,
       entries: [...keys.map(key => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), ...messageTools.map(item => ({ ...item, kind: 'CONNECTED', enabled: true, authorized: true, readiness: 'AVAILABLE' }))],
       connections: broken ? [{ connectionId: whatsapp, providerKey: 'WHATSAPP_BUSINESS', displayName: 'WhatsApp Business', status: 'ERROR', readiness: 'NOT_AVAILABLE', grantedRead: true, availableCapabilityKeys: [], missingRequirements: [] }] : [] } });
+    if (allTools && p === '/api/integrations/connected-apps') return json({canManage: true, apps: [{id:id(27), name:'Fixture MCP', status:'ACTIVE', tools:[{name:'search',title:'Search',enabled:true,readsOnly:true}]}]});
     if (mixed && p === '/api/communications/conversations') {
       const chat = (channel, name, body, contactId) => ({
         key: 'contact:' + contactId + ':' + channel, kind: 'NEW_CONTACT', name, phone: null,
@@ -86,6 +111,27 @@ async function open(width, permissions, { broken = false, mixed = false } = {}) 
 const noOverflow = async page => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No sideways scrolling');
 
 try {
+  // Setup lives in Settings. Home only opens tools that are already allowed, and never shows a setup form.
+  await Promise.all([390, 1280].map(async width => {
+    const { page, context, errors } = await open(width, owner, { pawapay: true });
+    await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+    const home = page.getByRole('region', { name: 'Tools', exact: true });
+    await home.getByRole('button', { name: 'Gmail' }).waitFor();
+    assert.equal(await home.getByText(/Connect a tool|Fix it|API token/).count(), 0, 'No setup on Home');
+    await page.goto(base + '/workspace/settings/connections?tool=pawapay', { waitUntil: 'domcontentloaded' });
+    const tools = page.locator('#workspace-content');
+    // An account connected without payment requests says so, and the owner turns them on there.
+    await tools.getByText('This workspace can’t ask customers to pay through pawaPay yet.').waitFor();
+    await noOverflow(page); await shot(page, 'pawapay-off-' + width);
+    await tools.getByRole('button', { name: 'Turn on payment requests' }).click();
+    // Asking a customer to pay is work, so Settings only points to where it happens.
+    await tools.getByRole('link', { name: 'Payment follow-ups' }).waitFor();
+    assert.equal(await tools.getByLabel(/Amount|Customer/).count(), 0);
+    assert.equal(await tools.getByRole('button', { name: 'Turn on payment requests' }).count(), 0);
+    const address = await tools.locator('code').first().evaluate(node => { const card = node.closest('.panel').getBoundingClientRect(); return node.getBoundingClientRect().right <= card.right; });
+    assert.ok(address, 'The callback address stays inside its card');
+    assert.deepEqual(errors, []); await context.close();
+  }));
   await Promise.all([390, 1280].map(async width => {
     const { page, context, state, errors } = await open(width, owner, { broken: true });
     await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
@@ -94,8 +140,7 @@ try {
     assert.deepEqual((await menu.allInnerTexts()).map(text => text.trim()), ['Home', 'Ellie', 'More'], 'Ellie stays in the middle');
     const tools = page.getByRole('region', { name: 'Tools', exact: true });
     await tools.getByText('WhatsApp Business').waitFor();
-    await tools.getByRole('button', { name: 'Fix it' }).waitFor();
-    assert.equal(await tools.getByRole('link').count(), 0, 'Fixing a tool doesn’t send anyone to Settings');
+    assert.equal(await tools.getByRole('link', { name: 'Open in Settings' }).getAttribute('href'), '/workspace/settings/connections?tool=whatsapp', 'A tool is fixed in Settings');
     assert.equal(await tools.getByText(/coming soon/i).count(), 0);
     await noOverflow(page); await shot(page, 'list-' + width);
     await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
@@ -150,7 +195,7 @@ try {
     await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
     const tools = page.getByRole('region', { name: 'Tools', exact: true });
     await tools.getByRole('button', { name: 'Gmail', exact: true }).waitFor();
-    assert.equal(await tools.getByRole('button', { name: /Fix it|Connect/ }).count(), 0);
+    assert.equal(await tools.getByRole('link').count(), 0);
     await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
     await page.getByText('Solar for my shop').click();
     await page.getByText('Please quote a 5 kVA system for my shop.').last().waitFor();
@@ -192,6 +237,37 @@ try {
     await noOverflow(page); assert.deepEqual(errors, []);
     await context.close();
   }));
+  for (const width of [390, 768, 1280]) {
+    const { page, context, errors } = await open(width, owner, { allTools: true });
+    await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+    const tools = page.getByRole('region', { name: 'Tools', exact: true });
+    const names = ['Gmail', 'Google Sheets', 'Google Calendar', 'WhatsApp Business', 'pawaPay', 'Africa’s Talking SMS', 'Victron', 'Deye', 'Fixture MCP · Search'];
+    await tools.getByRole('button', { name: names.at(-1), exact: true }).waitFor();
+    if (process.env.JOBS_SHOT_DIR) await tools.screenshot({path:process.env.JOBS_SHOT_DIR + '/tools-ws-logo-comparison-' + width + '.png'});
+    for (const name of names) {
+      const icon = tools.getByRole('button', { name, exact: true }).locator('img');
+      await icon.waitFor();
+      const size = await icon.evaluate(img => {
+        const {width,height}=img.getBoundingClientRect();
+        const canvas=document.createElement('canvas'); canvas.width=200; canvas.height=200;
+        const ctx=canvas.getContext('2d'), scale=Math.min(200/img.naturalWidth,200/img.naturalHeight);
+        ctx.drawImage(img,(200-img.naturalWidth*scale)/2,(200-img.naturalHeight*scale)/2,img.naturalWidth*scale,img.naturalHeight*scale);
+        const pixels=ctx.getImageData(0,0,200,200).data;
+        let left=200,right=-1,top=200,bottom=-1;
+        for(let y=0;y<200;y++) for(let x=0;x<200;x++) if(pixels[(y*200+x)*4+3]>32){
+          left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+        }
+        return {width,height,fit:getComputedStyle(img).objectFit,loaded:img.complete&&img.naturalWidth>0,painted:Math.max((right-left+1)*width/200,(bottom-top+1)*height/200)};
+      });
+      assert.ok(size.loaded, name + ' original artwork loaded');
+      assert.ok(size.width >= 17 && size.width <= 20 && size.height >= 17 && size.height <= 20, name + ': icon artwork frame must be the same compact size as Gmail; ' + JSON.stringify(size));
+      assert.equal(size.fit, 'contain', name + ' artwork must retain its proportions');
+      assert.ok(size.painted >= 15 && size.painted <= 20, name + ': original visible artwork extent ' + size.painted);
+    }
+    await noOverflow(page); assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log('Nine Home tool logos remain optically matched at phone, tablet and desktop widths.');
   console.log('Direct Gmail and WhatsApp stay separate at phone, tablet and desktop widths; shared Messages retains both sources.');
   console.log('Tools: Gmail opens on its own, becomes a quote, and the reply goes out from the quote.');
 } finally { await browser.close(); }

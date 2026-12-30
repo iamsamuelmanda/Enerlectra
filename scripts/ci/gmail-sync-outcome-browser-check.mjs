@@ -102,7 +102,7 @@ try {
     mode='expired';Object.assign(capability,{savedOnly:true,signInNeeded:true,canReply:false});
     await page.reload({waitUntil:'domcontentloaded'});
     await page.getByRole('alert').getByText('Google needs you to sign in again.',{exact:false}).waitFor();
-    await page.getByRole('alert').getByRole('button',{name:'Sign in to Google again'}).waitFor();
+    await page.getByRole('alert').getByRole('link',{name:'Sign in to Google again'}).waitFor();
     await page.getByText('Prior imported inspection').waitFor();
     assert.equal(await page.getByRole('button',{name:'Sync now'}).count(),0,'No button that cannot work');
     assert.equal(await page.getByRole('button',{name:'Write email',exact:true}).count(),0);

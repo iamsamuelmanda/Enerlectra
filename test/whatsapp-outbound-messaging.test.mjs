@@ -58,3 +58,25 @@ test('only a structured Meta client error proves rejection; 5xx and missing rece
   await assert.rejects(()=>sendWhatsAppTextMessage(input,
     async()=>Response.json({error:{code:131047}},{status:400})),/WHATSAPP_META_SEND_REJECTED_131047/);
 });
+
+test('Meta native voice message includes uploaded ID and voice flag, never an arbitrary URL',async()=>{
+ const {sendWhatsAppMediaMessage}=await import('../server/src/services/whatsappOutboundMessaging.ts');
+ let request;
+ const result=await sendWhatsAppMediaMessage({phoneNumberId:'1234567890',recipient:'260971234567',accessToken:'fixture',graphApiVersion:'v24.0',kind:'audio',mediaId:'8765432101',caption:null,filename:'voice.ogg',voice:true},
+ async(url,init)=>{request=init;return Response.json({messages:[{id:'wamid.voice'}]});});
+ assert.equal(result.messageId,'wamid.voice');assert.deepEqual(JSON.parse(request.body).audio,{id:'8765432101',voice:true});
+});
+
+test('media retrieval rejects an untrusted download host, mismatched kind and oversized files without forwarding the token',async()=>{
+ const {downloadWhatsAppMedia}=await import('../server/src/services/whatsappMedia.ts');
+ const credentials={phoneNumberId:'1234567890',accessToken:'test-token',graphApiVersion:'v24.0'};
+ for(const info of [
+   {url:'https://attacker.invalid/whatsapp_business/attachments/',mime_type:'image/png',file_size:8},
+   {url:'https://lookaside.fbsbx.com/whatsapp_business/attachments/',mime_type:'text/html',file_size:8},
+   {url:'https://lookaside.fbsbx.com/whatsapp_business/attachments/',mime_type:'image/png',file_size:7*1024*1024},
+ ]){
+   let requests=0;
+   await assert.rejects(()=>downloadWhatsAppMedia(credentials,'1234567890','image',null,async()=>{requests++;return Response.json(info);}),/WHATSAPP_MEDIA_/);
+   assert.equal(requests,1);
+ }
+});

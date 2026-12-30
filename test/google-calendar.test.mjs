@@ -14,9 +14,9 @@ const id = n => 'aaaaaaaa-0000-4000-8000-' + String(n).padStart(12, '0');
 const [ORG, OTHER, CONNECTION, VISIT, INSTALL, SITE, CANCELLED, FOREIGN, ATTEMPT] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(id);
 const KEYS = ['FIELD_SERVICE', 'INSTALLATION'];
 class Q {
-  constructor(rows) { this.rows = rows; this.f = []; }
+  constructor(rows,table) { this.rows = rows; this.table=table; this.f = []; }
   select() { return this; } order() { return this; } limit() { return this; } range() { return this; } is() { return this; }
-  update(v) { this.v = v; return this; } insert() { return this; }
+  update(v) { this.v = v; return this; } insert(v) { if(this.table==='audit_records')this.rows.push({...v,occurred_at:new Date().toISOString()}); return this; }
   eq(c, v) { this.f.push(r => r[c] === v); return this; } in(c, v) { this.f.push(r => v.includes(r[c])); return this; }
   gte(c, v) { this.f.push(r => r[c] >= v); return this; } lt(c, v) { this.f.push(r => r[c] < v); return this; }
   not(c, _op, v) { this.f.push(r => !v.slice(1, -1).split(',').includes(r[c])); return this; }
@@ -39,7 +39,7 @@ function database(permissions, { scopes = [GOOGLE_CALENDAR_SCOPE] } = {}) {
     installation_orders: [{ id: INSTALL, organization_id: ORG, title: 'Install 5 kVA', status: 'OPEN', site_id: SITE, due_at: '2027-01-13T22:30:00+00:00' }],
     maintenance_plans: [], sites: [{ id: SITE, organization_id: ORG, name: 'Kabwe shop', address: 'Plot 4, Kabwe' }],
   };
-  return { rows, auth: { getUser: async () => ({ data: { user: { id: 'user-1' } }, error: null }) }, from: table => new Q(rows[table] ??= []), rpc: async () => ({ data: null, error: null }) };
+  return { rows, auth: { getUser: async () => ({ data: { user: { id: 'user-1' } }, error: null }) }, from: table => new Q(rows[table] ??= [],table), rpc: async () => ({ data: null, error: null }) };
 }
 const reply = (status, body) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 function google(events = {}) {
@@ -116,6 +116,33 @@ test('adding, changing and deleting an event; pressing Save twice adds one; lock
     assert.equal((await call('POST', '/calendar/events', { ...draft, end: draft.start, attemptId: ATTEMPT })).status, 400);
     assert.equal((await call('POST', '/calendar/events/' + made + '/delete', {})).status, 200);
     assert.equal(events[made].status, 'cancelled');
+  });
+});
+
+test('Calendar working evidence records only successful authorized mutations without event content', async t => {
+  const { googleSubjectEvidence } = await import('../server/src/services/googleActionEvidence.ts');
+  await serve(t, OWNER, {}, async ({ call, db }) => {
+    const draft = {title:'Private fixture title',allDay:false,start:'2027-01-15T09:00:00Z',end:'2027-01-15T10:00:00Z',notes:'Private fixture notes',location:'Private fixture location'};
+    const evidence=()=> (db.rows.audit_records??[]).filter(row=>row.action==='GOOGLE_CALENDAR_ACTION_COMPLETED');
+    assert.equal((await call('GET',range)).status,200);assert.equal(evidence().length,0);
+    assert.equal((await call('POST','/calendar/events',{...draft,attemptId:ATTEMPT,connection:id(20)})).status,404);
+    assert.equal((await call('POST','/calendar/events',{...draft,attemptId:ATTEMPT,end:draft.start})).status,400);
+    assert.equal(evidence().length,0);
+    const created=await call('POST','/calendar/events',{...draft,attemptId:ATTEMPT,connection:CONNECTION});
+    assert.equal(created.status,201);
+    const eventId=created.body.event.id;
+    assert.equal((await call('PATCH','/calendar/events/'+eventId,{...draft,connection:CONNECTION,title:'Edited fixture'})).status,200);
+    assert.equal((await call('POST','/calendar/events/'+eventId+'/delete',{connection:CONNECTION})).status,200);
+    assert.equal((await call('PATCH','/calendar/events/'+eventId,{...draft,connection:CONNECTION})).status,404,'a provider-refused mutation must not record success');
+    assert.equal((await call('POST','/calendar/jobs/FIELD_SERVICE/'+VISIT,{connection:CONNECTION})).status,200);
+    assert.deepEqual(evidence().map(row=>row.metadata.operation),['CREATE','UPDATE','DELETE','ADD_JOB']);
+    const hash=googleSubjectEvidence(db.rows.integration_connections[0].configuration);
+    for(const row of evidence()){
+      assert.equal(row.organization_id,ORG);assert.equal(row.resource_id,CONNECTION);assert.equal(row.actor_id,'actor-1');
+      assert.equal(row.resource_type,'INTEGRATION_CONNECTION');assert.equal(row.outcome,'SUCCESS');
+      assert.deepEqual(row.metadata,{google_subject_hash:hash,operation:row.metadata.operation});
+      assert.doesNotMatch(JSON.stringify(row),/Private fixture|Edited fixture|token-/);
+    }
   });
 });
 

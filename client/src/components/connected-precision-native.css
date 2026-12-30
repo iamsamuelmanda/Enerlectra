@@ -75,6 +75,7 @@
   background: var(--cp-raised);
   box-shadow: none;
 }
+.cp-workspace .cp-native-surface .collection-payment-row .native-record-expanded { padding: 14px; }
 .cp-workspace .cp-native-surface .native-record-expanded dl > div {
   padding: var(--cp-space-2) 0;
   border-radius: 0;

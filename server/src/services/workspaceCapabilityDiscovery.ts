@@ -1,3 +1,4 @@
+import { microsoft365Enabled, MICROSOFT_TOOLS, MS_PROVIDER, hasMsScope, msScopes, msRecord, MS_NOTICE } from './microsoft365.js';
 import { googleSignInNeeded } from './googleSignIn.js';
 import {gmailSender} from './gmailOutbound.js';
 import {GOOGLE_SHEETS_READ_SCOPE,sheetsSelection,succeededSheetsSelection} from './googleSheetsRange.js';
@@ -61,7 +62,7 @@ const WORKSPACE_BINDINGS = [
 
 // ACTIVE is a lifecycle state, not evidence that provider sign-in completed.
 export function providerAuthorizationMissing(connection: { provider_key: string; credential_ciphertext?: string | null }): boolean {
-  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'PAWAPAY_MOBILE_MONEY'].includes(connection.provider_key) &&
+  return ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'PAWAPAY_MOBILE_MONEY', MS_PROVIDER].includes(connection.provider_key) &&
     (typeof connection.credential_ciphertext !== 'string' || connection.credential_ciphertext.trim() === '');
 }
 
@@ -102,6 +103,18 @@ export function discoverConnectedWorkspaceCapabilities(
     const scopes = grantedScopes(connection.configuration);
     const provider = getMarketplaceProvider(connection.provider_key, connection.organization_id);
     if (!provider) continue;
+    // Microsoft is a live, bounded Graph reader rather than an imported-record adapter.
+    // It never enters the generic record reader nor Ellie merely because the connection exists.
+    if (connection.provider_key === MS_PROVIDER && microsoft365Enabled(connection.organization_id) &&
+        connection.sync_status === 'HEALTHY' && msRecord(connection.configuration?.provider_identity).subject &&
+        msRecord(connection.configuration?.microsoft_data_use_consent).version === MS_NOTICE) {
+      for (const tool of MICROSOFT_TOOLS) {
+        if (!granted.has(tool.permission) || !hasMsScope(msScopes(connection.configuration?.granted_provider_scopes), tool.scope)) continue;
+        result.push({key:tool.key,label:tool.label,providerKey:MS_PROVIDER,connectionId:connection.id,
+          connectionName:connection.display_name||'Microsoft 365',rendererKey:'connected-records',resourceKeys:[tool.resource],
+          access:'READ',requiredPermission:tool.permission,lastSyncAt:null});
+      }
+    }
     for (const binding of WORKSPACE_BINDINGS) {
       if (binding.providerKey !== connection.provider_key || !granted.has(binding.requiredPermission)) continue;
       const sheets = binding.catalogueKey==='sheets_read' ? succeededSheetsSelection(connection.configuration) : null;
@@ -313,12 +326,15 @@ export function discoverWorkspaceCapabilityRegistry(
     if (authorizationMissing) missingRequirements.push('PROVIDER_AUTHORIZATION_REQUIRED');
     if (!syncHealthy) missingRequirements.push('SYNC_NOT_HEALTHY');
     if (!grantedRead) missingRequirements.push('READ_SCOPE_NOT_GRANTED');
-    if (active && syncHealthy && grantedRead && availableCapabilityKeys.length === 0) {
+    // Payment accounts and SMS senders do their job inside Payments and Messages. They have no
+    // screen of their own, so having nothing to open is not a fault.
+    const opensOwnTool = connection.provider_key === MS_PROVIDER || WORKSPACE_BINDINGS.some(binding => binding.providerKey === connection.provider_key);
+    if (opensOwnTool && active && syncHealthy && grantedRead && availableCapabilityKeys.length === 0) {
       missingRequirements.push('NO_CATALOGUE_CAPABILITY_AVAILABLE_FOR_CURRENT_SCOPES_AND_PERMISSIONS');
     }
     const readiness = !active ? 'NOT_AVAILABLE' as const
       : (authorizationMissing || !syncHealthy || !grantedRead) ? 'PARTIAL' as const
-      : availableCapabilityKeys.length ? 'AVAILABLE' as const : 'NOT_AVAILABLE' as const;
+      : availableCapabilityKeys.length || !opensOwnTool ? 'AVAILABLE' as const : 'NOT_AVAILABLE' as const;
     return {
       connectionId: connection.id,
       connectorKey: connection.connector_key,

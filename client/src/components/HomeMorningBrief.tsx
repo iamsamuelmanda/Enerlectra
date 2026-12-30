@@ -170,6 +170,7 @@ export default function HomeMorningBrief({
           ? summary
           : 'Review the work that needs your attention below.';
 
+  const outstanding = [counts?.overduePaymentsCount, counts?.unmatchedPaymentsCount, counts?.outOfCreditCount, counts?.openSituationsCount, counts?.openWorkCount].some(count => (count ?? 0) > 0);
   const greeting = greetingForHour(currentHour, userName);
   const updatedLabel = formatRelativeUpdate(data?.generatedAt, nowMs);
 
@@ -306,8 +307,8 @@ export default function HomeMorningBrief({
             Support case
           </Link>
         )}
-        <Link className="home-brief-action" to="/workspace/ellie">
-          Open Ellie
+        <Link className="home-brief-action" to={outstanding ? '/workspace/ellie?prompt=' + encodeURIComponent('What needs my attention today?') : '/workspace/ellie'}>
+          {outstanding ? 'Go through these with Ellie' : 'Open Ellie'}
           <ArrowRight size={14} aria-hidden="true" />
         </Link>
       </div>
