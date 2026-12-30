@@ -86,8 +86,12 @@ export default function StockOperations({ permissions, products, locations, faul
     })().catch(err=>{if(active)setMarketError(err instanceof Error?err.message:'Could not load the Market offer');});
     return()=>{active=false;};
   },[marketOfferId,canOrder,organizationId]);
-  // Only contacts marked as a supplier are offered. One already chosen, such as a Market supplier, stays visible.
-  const isSupplier = (party: Party) => (party.relationships ?? []).some(link => link.status === 'ACTIVE' && link.type?.key === 'SUPPLIER');
+  // Suppliers, and contacts saved without any role. Customers and other known roles are left out.
+  // One already chosen, such as a Market supplier, stays visible.
+  const isSupplier = (party: Party) => {
+    const roles = (party.relationships ?? []).filter(link => link.status === 'ACTIVE');
+    return roles.length === 0 || roles.some(link => link.type?.key === 'SUPPLIER');
+  };
   const supplierChoices = suppliers.filter(party => isSupplier(party) || party.id === supplierId);
   const canAddSupplier = permissions.includes('relationship.write');
   const addSupplier = () => run(async () => {
