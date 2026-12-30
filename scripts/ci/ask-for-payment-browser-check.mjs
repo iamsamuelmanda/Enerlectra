@@ -8,9 +8,9 @@ const authOrigin=process.env.VITE_SUPABASE_URL;
 const key='sb-'+new URL(authOrigin).hostname.split('.')[0]+'-auth-token',org='330b7a3b-7ff1-4df3-a26f-cf5237811089';
 const user={id:'5360a776-a1c4-4314-a479-96cd70dd6c58',email:'owner@example.invalid',aud:'authenticated'};
 const session={access_token:'fixture-only',refresh_token:'fixture-only',expires_at:Math.floor(Date.now()/1000)+3600,user};
-const permissions=['organization.read','organization.manage','payments.manage','recommendation.read','recommendation.generate','customer.read','customer.write','relationship.read'];
+const permissions=['organization.read','organization.manage','payments.manage','sales.read','sales.write','recommendation.read','recommendation.generate','customer.read','customer.write','relationship.read'];
 const area=(name,label)=>({kind:'NATIVE',key:name,label,authorized:true,enabled:true,readiness:'AVAILABLE'});
-const areas=['CUSTOMER_MANAGEMENT','COLLECTIONS'];
+const areas=['CUSTOMER_MANAGEMENT','COLLECTIONS','SALES'];
 async function assertSoon(ok,message){for(let i=0;i<150;i++){if(ok())return;await new Promise(resolve=>setTimeout(resolve,100));}assert.fail(message);}
 const browser=await chromium.launch({args:['--no-sandbox']});
 try{await Promise.all([360,1280].map(async width=>{
@@ -19,6 +19,7 @@ try{await Promise.all([360,1280].map(async width=>{
  const owed='7a2b7f6e-3a55-4c0e-9d0a-0c8a3a1f3f10',account='0b6c1d2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',sent=[],requests=[],asked=[];let testMoney=false,canAsk=true,outstanding=2,answer='pending',allow,list;
  const allowed=new Promise(resolve=>{allow=resolve;}),listed=new Promise(resolve=>{list=resolve;});
  const obligation=()=>({id:owed,customer_id:user.id,description:'Invoice INV-0001',amount_due:500,amount_allocated:0,currency:'ZMW',status:'OPEN',due_at:null,external_reference:null});
+ const invoice=()=>({id:'5d1c2b3a-4e5f-4a6b-8c7d-0e1f2a3b4c5d',invoice_number:'INV-0001',customer_id:user.id,site_id:null,quote_id:null,status:'ISSUED',issue_date:'2026-12-01',due_date:'2026-12-20',currency:'ZMW',notes:null,subtotal:500,tax_total:0,total:500,collection_obligation_id:owed,void_reason:null,created_at:'2026-12-01',updated_at:'2026-12-01',paid:0,outstanding:500,paymentStatus:'UNPAID'});
  await context.route('**/*',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname;
   if(url.origin===authOrigin)return route.fulfill({json:user});
@@ -27,8 +28,10 @@ try{await Promise.all([360,1280].map(async width=>{
   if(req.method()==='GET')asked.push(path);
   if(path==='/api/onboarding/organizations'){await listed;return route.fulfill({json:{organizations:[{id:org,name:'Fixture',roles:['OWNER']}]}});}
   if(path==='/api/organization/context'){await allowed;return route.fulfill({json:{organizationId:org,canManage:true,permissions,capabilityActivation:areas.map(key=>({key,state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[]})),operatingContext:{capabilities:areas,capabilityConfiguration:{},capabilityStatuses:Object.fromEntries(areas.map(key=>[key,'ENABLED'])),policies:{},profileConfiguration:{}}}});}
-  if(path==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[area('CUSTOMER_MANAGEMENT','Customers'),area('COLLECTIONS','Payment follow-ups')],connections:[]}}});
+  if(path==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[area('CUSTOMER_MANAGEMENT','Customers'),area('COLLECTIONS','Payment follow-ups'),area('SALES','Quotes and invoices')],connections:[]}}});
   if(path==='/api/intelligence/ellie/brief')return route.fulfill({json:{organizationId:org,generatedAt:new Date().toISOString(),counts:{overduePaymentsCount:outstanding}}});
+  if(path==='/api/sales/summary')return route.fulfill({json:{quotes:[],invoices:[invoice()],outstanding:500,canWrite:true}});
+  if(path==='/api/sales/invoices/'+invoice().id)return route.fulfill({json:{invoice:invoice(),lines:[],creditNotes:[]}});
   if(path==='/api/collections/obligations')return route.fulfill({json:{obligations:[obligation()]}});
   if(path==='/api/integrations/connections')return route.fulfill({json:{organizationId:org,connections:[{id:account,display_name:'pawaPay',provider_key:'PAWAPAY_MOBILE_MONEY',status:'ACTIVE',access_scopes:{read:true,proposed_write:canAsk},configuration:{account_verified:true,environment:testMoney?'sandbox':'production',enabled_operators:['mtn','airtel']}}]}});
   const payments='/api/integrations/connections/'+account+'/pawapay/collections';
@@ -66,8 +69,16 @@ try{await Promise.all([360,1280].map(async width=>{
  answer='successful';await button('Ask for payment').click();await button('Send request').click();await history.getByRole('button',{name:'Check now'}).click();
  await history.getByText('Paid. Record it on the amount owed').waitFor();assert.notEqual(sent[2].requestKey,sent[1].requestKey,'asking again is a new request');
  if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/ask-payment-history-'+width+'.png',fullPage:true});
+ // The same request can be made from the invoice itself.
+ await page.goto(origin+'/workspace/capabilities/SALES');await page.getByRole('button',{name:'Invoices (1)'}).click();
+ await page.getByRole('article').filter({hasText:'INV-0001'}).getByRole('button').first().click();
+ await button('Ask for payment').click();assert.equal(await ask.getByLabel('Amount (ZMW)').inputValue(),'500');assert.equal(await ask.getByLabel('Network').inputValue(),'airtel');
+ if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/ask-invoice-'+width+'.png',fullPage:true});
+ await button('Send request').click();await ask.getByText('Sent. The customer approves it on their phone.').waitFor();assert.equal(sent.length,4);
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scrolling on the invoice');
+ answer='successful';Object.assign(requests[0],{status:'successful'});await page.goto(origin+'/workspace/capabilities/COLLECTIONS?recordId='+owed);
  // Test money says so, and is never called paid.
- testMoney=true;await page.reload();await history.getByText('Test payment completed, no real money').waitFor();assert.equal(await history.getByText(/^Paid\./).count(),0);
+ testMoney=true;await page.reload();await history.getByText('Test payment completed, no real money').first().waitFor();assert.equal(await history.getByText(/^Paid\./).count(),0);
  await button('Ask for payment').click();await ask.getByText('This is a test account. No real money will move.').waitFor();
  // Until Settings allows payment requests, nothing here offers them.
  canAsk=false;await page.reload();await page.getByRole('button',{name:'Record a payment'}).waitFor();assert.equal(await ask.count(),0);
