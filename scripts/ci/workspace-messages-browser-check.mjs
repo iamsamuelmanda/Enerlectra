@@ -17,15 +17,23 @@ const gmailLinkId='5398e48b-2b8e-49ab-b819-793ef292fcab';
 const otherId = 'e733a01d-7c36-4528-9442-2fa7d7ba6110';
 const user = { id: '79386309-8b53-4718-a16d-56159c57d568', aud: 'authenticated', role: 'authenticated', email: 'fixture@example.com', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
 const session = { access_token: 'qa-access-token', token_type: 'bearer', expires_at: Math.floor(Date.now()/1000)+3600, refresh_token: 'qa-refresh-token', user };
-const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
+const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'] });
 
-async function run(mode) {
+const photoId='11111111-2222-4333-8444-555555555555';
+const photoBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDrUAAAAASUVORK5CYII=','base64');
+const videoId='11111111-2222-4333-8444-555555555556';
+const voiceId='11111111-2222-4333-8444-555555555557';
+const videoBytes=Buffer.from('AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMqbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAZAAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlV0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAZAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAGQAAAAAAABAAAAAAHNbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAEABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABeG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAThzdGJsAAAAuHN0c2QAAAAAAAAAAQAAAKhhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALmF2Y0MBQsAK/+EAFmdCwArZHsBEAAADAAQAAAMAKDxImSABAAVoy4PLIAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAADLwAAAAAAAAABhzdHRzAAAAAAAAAAEAAAACAAAIAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAACAAAAAQAAABxzdHN6AAAAAAAAAAAAAAACAAACgwAAAAkAAAAUc3RjbwAAAAAAAAABAAADWgAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjEuNy4xMDMAAAAIZnJlZQAAApRtZGF0AAACcAYF//9s3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDExMSBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MjUwIGtleWludF9taW49NSBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTQwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAAAtliIQEPJigADQbgAAAAAVBmjgf6g==','base64');
+async function run(mode,width=390) {
+  const media=mode==='media'||mode==='media-read';
+  const canSendMedia=mode==='media';
+  const mediaRequests=[];let openedMedia=0;
   let routing=false, routingWrites=0, routingReadFailure=mode==='gmail-admin';
   const gmailPartial=mode==='gmail-partial';
   const gmailAdmin=mode==='gmail-admin'||gmailPartial;
   const gmailSaved=mode==='gmail-saved';
   const gmail=mode==='gmail'||gmailAdmin||gmailSaved;
-  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply' ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage','payments.manage']:[])];
+  const permissions = ['organization.read', 'customer.read', ...(mode === 'denied' ? [] : ['communication.read']), ...(mode === 'reply'||canSendMedia ? ['communication.send'] : []), ...(mode === 'relationships' ? ['relationship.read','relationship.write'] : []), ...(mode === 'identity' ? ['customer.write'] : []), ...(gmail?['recommendation.read','communication.send']:[]), ...(gmailAdmin?['organization.manage','payments.manage']:[])];
   const contact = { id: contactId, connection_id: connectionId, external_contact_id: 'wa:11111111111', display_name: 'Sample Customer', verification_status: 'VERIFIED' };
   const unused = {...contact, id:otherId, display_name: 'Other Customer'};
   const available = !['denied','unready'].includes(mode);
@@ -39,7 +47,7 @@ async function run(mode) {
   let startRefresh;
   const refreshStarted=new Promise(resolve=>{startRefresh=resolve;});
   const refreshRelease=new Promise(resolve=>{releaseRefresh=resolve;});
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ viewport: { width, height: 844 },permissions:['microphone'] });
   const page = await context.newPage();
   const errors=[];
   page.on('pageerror', error => errors.push(error.message));
@@ -83,6 +91,9 @@ async function run(mode) {
       const who=url.searchParams.get('customerId')||url.searchParams.get('contactId');
       const text=who===otherId?'Is this the solar company?':'My sample inverter has stopped.';
       return route.fulfill({json:{nextBefore:null,messages:[...state.outbound.map((t,i)=>({id:'out'+i,channel:'WHATSAPP',direction:'OUTBOUND',text_body:t,delivery_status:'SENT',occurred_at:new Date().toISOString()})).reverse(),
+        ...(media?[{id:photoId,channel:'WHATSAPP',direction:'INBOUND',message_type:'image',content:{mediaId:'1234567890',filename:'field-photo.png'},text_body:'Field photo',delivery_status:'RECEIVED',occurred_at:inboundAt},
+        {id:videoId,channel:'WHATSAPP',direction:'INBOUND',message_type:'video',content:{mediaId:'1234567891',filename:'field-video.mp4'},text_body:'Field video',delivery_status:'RECEIVED',occurred_at:inboundAt},
+        ...(mediaRequests.some(r=>r.metadata.kind==='audio')?[{id:voiceId,channel:'WHATSAPP',direction:'OUTBOUND',message_type:'audio',content:{mediaId:'1234567892',filename:'voice-note.ogg',voice:true},text_body:null,delivery_status:'SENT',occurred_at:new Date().toISOString()}]:[])]:[]),
         {id:'msg1',channel:'WHATSAPP',direction:'INBOUND',text_body:text,delivery_status:'RECEIVED',occurred_at:inboundAt}]}});
     }
     if (path==='/communications/contacts') {
@@ -123,6 +134,31 @@ async function run(mode) {
       if (inbound) { assert.equal(url.searchParams.get('limit'),'1'); state.inboundReads++; }
       const direction = mode==='reply' && filter && !inbound ? 'OUTBOUND' : 'INBOUND';
       return route.fulfill({json:{nextBefore:null,messages:filter===otherId?[]:[{id:'msg1',connection_id:connectionId,contact_id:contact.id,contact:{...contact,channel:'WHATSAPP'},channel:'WHATSAPP',direction,message_type:'text',occurred_at:new Date(Date.now()-(inbound&&!state.recentInbound?25*3600000:0)).toISOString(),delivery_status:'RECEIVED',text_body:'My sample inverter has stopped.'}]}});
+    }
+    if(media&&path==='/communications/whatsapp/media/'+photoId){
+      assert.equal(route.request().method(),'GET');openedMedia++;
+      return route.fulfill({contentType:'image/png',body:photoBytes});
+    }
+    if(media&&path==='/communications/whatsapp/media/'+videoId)return route.fulfill({contentType:'video/mp4',body:videoBytes});
+    if(media&&path==='/communications/whatsapp/media/'+voiceId){
+      const voice=mediaRequests.find(r=>r.metadata.kind==='audio');assert.ok(voice);
+      return route.fulfill({contentType:'audio/ogg',body:voice.bytes});
+    }
+    if(media&&path==='/communications/whatsapp/media/send'){
+      assert.ok(canSendMedia);assert.equal(route.request().method(),'POST');
+      const headers=route.request().headers();
+      assert.equal(headers['content-type'],'application/octet-stream');
+      assert.equal(headers.authorization,'Bearer qa-access-token');
+      const metadata=JSON.parse(decodeURIComponent(headers['x-whatsapp-media']));
+      const bytes=route.request().postDataBuffer();
+      assert.equal(metadata.contactId,contactId);
+      if(metadata.kind==='image'){assert.deepEqual(bytes,photoBytes);}
+      else if(metadata.kind==='video'){assert.equal(metadata.mimeType,'video/mp4');assert.deepEqual(bytes,videoBytes);}
+      else if(metadata.kind==='audio'){assert.equal(metadata.voice,true);assert.equal(metadata.mimeType,'audio/ogg');assert.equal(bytes.subarray(0,4).toString(),'OggS');}
+      else if(metadata.kind==='document'){assert.equal(metadata.mimeType,'application/pdf');assert.match(bytes.toString(),/^%PDF-/);}
+      else assert.fail('Unexpected attachment type');
+      mediaRequests.push({metadata,bytes});
+      return route.fulfill({status:201,json:{message:{id:'submitted',delivery_status:'SENT'}}});
     }
     if (path==='/communications/whatsapp/send') {
       const body=route.request().postDataJSON();
@@ -268,7 +304,55 @@ async function run(mode) {
         await list.getByRole('button',{name:/Sample Customer/}).click();
         const chat=page.getByRole('region',{name:'Conversation with Sample Customer'});
         await chat.getByText('My sample inverter has stopped.').waitFor();
-        if(mode==='reply'){
+        if(media){
+          await chat.getByRole('button',{name:'Open photo'}).click();
+          await chat.getByRole('link',{name:'Download photo'}).waitFor();
+          assert.equal(openedMedia,1);assert.match(await chat.locator('.wa-media-message img').getAttribute('src'),/^blob:/);
+          await chat.getByRole('button',{name:'Open video'}).click();
+          await chat.getByRole('link',{name:'Download video'}).waitFor();
+          assert.match(await chat.locator('.wa-media-message video').getAttribute('src'),/^blob:/);
+          if(canSendMedia){
+            const attach=chat.getByLabel('Select WhatsApp attachment');
+            await attach.setInputFiles({name:'field.png',mimeType:'image/png',buffer:photoBytes});
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor();
+            assert.equal(mediaRequests.length,0,'No upload until staff press Send');
+            assert.equal(await chat.getByLabel('Capture WhatsApp photo').getAttribute('capture'),'environment');
+            await chat.getByLabel('Message by WhatsApp').fill('Synthetic attachment');
+            await chat.getByRole('button',{name:'Send',exact:true}).click();
+            for(let i=0;i<30&&mediaRequests.length<1;i++)await page.waitForTimeout(100);
+            assert.equal(mediaRequests.length,1);assert.equal(mediaRequests[0].metadata.caption,'Synthetic attachment');
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor({state:'hidden'});
+            await attach.setInputFiles({name:'report.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 synthetic fixture')});
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor();await chat.getByRole('button',{name:'Send',exact:true}).click();
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor({state:'hidden'});
+            assert.equal(mediaRequests.length,2);
+            await attach.setInputFiles({name:'field.mp4',mimeType:'video/mp4',buffer:videoBytes});
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor();await chat.getByRole('button',{name:'Send',exact:true}).click();
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor({state:'hidden'});
+            assert.equal(mediaRequests.length,3);
+            await chat.getByRole('button',{name:'Voice note',exact:true}).click();
+            await chat.getByText('Recording… up to two minutes.',{exact:false}).waitFor();
+            await page.waitForTimeout(1500);
+            await chat.getByRole('button',{name:'Stop recording'}).click();
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor({timeout:12000});
+            assert.equal(mediaRequests.length,3,'Voice recording is reviewed before sending');
+            await chat.getByRole('button',{name:'Send',exact:true}).click();
+            await chat.getByRole('button',{name:'Remove attachment'}).waitFor({state:'hidden'});
+            assert.equal(mediaRequests.length,4);
+            assert.equal(mediaRequests[3].metadata.kind,'audio');
+            await chat.getByRole('button',{name:'Open voice note'}).click();
+            const audio=chat.locator('.wa-media-message audio');await audio.waitFor();
+            assert.match(await audio.getAttribute('src'),/^blob:/);
+            await audio.evaluate(async node=>{await node.play();});await audio.evaluate(node=>node.pause());
+            assert.ok(await audio.evaluate(node=>node.currentTime>=0&&node.duration>0),'Recorded Opus audio is playable in the actual browser');
+            const bounds=await chat.boundingBox();assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
+            assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'No horizontal overflow');
+          }else{
+            assert.equal(await chat.getByRole('button',{name:'Attach',exact:true}).count(),0);
+            assert.equal(await chat.getByRole('button',{name:'Voice note',exact:true}).count(),0);
+            assert.equal(await chat.getByRole('button',{name:'Camera',exact:true}).count(),0);
+          }
+        } else if(mode==='reply'){
           await chat.getByText('WhatsApp lets you reply for 24 hours after their last message.',{exact:false}).waitFor();
           assert.equal(await chat.getByRole('button',{name:'Send'}).count(),0);
           // They write again: the chat notices on its own and the reply box opens.
@@ -312,9 +396,13 @@ async function run(mode) {
       }
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS', mode);
+    console.log('PASS', mode,width);
   } finally { releaseRefresh(); await context.close(); }
 }
 
-try { for (const mode of ['denied','unready','read','retry','reply','relationships','identity','gmail','gmail-saved','gmail-admin','gmail-partial']) await run(mode); }
+try {
+ const modes=process.env.WHATSAPP_MEDIA_ONLY?['media','media-read']:['denied','unready','read','retry','reply','relationships','identity','gmail','gmail-saved','gmail-admin','gmail-partial','media','media-read'];
+ for (const mode of modes)await run(mode);
+ await run('media',1360);
+}
 finally { await browser.close(); }

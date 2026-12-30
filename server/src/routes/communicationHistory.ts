@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { decryptConnectorCredentials } from '../services/integrationCredentialVault.js';
 import { isWhatsAppCustomerServiceWindowOpen, sendWhatsAppTextMessage } from '../services/whatsappOutboundMessaging.js';
+import { createWhatsAppMediaRouter } from './whatsappMedia.js';
 import { smsRouteHealth } from '../services/smsInbound.js';
 import { SMS_PROVIDER_KEYS } from '../services/smsDispatch.js';
 
@@ -31,6 +32,8 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
     res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
     return true;
   }
+
+  router.use('/whatsapp/media', createWhatsAppMediaRouter(db, tenant, tenantError));
 
   // Native Gmail: current tenant, current provider identity, explicitly authorized send scope.
   async function loadGmailConnection(context:any, id:string) {
@@ -246,7 +249,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
         onlyContacts = (theirs ?? []).map((item:any)=>String(item.id));
       }
       let messageQuery = db.from('communication_messages')
-        .select('id,contact_id,channel,direction,text_body,delivery_status,occurred_at')
+        .select('id,contact_id,channel,direction,message_type,text_body,delivery_status,occurred_at')
         .eq('organization_id',context.organizationId).in('channel',['SMS','WHATSAPP']);
       if (onlyContacts) messageQuery = messageQuery.in('contact_id',onlyContacts);
       const { data: messages, error } = await messageQuery
@@ -307,7 +310,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
           contactId: contact.id,
           channels: [message.channel],
           replyContacts: { [message.channel]: contact.id },
-          last: { text: message.text_body, direction: message.direction, channel: message.channel,
+          last: { text: message.text_body || ({image:'Photo',video:'Video',audio:'Audio',document:'Document',sticker:'Sticker'} as Record<string,string>)[message.message_type] || message.text_body, direction: message.direction, channel: message.channel,
             status: message.delivery_status, at: message.occurred_at },
           needsReply: message.direction === 'INBOUND',
         });

@@ -104,3 +104,17 @@
 .google-sign-in-again { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: .75rem .9rem; margin-block: .75rem; border: 1px solid #ecc9c4; border-radius: 10px; background: #fff5f3; color: #7c2720; }
 .google-sign-in-again p { display: flex; align-items: center; gap: .6rem; margin: 0; flex: 1 1 18rem; }
 .google-sign-in-again p svg { flex: none; }
+
+
+.wa-media-composer { flex: 1 0 100%; min-width: 0; display: grid; gap: .5rem; }
+.wa-media-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.wa-media-buttons .button { display: inline-flex; gap: .35rem; align-items: center; min-height: 42px; }
+.wa-media-message { display: grid; gap: .4rem; min-width: 0; }
+.wa-media-message > .button { justify-self: start; }
+.wa-media-draft { display: grid; gap: .4rem; border: 1px solid #e5e7e1; border-radius: .55rem; padding: .5rem; overflow-wrap: anywhere; }
+.wa-media-draft > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.wa-media-preview { display: grid; gap: .3rem; min-width: 0; width: min(100%, 320px); }
+.wa-media-preview img,.wa-media-preview video,.wa-media-preview audio { max-width: 100%; width: auto; border-radius: .4rem; }
+.wa-media-preview img,.wa-media-preview video { max-height: 240px; object-fit: contain; }
+.wa-media-preview audio { width: min(100%, 260px); }
+.wa-media-preview a { text-decoration: underline; font-size: .875rem; }
