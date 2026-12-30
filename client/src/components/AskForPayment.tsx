@@ -95,7 +95,7 @@ export default function AskForPayment({ obligationId, onChanged }: { obligationI
       <button className="button button-light" type="button" disabled={busy} onClick={() => void check(active.attemptId, true)}>{busy ? 'Checking…' : 'Check now'}</button>
       {stoppable === active.attemptId && <button className="button button-light" type="button" disabled={busy} onClick={() => void stop(active.attemptId)}>Stop waiting</button>}
     </div>}
-    {!active && !open && selected && view.amountLeft > 0 && <button className="button button-dark" type="button" onClick={start}>{latest ? 'Ask again' : 'Ask for payment'}</button>}
+    {!active && !open && selected && view.amountLeft > 0 && <button className="button button-dark" type="button" onClick={start}>{!latest ? 'Ask for payment' : latest.status === 'SUCCEEDED' && !latest.testMoney ? 'Ask for the rest' : 'Ask again'}</button>}
     {open && !active && selected && <form className="form-stack" onSubmit={event => void send(event)}>
       {selected.testMoney && <p className="notice">This is a test account. No real money will move and the balance won’t change.</p>}
       {view.options.length > 1 && <label className="field-wrap"><span className="field-label">Pay into</span><select className="field" value={selected.connectionId} onChange={event => { setAccount(event.target.value); setChosen(''); }}>{view.options.map(item => <option key={item.connectionId} value={item.connectionId}>{item.name}{item.testMoney ? ' (test)' : ''}</option>)}</select></label>}

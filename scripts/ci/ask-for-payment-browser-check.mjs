@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// A business asks a customer to pay an amount owed, on phone and desktop: declined, asked again, paid. An unclear
+// answer is retried as the same request, and test money is never called paid. API replies are fixtures.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+const origin=process.env.BASE_URL;assert.equal(new URL(origin).hostname,'127.0.0.1');
+const authOrigin=process.env.VITE_SUPABASE_URL;
+const key='sb-'+new URL(authOrigin).hostname.split('.')[0]+'-auth-token',org='330b7a3b-7ff1-4df3-a26f-cf5237811089';
+const user={id:'5360a776-a1c4-4314-a479-96cd70dd6c58',email:'owner@example.invalid',aud:'authenticated'};
+const session={access_token:'fixture-only',refresh_token:'fixture-only',expires_at:Math.floor(Date.now()/1000)+3600,user};
+const permissions=['organization.read','organization.manage','payments.manage','customer.read','customer.write','relationship.read'];
+const area=(name,label)=>({kind:'NATIVE',key:name,label,authorized:true,enabled:true,readiness:'AVAILABLE'});
+const areas=['CUSTOMER_MANAGEMENT','COLLECTIONS'];
+const browser=await chromium.launch({args:['--no-sandbox']});
+try{await Promise.all([360,1280].map(async width=>{
+ const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
+ await context.addInitScript(({key,session,org})=>{localStorage.setItem(key,JSON.stringify(session));sessionStorage.setItem('enerlectra.activeOrganizationId',org);},{key,session,org});
+ const owed='7a2b7f6e-3a55-4c0e-9d0a-0c8a3a1f3f10',account='0b6c1d2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',sent=[],requests=[];let answer='',testMoney=false,left=500;
+ const obligation=()=>({id:owed,customer_id:user.id,description:'Invoice INV-0001',amount_due:500,amount_allocated:500-left,currency:'ZMW',status:left?'OPEN':'PAID',due_at:null,external_reference:null});
+ await context.route('**/*',route=>{
+  const req=route.request(),url=new URL(req.url()),path=url.pathname;
+  if(url.origin===authOrigin)return route.fulfill({json:user});
+  if(url.origin!==origin)return route.abort();
+  if(!path.startsWith('/api/'))return route.continue();
+  if(path==='/api/onboarding/organizations')return route.fulfill({json:{organizations:[{id:org,name:'Fixture',roles:['OWNER']}]}});
+  if(path==='/api/organization/context')return route.fulfill({json:{organizationId:org,canManage:true,permissions,capabilityActivation:areas.map(key=>({key,state:'AVAILABLE',supportedWorkflows:[],missingWorkflows:[]})),operatingContext:{capabilities:areas,capabilityConfiguration:{},capabilityStatuses:Object.fromEntries(areas.map(key=>[key,'ENABLED'])),policies:{},profileConfiguration:{}}}});
+  if(path==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[],registry:{entries:[area('CUSTOMER_MANAGEMENT','Customers'),area('COLLECTIONS','Payment follow-ups')],connections:[]}}});
+  if(path==='/api/collections/obligations')return route.fulfill({json:{obligations:[obligation()]}});
+  if(path==='/api/collections/payment-options'){assert.equal(url.searchParams.get('obligationId'),owed);return route.fulfill({json:{options:[{connectionId:account,name:'pawaPay',operators:['mtn','airtel'],testMoney}],amountLeft:left,currency:'ZMW',phone:'0973 456 789',requests}});}
+  if(path==='/api/collections/obligations/'+owed+'/payment-requests'){const body=req.postDataJSON();sent.push(body);
+   if(sent.length===1)return route.fulfill({status:500,json:{error:'The payment request could not be sent. Open this amount again to see whether it is waiting before you try again.',code:'PAYMENT_REQUEST_FAILED'}});
+   requests.unshift({attemptId:'attempt-'+sent.length,amount:body.amount,currency:'ZMW',status:'PENDING',failureReason:null,operator:body.operator,phoneEnding:body.phone.slice(-3),testMoney,createdAt:new Date().toISOString()});
+   return route.fulfill({status:202,json:{request:{attemptId:requests[0].attemptId,status:'pending',failureReason:null}}});}
+  if(path.startsWith('/api/collections/payment-requests/')){assert.ok(path.endsWith(requests[0].attemptId+'/check'));
+   if(answer){Object.assign(requests[0],{status:answer,failureReason:answer==='FAILED'?'INSUFFICIENT_BALANCE':null});if(answer==='SUCCEEDED'&&!testMoney)left-=requests[0].amount;}
+   return route.fulfill({json:{request:{attemptId:requests[0].attemptId,status:answer?'final':'pending',failureReason:null,canStopWaiting:false}}});}
+  assert.equal(req.method(),'GET',path);
+  return route.fulfill({json:{organizationId:org,items:[],records:[],customers:[],parties:[],relationshipTypes:[],groups:[],movements:[],locations:[],products:[],faulty:[],sites:[],counts:[],suppliers:[],orders:[],purchaseOrders:[],units:[],invoices:[],swaps:[],obligation:obligation(),attempts:[],allocations:[],events:[],reminders:[],messages:[],total:0,page:1,pageSize:25,totalPages:1}});
+ });
+ const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+ page.setDefaultTimeout(12000);const open=()=>page.goto(origin+'/workspace/capabilities/COLLECTIONS?recordId='+owed),ask=page.getByRole('region',{name:'Ask for payment'});
+ const button=name=>ask.getByRole('button',{name,exact:true});
+ await open();await button('Ask for payment').click();
+ // The number and its network are already filled in from the customer's record.
+ assert.equal(await ask.getByLabel('Customer’s mobile money number').inputValue(),'0973 456 789');
+ assert.equal(await ask.getByLabel('Network').inputValue(),'airtel');assert.equal(await ask.getByLabel('Amount (ZMW)').inputValue(),'500');
+ await ask.getByLabel('Amount (ZMW)').fill('200');
+ if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/ask-payment-'+width+'.png',fullPage:true});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scrolling');
+ await button('Send request').click();await ask.getByRole('alert').getByText(/could not be sent/).waitFor();
+ await button('Send request').click();await ask.getByText('Waiting for the customer to approve it on their phone').waitFor();
+ assert.equal(sent.length,2);assert.equal(sent[0].requestKey,sent[1].requestKey,'an unclear answer is retried as the same request');
+ assert.equal(await button('Ask again').count(),0,'no second request while one is waiting');
+ await button('Check now').click();await ask.getByText('Still waiting for the customer.').waitFor();
+ answer='FAILED';await button('Check now').click();await ask.getByText('Not paid. The customer didn’t have enough money.').waitFor();
+ answer='';await button('Ask again').click();await ask.getByLabel('Amount (ZMW)').fill('200');await button('Send request').click();await button('Check now').waitFor();
+ assert.notEqual(sent[2].requestKey,sent[1].requestKey,'asking again is a new request');
+ answer='SUCCEEDED';await button('Check now').click();await ask.getByText(/^Paid ·/).waitFor();await page.getByText('ZMW 300.00 left to pay').waitFor();await button('Ask for the rest').waitFor();
+ // Test money says so before and after, and changes nothing.
+ testMoney=true;answer='';requests.length=0;await open();await button('Ask for payment').click();await ask.getByText('This is a test account. No real money will move and the balance won’t change.').waitFor();
+ await button('Send request').click();await button('Check now').waitFor();answer='SUCCEEDED';await button('Check now').click();await ask.getByText(/^Test payment completed, no real money/).waitFor();await page.getByText('ZMW 300.00 left to pay').waitFor();
+ assert.deepEqual(errors,[]);await context.close();
+}));}finally{await browser.close();}
+console.log('PASS: a payment was asked for, declined, asked again and paid once, on phone and desktop.');

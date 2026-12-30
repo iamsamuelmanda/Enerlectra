@@ -138,7 +138,7 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
     </div>}
     {/* Finance records money against the balance itself. Everyone else leaves a note for finance to check. */}
     {receivePath && obligationId && <AskForPayment obligationId={obligationId} onChanged={()=>{void load();onChanged?.();}}/>}
-    {receivePath && !open && <Link className="button button-dark" to={receivePath}>Record a payment</Link>}
+    {receivePath && !open && <Link className={'button '+(obligationId?'button-light':'button-dark')} to={receivePath}>Record a payment</Link>}
     {evidence.canRecord && !receivePath && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Tell finance about a payment</button>}
     {open && <form className="form-stack" onSubmit={event=>void submit(event)}>
       {evidence.obligations.length>0 && <label>Pays towards<select className="field" name="obligation">

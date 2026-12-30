@@ -36,6 +36,7 @@ try {
     'scripts/ci/customer-record-browser-check.mjs',
     'scripts/ci/customer-import-browser-check.mjs',
     'scripts/ci/excel-import-browser-check.mjs',
+    'scripts/ci/ask-for-payment-browser-check.mjs',
     'scripts/ci/commissioning-browser-check.mjs',
     'scripts/ci/installation-browser-check.mjs',
     'scripts/ci/site-activity-browser-check.mjs',
