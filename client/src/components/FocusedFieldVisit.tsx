@@ -15,7 +15,7 @@ import './field-visit-activity.css';
 type Props={record:NativeCapabilityRecord;actorId:string;canWrite:boolean;canManage:boolean;sites:Site[];activity:ReactNode;onChanged:()=>void};
 const evidenceType='TECHNICIAN_ATTESTATION';
 const stages:Record<string,{status:string;label:string;statement:string;noteLabel:string}>={
-  DISPATCHED:{status:'ACCEPTED',label:'Accept dispatch',statement:'I accepted this dispatch.',noteLabel:'What do you need to confirm about the dispatch?'},
+  DISPATCHED:{status:'ACCEPTED',label:'Accept dispatch',statement:'I accepted this dispatch.',noteLabel:'Anything to note?'},
   ACCEPTED:{status:'EN_ROUTE',label:'Record departure',statement:'I left for the site.',noteLabel:'Departure note'},
   EN_ROUTE:{status:'ON_SITE',label:'Record arrival',statement:'I arrived at the site.',noteLabel:'Arrival note'},
   ON_SITE:{status:'IN_PROGRESS',label:'Start work on site',statement:'I started work on site.',noteLabel:'What work did you start?'},
@@ -115,10 +115,13 @@ export default function FocusedFieldVisit({record,actorId,canWrite,canManage,sit
   const allowedFailure=['EN_ROUTE','ON_SITE','IN_PROGRESS'].includes(visit.status);
   const step=failure&&allowedFailure?failed:stages[visit.status];
 
+  // Moving a job along takes one tap. Only an unsuccessful visit needs a reason.
+  const noteNeeded=step===failed,noteMissing=noteNeeded&&!note.trim();
+
   const save=async(event:FormEvent)=>{
     event.preventDefault();
-    if(!isCurrent||!current()||busy.current||!step||!assigned||!canWrite||!user||!organization.current||!note.trim()||pending)return;
-    const progress={status:step.status,outcome:step.statement,evidence:[{type:evidenceType,reference:note.trim()}]};
+    if(!isCurrent||!current()||busy.current||!step||!assigned||!canWrite||!user||!organization.current||noteMissing||pending)return;
+    const progress={status:step.status,outcome:step.statement,evidence:[{type:evidenceType,reference:note.trim()||step.statement}]};
     busy.current=true;setSaving(true);setError('');setMessage('');
     try{
       const result=await transitionNativeCapabilityRecord('FIELD_SERVICE',visit.id,progress,{userId:user.id,organizationId:organization.current,timeoutMs:15000});
@@ -209,12 +212,12 @@ export default function FocusedFieldVisit({record,actorId,canWrite,canManage,sit
     {assigned&&canWrite&&step&&<form className="panel form-stack" onSubmit={event=>void save(event)}>
       <h3>{step.label}</h3>
       <p>{step.statement}</p>
-      <label className="field-wrap"><span className="field-label">{step.noteLabel} *</span>
-        <textarea className="field" rows={2} required maxLength={1000} value={note} disabled={saving||!!pending} onChange={event=>setNote(event.target.value)}/>
+      <label className="field-wrap"><span className="field-label">{step.noteLabel}{noteNeeded?' *':' (optional)'}</span>
+        <textarea className="field" rows={2} required={noteNeeded} maxLength={1000} value={note} disabled={saving||!!pending} onChange={event=>setNote(event.target.value)}/>
       </label>
       <div className="button-row">
         {pending?<button className="button button-light" type="button" disabled={saving} onClick={()=>void recheck()}>{saving?'Checking…':'Check saved status'}</button>
-        :<button className="button button-dark" disabled={saving||!user||!note.trim()}>{saving?'Saving…':step.label}</button>}
+        :<button className="button button-dark" disabled={saving||!user||noteMissing}>{saving?'Saving…':step.label}</button>}
         {allowedFailure&&<button type="button" className="button button-light" disabled={saving||!!pending} onClick={()=>{setFailure(value=>!value);setNote('');}}>{failure?'Back to next step':'Could not complete this job'}</button>}
       </div>
     </form>}

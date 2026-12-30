@@ -140,7 +140,7 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
     {evidence.canRecord && !receivePath && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Tell finance about a payment</button>}
     {open && <form className="form-stack" onSubmit={event=>void submit(event)}>
       {evidence.obligations.length>0 && <label>Pays towards<select className="field" name="obligation">
-        <option value="">Leave for Finance to link</option>{evidence.obligations.map(row=><option key={row.id} value={row.id}>{row.title} · {row.currency} {row.remaining.toFixed(2)} still owed</option>)}
+        <option value="">Leave for Finance to link</option>{evidence.obligations.map(row=><option key={row.id} value={row.id}>{row.title} · {row.currency} {plainMoney(row.remaining)} still owed</option>)}
       </select></label>}
       <label>Amount<input className="field" name="amount" inputMode="decimal" type="number" min="0.01" step="0.01" required/></label>
       <label>Currency<input className="field" name="currency" maxLength={3} defaultValue={evidence.currency??"ZMW"} readOnly={Boolean(evidence.currency)} required/></label>

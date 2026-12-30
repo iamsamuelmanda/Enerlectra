@@ -65,10 +65,10 @@ export function createAgentScheduleTriggersRouter(authDb:SupabaseClient,serviceD
       if(typeof b.objective!=='string'||b.objective.trim().length<1||b.objective.length>2000)return bad(res,'objective must contain 1–2000 characters');
       if(!Number.isInteger(b.intervalSeconds)||b.intervalSeconds<60||b.intervalSeconds>2592000)return bad(res,'intervalSeconds must be between 60 and 2592000');
       if(typeof b.startsAt!=='string'||!ISO_TIMESTAMP.test(b.startsAt)||!Number.isFinite(Date.parse(b.startsAt)))return bad(res,'startsAt must be an ISO-8601 timestamp with an explicit timezone');
-      const starts=new Date(b.startsAt);if(starts.getTime()<=Date.now())return bad(res,'startsAt must be in the future');
+      const starts=new Date(b.startsAt);if(starts.getTime()<=Date.now())return bad(res,'Choose a start time that is still to come');
       if(b.endsAt!==undefined&&b.endsAt!==null&&(typeof b.endsAt!=='string'||!ISO_TIMESTAMP.test(b.endsAt)||!Number.isFinite(Date.parse(b.endsAt))))return bad(res,'endsAt must be an ISO-8601 timestamp with an explicit timezone');
       const ends=b.endsAt===undefined||b.endsAt===null?null:new Date(b.endsAt);
-      if(ends&&ends<=starts)return bad(res,'endsAt must be later than startsAt');
+      if(ends&&ends<=starts)return bad(res,'The end must be after the start');
       const max=b.maxOccurrences===undefined?100:b.maxOccurrences;
       if(!Number.isInteger(max)||max<1||max>10000)return bad(res,'maxOccurrences must be between 1 and 10000');
       if(b.enabled!==undefined&&typeof b.enabled!=='boolean')return bad(res,'enabled must be boolean');

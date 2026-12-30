@@ -1,5 +1,6 @@
 import PaygOpsCaseEvidence from './PaygOpsCaseEvidence';
 import EllieInlineHelper from './EllieInlineHelper';
+import { plainMoney } from '@/lib/calendar-days';
 import { useMemo, useState, type FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import { savePaymentReconciliationReview, type PaymentReconciliationReview as Review } from '@/lib/operational-api';
@@ -9,7 +10,7 @@ const resultLabels:Record<Review['decision'],string>={MATCHED:'Amount and curren
 const text=(value:unknown)=>typeof value==='string'?value.trim():'';
 function money(currency:unknown,amount:unknown){
  if(amount===null||amount===undefined||amount===''||!Number.isFinite(Number(amount)))return '';
- return [text(currency),Number(amount).toFixed(2)].filter(Boolean).join(' ');
+ return [text(currency),plainMoney(Number(amount))].filter(Boolean).join(' ');
 }
 function references(evidence:unknown){return Array.isArray(evidence)?[...new Set(evidence.flatMap(item=>{
  const reference=item&&typeof item==='object'?text(item.reference):'';
@@ -49,7 +50,7 @@ export default function PaymentReconciliationReview({id,status,transactionRefere
   {paygOpsEligible&&!locked&&<PaygOpsCaseEvidence key={id} id={id}/>}
   {providerReviewCue&&!locked&&<p className="notice">Ellie found a provider collection for this payment check. Compare it with the settlement record before saving a review. The provider status alone does not confirm settlement.</p>}
   <dl className="grid grid-cols-1 gap-3 rounded border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
-   <div><dt className="text-xs font-medium text-slate-500">Transaction</dt><dd className="mt-0.5 font-semibold">{transaction||'Unavailable'}</dd><dd className="text-xs text-slate-600">{text(transactionReference)||'No ref'}</dd></div>
+   <div><dt className="text-xs font-medium text-slate-500">Transaction</dt><dd className="mt-0.5 font-semibold">{transaction||'Unavailable'}</dd><dd className="text-xs text-slate-600">{/^staff:/.test(text(transactionReference))?'No reference given':text(transactionReference)||'No reference given'}</dd></div>
    <div><dt className="text-xs font-medium text-slate-500">Settlement on record</dt><dd className="mt-0.5 font-semibold">{settlement||(settlementAmount!==null&&settlementAmount!==undefined&&settlementAmount!==''?money(currency,settlementAmount):'Not recorded')}</dd><dd className="text-xs text-slate-600">{text(settlementReference)||'No ref'}</dd></div>
    <div><dt className="text-xs font-medium text-slate-500">Difference</dt><dd className="mt-0.5 font-semibold">{(() => {
      const tx = Number(transactionAmount), st = Number(settlementAmount);

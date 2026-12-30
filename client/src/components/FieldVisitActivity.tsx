@@ -19,7 +19,7 @@ export default function FieldVisitActivity({events,busy,failed,onRetry}:{events:
           <strong>{event.event_type==='CREATED'?'Visit created':statusChanged&&status?status:'Visit updated'}</strong>
           <small>{event.actor_name||'Team member'} · <time dateTime={event.occurred_at}>{new Date(event.occurred_at).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</time></small>
           {outcome&&<p>{outcome}</p>}
-          {notes.map((note,index)=><p key={index}><span className="muted">Technician’s note:</span> {note}</p>)}
+          {notes.filter(note=>note!==outcome).map((note,index)=><p key={index}><span className="muted">Technician’s note:</span> {note}</p>)}
         </li>;
       })}
     </ol>}

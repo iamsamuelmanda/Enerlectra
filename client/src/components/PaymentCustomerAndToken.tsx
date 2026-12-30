@@ -1,3 +1,4 @@
+import { plainMoney } from '@/lib/calendar-days';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import PaygoPaymentApply from './PaygoPaymentApply';
@@ -32,7 +33,7 @@ const deliveryLabel: Record<PaymentDeliveryStatus, string> = {
   DELIVERED: 'Delivered',
   FAILED: 'Did not arrive',
 };
-const money = (currency: string, amount: number) => currency + ' ' + amount.toFixed(2);
+const money = (currency: string, amount: number) => currency + ' ' + plainMoney(amount);
 
 /** Who paid, what the payment settles, and whether the customer received their token or credit. */
 export default function PaymentCustomerAndToken({

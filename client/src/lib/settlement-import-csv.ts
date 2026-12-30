@@ -1,4 +1,5 @@
 import { parseCustomerCsv } from './customer-import-csv';
+import { heading } from './open-spreadsheet';
 
 export type SettlementImportRow = {
   providerKey?: string;
@@ -53,4 +54,59 @@ export function parseSettlementImportCsv(source: string): SettlementImportRow[] 
       ...(value('title') ? { title: value('title') } : {}),
     };
   });
+}
+
+// An ordinary bank or mobile-money statement. Column names are matched loosely. Only money that came in
+// becomes a payment to check; everything left out is counted so nothing disappears quietly.
+const statementColumns = {
+  reference: ['transaction id', 'transaction reference', 'transaction ref', 'transaction no', 'transaction number', 'txn id', 'txn ref', 'reference', 'reference no', 'reference number', 'ref', 'ref no', 'receipt no', 'receipt number', 'financial transaction id', 'bank reference', 'payment reference'],
+  moneyIn: ['credit', 'credits', 'credit amount', 'cr', 'paid in', 'money in', 'deposit', 'deposits', 'amount received', 'received'],
+  moneyOut: ['debit', 'debits', 'debit amount', 'dr', 'withdrawal', 'withdrawals', 'withdrawn', 'paid out', 'money out'],
+  amount: ['amount', 'transaction amount', 'value', 'amount zmw'],
+  direction: ['dr cr', 'cr dr', 'debit credit', 'credit debit', 'type', 'transaction type', 'direction'],
+  currency: ['currency', 'ccy'],
+  status: ['status', 'transaction status'],
+  title: ['description', 'narration', 'details', 'narrative', 'particulars', 'transaction details', 'from', 'payer', 'customer name'],
+} as const;
+type StatementColumn = keyof typeof statementColumns;
+export const statementHeadings: string[] = [...requiredColumns, ...optionalColumns, ...Object.values(statementColumns).flat()];
+export type Statement = { rows: SettlementImportRow[]; rowNumbers: number[]; moneyOut: number; notCompleted: number; noReference: number };
+
+export function readStatement(source: string, currency: string, sourceRows: number[] = []): Statement {
+  const table = parseCustomerCsv(source.replace(/^\uFEFF/, ''));
+  const names = (table[0] ?? []).map(value => value.trim().toLowerCase());
+  if (names.includes('provider_transaction_reference')) {
+    const rows = parseSettlementImportCsv(source);
+    return { rows, rowNumbers: rows.map((_, index) => sourceRows[index + 1] ?? index + 2), moneyOut: 0, notCompleted: 0, noReference: 0 };
+  }
+  const header = (table[0] ?? []).map(heading);
+  const at = (key: StatementColumn) => statementColumns[key].map(name => header.indexOf(name)).find(index => index >= 0) ?? -1;
+  const reference = at('reference'), moneyIn = at('moneyIn'), moneyOut = at('moneyOut'), amount = at('amount');
+  if (reference < 0) throw new Error('We couldn’t find the transaction reference in this statement. Add a heading such as Reference or Transaction ID.');
+  if (moneyIn < 0 && amount < 0) throw new Error('We couldn’t find the money received in this statement. Add a heading such as Amount or Credit.');
+
+  const result: Statement = { rows: [], rowNumbers: [], moneyOut: 0, notCompleted: 0, noReference: 0 };
+  table.slice(1).forEach((cells, index) => {
+    const row = sourceRows[index + 1] ?? index + 2;
+    const cell = (position: number) => position >= 0 ? (cells[position] ?? '').trim() : '';
+    const written = cell(moneyIn >= 0 ? moneyIn : amount);
+    const number = Number(written.replace(/[A-Za-z,\s+]/g, '').replace(/^\((.*)\)$/, '-$1') || 0);
+    if (written && !Number.isFinite(number)) throw new Error('Row ' + row + ': “' + written.slice(0, 30) + '” is not an amount.');
+    const direction = cell(at('direction')).toLowerCase();
+    const isOut = number < 0 || /\bdr$/i.test(written) || /^(dr|d|debit|withdrawal|payment out|sent)$/.test(direction) ||
+      (number === 0 && moneyOut >= 0 && /[1-9]/.test(cell(moneyOut)));
+    if (isOut) { result.moneyOut++; return; }
+    if (number === 0) return; // Opening balances, totals and blank lines.
+    if (/fail|revers|pending|cancel|declin|reject/i.test(cell(at('status')))) { result.notCompleted++; return; }
+    if (!cell(reference)) { result.noReference++; return; }
+    if (Math.abs(number * 100 - Math.round(number * 100)) > 1e-6) throw new Error('Row ' + row + ': the amount has more than two decimals.');
+    const rowCurrency = (cell(at('currency')) || currency).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(rowCurrency)) throw new Error('Row ' + row + ': use a three-letter currency such as ZMW.');
+    const title = cell(at('title')).slice(0, 250);
+    result.rows.push({ providerTransactionReference: cell(reference).slice(0, 160), transactionAmount: number.toFixed(2), currency: rowCurrency, ...(title ? { title } : {}) });
+    result.rowNumbers.push(row);
+  });
+  if (!result.rows.length) throw new Error('No money received was found in this statement.');
+  if (result.rows.length > 500) throw new Error('This statement has more than 500 payments received. Split it into smaller files.');
+  return result;
 }

@@ -80,7 +80,7 @@ try{
    const target=['ACCEPTED','EN_ROUTE','ON_SITE','IN_PROGRESS'][transitionCount++];
    assert.equal(body.status,target);
    assert.equal(body.evidence[0].type,'TECHNICIAN_ATTESTATION');
-   assert.equal(body.evidence[0].reference,'Observed fixture progress: '+target);
+   assert.equal(body.evidence[0].reference,target==='ON_SITE'?body.outcome:'Observed fixture progress: '+target);
    const before=visit;
    visit={...visit,...body,last_actor_id:actorId,updated_at:new Date().toISOString()};
    visitHistory.push({id:'fixture-'+target,event_type:'UPDATED',actor_id:actorId,actor_name:'Fixture technician',before_state:before,after_state:visit,occurred_at:visit.updated_at});
@@ -125,10 +125,11 @@ try{
  await page.getByText('Check the inverter display and note the fault code.',{exact:false}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Update status',exact:true}).count(),0);
  assert.equal(await page.getByRole('button',{name:'Complete visit',exact:true}).count(),0);
- const update=async(label,status)=>{
+ const update=async(label,status,noted=true)=>{
   await page.getByRole('heading',{name:label,exact:true}).waitFor();
   const text=page.getByRole('textbox');
-  await text.fill('Observed fixture progress: '+status);
+  if(noted)await text.fill('Observed fixture progress: '+status);
+  else assert.equal(await text.inputValue(),'','moving a job along needs no note');
   await page.getByRole('button',{name:label,exact:true}).click();
  };
  await update('Accept dispatch','ACCEPTED');
@@ -138,7 +139,7 @@ try{
  await activity.getByText(/Fixture technician/).waitFor();
  assert.deepEqual(await activity.locator('li strong').allTextContents(),['Visit created','Accepted']);
  await update('Record departure','EN_ROUTE');
- await update('Record arrival','ON_SITE');
+ await update('Record arrival','ON_SITE',false);
  await update('Start work on site','IN_PROGRESS');
  await page.getByRole('button',{name:'Record visit report'}).click();
  const dialog=page.getByRole('dialog',{name:'Record visit report'});
