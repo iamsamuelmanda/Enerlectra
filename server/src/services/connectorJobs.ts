@@ -150,7 +150,7 @@ export type ConnectionRow = {
   credential_ciphertext?: string | null; sync_status?: string | null;
   last_sync_at?: string | null; last_event_at?: string | null; last_error_code?: string | null;
   access_scopes?: Record<string, unknown> | null;
-  actionEvidence?: { gmailReadAt?: string; gmailSendAuthorized?: boolean; gmailSentAt?: string; whatsappMessageAt?: string; paymentCompletedAt?: string; sheetsPickerAuthorized?: boolean; sheetsOpenedAt?: string; equipmentReadAt?: string };
+  actionEvidence?: { gmailReadAt?: string; gmailSendAuthorized?: boolean; gmailSentAt?: string; gmailSentSubjectBound?: boolean; calendarWorkedAt?: string; whatsappMessageAt?: string; paymentCompletedAt?: string; sheetsPickerAuthorized?: boolean; sheetsOpenedAt?: string; equipmentReadAt?: string };
 };
 /**
  * NOT_CONNECTED, SETTING_UP, TESTING: not usable for live work yet.
@@ -162,8 +162,9 @@ export type ConnectionRow = {
 export type PluginState = 'NOT_CONNECTED' | 'SETTING_UP' | 'TESTING' | 'CONNECTED' | 'WORKING' | 'NEEDS_ATTENTION';
 import { EQUIPMENT_ADAPTERS } from './equipment/index.js';
 import { platformStopped, smsLiveVerified } from './liveSending.js';
-import { gmailSender } from './gmailOutbound.js';
-import { GOOGLE_CALENDAR_SCOPE } from './googleCalendar.js';
+import { googleSubjectEvidence } from './googleActionEvidence.js';
+import { gmailSender, mailbox } from './gmailOutbound.js';
+import { GOOGLE_CALENDAR_SCOPE, calendarAllowed } from './googleCalendar.js';
 import { getSheetsPickerPublicConfig, sheetsPickerEnabled } from './googleSheetsPickerProvider.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -198,13 +199,45 @@ export async function withConnectorActionEvidence(db: SupabaseClient, organizati
           const sender=gmailSender(row.configuration,organizationId);
           if(sender){
             actionEvidence.gmailSendAuthorized=true;
-            const {data:sent,error:sentError}=await db.from('communication_messages').select('occurred_at')
+            const subjectHash=googleSubjectEvidence(row.configuration);
+            // A provider import updates the From header, but preserves native
+            // provenance. New evidence is bound to the exact Google subject,
+            // so a display name or consent expansion cannot erase proof.
+            const sentQuery=()=>db.from('communication_messages').select('occurred_at')
               .eq('organization_id',organizationId).eq('connection_id',row.id).eq('channel','EMAIL')
               .eq('direction','OUTBOUND').eq('delivery_status','SENT').eq('provenance->>source','GMAIL_NATIVE_SEND')
-              .eq('content->>from',sender).not('provider_message_id','is',null)
-              .order('occurred_at',{ascending:false}).limit(1).maybeSingle();
-            if(!sentError&&sent?.occurred_at)actionEvidence.gmailSentAt=sent.occurred_at;
+              .not('provider_message_id','is',null);
+            if(subjectHash){
+              const {data:sent,error:sentError}=await sentQuery()
+                .eq('provenance->>gmail_sender_subject_hash',subjectHash)
+                .order('occurred_at',{ascending:false}).limit(1).maybeSingle();
+              if(!sentError&&sent?.occurred_at){actionEvidence.gmailSentAt=sent.occurred_at;actionEvidence.gmailSentSubjectBound=true;}
+            }
+            // Legacy sends have no subject hash. Normalize only their stored
+            // sender header, never message body or other recipient information,
+            // and only accept proof from the current authorization period.
+            const authorizedAt=time(row.configuration?.authorized_at);
+            if(!actionEvidence.gmailSentSubjectBound && authorizedAt!==null){
+              const {data:legacy,error:legacyError}=await db.from('communication_messages').select('occurred_at,sender:content->>from')
+                .eq('organization_id',organizationId).eq('connection_id',row.id).eq('channel','EMAIL')
+                .eq('direction','OUTBOUND').eq('delivery_status','SENT').eq('provenance->>source','GMAIL_NATIVE_SEND')
+                .is('provenance->>gmail_sender_subject_hash',null).not('provider_message_id','is',null)
+                .gte('occurred_at',new Date(authorizedAt).toISOString()).order('occurred_at',{ascending:false}).limit(25);
+              const match=!legacyError&&legacy?.find(record=>mailbox(record.sender)===sender);
+              if(match?.occurred_at && (time(actionEvidence.gmailSentAt)??0)<Date.parse(match.occurred_at)){
+                actionEvidence.gmailSentAt=match.occurred_at;actionEvidence.gmailSentSubjectBound=false;
+              }
+            }
           }
+          const subjectHash=googleSubjectEvidence(row.configuration);
+          if(subjectHash && calendarAllowed(row.configuration,organizationId)){
+            const {data:calendar,error:calendarError}=await db.from('audit_records').select('occurred_at')
+              .eq('organization_id',organizationId).eq('resource_type','INTEGRATION_CONNECTION').eq('resource_id',row.id)
+              .eq('action','GOOGLE_CALENDAR_ACTION_COMPLETED').eq('outcome','SUCCESS')
+              .eq('metadata->>google_subject_hash',subjectHash).order('occurred_at',{ascending:false}).limit(1).maybeSingle();
+            if(!calendarError&&calendar?.occurred_at)actionEvidence.calendarWorkedAt=calendar.occurred_at;
+          }
+
           const subject=(row.configuration?.provider_identity as {subject?:unknown}|undefined)?.subject;
           if(pickerReady && typeof subject==='string'){
             const {data:grant,error:grantError}=await db.from('google_sheets_picker_grants').select('revision')
@@ -260,7 +293,7 @@ function googleToolAuthorized(pluginKey: string, row: ConnectionRow) {
 /** A completed action, never account authentication or generic sync health. */
 function lastWorked(plugin: ConnectorPlugin, row: ConnectionRow): number | null {
   if (plugin.key === 'gmail-send') return time(row.actionEvidence?.gmailSentAt);
-  if (plugin.key === 'google-calendar') return null; // Connected; we don't record each opening.
+  if (plugin.key === 'google-calendar') return time(row.actionEvidence?.calendarWorkedAt);
   if (plugin.key === 'gmail') return time(row.actionEvidence?.gmailReadAt);
   if (plugin.key === 'google-sheets') return time(row.actionEvidence?.sheetsOpenedAt);
   if (plugin.providerKey === 'WHATSAPP_BUSINESS') return time(row.actionEvidence?.whatsappMessageAt);
@@ -293,7 +326,7 @@ export function pluginState(plugin: ConnectorPlugin, connections: readonly Conne
   const observed = lastWorked(plugin, ready);
   const identityBoundSince = plugin.providerKey === 'PAWAPAY_MOBILE_MONEY'
     ? time(ready.configuration?.verified_at)
-    : ['gmail','gmail-send'].includes(plugin.key) || plugin.providerKey === 'WHATSAPP_BUSINESS' || Object.hasOwn(EQUIPMENT_ADAPTERS, plugin.providerKey ?? '') ? time(ready.configuration?.authorized_at) : null;
+    : (plugin.key==='gmail'||(plugin.key==='gmail-send'&&!ready.actionEvidence?.gmailSentSubjectBound)) || plugin.providerKey === 'WHATSAPP_BUSINESS' || Object.hasOwn(EQUIPMENT_ADAPTERS, plugin.providerKey ?? '') ? time(ready.configuration?.authorized_at) : null;
   const worked = observed !== null && observed <= now && (identityBoundSince === null || observed >= identityBoundSince) ? observed : null;
   const lastWorkedAt = worked === null ? null : new Date(worked).toISOString();
   return { state: worked !== null && worked <= now && now - worked <= WORKING_WINDOW_MS ? 'WORKING' : 'CONNECTED', connectionId: ready.id, lastWorkedAt };

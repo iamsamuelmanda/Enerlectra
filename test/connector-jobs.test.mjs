@@ -177,3 +177,47 @@ test('Gmail reading cannot report sending as working; sending must be enabled, a
  assert.ok(!connectorJobsFor({enabledWorkAreas:[],connections:[authorized],listedCapabilities:['GOOGLE_WORKSPACE:gmail_read']}).flatMap(j=>j.tools).some(t=>t.key==='gmail-send'));
  assert.ok(connectorJobsFor({enabledWorkAreas:['CUSTOMER_SUPPORT'],connections:[authorized],listedCapabilities:['GOOGLE_WORKSPACE:gmail_read','GOOGLE_WORKSPACE:gmail_send']}).flatMap(j=>j.tools).some(t=>t.key==='gmail-send'));
 });
+
+test('native Gmail send and Calendar mutation evidence follows exact Google identity, not consent refresh or raw From display name', async () => {
+  const {googleSubjectEvidence}=await import('../server/src/services/googleActionEvidence.ts');
+  const {GOOGLE_CALENDAR_SCOPE}=await import('../server/src/services/googleCalendar.ts');
+  const flags=['PLATFORM_GMAIL_SEND_ENABLED','PLATFORM_GOOGLE_CALENDAR_ENABLED'],previous=flags.map(name=>process.env[name]);
+  flags.forEach(name=>process.env[name]='true');
+  try{
+    const configuration={provider_identity:{subject:'google-subject',email:'owner@example.test',email_verified:true},gmail_send_authorized_subject:'google-subject',granted_provider_scopes:['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.send',GOOGLE_CALENDAR_SCOPE],authorized_at:'2026-12-28T00:00:00Z'};
+    const hash=googleSubjectEvidence(configuration), row={id:'connection-A',provider_key:'GOOGLE_WORKSPACE',status:'ACTIVE',credential_ciphertext:'fixture',access_scopes:{read:true},configuration};
+    const native={organization_id:'tenant-A',connection_id:row.id,channel:'EMAIL',direction:'OUTBOUND',delivery_status:'SENT','provenance->>source':'GMAIL_NATIVE_SEND',provider_message_id:'provider-id'};
+    const sent={...native,occurred_at:'2026-12-27T12:00:00Z','provenance->>gmail_sender_subject_hash':hash,sender:'Business Owner <owner@example.test>'};
+    const legacy={...native,occurred_at:'2026-12-29T12:00:00Z','provenance->>gmail_sender_subject_hash':null,sender:'Business Owner <OWNER@example.test>'};
+    const calendar={organization_id:'tenant-A',resource_type:'INTEGRATION_CONNECTION',resource_id:row.id,action:'GOOGLE_CALENDAR_ACTION_COMPLETED',outcome:'SUCCESS','metadata->>google_subject_hash':hash,occurred_at:'2026-12-27T13:00:00Z'};
+    const data={communication_messages:[sent,legacy,{...sent,organization_id:'another-tenant',occurred_at:'2026-12-30T00:00:00Z'}, {...sent,connection_id:'another-connection',occurred_at:'2026-12-30T00:00:00Z'},{...sent,delivery_status:'UNKNOWN',occurred_at:'2026-12-30T00:00:00Z'}],audit_records:[calendar,{...calendar,outcome:'FAILED',occurred_at:'2026-12-30T00:00:00Z'},{...calendar,'metadata->>google_subject_hash':'another-subject',occurred_at:'2026-12-30T00:00:00Z'}]};
+    const queries=[];
+    const db={from(table){
+      let rows=data[table]??[],limit=100;const q={
+        select(columns){queries.push([table,columns]);return q},
+        eq(key,value){rows=rows.filter(r=>r[key]===value);return q},
+        is(key,value){rows=rows.filter(r=>(r[key]??null)===value);return q},
+        not(key,operator,value){assert.equal(operator,'is');rows=rows.filter(r=>(r[key]??null)!==value);return q},
+        gte(key,value){rows=rows.filter(r=>Date.parse(r[key])>=Date.parse(value));return q},
+        order(key){rows=[...rows].sort((a,b)=>String(b[key]).localeCompare(String(a[key])));return q},
+        limit(n){limit=n;return q},
+        async maybeSingle(){return {data:rows[0]??null,error:null}},
+        then(resolve){resolve({data:rows.slice(0,limit),error:null})}
+      };return q;
+    }};
+    const now=Date.parse('2026-12-30T10:00:00Z'), gmail=CONNECTOR_PLUGINS.find(p=>p.key==='gmail-send'), cal=CONNECTOR_PLUGINS.find(p=>p.key==='google-calendar');
+    const read=async()=> (await withConnectorActionEvidence(db,'tenant-A',[row]))[0];
+    let proof=await read();
+    assert.equal(proof.actionEvidence.gmailSentAt,sent.occurred_at);
+    assert.equal(pluginState(gmail,[proof],0,now).state,'WORKING','subject-bound proof survives consent expansion');
+    assert.equal(pluginState(cal,[proof],0,now).lastWorkedAt,'2026-12-27T13:00:00.000Z');
+    assert.equal(pluginState(cal,[proof],0,now).state,'WORKING');
+    data.communication_messages=data.communication_messages.filter(r=>r!==sent);
+    proof=await read();assert.equal(proof.actionEvidence.gmailSentAt,legacy.occurred_at,'legacy proof normalizes header');
+    row.configuration={...configuration,authorized_at:'2026-12-30T00:00:00Z',provider_identity:{...configuration.provider_identity,subject:'different-subject'},gmail_send_authorized_subject:'different-subject'};
+    proof=await read();
+    assert.equal(pluginState(gmail,[proof],0,now).state,'CONNECTED','old identity evidence cannot carry across account change');
+    assert.equal(pluginState(cal,[proof],0,now).state,'CONNECTED');
+    for(const [,columns] of queries)assert.doesNotMatch(columns,/text_body|raw_payload|metadata[^:]|credential_ciphertext/);
+  }finally{flags.forEach((name,i)=>previous[i]===undefined?delete process.env[name]:process.env[name]=previous[i]);}
+});

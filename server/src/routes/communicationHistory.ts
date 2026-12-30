@@ -8,6 +8,7 @@ import { createWhatsAppMediaRouter } from './whatsappMedia.js';
 import { smsRouteHealth } from '../services/smsInbound.js';
 import { SMS_PROVIDER_KEYS } from '../services/smsDispatch.js';
 
+import { googleSubjectEvidence } from '../services/googleActionEvidence.js';
 import { gmailSender, gmailAccessToken, gmailReplyMetadata, gmailFingerprint, parseGmailSubmission, deliverGmail } from '../services/gmailOutbound.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -103,7 +104,7 @@ export function createCommunicationHistoryRouter(db: SupabaseClient) {
         channel:'EMAIL',direction:'OUTBOUND',message_type:'EMAIL',text_body:input.body,
         content:{from:sender,to:input.to,subject:input.subject,...(reply?{threadId:reply.threadId,replyToId:input.replyToId}:{})},
         delivery_status:'UNKNOWN',idempotency_key:key,occurred_at:new Date().toISOString(),
-        provenance:{source:'GMAIL_NATIVE_SEND',sent_by:context.actorId,send_fingerprint:fingerprint},
+        provenance:{source:'GMAIL_NATIVE_SEND',sent_by:context.actorId,send_fingerprint:fingerprint,gmail_sender_subject_hash:googleSubjectEvidence(connection.configuration)},
       }).select('id,delivery_status,provenance').single();
       if(reservationError){
         if(reservationError.code==='23505'){const concurrent=await readAttempt();if(concurrent)return respond(concurrent);}
