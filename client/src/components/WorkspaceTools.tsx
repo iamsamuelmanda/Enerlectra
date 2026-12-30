@@ -31,13 +31,14 @@ export function useWorkspaceTools({ organizationId, inventory, available, permis
     (item.readiness === 'AVAILABLE' || item.savedOnly || canManage)) : [];
   const sheets = connected.filter(item => item.key === 'google.sheets' && (item.sheetsPicker || item.resourceKeys?.includes('google_sheets')) &&
     (item.readiness === 'AVAILABLE' || canManage));
-  const canOpenMessages = messageAccess && connected.some(item => item.resourceKeys?.includes('whatsapp_messages'));
+  const whatsapp = messageAccess ? connected.find(item => item.key === 'whatsapp.inbox' && item.resourceKeys?.includes('whatsapp_messages')) : undefined;
+  const canOpenMessages = messageAccess && (gmail.length > 0 || Boolean(whatsapp));
   const others = connected.filter(item => !isMessage(item) && item.key !== 'google.sheets' && item.key !== 'google.calendar');
   const calendars = connected.filter(item => item.key === 'google.calendar');
   const { apps } = useConnectedAppTools(organizationId, available);
   const canOpenMap = available && Boolean(GOOGLE_MAPS_API_KEY) && permissions.includes('site.read') &&
     inventory.some(item => item.key === 'SITE_MANAGEMENT' && item.enabled && item.authorized);
-  return { canManage, gmail, sheets, calendars, canOpenMessages, others, apps, canOpenMap,
+  return { canManage, gmail, whatsapp, sheets, calendars, canOpenMessages, others, apps, canOpenMap,
     any: canOpenMessages || canOpenMap || gmail.length > 0 || sheets.length > 0 || calendars.length > 0 || others.length > 0 || apps.length > 0 };
 }
 export type WorkspaceToolSet = ReturnType<typeof useWorkspaceTools>;
@@ -48,7 +49,7 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
 }) {
   const [openAppTool, setOpenAppTool] = useState<{ appId: string; tool: string } | null>(null);
   const navigate = useNavigate();
-  const { gmail, sheets, others, apps, canManage } = tools;
+  const { gmail, whatsapp, sheets, others, apps, canManage } = tools;
   return <>
     <div className="home-work-group">
       <ul>
@@ -76,6 +77,9 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
         {tools.calendars.map(item => <li key={item.key + ':' + item.connectionId}><button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
           <span className="home-connected-tool-name"><GoogleToolIcon tool="calendar" /> {tools.calendars.length > 1 && item.connectionName ? 'Google Calendar · ' + item.connectionName : 'Google Calendar'}</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>)}
+        {whatsapp && <li><button type="button" onClick={() => onOpenCapability(whatsapp.key, 'CONNECTED', whatsapp.connectionId)}>
+          <span className="home-connected-tool-name"><span aria-hidden="true"><ProviderIcon providerKey="WHATSAPP_BUSINESS" /></span> WhatsApp Business</span><ChevronRight size={16} aria-hidden="true" />
+        </button></li>}
         {tools.canOpenMessages && <li><button type="button" onClick={onOpenMessages}>
           <span className="home-connected-tool-name"><MessageSquare size={20} aria-hidden="true" /> Messages</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}

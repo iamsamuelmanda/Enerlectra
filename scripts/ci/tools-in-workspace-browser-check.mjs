@@ -16,12 +16,14 @@ const at = new Date().toISOString();
 const shot = async (page, name) => { if (process.env.JOBS_SHOT_DIR) await page.screenshot({ path: process.env.JOBS_SHOT_DIR + '/tools-ws-' + name + '.png', fullPage: true }); };
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 
-async function open(width, permissions, { broken = false } = {}) {
+async function open(width, permissions, { broken = false, mixed = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
   const state = { prospects: [], links: [], quotes: [], sent: [], quote: null, lines: [], party: null };
   const canManage = permissions.includes('organization.manage');
   const gmail = { key: 'google.gmail', label: 'Gmail inbox', providerKey: 'GOOGLE_WORKSPACE', connectionId: connection, connectionName: 'Office', rendererKey: 'connected-records',
     resourceKeys: ['gmail_messages'], access: 'READ', canReply: true, requiredPermission: 'communication.read', lastSyncAt: at };
+  const wa = { key: 'whatsapp.inbox', label: 'WhatsApp inbox', providerKey: 'WHATSAPP_BUSINESS', connectionId: whatsapp, connectionName: 'Office WhatsApp', rendererKey: 'connected-records', resourceKeys: ['whatsapp_messages'], access: 'READ', canReply: true, requiredPermission: 'communication.read', lastSyncAt: at };
+  const messageTools = mixed ? [gmail, wa] : [gmail];
   await context.addInitScript(({ storageKey, session, org }) => { localStorage.setItem(storageKey, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org); }, { storageKey, session, org });
   await context.route('**/*', async route => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, json = data => route.fulfill({ json: data });
@@ -30,10 +32,21 @@ async function open(width, permissions, { broken = false } = {}) {
     if (!p.startsWith('/api/')) return route.continue();
     if (p === '/api/onboarding/organizations') return json({ organizations: [{ id: org, name: 'Fixture Solar', roles: [canManage ? 'OWNER' : 'MEMBER'] }] });
     if (p === '/api/organization/context') return json({ organizationId: org, canManage, permissions, capabilityActivation: keys.map(key => ({ key, state: 'AVAILABLE', supportedWorkflows: [], missingWorkflows: [], explanation: 'Fixture' })), operatingContext: { profileName: 'Installer', capabilities: keys, capabilityConfiguration: {}, capabilityStatuses: Object.fromEntries(keys.map(key => [key, 'ENABLED'])), policies: {} } });
-    if (p === '/api/workspace/capabilities') return json({ organizationId: org, capabilities: [gmail], registry: { connectionsVisible: true,
-      entries: [...keys.map(key => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), { ...gmail, kind: 'CONNECTED', enabled: true, authorized: true, readiness: 'AVAILABLE' }],
+    if (p === '/api/workspace/capabilities') return json({ organizationId: org, capabilities: messageTools, registry: { connectionsVisible: true,
+      entries: [...keys.map(key => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), ...messageTools.map(item => ({ ...item, kind: 'CONNECTED', enabled: true, authorized: true, readiness: 'AVAILABLE' }))],
       connections: broken ? [{ connectionId: whatsapp, providerKey: 'WHATSAPP_BUSINESS', displayName: 'WhatsApp Business', status: 'ERROR', readiness: 'NOT_AVAILABLE', grantedRead: true, availableCapabilityKeys: [], missingRequirements: [] }] : [] } });
+    if (mixed && p === '/api/communications/conversations') {
+      const chat = (channel, name, body, contactId) => ({
+        key: 'contact:' + contactId + ':' + channel, kind: 'NEW_CONTACT', name, phone: null,
+        customerId: null, contactId, channels: [channel], replyContacts: { [channel]: contactId },
+        last: { text: body, direction: 'INBOUND', channel, status: 'RECEIVED', at }, needsReply: true,
+      });
+      return json({ conversations: [], newContacts: [chat('WHATSAPP', 'WhatsApp fixture', 'WhatsApp fixture message', id(11)), chat('SMS', 'SMS fixture', 'SMS fixture message', id(12))],
+        syncWarnings: [{connectionId: id(13), kind: 'SMS_PHONE_SILENT', since: null}], smsMode: 'CONNECTED' });
+    }
     if (p === '/api/communications/messages') {
+      if (mixed && u.searchParams.get('channel') === 'WHATSAPP') return json({ messages: [{ id: id(14), channel: 'WHATSAPP', direction: 'INBOUND', text_body: 'WhatsApp fixture message', delivery_status:'RECEIVED', occurred_at: at }] });
+
       assert.equal(u.searchParams.get('channel'), 'EMAIL');
       const contact = { id: newContact, channel: 'EMAIL', external_contact_id: 'email:mwila99@example.test', display_name: null, verification_status: 'UNMATCHED', customer_id: null, prospect_party_id: state.party };
       const enquiry = { id: enquiryId, connection_id: connection, contact_id: newContact, contact, channel: 'EMAIL', direction: 'INBOUND', message_type: 'email', occurred_at: at, delivery_status: 'RECEIVED', text_body: 'Please quote a 5 kVA system for my shop.', content: { subject: 'Solar for my shop', from: 'Mwila Phiri <mwila99@example.test>', to: 'office@example.test' } };
@@ -144,5 +157,41 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Prepare quote' }).count(), 0);
     assert.deepEqual(errors, []); await context.close();
   })()]));
+  await Promise.all([390, 768, 1280].map(async width => {
+    const { page, context, errors } = await open(width, owner, { mixed: true });
+    const home = async () => {
+      await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+      return page.getByRole('region', { name: 'Tools', exact: true });
+    };
+    let tools = await home();
+    await tools.getByRole('button', { name: 'Gmail', exact: true }).click();
+    await page.getByRole('heading', { name: 'Gmail', exact: true }).waitFor();
+    await page.getByText('Solar for my shop').waitFor();
+    assert.equal(await page.getByRole('navigation', { name: 'Message sources' }).count(), 0);
+    assert.equal(await page.getByRole('link', { name: /WhatsApp|Call and meeting notes/ }).count(), 0);
+    await noOverflow(page); await shot(page, 'gmail-only-' + width);
+    tools = await home();
+    await tools.getByRole('button', { name: 'WhatsApp Business', exact: true }).click();
+    await page.getByRole('heading', { name: 'WhatsApp Business', exact: true }).waitFor();
+    await page.getByRole('button', { name: /WhatsApp fixture message/ }).click();
+    await page.getByLabel('Message by WhatsApp').waitFor();
+    assert.equal(await page.getByRole('navigation', { name: 'Message sources' }).count(), 0);
+    assert.equal(await page.getByText('SMS fixture message', { exact: true }).count(), 0);
+    assert.equal(await page.getByText(/Your business phone has stopped syncing/).count(), 0);
+    assert.equal(await page.getByRole('link', { name: /Gmail|Call and meeting notes/ }).count(), 0);
+    await noOverflow(page); await shot(page, 'whatsapp-only-' + width);
+    tools = await home();
+    await tools.getByRole('button', { name: 'Messages', exact: true }).click();
+    await page.getByRole('heading', { name: 'Messages', exact: true }).waitFor();
+    const sources = page.getByRole('navigation', { name: 'Message sources' });
+    await sources.getByRole('link', { name: /WhatsApp Business/ }).waitFor();
+    await sources.getByRole('link', { name: /Gmail/ }).waitFor();
+    await page.getByText('SMS fixture message', { exact: true }).waitFor();
+    await page.getByText('WhatsApp fixture message', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Call and meeting notes' }).waitFor();
+    await noOverflow(page); assert.deepEqual(errors, []);
+    await context.close();
+  }));
+  console.log('Direct Gmail and WhatsApp stay separate at phone, tablet and desktop widths; shared Messages retains both sources.');
   console.log('Tools: Gmail opens on its own, becomes a quote, and the reply goes out from the quote.');
 } finally { await browser.close(); }
