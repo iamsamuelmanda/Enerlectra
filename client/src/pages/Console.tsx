@@ -385,11 +385,13 @@ export default function Console() {
   }, [loadWorkspaceCapabilities]);
   // The list of workspaces, this workspace's access and its tools are asked for together. Each is a long trip
   // to the server, which checks membership on every one, so waiting for one before asking the next only adds delay.
+  // Settings is the exception: it needs access only, so the tools stay secondary and never compete with that read.
   const contextReadyForRoute = contextReadRoute?.scope === permissionScope && contextReadRoute.path === path && permissionStatus === 'ready';
+  const inventoryMayStart = contextReadyForRoute || !path.startsWith('/workspace/settings');
   useEffect(() => {
-    if (session?.user.id && organizationId) void loadWorkspaceCapabilities();
+    if (session?.user.id && organizationId && inventoryMayStart) void loadWorkspaceCapabilities();
     return () => { capabilityController.current?.abort(); };
-  }, [session?.user.id, organizationId, loadWorkspaceCapabilities]);
+  }, [session?.user.id, organizationId, inventoryMayStart, loadWorkspaceCapabilities]);
 
   const loadQueue = useCallback(async () => {
     if (!organizationId) return;
