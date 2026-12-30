@@ -1,4 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { productStem } from './productWords.js';
+import { heldQuantities, quantityToOrder, roundStock, soldQuantities } from './soldGoods.js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 
 /**
@@ -123,27 +125,28 @@ async function customersLike(db: SupabaseClient, tenant: Caller, about: string) 
 async function restock(db: SupabaseClient, tenant: Caller, about: string, _now: Date): Promise<FormReply> {
   const org = tenant.organizationId;
   let query = db.from('stock_products').select('id,name,reorder_level,unit_cost,currency').eq('organization_id', org).eq('status', 'ACTIVE');
-  const words = likely(about).map(word => word.replace(/(?<=.{3})s$/, ''));
+  const words = likely(about).map(productStem);
   if (!words.length) return only('Which product should I order?');
   for (const word of words) query = query.ilike('name', '%' + word + '%');
   const found = await rows<{ id: string; name: string; reorder_level: number; unit_cost: number | null; currency: string }>(query.order('name').limit(5));
   if (!found.length) return only('I didn’t find “' + about + '” in stock.', 'Try the name it has in Stock.');
   const product = found.length === 1 ? found[0] : found.find(row => row.name.toLowerCase() === about.toLowerCase());
   if (!product) return only('More than one product matches “' + about + '”.', found.map((row, index) => (index + 1) + '. ' + row.name).join('\n'));
-  const levels = await rows<{ quantity: number }>(db.from('stock_levels').select('quantity').eq('organization_id', org).eq('product_id', product.id).limit(500));
-  const held = levels.reduce((sum, level) => sum + Number(level.quantity), 0);
-  const quantity = Math.max(1, Math.ceil(2 * Number(product.reorder_level) - held));
-  const bought = await rows<{ purchase_order_id: string; unit_cost: number }>(db.from('purchase_order_lines').select('purchase_order_id,unit_cost').eq('organization_id', org).eq('product_id', product.id).limit(200));
+  const held = (await heldQuantities(db, org, [product.id])).get(product.id) ?? 0, owed = (await soldQuantities(db, tenant)).get(product.id) ?? 0;
+  const bought = await rows<{ purchase_order_id: string; unit_cost: number; quantity_ordered: number; quantity_received: number }>(db.from('purchase_order_lines').select('purchase_order_id,unit_cost,quantity_ordered,quantity_received').eq('organization_id', org).eq('product_id', product.id).limit(200));
   const orders = bought.length ? await rows<{ id: string; po_number: string; status: string; supplier_party_id: string; currency: string }>(db.from('purchase_orders').select('id,po_number,status,supplier_party_id,currency')
     .eq('organization_id', org).in('id', bought.map(line => line.purchase_order_id).slice(0, 100)).order('created_at', { ascending: false }).limit(100)) : [];
-  const coming = orders.find(order => ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED'].includes(order.status));
-  if (coming) return { inference: say(product.name + ' is already on ' + coming.po_number + '.', coming.status === 'DRAFT' ? 'It has not been sent yet.' : 'It is waiting to arrive.', ['attention:STOCK_ORDER:' + coming.id]),
+  const open = orders.filter(order => ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED'].includes(order.status)), coming = open[0];
+  const incoming = bought.filter(line => open.some(order => order.id === line.purchase_order_id)).reduce((sum, line) => sum + Math.max(0, Number(line.quantity_ordered) - Number(line.quantity_received ?? 0)), 0);
+  // An order already on its way is enough only when it also covers what is sold.
+  const short = roundStock(owed - held - incoming), quantity = quantityToOrder(Number(product.reorder_level), held, owed, incoming);
+  if (coming && short <= 0) return { inference: say(product.name + ' is already on ' + coming.po_number + '.', coming.status === 'DRAFT' ? 'It has not been sent yet.' : 'It is waiting to arrive.', ['attention:STOCK_ORDER:' + coming.id]),
     openTools: [{ label: 'Open the order', to: area('STOCK') + '?purchaseOrderId=' + coming.id }] };
   const last = orders.find(order => order.status !== 'CANCELLED');
   const [supplier] = last ? await rows<{ id: string; display_name: string }>(db.from('parties').select('id,display_name').eq('organization_id', org).eq('id', last.supplier_party_id).limit(1)) : [];
   const unitCost = Number(bought.find(line => line.purchase_order_id === last?.id)?.unit_cost ?? product.unit_cost ?? 0);
   return {
-    inference: say('An order for ' + quantity + ' × ' + product.name + ' is ready to check.', (held === 0 ? 'None are left' : held + (held === 1 ? ' is' : ' are') + ' left') + '. '
+    inference: say('An order for ' + quantity + ' × ' + product.name + ' is ready to check.', (held === 0 ? 'None are left' : held + (held === 1 ? ' is' : ' are') + ' left') + (owed > 0 ? ', and ' + owed + (owed === 1 ? ' is' : ' are') + ' sold but not handed over' : '') + '. '
       + (supplier ? supplier.display_name + ' supplied it last time.' : 'Choose the supplier.') + ' Change anything you need, then save the draft.', ['attention:STOCK_PRODUCT:' + product.id]),
     openTools: [{ label: 'Open the order', to: area('STOCK') + '?orderProduct=' + product.id }],
     ...(supplier && last && unitCost > 0 ? { restock: { supplierId: supplier.id, supplierName: supplier.display_name, productId: product.id, productName: product.name, quantity, unitCost, currency: last.currency } } : {}),
