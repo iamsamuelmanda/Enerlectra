@@ -905,7 +905,7 @@ test('focused native payment review shows only a fresh cue, revalidates it, and 
     assert.equal(res.statusCode,200,JSON.stringify(res.body));
     return res.body.records[0];
   };
-  assert.deepEqual(await open(),{...record,ellie_payment_review_cue:true});
+  assert.deepEqual(await open(),{...record,ellie_payment_review_cue:true,findings:[]});
   assert.equal((await open('')).ellie_payment_review_cue,undefined);
   assert.ok(!record.ellie_payment_review_cue&&record.status==='OPEN'&&record.settlement_reference===null);
   assert.deepEqual(rpcCalls,[]);

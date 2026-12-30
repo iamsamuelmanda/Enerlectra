@@ -197,6 +197,10 @@ if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
   env "${party_test_env[@]}" \
     node --import tsx --test-reporter=tap --test test/party-relationship-api.live.test.mjs | tee /tmp/peekaboo-party.tap
   node scripts/ci/assert-complete-tap.mjs /tmp/peekaboo-party.tap
+  # The whole payment journey with a simulated provider: pending, failed, duplicate, reversed, fees and separation.
+  env "${party_test_env[@]}" \
+    node --import tsx --test-reporter=tap --test test/payment-journey.live.test.mjs | tee /tmp/payment-journey.tap
+  node scripts/ci/assert-complete-tap.mjs /tmp/payment-journey.tap
 fi
 
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
