@@ -17,7 +17,7 @@ const browser=await chromium.launch({args:['--no-sandbox']});
 try{await Promise.all([360,1280].map(async width=>{
  const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
  await context.addInitScript(({key,session,org})=>{localStorage.setItem(key,JSON.stringify(session));sessionStorage.setItem('enerlectra.activeOrganizationId',org);},{key,session,org});
- const owed='7a2b7f6e-3a55-4c0e-9d0a-0c8a3a1f3f10',account='0b6c1d2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',sent=[],requests=[],asked=[];let answer='',testMoney=false,left=500,canAsk=true,outstanding=2,allow,list;
+ const owed='7a2b7f6e-3a55-4c0e-9d0a-0c8a3a1f3f10',account='0b6c1d2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',second='8b3c8f7e-4b66-4d1f-8e1b-1d9b4b2f4f21',sent=[],requests=[],asked=[];let answer='',testMoney=false,left=500,canAsk=true,several=false,outstanding=2,allow,list;
  const allowed=new Promise(resolve=>{allow=resolve;}),listed=new Promise(resolve=>{list=resolve;});
  const obligation=()=>({id:owed,customer_id:user.id,description:'Invoice INV-0001',amount_due:500,amount_allocated:500-left,currency:'ZMW',status:left?'OPEN':'PAID',due_at:null,external_reference:null});
  const invoice=()=>({id:'5d1c2b3a-4e5f-4a6b-8c7d-0e1f2a3b4c5d',invoice_number:'INV-0001',customer_id:user.id,site_id:null,quote_id:null,status:'ISSUED',issue_date:'2026-12-01',due_date:'2026-12-20',currency:'ZMW',notes:null,subtotal:500,tax_total:0,total:500,collection_obligation_id:owed,void_reason:null,created_at:'2026-12-01',updated_at:'2026-12-01',paid:500-left,outstanding:left,paymentStatus:!left?'PAID':left<500?'PART_PAID':'UNPAID'});
@@ -36,8 +36,10 @@ try{await Promise.all([360,1280].map(async width=>{
   if(path==='/api/sales/summary')return route.fulfill({json:{quotes:[],invoices:[invoice()],outstanding:left,canWrite:true}});
   if(path==='/api/sales/invoices/'+invoice().id)return route.fulfill({json:{invoice:invoice(),lines:[],creditNotes:[]}});
   if(path==='/api/capability-operations/invoices/'+invoice().id+'/payments')return route.fulfill({json:{enabled:false}});
-  if(path==='/api/collections/obligations')return route.fulfill({json:{obligations:[obligation()]}});
-  if(path==='/api/collections/payment-options'){assert.equal(url.searchParams.get('obligationId'),owed);return route.fulfill({json:{options:!canAsk?[]:[{connectionId:account,name:'pawaPay',operators:['mtn','airtel'],testMoney}],amountLeft:left,currency:'ZMW',phone:'0973 456 789',requests}});}
+  if(path==='/api/collections/obligations')return route.fulfill({json:{obligations:several?[obligation(),{...obligation(),id:second,description:'Invoice INV-0002',amount_due:40}]:[obligation()]}});
+  if(path==='/api/collections/payment-options'){const one={options:!canAsk?[]:[{connectionId:account,name:'pawaPay',operators:['mtn','airtel'],testMoney}],amountLeft:left,currency:'ZMW',phone:'0973 456 789',requests};
+   if(!several){assert.equal(url.searchParams.get('obligationId'),owed);return route.fulfill({json:one});}
+   const ids=url.searchParams.get('obligationIds').split(',');return route.fulfill({json:{views:Object.fromEntries(ids.map(id=>[id,{...one,amountLeft:id===owed?500:40}]))}});}
   if(path==='/api/collections/obligations/'+owed+'/payment-requests'){const body=req.postDataJSON();sent.push(body);
    if(sent.length===1)return route.fulfill({status:500,json:{error:'The payment request could not be sent. Open this amount again to see whether it is waiting before you try again.',code:'PAYMENT_REQUEST_FAILED'}});
    requests.unshift({attemptId:'attempt-'+sent.length,amount:body.amount,currency:'ZMW',status:'PENDING',failureReason:null,operator:body.operator,phoneEnding:body.phone.slice(-3),testMoney,createdAt:new Date().toISOString()});
@@ -85,6 +87,11 @@ try{await Promise.all([360,1280].map(async width=>{
  assert.equal(await page.getByText('Waiting for the customer to approve it on their phone').count(),0,'a paid request stops saying it is waiting');assert.equal(await button('Ask for payment').count(),0);
  if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/ask-invoice-paid-'+width+'.png',fullPage:true});
  left=500;requests.length=0;
+ // A list of amounts owed asks about all of them in one go, and each keeps its own amount.
+ several=true;asked.length=0;await page.goto(origin+'/workspace/capabilities/COLLECTIONS');
+ await page.getByRole('article').filter({hasText:'INV-0002'}).getByRole('button',{name:'Ask for payment'}).click();
+ assert.equal(await ask.getByLabel('Amount (ZMW)').inputValue(),'40');assert.equal(await page.getByRole('button',{name:'Ask for payment',exact:true}).count(),1);
+ assert.equal(asked.filter(path=>path==='/api/collections/payment-options').length,1,'one question for the whole list');several=false;
  // Until Settings allows payment requests, nothing here offers them.
  canAsk=false;await open();await page.getByRole('button',{name:'Record a payment'}).waitFor();assert.equal(await ask.count(),0);
  // The brief hands what is outstanding to Ellie: the question is ready in the box, and only the person sends it.
