@@ -88,10 +88,10 @@ export default function WorkspaceMessages({ organizationId, userId, permissions,
     selected ?
       <CommunicationHistory key={userId+':'+organizationId+':'+selected.connectionId} permissions={permissions} scope={{ organizationId, userId }}
         inbox={selected} canManage={canManage} onSyncComplete={syncStatus=>{
-          setGmailSync({connectionId:selected.connectionId,status:syncStatus});
+          if(syncStatus!=='AUTOMATIC')setGmailSync({connectionId:selected.connectionId,status:syncStatus});
           return onRefresh();
         }}/> : pendingGmail ?
-      <ConnectedWorkspaceTools key={organizationId+':'+pendingGmail.connectionId} organizationId={organizationId} capabilities={[]} capabilityKey="google.gmail" connections={[pendingGmail]} canManage={canManage} onSyncComplete={onRetry} embedded/> :
+      <ConnectedWorkspaceTools key={organizationId+':'+pendingGmail.connectionId} organizationId={organizationId} capabilities={[]} capabilityKey="google.gmail" connections={[pendingGmail]} canManage={canManage} onSyncComplete={onRefresh} embedded/> :
       !capabilityKey && sources.length > 0 ? <InboxConversations key={organizationId} scope={{ organizationId, userId }} permissions={permissions}/> :
       !capabilityKey ? <InboxConversations key={organizationId} scope={{ organizationId, userId }} permissions={permissions} emptyFallback={notReady}/> :
       notReady}

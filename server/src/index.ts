@@ -92,6 +92,7 @@ import { createAgentEventTriggersRouter } from './routes/agentEventTriggers.js';
 import { createAgentScheduleTriggersRouter } from './routes/agentScheduleTriggers.js';
 import { createAgentStepHandlers, startAgentWorker } from './services/agentRuntimeWorker.js';
 import { createEllieActionAdapters } from './services/agentActionAdapters.js';
+import { startGmailSyncWorker } from './services/gmailSyncScheduler.js';
 import { startIntegrationEventWorker } from './services/integrationEventWorker.js';
 import { runCloudflareProductionProbe } from './services/cloudflareInferenceProbe.js';
 
@@ -563,6 +564,10 @@ const stopIntegrationEventWorker = process.env.DISABLE_INTEGRATION_EVENT_WORKER 
       onError: (error) => logger.error({ err: error }, 'Integration event worker cycle failed'),
     });
 
+const stopGmailSyncWorker = process.env.NODE_ENV === 'test' || process.env.DISABLE_GMAIL_SYNC_WORKER === 'true'
+  ? async () => undefined
+  : startGmailSyncWorker(supabase, error => logger.warn({ err: error }, 'Gmail background sync failed'));
+
 const stopIdentityResolutionWorker = process.env.ENABLE_INTEGRATION_IDENTITY_WORKER !== 'true'
   ? undefined
   : setInterval(() => {
@@ -648,7 +653,7 @@ setupExpressErrorHandler(posthog, app);
 process.once('SIGTERM', async () => {
   logger.info('Finishing active requests before shutdown');
   if (stopIdentityResolutionWorker) clearInterval(stopIdentityResolutionWorker);
-  const stopped = await Promise.allSettled([drainHttpServer(httpServer), stopAgentWorker(), stopIntegrationEventWorker(), webhookRelayDrain.stop()]);
+  const stopped = await Promise.allSettled([drainHttpServer(httpServer), stopAgentWorker(), stopIntegrationEventWorker(), stopGmailSyncWorker(), webhookRelayDrain.stop()]);
   if (stopped.some(task => task.status === 'rejected')) logger.warn('A worker failed to stop cleanly');
   await posthog.shutdown();
   process.exit(0);

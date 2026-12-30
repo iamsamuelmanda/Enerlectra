@@ -4,7 +4,7 @@ import { RefreshCw, Search, ShieldCheck, MailOpen } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import { connectedReaderError, gmailSetupRequired } from '@/lib/connection-status';
-import { listIntegrationSourceRecords, runByocSync, type IntegrationSourceRecord, type WorkspaceCapability, type WorkspaceConnectionStatus } from '@/lib/operational-api';
+import { listIntegrationSourceRecords, type IntegrationSourceRecord, type WorkspaceCapability, type WorkspaceConnectionStatus } from '@/lib/operational-api';
 
 const asObject = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -89,12 +89,23 @@ export default function ConnectedWorkspaceTools({ capabilities, capabilityKey, o
     void load();
     return () => { cancelled = true; };
   }, [connectionId, lastSyncAt, organizationId, resourceKeySignature, isGmailCapability, capability, loadAttempt]);
+  useEffect(()=>{
+    if(!isGmailCapability||!connectionId||setupRequired)return;
+    let running=false;
+    const tick=async()=>{
+      if(running||document.visibilityState!=='visible')return;
+      running=true;
+      try {await onSyncComplete?.();} finally {running=false;}
+    };
+    const timer=setInterval(()=>void tick().catch(()=>undefined),30000);
+    const visibility=()=>{void tick().catch(()=>undefined);};
+    document.addEventListener('visibilitychange',visibility);
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',visibility);};
+  },[isGmailCapability,connectionId,setupRequired,onSyncComplete]);
   const refresh = async () => {
-    if (!connectionId || setupRequired || (!capability && (!isGmailCapability || !canManage))) return;
+    if (!connectionId || setupRequired || !capability || isGmailCapability) return;
     setBusy(true);
     try {
-      const sync = isGmailCapability ? await runByocSync(connectionId) : null;
-      if (sync && onSyncComplete) await onSyncComplete();
       const resourceKeys = capability?.resourceKeys ?? ['gmail_messages'];
       const result = await listIntegrationSourceRecords(connectionId, resourceKeys);
       if (result.organizationId !== organizationId) throw new Error('Connected records belong to a different organization context');
@@ -103,7 +114,7 @@ export default function ConnectedWorkspaceTools({ capabilities, capabilityKey, o
       setSelectedMessageId(null);
       setLoadError('');
       setLoaded(true);
-      toast.success(sync ? `Sync ${sync.status}: ${sync.recordsSeen} messages loaded` : `${result.records.length} records refreshed`);
+      toast.success(`${result.records.length} records refreshed`);
     } catch (error) {
       const message = connectedReaderError(error);
       setLoadError(message);
@@ -135,11 +146,11 @@ export default function ConnectedWorkspaceTools({ capabilities, capabilityKey, o
   const displayLabel = capability?.label ?? 'Gmail';
   return <div>
     {!embedded && capabilities.length > 0 && <nav className="workspace-tool-tabs" aria-label="Connected apps">{capabilities.map(item => <Link key={item.key} to={'/workspace/tools/' + item.key} className={item.key === capabilityKey ? 'active' : ''}>{item.label}</Link>)}</nav>}
-    <div className="page-title"><div><h1>{displayLabel}</h1><p>Messages from {connectionName}.</p></div><div className="connected-tool-actions"><button className="button button-dark" onClick={() => void refresh()} disabled={busy || (!canManage && isGmailCapability)}><RefreshCw size={15}/> {busy ? 'Checking…' : isGmailCapability ? (canManage ? 'Check for new messages' : 'Ask your owner to check for new messages') : 'Refresh'}</button></div></div>
+    <div className="page-title"><div><h1>{displayLabel}</h1><p>Messages from {connectionName}.</p></div>{!isGmailCapability&&<div className="connected-tool-actions"><button className="button button-dark" onClick={() => void refresh()} disabled={busy}><RefreshCw size={15}/> {busy ? 'Checking…' : 'Refresh'}</button></div>}</div>
     <div className="notice"><ShieldCheck size={17}/> {isGmailCapability ? 'Read your Gmail messages here. Nothing on this page changes or deletes them.' : 'Read your WhatsApp messages here. Reply from Messages.'}</div>
     <section className="panel"><div className="panel-head"><h2>{visible.length} {visible.length === 1 ? 'message' : 'messages'}</h2></div>
       <label className="field-wrap"><span className="field-label">Search messages</span><span className="search-wrap"><Search size={15}/><input className="field" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name, subject or words in the message"/></span></label>
-      {loadError ? <div className="empty-state" role="alert">{loadError} <button type="button" className="text-link" onClick={() => void reloadRecords()}>Try again</button></div> : !loaded ? <div className="empty-state" role="status">Loading messages…</div> : visible.length === 0 ? <div className="empty-state">{search.trim() ? 'No messages match that search. Try a different term.' : isGmailCapability && canManage ? 'No Gmail messages are available yet. Choose Check for new messages.' : 'No messages yet.'}</div> :
+      {loadError ? <div className="empty-state" role="alert">{loadError} <button type="button" className="text-link" onClick={() => void reloadRecords()}>Try again</button></div> : !loaded ? <div className="empty-state" role="status">Loading messages…</div> : visible.length === 0 ? <div className="empty-state">{search.trim() ? 'No messages match that search. Try a different term.' : isGmailCapability && canManage ? 'No Gmail messages are available yet. New email appears automatically.' : 'No messages yet.'}</div> :
       <div className="queue-list">{visible.map(record => {
         const value = asObject(record.current_normalized);
         const isGmail = record.resource_key === 'gmail_messages';
