@@ -3,7 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { validateNewCollectionObligation, validateCollectionAttempt, isValidCollectionAmount } from '../services/collectionsDomain.js';
-import { checkProviderPayment, paymentRequestView, PaymentRequestError, requestPayment, stopWaitingForPayment, type PaymentProviderOptions } from '../services/providerPayments.js';
+import { checkProviderPayment, PAYMENT_VIEWS_AT_ONCE, paymentRequestViews, PaymentRequestError, requestPayment, stopWaitingForPayment, type PaymentProviderOptions } from '../services/providerPayments.js';
 
 function bearer(req: Request): string {
   const value=req.headers.authorization;
@@ -193,9 +193,13 @@ export function createCollectionsRouter(authDb: SupabaseClient, serviceDb: Supab
   router.get('/payment-options',async(req,res)=>{
     try {
       const tenant=await context(req); if(!authorize(tenant,res)) return;
-      const obligationId=typeof req.query.obligationId==='string'?req.query.obligationId:'';
-      if(!UUID.test(obligationId)) return res.status(400).json({error:'Invalid payment link.',code:'COLLECTION_RECORD_ID_INVALID'});
-      const view=await paymentRequestView(serviceDb,tenant.organizationId,obligationId,tenant.permissions.includes('customer.read'),options);
+      // A page showing several amounts owed asks for them together, not one at a time.
+      const together=typeof req.query.obligationIds==='string';
+      const ids=together?[...new Set(String(req.query.obligationIds).split(','))]:[typeof req.query.obligationId==='string'?req.query.obligationId:''];
+      if(ids.length>PAYMENT_VIEWS_AT_ONCE||!ids.every(id=>UUID.test(id))) return res.status(400).json({error:'Invalid payment link.',code:'COLLECTION_RECORD_ID_INVALID'});
+      const views=await paymentRequestViews(serviceDb,tenant.organizationId,ids,tenant.permissions.includes('customer.read'),options);
+      if(together) return res.json({views});
+      const view=Object.values(views)[0];
       if(!view) return res.status(404).json({error:'This amount owed was not found.',code:'COLLECTION_OBLIGATION_NOT_FOUND'});
       return res.json(view);
     } catch(error) { if(tenantError(error,res)) return; return res.status(500).json({error:'Could not load your payment accounts',code:'PAYMENT_OPTIONS_FAILED'}); }
