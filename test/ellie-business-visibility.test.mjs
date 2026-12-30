@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { listTeamResponsibilities } from '../server/src/services/commerceResponsibilities.ts';
 import { businessAnswer, businessQuestion } from '../server/src/services/ellieBusinessAnswers.ts';
+import { withoutDetails } from '../client/src/lib/analytics-address.ts';
 import { formReply, formRequest } from '../server/src/services/ellieFormRequests.ts';
 import { finishedRepairs, visitPartsStillInStock } from '../server/src/services/repairHandoffs.ts';
 import { monitoringAlertNextStep, MONITORING_REPAIRED_NEXT_STEP } from '../server/src/services/monitoringAlertGuidance.ts';
@@ -173,4 +174,10 @@ test('requests for work open the right form, filled in, and never save or send',
   assert.deepEqual(await reply('Order more inverters', person(['stock.read'])).then(result => [result.inference.summary, result.openTools]), ['Your role can’t do that here.', []]);
   assert.deepEqual((await reply('Order more inverters', person(everything, []))).openTools, []);
   assert.deepEqual(writes, []);
+});
+
+test('visit counts never carry a customer or a record', () => {
+  assert.deepEqual(withoutDetails({ type: 'pageview', url: 'https://app.example/workspace/capabilities/CUSTOMER_MANAGEMENT?add=1&name=Bupe&phone=0977#x' }),
+    { type: 'pageview', url: 'https://app.example/workspace/capabilities/CUSTOMER_MANAGEMENT' });
+  assert.equal(withoutDetails({ url: 'https://app.example/workspace/work/7d54e554-1389-4e68-8c72-f022b452332a' }).url, 'https://app.example/workspace/work/record');
 });

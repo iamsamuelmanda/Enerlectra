@@ -135,6 +135,12 @@ const [siteCustomerId,setSiteCustomerId]=useState('');
   const [model,setModel]=useState('');
   const [serialNumber,setSerialNumber]=useState('');
   const [addingAsset,setAddingAsset]=useState(false);
+  // Once the form has them, a person's name, phone and location leave the page address.
+  useEffect(()=>{
+    const next=new URLSearchParams(window.location.search),details=['name','phone','address','lat','lng'];
+    if(next.get('add')!=='1'||!details.some(key=>next.has(key)))return;
+    details.forEach(key=>next.delete(key));setRouteParams(next,{replace:true});
+  },[setRouteParams]);
   const [rememberCustomEquipment,setRememberCustomEquipment]=useState(true);
   const [equipmentCatalogVersion,setEquipmentCatalogVersion]=useState(0);
   const [equipmentFormError,setEquipmentFormError]=useState('');
