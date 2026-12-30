@@ -144,6 +144,19 @@ test('connection inventory distinguishes a provider relationship from usable cap
 });
 
 
+test('a payment account with no screen of its own is not reported as a tool that stopped opening', () => {
+  const pawapay = { id: '123e4567-e89b-42d3-a456-426614174011', connector_key: 'pawapay', provider_key: 'PAWAPAY_MOBILE_MONEY',
+    credential_ciphertext: 'fixture-encrypted-credential', display_name: 'pawaPay', status: 'ACTIVE', sync_status: 'HEALTHY',
+    last_sync_at: null, access_scopes: { read: true, proposed_write: false }, configuration: { account_verified: true } };
+  const read = overrides => discoverWorkspaceCapabilityRegistry([], [{ ...pawapay, ...overrides }], ['organization.read']).connections[0];
+  assert.equal(read({}).readiness, 'AVAILABLE');
+  assert.deepEqual(read({}).missingRequirements, []);
+  // Real faults still show.
+  assert.equal(read({ status: 'ERROR' }).readiness, 'NOT_AVAILABLE');
+  assert.equal(read({ credential_ciphertext: null }).readiness, 'PARTIAL');
+});
+
+
 test('connection details are hidden unless the actor has organisation or communication read access', () => {
   const registry = discoverWorkspaceCapabilityRegistry([], [{
     id: '123e4567-e89b-42d3-a456-426614174010',

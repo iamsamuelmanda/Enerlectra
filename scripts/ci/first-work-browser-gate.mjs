@@ -51,6 +51,7 @@ try {
     'scripts/ci/connected-apps-browser-check.mjs',
     'scripts/ci/tools-in-workspace-browser-check.mjs',
     'scripts/ci/connected-work-browser-check.mjs',
+    'scripts/ci/ask-for-payment-browser-check.mjs',
     'scripts/ci/visit-alerts-browser-check.mjs',
     'scripts/ci/business-phone-browser-check.mjs',
     'scripts/ci/equipment-connection-browser-check.mjs',

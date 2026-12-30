@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronRight, MapPin, MessageSquare } from 'lucide-react';
 import ConnectTool from './ConnectTool';
-import type { ConnectProvider } from '@/lib/connection-return';
+import { connectionSettingsPath, type ConnectProvider } from '@/lib/connection-return';
 import ProviderIcon from '@/components/ProviderIcon';
 import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { ConnectedAppItems, ConnectedAppRunner, useConnectedAppTools } from './ConnectedApps';
@@ -38,7 +38,7 @@ export function useWorkspaceTools({ organizationId, inventory, available, permis
   const { apps } = useConnectedAppTools(organizationId, available);
   const canOpenMap = available && Boolean(GOOGLE_MAPS_API_KEY) && permissions.includes('site.read') &&
     inventory.some(item => item.key === 'SITE_MANAGEMENT' && item.enabled && item.authorized);
-  return { canManage, gmail, whatsapp, sheets, calendars, canOpenMessages, others, apps, canOpenMap,
+  return { ready: available, canManage, gmail, whatsapp, sheets, calendars, canOpenMessages, others, apps, canOpenMap,
     any: canOpenMessages || canOpenMap || gmail.length > 0 || sheets.length > 0 || calendars.length > 0 || others.length > 0 || apps.length > 0 };
 }
 export type WorkspaceToolSet = ReturnType<typeof useWorkspaceTools>;
@@ -97,7 +97,7 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
   </>;
 }
 
-/** Home's Tools section: open an app and work in it, see at once when one stopped opening, or add another. */
+/** Home's Tools section: open an app that is already allowed, and see at once when one stopped opening. Setting one up happens in Settings. */
 export function HomeTools({ tools, connections, onOpenMessages, onOpenCapability }: {
   tools: WorkspaceToolSet; connections: WorkspaceConnectionStatus[]; onOpenMessages: () => void;
   onOpenCapability: (key: string, kind: 'NATIVE' | 'CONNECTED', connectionId?: string) => void;
@@ -109,8 +109,8 @@ export function HomeTools({ tools, connections, onOpenMessages, onOpenCapability
     {tools.any && <WorkspaceToolList tools={tools} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />}
     {broken.length > 0 && <div className="workspace-tools-broken" role="group" aria-label="Not opening">{broken.map(item =>
       <div key={item.connectionId}><p>{item.signInNeeded ? <>Google needs you to sign in again. New email isn’t coming in.</> : <><b>{item.displayName}</b> isn’t opening.</>}</p>
-        <ConnectTool label={item.signInNeeded ? 'Sign in to Google again' : 'Fix it'} provider={item.providerKey as ConnectProvider} signIn={item.signInNeeded} /></div>)}</div>}
-    {tools.canManage && <ConnectTool label="Connect a tool" />}
+        <ConnectTool label={item.signInNeeded ? 'Sign in to Google again' : 'Open in Settings'} provider={item.providerKey as ConnectProvider} signIn={item.signInNeeded} /></div>)}</div>}
+    {tools.ready && !tools.any && !broken.length && <p className="home-facelift-note">{tools.canManage ? <>No tools yet. <Link to={connectionSettingsPath()}>Add one in Settings</Link>.</> : 'No tools yet. The owner adds them in Settings.'}</p>}
   </section>;
 }
 

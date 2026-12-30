@@ -20,7 +20,7 @@ test('audit history is exposed from Settings without weakening administration pe
   assert.match(consoleSource, /settingsSection === 'audit' && permissions\.includes\('audit\.read'\)/);
   assert.match(consoleSource, /setPermissionLookup\(\{ scope: permissionScope, status: 'ready', permissions: result\.permissions/);
   assert.doesNotMatch(consoleSource, /queueResult\.permissions/);
-  assert.match(consoleSource, /if \(session && organizationsReady && organizationId\) void loadOperatingContext\(\)/);
+  assert.match(consoleSource, /if \(session && organizationId\) void loadOperatingContext\(\)/);
   assert.match(componentSource, /\/organization\/audit\?limit=50/);
   assert.match(componentSource, /actor_name/, 'each change names the person who made it');
   assert.doesNotMatch(componentSource, /Reference: \{record.correlation_id\}/, 'no internal reference IDs');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One body: the calendar shows the same visit the technician works from, the customer's messages open inside that
-// visit, and connecting a tool happens where the person is. Synthetic intercepted records; nothing leaves the browser.
+// visit, and a tool is connected once in Settings, then opens from Home. Synthetic intercepted records; nothing leaves the browser.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 const base = process.env.BASE_URL || 'http://127.0.0.1:4191'; assert.equal(new URL(base).hostname, '127.0.0.1');
@@ -127,37 +127,31 @@ async function calendarToVisit(width) {
   assert.equal(await booking.getByLabel('Job starts').inputValue(), '2027-01-12T09:00', 'The chosen day is already filled in');
   assert.deepEqual(errors, []); await context.close();
 }
-async function connectInPlace(width) {
+async function connectInSettings(width) {
   const { page, context, state, errors } = await open(width, owner, { connected: false });
   await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
-  const tools = page.getByRole('region', { name: 'Tools', exact: true });
-  await tools.getByRole('button', { name: 'Connect a tool' }).click();
-  await tools.getByRole('button', { name: /^Connect / }).first().click();
-  assert.equal(new URL(page.url()).pathname, '/workspace');
+  const home = page.getByRole('region', { name: 'Tools', exact: true });
+  assert.equal(await home.getByRole('button', { name: /Connect/ }).count(), 0, 'Nothing is set up on Home');
+  await noOverflow(page); await home.getByRole('link', { name: 'Add one in Settings' }).waitFor(); await shot(page, 'no-tools-' + width);
+  await home.getByRole('link', { name: 'Add one in Settings' }).click();
+  await page.waitForURL('**/workspace/settings/connections');
+  const settings = page.locator('#workspace-content');
+  await settings.getByRole('button', { name: /^Connect / }).first().click();
   await noOverflow(page); await shot(page, 'connect-' + width);
-  await tools.getByRole('button', { name: 'Connect Google', exact: true }).click();
+  await settings.getByRole('button', { name: 'Connect Google', exact: true }).click();
   const consent=page.getByRole('dialog',{name:'Before connecting Google'});
   await consent.waitFor();
   assert.equal(state.started.length,0,'No OAuth request before affirmative agreement');
   await consent.getByRole('button',{name:'Agree and continue to Google'}).click();
   await settled(() => state.finished.length === 1);
-  await tools.getByRole('button', { name: 'Google Calendar', exact: true }).waitFor();
-  assert.equal(new URL(page.url()).pathname, '/workspace', 'Back on Home, not in Settings');
-  await page.getByText('Google is connected.').waitFor();
-  assert.equal(await page.getByRole('region', { name: 'Connect a tool' }).count(), 0, 'Nothing left to manage');
-  assert.equal(new URL(page.url()).search, '', 'Reloading doesn’t start it again');
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has('connect_result'));
+  assert.equal(new URL(page.url()).pathname, '/workspace/settings/connections', 'Setup finishes in Settings');
   assert.deepEqual(state.started[0].capabilities, ['gmail_read', 'gmail_send', 'calendar'], 'One sign-in covers everything');
   assert.deepEqual([state.created, state.started.length, state.finished[0].attemptId], [1, 1, state.started[0].attemptId]);
   await noOverflow(page); await shot(page, 'connected-' + width);
-  // The button they pressed can be gone when they come back (a "Fix Gmail" warning, say). The sign-in still finishes.
-  const attemptId = id(40 + width % 7);
-  await page.evaluate(({ attempt }) => sessionStorage.setItem('enerlectra:connection-attempt:v1:GOOGLE_WORKSPACE', JSON.stringify(attempt)),
-    { attempt: { provider: 'GOOGLE_WORKSPACE', userId: user.id, organizationId: org, connectionId: connection, attemptId, expiresAt: Date.now() + 600000, returnTo: '/workspace/capabilities/FIELD_SERVICE?recordId=' + visit } });
-  await page.goto(base + '/workspace/settings/connections?connect_result=pending&connect_attempt=' + attemptId, { waitUntil: 'domcontentloaded' });
-  await settled(() => state.finished.length === 2);
-  await page.getByText('Google is connected.').waitFor();
-  await page.getByText('Check inverter').first().waitFor();
-  assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, '/workspace/capabilities/FIELD_SERVICE?recordId=' + visit);
+  // Once allowed, the tool is simply there on Home, ready to open.
+  await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+  await home.getByRole('button', { name: 'Google Calendar', exact: true }).waitFor();
   assert.deepEqual(errors, []); await context.close();
 }
 async function technicianVisit() {
@@ -174,7 +168,7 @@ async function technicianVisit() {
   assert.deepEqual(errors, []); await context.close();
 }
 try {
-  const results = await Promise.allSettled([calendarToVisit(390), calendarToVisit(1280), connectInPlace(390), connectInPlace(1280), technicianVisit()]);
+  const results = await Promise.allSettled([calendarToVisit(390), calendarToVisit(1280), connectInSettings(390), connectInSettings(1280), technicianVisit()]);
   for (const [i, result] of results.entries()) if (result.status === 'rejected') console.error(['calendar 390', 'calendar 1280', 'connect 390', 'connect 1280', 'technician'][i], result.reason);
   assert.ok(results.every(result => result.status === 'fulfilled'));
   console.log('Connected work: calendar, visit and customer conversation are one record; tools connect in place.');

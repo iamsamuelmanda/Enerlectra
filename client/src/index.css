@@ -1047,9 +1047,8 @@ section[aria-label="Import settlement statement"] :is(.field-wrap, input[type="f
   body:has(.sales-document-preview) .sales-document-preview { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: 100%; background: white; color: black; border: 0; box-shadow: none; }
   body:has(.sales-document-preview) .sales-print-hidden { display: none !important; }
 }
-.workspace-tools-broken{margin:14px 0}.workspace-tools-broken>div:not(:has(.connect-tool)){display:flex;justify-content:space-between;align-items:center;gap:12px}
+.workspace-tools-broken{margin:14px 0}.workspace-tools-broken>div{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .button-row{display:flex;flex-wrap:wrap;gap:8px}
-.connect-tool{margin-top:12px;scroll-margin-top:76px}.connect-tool>.button-row{float:right}
 .quote-conversation{margin-top:12px;flex:1 0 100%;min-width:0}
 .quote-enquiry{display:block}.quote-enquiry>*+*{margin:4px 0 0}
 .communication-history>.communication-layout{margin-top:14px}
