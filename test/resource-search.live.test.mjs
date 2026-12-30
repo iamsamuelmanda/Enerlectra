@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
 import {ORGANIZATION_CAPABILITY_KEYS} from '../server/src/services/organizationCapabilityRegistry.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('native resource lookup reaches older records, treats punctuation as data and retains tenant boundaries',{skip:process.env.REQUIRE_LIVE_INTEGRATION!=='true'},async()=>{
- const url=process.env.SUPABASE_TEST_URL;assert.equal(new URL(url).hostname,'nbtsjtemfvnrnohmbzie.supabase.co');
+ const url=process.env.SUPABASE_TEST_URL;assertTestDatabase(url);
  const admin=createClient(url,process.env.SUPABASE_TEST_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}}),base=process.env.ONBOARDING_TEST_API_URL,users=[],orgs=[],sessions=[];
  async function request(w,path,method='GET',body,expected=200){const response=await fetch(base+'/api'+path,{method,headers:{Authorization:'Bearer '+w.token,'X-Organization-ID':w.org,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});const data=await response.json();assert.equal(response.status,expected,JSON.stringify({path,status:response.status,data}));return data;}
  async function workspace(label){

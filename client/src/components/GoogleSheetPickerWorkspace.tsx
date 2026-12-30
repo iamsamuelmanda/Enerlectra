@@ -4,6 +4,7 @@ import {RefreshCw,Plus,X,Search,FileSpreadsheet} from 'lucide-react';
 import {apiGet,apiPost,ApiRequestError,getActiveOrganizationId,type ApiWriteScope} from '@/lib/api';
 import type {PickerConfig} from '@/lib/google-sheet-picker-core';
 import {chooseGoogleSpreadsheetFile,prepareSheetPicker} from '@/lib/google-sheet-picker';
+import GoogleDataUseConsent,{GOOGLE_DATA_USE_NOTICE} from './GoogleDataUseConsent';
 import './google-sheet-app.css';
 
 type Tab={id:number;title:string};
@@ -27,6 +28,7 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
  const [files,setFiles]=useState<SavedFile[]>([]);
  const [sheet,setSheet]=useState<Sheet|null>(null),[canEdit,setCanEdit]=useState(false),[readAt,setReadAt]=useState('');
  const [busy,setBusy]=useState<Busy>('status');
+ const [googleConsent,setGoogleConsent]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[ready,setReady]=useState(false);
  const [editing,setEditing]=useState<{row:number;column:number;value:string}|null>(null);
  const [newRow,setNewRow]=useState<string[]|null>(null);
@@ -41,7 +43,8 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
  const belongs=(result:{organizationId:string;connectionId:string})=>result.organizationId===scope.organizationId&&result.connectionId===connectionId;
  function providerError(err:unknown) {
   const code=err instanceof ApiRequestError?err.code:'';
-  return code==='SHEETS_PICKER_CREATE_UNCONFIRMED'?
+  return code==='SHEETS_PICKER_DATA_USE_NOTICE_REQUIRED'?'Review and agree to Google data use, then reconnect Google Sheets.':
+   code==='SHEETS_PICKER_CREATE_UNCONFIRMED'?
    'Google did not confirm creation. Do not create it again. Choose spreadsheets to look for the new file.':
    code==='SHEETS_PICKER_CREATE_REQUEST_CONFLICT'?'This creation request changed. Check your spreadsheet list first.':
    code==='SHEETS_PICKER_TAB_NAME_EXISTS'?'A tab with that name already exists. Choose another name.':
@@ -122,7 +125,7 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
   if(!canManage||busy||!current())return;
   setBusy('authorize');setNotice('');setError('');
   try{
-   const result=await apiPost<{authorizationUrl:string}>(url+'/authorize',{},scope);
+   const result=await apiPost<{authorizationUrl:string}>(url+'/authorize',{dataUseNotice:GOOGLE_DATA_USE_NOTICE},scope);
    const address=new URL(result.authorizationUrl);
    if(address.origin!=='https://accounts.google.com'||address.pathname!=='/o/oauth2/v2/auth')throw new Error();
    if(current())window.location.assign(address.href);
@@ -234,10 +237,11 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
  const tabFull=sheet?nextRow>=sheet.tab.rowCount:true;
  const currentFile=files.find(f=>f.id===sheet?.id);
  return <section aria-label="Google Sheets" className="form-stack sheets-app">
+  {googleConsent&&<GoogleDataUseConsent capabilities={['sheets_picker']} onCancel={()=>setGoogleConsent(false)} onConfirm={()=>{setGoogleConsent(false);void authorize();}}/>}
   <header className="sheets-app-head">
    <h1>Google Sheets</h1>
    {canManage&&busy!=='status'&&(!status?.authorized?
-    <button type="button" className="button" disabled={Boolean(busy)} onClick={()=>void authorize()}>Connect Google Sheets</button>:
+    <button type="button" className="button" disabled={Boolean(busy)} onClick={()=>setGoogleConsent(true)}>Connect Google Sheets</button>:
     <div className="sheets-app-actions"><button type="button" className="button" disabled={!ready||Boolean(busy)} onClick={pick}><Plus size={16} aria-hidden="true"/>{busy==='picker'?'Opening Google Picker…':files.length?'Add spreadsheets':'Choose spreadsheets'}</button>
      <button type="button" className="button button-light" disabled={Boolean(busy)||Boolean(newFile)} onClick={()=>setNewFile({title:'',columns:['',''],requestId:crypto.randomUUID()})}><FileSpreadsheet size={16} aria-hidden="true"/>New spreadsheet</button></div>)}
   </header>
@@ -323,6 +327,6 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
    </div>
    {canEdit&&values.length>0&&(sheet.more||tabFull)&&<p className="sheets-app-meta">{sheet.more?'To add a row, show all the rows first.':'This tab has no empty rows left.'}</p>}
   </section>}
-  {canManage&&status?.authorized&&error&&<button type="button" className="text-link" disabled={Boolean(busy)} onClick={()=>void authorize()}>Reconnect Google Sheets</button>}
+  {canManage&&status?.authorized&&error&&<button type="button" className="text-link" disabled={Boolean(busy)} onClick={()=>setGoogleConsent(true)}>Reconnect Google Sheets</button>}
  </section>;
 }

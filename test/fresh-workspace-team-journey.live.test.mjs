@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { openNativeSupportBrowser } from './helpers/native-support-browser.mjs';
 import { ORGANIZATION_CAPABILITY_KEYS } from '../server/src/services/organizationCapabilityRegistry.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 // One tenant, one imported customer, two genuine sign-ins. No provider
 // calls, field commands, physical restoration claims or approval bypasses.
@@ -13,7 +14,7 @@ test('a blank workspace imports a customer and an invited technician finishes th
 }, async t => {
   const supabase = new URL(process.env.SUPABASE_TEST_URL);
   const app = new URL(process.env.ONBOARDING_TEST_API_URL);
-  assert.equal(supabase.origin, 'https://nbtsjtemfvnrnohmbzie.supabase.co');
+  assertTestDatabase(process.env.SUPABASE_TEST_URL);
   assert.equal(app.protocol, 'http:');
   assert.equal(app.hostname, '127.0.0.1');
   const options = { auth: { persistSession: false, autoRefreshToken: false } };

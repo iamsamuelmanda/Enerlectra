@@ -524,6 +524,8 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const attempt = req.body?.attemptId;
       if (attempt === undefined) return res.status(409).json({ error: 'Reload Enerlectra before continuing Google connection.', code: 'GOOGLE_CONNECTION_RELOAD_REQUIRED' });
       if (!isConnectionAttemptId(attempt)) return res.status(400).json({ error: 'Invalid connection request', code: 'GOOGLE_RETURN_ATTEMPT_INVALID' });
+      if(req.body?.dataUseNotice!=='google-workspace-data-use-v1')return res.status(409).json({error:'Review and agree to how Enerlectra uses Google data before connecting.',code:'GOOGLE_DATA_USE_NOTICE_REQUIRED'});
+      const dataUseConsent={version:'google-workspace-data-use-v1',accepted_at:new Date().toISOString(),actor_id:t.actorId};
       const requestedCapabilities = req.body?.capabilities ?? ['gmail_read'];
       const supportedCapabilities = ['gmail_read',...(googleSheetsEnabled(t.organizationId)?['sheets_read']:[]),...(gmailSendingEnabled(t.organizationId)?['gmail_send']:[]),...(googleCalendarEnabled(t.organizationId)?['calendar']:[])];
       if (!Array.isArray(requestedCapabilities) || requestedCapabilities.length === 0 ||
@@ -544,7 +546,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (latestError) return res.status(500).json({ error: 'Could not prepare account authorization' });
       const configuration = object(latest?.configuration) ? latest.configuration : {};
       const { error: pendingError } = await serviceDb.from('integration_connections').update({
-        configuration: { ...configuration, pending_google_oauth: { nonce, expires_at: expiresAt, code_verifier_ciphertext: encryptConnectorCredentials({ code_verifier: codeVerifier }), attempt_id: attempt, actor_id: t.actorId, phase: 'AWAITING_PROVIDER', sheets_requested: requestedCapabilities.includes('sheets_read'), gmail_send_requested: requestedCapabilities.includes('gmail_send'), calendar_requested: requestedCapabilities.includes('calendar') } },
+        configuration: { ...configuration, pending_google_oauth: { nonce, expires_at: expiresAt, code_verifier_ciphertext: encryptConnectorCredentials({ code_verifier: codeVerifier }), attempt_id: attempt, actor_id: t.actorId, phase: 'AWAITING_PROVIDER', data_use_consent:dataUseConsent, sheets_requested: requestedCapabilities.includes('sheets_read'), gmail_send_requested: requestedCapabilities.includes('gmail_send'), calendar_requested: requestedCapabilities.includes('calendar') } },
         ...(connection.credential_ciphertext ? {} : { sync_status: 'PENDING_AUTH' }),
         updated_at: new Date().toISOString(),
       }).eq('id', connection.id).eq('organization_id', t.organizationId);
@@ -647,6 +649,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
           typeof pending.expires_at !== 'number' || pending.expires_at < Date.now() || typeof pending.nonce !== 'string') {
         return res.status(409).json({ error: 'This connection attempt expired or belongs to another session. Continue the connection again.', code: 'GOOGLE_RETURN_NOT_CURRENT' });
       }
+      if(pending.calendar_requested===true&&!googleCalendarEnabled(t.organizationId))return res.status(409).json({error:'Google Calendar is no longer enabled for this workspace.',code:'GOOGLE_CALENDAR_NOT_ENABLED'});
       if (pending.gmail_send_requested===true && !gmailSendingEnabled(t.organizationId)) return res.status(409).json({error:'Gmail sending is no longer enabled.'});
       if (pending.sheets_requested === true && !googleSheetsEnabled(t.organizationId)) {
         return res.status(409).json({ error: 'Google Sheets is no longer enabled for this workspace.', code: 'GOOGLE_SHEETS_NOT_ENABLED' });
@@ -656,6 +659,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (pending.phase !== 'RETURNED' || typeof pending.authorization_code_ciphertext !== 'string') {
         return res.status(409).json({ error: 'Google authorization has not finished. Continue the connection.', code: 'GOOGLE_RETURN_NOT_CURRENT' });
       }
+      if(!object(pending.data_use_consent)||pending.data_use_consent.version!=='google-workspace-data-use-v1'||pending.data_use_consent.actor_id!==t.actorId)return res.status(409).json({error:'Review and agree to how Enerlectra uses Google data before restarting authorization.',code:'GOOGLE_DATA_USE_NOTICE_REQUIRED'});
       const { code } = decryptConnectorCredentials(pending.authorization_code_ciphertext);
       if (typeof code !== 'string') return res.status(409).json({ error: 'Authorization expired. Continue the connection again.' });
       const state: VerifiedOAuthState = { connectionId: connection.id, organizationId: t.organizationId,
@@ -733,7 +737,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const { pending_google_oauth: _pending, ...restConfiguration } = configuration;
       const { data: consumed, error } = await serviceDb.from('integration_connections').update({
         credential_ciphertext: encryptConnectorCredentials(JSON.parse(auth.credentialRef)),
-        configuration: { ...restConfiguration, ...(sendingAllowed?{gmail_send_authorized_subject:auth.providerIdentity.subject}:{}), ...(state.attemptId ? { latest_google_oauth_attempt: { attempt_id: state.attemptId, actor_id: state.actorId } } : {}), provider_identity: { subject: auth.providerIdentity.subject, ...(auth.providerIdentity.email ? { email: auth.providerIdentity.email } : {}), ...(typeof auth.providerIdentity.emailVerified === 'boolean' ? { email_verified: auth.providerIdentity.emailVerified } : {}) }, granted_provider_scopes: auth.grantedScopes, authorized_at: new Date().toISOString() },
+        configuration: { ...restConfiguration, ...(object(pending.data_use_consent)&&pending.data_use_consent.version==='google-workspace-data-use-v1'&&pending.data_use_consent.actor_id===state.actorId?{google_data_use_consent:pending.data_use_consent}:{}), ...(sendingAllowed?{gmail_send_authorized_subject:auth.providerIdentity.subject}:{}), ...(state.attemptId ? { latest_google_oauth_attempt: { attempt_id: state.attemptId, actor_id: state.actorId } } : {}), provider_identity: { subject: auth.providerIdentity.subject, ...(auth.providerIdentity.email ? { email: auth.providerIdentity.email } : {}), ...(typeof auth.providerIdentity.emailVerified === 'boolean' ? { email_verified: auth.providerIdentity.emailVerified } : {}) }, granted_provider_scopes: auth.grantedScopes, authorized_at: new Date().toISOString() },
         ...((sheetsRequested || (addingAccess && (gmailSendRequested || calendarRequested))) && previousSyncStatus && !signingInAgain ? {} : { sync_status: 'CONNECTED', last_error_code: null }),
         updated_at: new Date().toISOString(),
       }).eq('id', state.connectionId).eq('organization_id', state.organizationId).eq('provider_key', 'GOOGLE_WORKSPACE').eq('status', 'ACTIVE')

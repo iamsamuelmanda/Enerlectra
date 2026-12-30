@@ -489,7 +489,7 @@ export async function completeWhatsAppEmbeddedSignup(body: { state: string; code
   );
 }
 export async function startGoogleOAuth(id: string, capabilities: Array<'gmail_read'|'drive_files'|'sheets_read'|'gmail_send'|'calendar'>, attemptId: string, scope?: ApiWriteScope) {
-  return apiPost<{ authorizationUrl: string; expiresInSeconds: number; requestedCapabilities: string[]; returnMode?: 'SETTINGS_BOUND' }>('/integrations/connections/' + encodeURIComponent(id) + '/google/oauth-url', { capabilities, attemptId }, scope);
+  return apiPost<{ authorizationUrl: string; expiresInSeconds: number; requestedCapabilities: string[]; returnMode?: 'SETTINGS_BOUND' }>('/integrations/connections/' + encodeURIComponent(id) + '/google/oauth-url', { capabilities, attemptId, dataUseNotice:'google-workspace-data-use-v1' }, scope);
 }
 export async function completeGoogleConnection(id: string, attemptId: string) {
   return apiPost<{ connected: boolean; syncStatus: string; sheetsRangeRequired?: boolean; initialGmail?: { recordsSeen: number; moreAvailable: boolean } }>('/integrations/connections/' + encodeURIComponent(id) + '/google/complete', { attemptId });

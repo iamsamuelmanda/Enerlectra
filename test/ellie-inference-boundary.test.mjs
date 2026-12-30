@@ -336,3 +336,32 @@ test('the organisation endpoint recovers from a statement timeout on an exact wo
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('the organisation endpoint asks people to try again when the database never answers', async () => {
+  const { db, writes } = conversationFixture(['recommendation.read', 'site.read']);
+  const from = db.from.bind(db);
+  let sites = 0;
+  db.from = table => {
+    if (table !== 'sites') return from(table);
+    sites++;
+    const query = new Proxy({}, { get: (_, key) => key === 'then'
+      ? (ok, bad) => Promise.resolve({ data: null, count: null, error: { code: '', message: 'AbortError: This operation was aborted' } }).then(ok, bad)
+      : () => query });
+    return query;
+  };
+  const app = express();
+  app.use('/api/intelligence', createEllieRouter(db, async () => { assert.fail('read must not run inference'); }));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const r = await fetch('http://127.0.0.1:' + server.address().port + '/api/intelligence/ellie/organization',
+      { headers: { authorization: 'Bearer synthetic-test-session' } });
+    assert.ok(sites > 0);
+    assert.equal(r.status, 503);
+    assert.equal(r.headers.get('retry-after'), '2');
+    assert.equal((await r.json()).code, 'ELLIE_ORGANIZATIONAL_INTELLIGENCE_TEMPORARILY_UNAVAILABLE');
+    assert.deepEqual(writes, []);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
