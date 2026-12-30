@@ -12,7 +12,7 @@ test('provider returns always land on canonical Settings with no caller destinat
   assert.equal(u.href,'https://app.example/workspace/settings/connections?connect_result=pending&connect_attempt='+attemptId);
   assert.equal(connectionAuthorizationReturnUrl('https://user:pass@app.example','pending',attemptId),null);
   assert.equal(connectionAuthorizationReturnUrl('http://untrusted.example','retry'),null);
-  assert.deepEqual(publicConnectionConfiguration({pending_google_oauth:{authorization_code_ciphertext:'private'},pending_meta_signup:{nonce:'private'},latest_google_oauth_attempt:{attemptId},safe:'public'}),{safe:'public'});
+  assert.deepEqual(publicConnectionConfiguration({pending_google_oauth:{authorization_code_ciphertext:'private'},pending_meta_signup:{nonce:'private'},latest_google_oauth_attempt:{attemptId},last_google_oauth_failure:{code:'GMAIL_SEND_CONSENT_MISMATCH'},safe:'public'}),{safe:'public'});
 });
 
 test('same-tab return survives reload, wrong account/workspace/off-tab/expired do not complete',()=>{

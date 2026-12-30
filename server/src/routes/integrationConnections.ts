@@ -34,6 +34,29 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 const KEY = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const SCOPES = ['read', 'proposed_write'] as const;
+// Retain only scopes we actually support and that Google previously granted.
+// Never carry arbitrary configured scopes (e.g. legacy Drive access) into a new request.
+const GOOGLE_WORKSPACE_RETAINABLE_SCOPES = [GMAIL_READ_SCOPE, GMAIL_SEND_SCOPE, GOOGLE_SHEETS_READ_SCOPE, GOOGLE_CALENDAR_SCOPE] as const;
+function previouslyGrantedGoogleScopes(configuration: Record<string, unknown>): string[] {
+  const granted = configuration.granted_provider_scopes;
+  return Array.isArray(granted) ? GOOGLE_WORKSPACE_RETAINABLE_SCOPES.filter(scope => granted.includes(scope)) : [];
+}
+const GOOGLE_COMPLETION_FAILURES = {
+  GOOGLE_RETURN_RETRY_REQUIRED: { status: 502, error: 'Google did not authorize the connection. Restart consent.' },
+  GOOGLE_CALENDAR_CONSENT_MISMATCH: { status: 409, error: 'Use the same Google account, keep what it already allows, and tick calendar access.' },
+  GMAIL_SEND_CONSENT_MISMATCH: { status: 409, error: 'Use the same verified Google account and keep existing access while allowing sending.' },
+  GOOGLE_SHEETS_CONSENT_MISMATCH: { status: 409, error: 'Use the same Google account and grant the requested read access while keeping existing permissions.' },
+  GOOGLE_OAUTH_CALLBACK_FAILED: { status: 503, error: 'Google authorization could not be completed. Continue the connection again.' },
+} as const;
+type GoogleCompletionFailureCode = keyof typeof GOOGLE_COMPLETION_FAILURES;
+const SAFE_GOOGLE_ADAPTER_FAILURES = new Set(['GOOGLE_OAUTH_NOT_CONFIGURED', 'GOOGLE_TOKEN_RESPONSE_INVALID', 'GOOGLE_WORKSPACE_SCOPE_REQUIRED', 'GOOGLE_REFRESH_TOKEN_REQUIRED', 'GOOGLE_ACCOUNT_IDENTITY_MISSING', 'GOOGLE_OAUTH_EXCHANGE_FAILED']);
+function googleCompletionFailure(res: Response, code: unknown) {
+  const safeCode: GoogleCompletionFailureCode = typeof code === 'string' && Object.hasOwn(GOOGLE_COMPLETION_FAILURES, code)
+    ? code as GoogleCompletionFailureCode : 'GOOGLE_RETURN_RETRY_REQUIRED';
+  const failure = GOOGLE_COMPLETION_FAILURES[safeCode];
+  return res.status(failure.status).json({ error: failure.error, code: safeCode });
+}
+
 type VerifiedOAuthState = { connectionId: string; organizationId: string; expiresAt: number; nonce: string; actorId?: string; attemptId?: string; provider?: 'GOOGLE_WORKSPACE'|'WHATSAPP_BUSINESS' };
 
 export function createIntegrationConnectionsRouter(authDb: SupabaseClient, serviceDb: SupabaseClient, options: { fetcher?: typeof fetch } = {}): Router {
@@ -557,6 +580,16 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (requestedCapabilities.includes('sheets_read')) googleScopes.add(GOOGLE_SHEETS_READ_SCOPE);
       if (requestedCapabilities.includes('gmail_send')) googleScopes.add(GMAIL_SEND_SCOPE);
       if (requestedCapabilities.includes('calendar')) googleScopes.add(GOOGLE_CALENDAR_SCOPE);
+      // Incremental consent cannot rely on include_granted_scopes alone: the token
+      // response may omit a previously granted permission. Explicitly ask Google
+      // to retain the existing verified account's supported grants on expansion.
+      // Reconnecting after permission ended is still a fresh authorization.
+      const existingGoogleSubject = object(configuration.provider_identity) ? configuration.provider_identity.subject : undefined;
+      const expandingAccess = requestedCapabilities.some(capability => capability !== 'gmail_read');
+      if (expandingAccess && connection.credential_ciphertext && connection.sync_status !== 'ERROR' && typeof existingGoogleSubject === 'string' && existingGoogleSubject) {
+        for (const scope of previouslyGrantedGoogleScopes(configuration)) googleScopes.add(scope);
+      }
+
       const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
       url.search = new URLSearchParams({
         client_id: clientId,
@@ -654,7 +687,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       if (pending.sheets_requested === true && !googleSheetsEnabled(t.organizationId)) {
         return res.status(409).json({ error: 'Google Sheets is no longer enabled for this workspace.', code: 'GOOGLE_SHEETS_NOT_ENABLED' });
       }
-      if (pending.phase === 'RETRY_REQUIRED') return res.status(409).json({ error: 'Google authorization did not complete. Restart consent.', code: 'GOOGLE_RETURN_RETRY_REQUIRED' });
+      if (pending.phase === 'RETRY_REQUIRED') return googleCompletionFailure(res, pending.failure_code);
       if (pending.phase === 'FINISHING') return res.status(409).json({ error: 'Finishing the connection. Check again shortly.', code: 'GOOGLE_RETURN_STILL_FINISHING' });
       if (pending.phase !== 'RETURNED' || typeof pending.authorization_code_ciphertext !== 'string') {
         return res.status(409).json({ error: 'Google authorization has not finished. Continue the connection.', code: 'GOOGLE_RETURN_NOT_CURRENT' });
@@ -679,11 +712,14 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
     res: Response, state: VerifiedOAuthState, configuration: Record<string, unknown>,
     pending: Record<string, unknown>, authorizationCode: string, previousSyncStatus: string | null,
   ) {
-    async function markFailed() {
+    async function markFailed(code: GoogleCompletionFailureCode, adapterReason?: unknown) {
       const { pending_google_oauth: _pending, ...rest } = configuration;
+      // Record a finite, non-sensitive reason even if the user immediately restarts.
+      // Never save Google's raw error description, authorization code, or tokens here.
+      const safeAdapterReason = typeof adapterReason === 'string' && SAFE_GOOGLE_ADAPTER_FAILURES.has(adapterReason) ? adapterReason : undefined;
       await serviceDb.from('integration_connections').update({
-        configuration: { ...rest, pending_google_oauth: {
-          nonce: state.nonce, actor_id: state.actorId, attempt_id: state.attemptId, expires_at: state.expiresAt, phase: 'RETRY_REQUIRED',
+        configuration: { ...rest, last_google_oauth_failure: { code, ...(safeAdapterReason ? { adapter_reason: safeAdapterReason } : {}), at: new Date().toISOString() }, pending_google_oauth: {
+          nonce: state.nonce, actor_id: state.actorId, attempt_id: state.attemptId, expires_at: state.expiresAt, phase: 'RETRY_REQUIRED', failure_code: code,
         } },
       }).eq('id', state.connectionId).eq('organization_id', state.organizationId)
         .eq('provider_key', 'GOOGLE_WORKSPACE').eq('status', 'ACTIVE')
@@ -698,8 +734,8 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const redirectUri = process.env.GOOGLE_REDIRECT_URI;
       const auth = await googleWorkspaceAdapter.authorize({ authorizationCode, redirectUri, codeVerifier: verifierCredentials.code_verifier });
       if (auth.status !== 'CONNECTED') {
-        await markFailed();
-        return res.status(502).json({ error: 'Google did not authorize the connection. Restart consent.', code: 'GOOGLE_RETURN_RETRY_REQUIRED' });
+        await markFailed('GOOGLE_RETURN_RETRY_REQUIRED', auth.reasonCode);
+        return googleCompletionFailure(res, 'GOOGLE_RETURN_RETRY_REQUIRED');
       }
       if (!auth.providerIdentity?.subject) throw new Error('GOOGLE_ACCOUNT_IDENTITY_MISSING');
       const sheetsRequested = pending.sheets_requested === true;
@@ -713,28 +749,26 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
       const calendarRequested = pending.calendar_requested === true;
       const sendingAllowed = gmailSendRequested && gmailSendingEnabled(state.organizationId) && auth.providerIdentity.emailVerified===true &&
         Boolean(auth.providerIdentity.email) && [GMAIL_SEND_SCOPE,GMAIL_READ_SCOPE].every(scope => auth.grantedScopes.includes(scope));
-      if (calendarRequested && addingAccess && (existingSubject !== auth.providerIdentity.subject || !auth.grantedScopes.includes(GOOGLE_CALENDAR_SCOPE) ||
-          [GMAIL_READ_SCOPE, GMAIL_SEND_SCOPE, GOOGLE_SHEETS_READ_SCOPE].some(scope => Array.isArray(configuration.granted_provider_scopes) &&
-            configuration.granted_provider_scopes.includes(scope) && !auth.grantedScopes.includes(scope)))) {
-        await markFailed();
-        return res.status(409).json({ error: 'Use the same Google account, keep what it already allows, and tick calendar access.', code: 'GOOGLE_CALENDAR_CONSENT_MISMATCH' });
+      const lostExistingAccess = previouslyGrantedGoogleScopes(configuration).some(scope => !auth.grantedScopes.includes(scope));
+      if (calendarRequested && addingAccess && (existingSubject !== auth.providerIdentity.subject || !auth.grantedScopes.includes(GOOGLE_CALENDAR_SCOPE) || lostExistingAccess)) {
+        await markFailed('GOOGLE_CALENDAR_CONSENT_MISMATCH');
+        return googleCompletionFailure(res, 'GOOGLE_CALENDAR_CONSENT_MISMATCH');
       }
       if(gmailSendRequested && addingAccess && (!gmailSendingEnabled(state.organizationId) || existingSubject!==auth.providerIdentity.subject ||
           auth.providerIdentity.emailVerified!==true || !auth.providerIdentity.email || !auth.grantedScopes.includes(GMAIL_SEND_SCOPE) ||
-          !auth.grantedScopes.includes(GMAIL_READ_SCOPE) ||
-          (Array.isArray(configuration.granted_provider_scopes) && configuration.granted_provider_scopes.includes(GOOGLE_SHEETS_READ_SCOPE) && !auth.grantedScopes.includes(GOOGLE_SHEETS_READ_SCOPE)))){
-        await markFailed();
-        return res.status(409).json({error:'Use the same verified Google account and keep existing access while allowing sending.',code:'GMAIL_SEND_CONSENT_MISMATCH'});
+          !auth.grantedScopes.includes(GMAIL_READ_SCOPE) || lostExistingAccess)){
+        await markFailed('GMAIL_SEND_CONSENT_MISMATCH');
+        return googleCompletionFailure(res, 'GMAIL_SEND_CONSENT_MISMATCH');
       }
       if (sheetsRequested && ((previousSyncStatus && (!existingSubject || existingSubject !== auth.providerIdentity.subject)) ||
           !auth.grantedScopes.includes(GOOGLE_SHEETS_READ_SCOPE) ||
+          (addingAccess && lostExistingAccess) ||
           (Array.isArray(configuration.granted_provider_scopes) &&
-            configuration.granted_provider_scopes.includes('https://www.googleapis.com/auth/gmail.readonly') &&
-            !auth.grantedScopes.includes('https://www.googleapis.com/auth/gmail.readonly')))) {
-        await markFailed();
-        return res.status(409).json({ error: 'Use the same Google account and grant the requested read access.', code: 'GOOGLE_SHEETS_CONSENT_MISMATCH' });
+            configuration.granted_provider_scopes.includes(GMAIL_READ_SCOPE) && !auth.grantedScopes.includes(GMAIL_READ_SCOPE)))) {
+        await markFailed('GOOGLE_SHEETS_CONSENT_MISMATCH');
+        return googleCompletionFailure(res, 'GOOGLE_SHEETS_CONSENT_MISMATCH');
       }
-      const { pending_google_oauth: _pending, ...restConfiguration } = configuration;
+      const { pending_google_oauth: _pending, last_google_oauth_failure: _lastFailure, ...restConfiguration } = configuration;
       const { data: consumed, error } = await serviceDb.from('integration_connections').update({
         credential_ciphertext: encryptConnectorCredentials(JSON.parse(auth.credentialRef)),
         configuration: { ...restConfiguration, ...(object(pending.data_use_consent)&&pending.data_use_consent.version==='google-workspace-data-use-v1'&&pending.data_use_consent.actor_id===state.actorId?{google_data_use_consent:pending.data_use_consent}:{}), ...(sendingAllowed?{gmail_send_authorized_subject:auth.providerIdentity.subject}:{}), ...(state.attemptId ? { latest_google_oauth_attempt: { attempt_id: state.attemptId, actor_id: state.actorId } } : {}), provider_identity: { subject: auth.providerIdentity.subject, ...(auth.providerIdentity.email ? { email: auth.providerIdentity.email } : {}), ...(typeof auth.providerIdentity.emailVerified === 'boolean' ? { email_verified: auth.providerIdentity.emailVerified } : {}) }, granted_provider_scopes: auth.grantedScopes, authorized_at: new Date().toISOString() },
@@ -764,7 +798,7 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
         syncStatus: !initialSync || (initialSync.identityResolution?.failed ?? 0) > 0 ? 'DEGRADED' : initialSync.status,
         ...(initialSync ? { initialGmail: { recordsSeen: initialSync.recordsSeen, moreAvailable: initialSync.moreAvailable === true } } : {}),
       });
-    } catch { await markFailed().catch(() => undefined); return res.status(503).json({ error: 'Google authorization could not be completed. Continue the connection again.', code: 'GOOGLE_OAUTH_CALLBACK_FAILED' }); }
+    } catch { await markFailed('GOOGLE_OAUTH_CALLBACK_FAILED').catch(() => undefined); return googleCompletionFailure(res, 'GOOGLE_OAUTH_CALLBACK_FAILED'); }
   }
 
   router.post('/:connectionId/mobile-money/collections', async (req, res) => {

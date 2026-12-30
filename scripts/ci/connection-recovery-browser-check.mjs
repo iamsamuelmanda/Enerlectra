@@ -99,7 +99,9 @@ try {
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(origin+'/workspace/settings/connections',{waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:'Manage Google'}).click();
-    const googleRow=page.locator('article.connection-row').filter({hasText:'Field support Gmail'});
+    const googleRow=page.locator('article.connection-row').filter({hasText:'qa-mailbox@example.test'});
+    await googleRow.getByText('Field support Gmail',{exact:true}).waitFor();
+    assert.equal(await googleRow.count(),1);
     await googleRow.getByRole('button',{name:'Open Gmail',exact:true}).waitFor();
     assert.equal(await googleRow.getByRole('button',{name:'Sign in to Google again'}).count(),0);
     const well=google;
@@ -129,6 +131,7 @@ try {
     finishGoogle();
     await googleRow.getByText('Disconnected', {exact:true}).waitFor();
     await googleRow.getByText('Disconnected from Enerlectra. Google did not confirm that access was removed.',{exact:false}).waitFor();
+    assert.equal(await page.locator('details.google-account-history').evaluate(element=>element.open),true,'The current disconnect readback is not hidden in collapsed history');
     assert.equal(await googleRow.getByRole('button',{name:'Review Google access'}).count(),0);
     assert.equal(await googleRow.getByRole('button',{name:'Open Gmail',exact:true}).count(),0);
     await page.getByText('Could not check for updates.',{exact:false}).waitFor();
