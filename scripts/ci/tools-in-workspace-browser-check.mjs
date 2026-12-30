@@ -16,14 +16,24 @@ const at = new Date().toISOString();
 const shot = async (page, name) => { if (process.env.JOBS_SHOT_DIR) await page.screenshot({ path: process.env.JOBS_SHOT_DIR + '/tools-ws-' + name + '.png', fullPage: true }); };
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 
-async function open(width, permissions, { broken = false, mixed = false } = {}) {
+async function open(width, permissions, { broken = false, mixed = false, allTools = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
   const state = { prospects: [], links: [], quotes: [], sent: [], quote: null, lines: [], party: null };
   const canManage = permissions.includes('organization.manage');
   const gmail = { key: 'google.gmail', label: 'Gmail inbox', providerKey: 'GOOGLE_WORKSPACE', connectionId: connection, connectionName: 'Office', rendererKey: 'connected-records',
     resourceKeys: ['gmail_messages'], access: 'READ', canReply: true, requiredPermission: 'communication.read', lastSyncAt: at };
   const wa = { key: 'whatsapp.inbox', label: 'WhatsApp inbox', providerKey: 'WHATSAPP_BUSINESS', connectionId: whatsapp, connectionName: 'Office WhatsApp', rendererKey: 'connected-records', resourceKeys: ['whatsapp_messages'], access: 'READ', canReply: true, requiredPermission: 'communication.read', lastSyncAt: at };
-  const messageTools = mixed ? [gmail, wa] : [gmail];
+  const messageTools = mixed || allTools ? [gmail, wa] : [gmail];
+  if (allTools) messageTools.push(
+    ...[
+      ['google.sheets', 'Google Sheets', 'GOOGLE_WORKSPACE', 'google_sheets'],
+      ['google.calendar', 'Google Calendar', 'GOOGLE_WORKSPACE', 'google_calendar'],
+      ['pawapay.collection', 'pawaPay', 'PAWAPAY_MOBILE_MONEY', 'payment_requests'],
+      ['sms.send', 'Africa’s Talking SMS', 'AFRICAS_TALKING_SMS', 'sms_messages'],
+      ['victron.monitoring', 'Victron', 'VICTRON_VRM', 'equipment_monitoring'],
+      ['deye.monitoring', 'Deye', 'DEYE_CLOUD', 'equipment_monitoring'],
+    ].map(([key, label, providerKey, resource], i) => ({ ...gmail, key, label, providerKey, connectionId: id(20 + i), connectionName: '', resourceKeys: [resource], requiredPermission: 'organization.read' }))
+  );
   await context.addInitScript(({ storageKey, session, org }) => { localStorage.setItem(storageKey, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org); }, { storageKey, session, org });
   await context.route('**/*', async route => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, json = data => route.fulfill({ json: data });
@@ -35,6 +45,7 @@ async function open(width, permissions, { broken = false, mixed = false } = {}) 
     if (p === '/api/workspace/capabilities') return json({ organizationId: org, capabilities: messageTools, registry: { connectionsVisible: true,
       entries: [...keys.map(key => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), ...messageTools.map(item => ({ ...item, kind: 'CONNECTED', enabled: true, authorized: true, readiness: 'AVAILABLE' }))],
       connections: broken ? [{ connectionId: whatsapp, providerKey: 'WHATSAPP_BUSINESS', displayName: 'WhatsApp Business', status: 'ERROR', readiness: 'NOT_AVAILABLE', grantedRead: true, availableCapabilityKeys: [], missingRequirements: [] }] : [] } });
+    if (allTools && p === '/api/integrations/connected-apps') return json({canManage: true, apps: [{id:id(27), name:'Fixture MCP', status:'ACTIVE', tools:[{name:'search',title:'Search',enabled:true,readsOnly:true}]}]});
     if (mixed && p === '/api/communications/conversations') {
       const chat = (channel, name, body, contactId) => ({
         key: 'contact:' + contactId + ':' + channel, kind: 'NEW_CONTACT', name, phone: null,
@@ -192,6 +203,37 @@ try {
     await noOverflow(page); assert.deepEqual(errors, []);
     await context.close();
   }));
+  for (const width of [390, 768, 1280]) {
+    const { page, context, errors } = await open(width, owner, { allTools: true });
+    await page.goto(base + '/workspace', { waitUntil: 'domcontentloaded' });
+    const tools = page.getByRole('region', { name: 'Tools', exact: true });
+    const names = ['Gmail', 'Google Sheets', 'Google Calendar', 'WhatsApp Business', 'pawaPay', 'Africa’s Talking SMS', 'Victron', 'Deye', 'Fixture MCP · Search'];
+    await tools.getByRole('button', { name: names.at(-1), exact: true }).waitFor();
+    if (process.env.JOBS_SHOT_DIR) await tools.screenshot({path:process.env.JOBS_SHOT_DIR + '/tools-ws-logo-comparison-' + width + '.png'});
+    for (const name of names) {
+      const icon = tools.getByRole('button', { name, exact: true }).locator('img');
+      await icon.waitFor();
+      const size = await icon.evaluate(img => {
+        const {width,height}=img.getBoundingClientRect();
+        const canvas=document.createElement('canvas'); canvas.width=200; canvas.height=200;
+        const ctx=canvas.getContext('2d'), scale=Math.min(200/img.naturalWidth,200/img.naturalHeight);
+        ctx.drawImage(img,(200-img.naturalWidth*scale)/2,(200-img.naturalHeight*scale)/2,img.naturalWidth*scale,img.naturalHeight*scale);
+        const pixels=ctx.getImageData(0,0,200,200).data;
+        let left=200,right=-1,top=200,bottom=-1;
+        for(let y=0;y<200;y++) for(let x=0;x<200;x++) if(pixels[(y*200+x)*4+3]>32){
+          left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+        }
+        return {width,height,fit:getComputedStyle(img).objectFit,loaded:img.complete&&img.naturalWidth>0,painted:Math.max((right-left+1)*width/200,(bottom-top+1)*height/200)};
+      });
+      assert.ok(size.loaded, name + ' original artwork loaded');
+      assert.ok(size.width >= 17 && size.width <= 20 && size.height >= 17 && size.height <= 20, name + ': icon artwork frame must be the same compact size as Gmail; ' + JSON.stringify(size));
+      assert.equal(size.fit, 'contain', name + ' artwork must retain its proportions');
+      assert.ok(size.painted >= 15 && size.painted <= 20, name + ': original visible artwork extent ' + size.painted);
+    }
+    await noOverflow(page); assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log('Nine Home tool logos remain optically matched at phone, tablet and desktop widths.');
   console.log('Direct Gmail and WhatsApp stay separate at phone, tablet and desktop widths; shared Messages retains both sources.');
   console.log('Tools: Gmail opens on its own, becomes a quote, and the reply goes out from the quote.');
 } finally { await browser.close(); }

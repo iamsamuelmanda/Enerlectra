@@ -29,8 +29,12 @@ const jobs = [
 jobs.push({key:'EMAIL_AND_FILES',title:'Customer emails',example:'Read mail',workAreas:['CUSTOMER_SUPPORT'],freeWay:{title:'Manual',how:'Add notes',status:'AVAILABLE'},tools:[
   {...tool('gmail','GOOGLE_WORKSPACE','Gmail','ONE_TAP','AVAILABLE','WORKING'),lastWorkedAt:'2026-12-20T09:00:00Z'},
   tool('google-sheets','GOOGLE_WORKSPACE','Google Sheets','ONE_TAP','AVAILABLE','CONNECTED'),
+  tool('google-calendar','GOOGLE_WORKSPACE','Google Calendar','ONE_TAP','AVAILABLE','CONNECTED'),
   tool('gmail-send','GOOGLE_WORKSPACE','Gmail sending','ONE_TAP','AVAILABLE','SETTING_UP'),
-  tool('victron-vrm',null,'Victron','ONE_TAP','COMING_SOON','NOT_CONNECTED'),
+  tool('victron-vrm','VICTRON_VRM','Victron','ONE_TAP','AVAILABLE','NOT_CONNECTED'),
+  tool('deye-cloud','DEYE_CLOUD','Deye','WITH_HELP','AVAILABLE','NOT_CONNECTED'),
+  tool('mcp-app','MCP_APP','Connected apps','WITH_HELP','AVAILABLE','NOT_CONNECTED'),
+  tool('unavailable',null,'Unavailable tool','ONE_TAP','COMING_SOON','NOT_CONNECTED'),
 ]});
 const catalogue = { categories: [{ key: 'MESSAGING', label: 'Communications', description: '' }, { key: 'MOBILE_MONEY', label: 'Payments', description: '' }],
   integrations: [['WHATSAPP_BUSINESS', 'WhatsApp Business', 'MESSAGING'], ['AFRICAS_TALKING_SMS', 'Africa’s Talking SMS', 'MESSAGING'], ['PAWAPAY_MOBILE_MONEY', 'pawaPay', 'MOBILE_MONEY']]
@@ -38,7 +42,7 @@ const catalogue = { categories: [{ key: 'MESSAGING', label: 'Communications', de
 
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 try {
-  for (const width of [360, 1280]) {
+  for (const width of [360, 768, 1280]) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
     await context.addInitScript(({ key, session, org }) => {
       localStorage.setItem(key, JSON.stringify(session));
@@ -100,10 +104,21 @@ try {
     assert.equal(await whatsapp.getByRole('button', { name: /Manage WhatsApp/ }).count(), 1);
     const google = section.getByRole('article', {name:'Google',exact:true});
     await google.getByText('Working · last worked 20 Dec', {exact:true}).waitFor();
-    await google.getByText('Connected, not used yet', {exact:true}).waitFor();
+    assert.equal(await google.getByText('Connected, not used yet', {exact:true}).count(), 2);
     assert.equal(await google.getByRole('button').count(),1);
     assert.equal(await section.getByRole('article', {name:'Google',exact:true}).count(),1);
 
+    // Settings directory: original provider marks use one 24px artwork frame, Google applications one
+    // 20px frame (their own SVGs include whitespace). Assert real images load and never stretch.
+    for (const name of ['WhatsApp Business','pawaPay','Africa’s Talking SMS','Victron','Deye','Connected apps']) {
+      const icon=section.getByRole('article',{name,exact:true}).locator('.tools-directory-icon img');
+      await icon.waitFor();
+      const frame=await icon.evaluate(img=>({width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,fit:getComputedStyle(img).objectFit,loaded:img.complete&&img.naturalWidth>0}));
+      assert.deepEqual(frame,{width:24,height:24,fit:'contain',loaded:true},name);
+    }
+    for(const icon of await google.locator('.google-tool-icon').all()){
+      assert.deepEqual(await icon.evaluate(img=>({width:img.width,height:img.height,fit:getComputedStyle(img).objectFit,loaded:img.complete&&img.naturalWidth>0})),{width:20,height:20,fit:'contain',loaded:true});
+    }
     assert.equal(await section.getByText('Coming soon').count(), 0, 'Planned tools are not shown');
 
     const page_text = await section.innerText();

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import ProviderIcon from './ProviderIcon';
 import {resumeConnectedAppWrite,prepareAnotherConnectedAppWrite,type ConnectedWriteAttempt} from '@/lib/connected-app-write-attempt';
 import { addConnectedApp, listConnectedApps, refreshConnectedApp, removeConnectedApp, runConnectedAppTool, setConnectedAppTool,
   type ConnectedApp, type ConnectedAppTool } from '@/lib/operational-api';
@@ -91,7 +92,7 @@ export function ConnectedAppItems({ apps, open, onOpen }: { apps: ConnectedApp[]
   return <>{apps.flatMap((app) => app.tools.map((tool) => {
     const isOpen = open?.appId === app.id && open.tool === tool.name;
     return <li key={app.id + ':' + tool.name}><button type="button" aria-expanded={isOpen} onClick={() => onOpen(isOpen ? null : { appId: app.id, tool: tool.name })}>
-      <span>{app.name} · {label(tool)}{!tool.readsOnly && <small>Changes data in {app.name}</small>}</span></button></li>;
+      <span className="home-connected-tool-name"><span aria-hidden="true" className="home-work-provider"><ProviderIcon providerKey="MCP_APP"/></span><span>{app.name} · {label(tool)}{!tool.readsOnly && <small>Changes data in {app.name}</small>}</span></span></button></li>;
   }))}</>;
 }
 export function ConnectedAppRunner({ apps, open }: { apps: ConnectedApp[]; open: { appId: string; tool: string } | null }) {
