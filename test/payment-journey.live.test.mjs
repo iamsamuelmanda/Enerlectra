@@ -243,6 +243,14 @@ test('payments: asked, confirmed, settled, reconciled and receipted once, whiche
       const theirs = await connect(stranger, otherOrg);
       const other = (method, path, data, expected) => request(mine, stranger, otherOrg, method, path, data, expected);
       await other('GET', '/collections/payment-options?obligationId=' + id, undefined, 404);
+      // A page asks for all its amounts owed together: the same answers as one at a time, and never another business's.
+      const second = await owe(20), together = ids => '/collections/payment-options?obligationIds=' + ids.join(',');
+      const { views } = await as('GET', together([id, second]));
+      assert.deepEqual(views, { [id]: await view(id), [second]: await view(second) });
+      assert.equal(views[id].requests.length, 1); assert.equal(views[second].requests.length, 0, 'a request stays with its own amount');
+      assert.deepEqual((await other('GET', together([id, second]))).views, {});
+      await as('GET', together(Array.from({ length: 21 }, () => randomUUID())), undefined, 400);
+      await as('GET', together([id, 'x']), undefined, 400);
       await other('POST', '/collections/payment-requests/' + sent.attemptId + '/check', {}, 404);
       await other('POST', '/collections/obligations/' + id + '/payment-requests', { requestKey: randomUUID(), connectionId: theirs, amount: 50, phone: PAYS, operator: 'airtel' }, 404);
       const [mineOwed] = [await owe(15)];
