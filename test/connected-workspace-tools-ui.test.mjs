@@ -12,13 +12,11 @@ test('connected provider tools render inside the authenticated Console shell', a
  assert.match(ui, /resourceKeys/);
  assert.match(ui, /gmail-message-reader/);
  assert.match(ui, /textBody/);
- assert.match(ui, /runByocSync/);
+ assert.doesNotMatch(ui, /runByocSync/);
  assert.match(ui, /useEffect/);
- assert.match(ui, /No Gmail messages are available yet\. Choose Check for new messages\./);
- assert.match(ui, /const sync = isGmailCapability \? await runByocSync\(connectionId\) : null/);
- assert.doesNotMatch(ui, /if \(isGmailCapability && !lastSyncAt\) await runByocSync/);
- assert.match(ui, /const sync = isGmailCapability \? await runByocSync\(connectionId\) : null/);
- assert.match(ui, /Check for new messages/);
+ assert.match(ui, /No Gmail messages are available yet\. New email appears automatically\./);
+ assert.match(ui, /document\.visibilityState/);
+ assert.doesNotMatch(ui, /Check for new messages/);
  assert.doesNotMatch(ui, /Open in Google/);
  assert.doesNotMatch(ui, /https:\/\/mail\.google\.com/);
  assert.match(ui, /function recordSummary/);

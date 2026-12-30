@@ -1,4 +1,3 @@
-import { GOOGLE_SIGN_IN_AGAIN_CODES } from '@/lib/connection-status';
 import GmailCompose from './GmailCompose';
 import ConnectTool from './ConnectTool';
 import EmailEnquiryQuote from './EmailEnquiryQuote';
@@ -8,7 +7,7 @@ import ConnectedMessageSupportCases from './ConnectedMessageSupportCases';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Activity, ArrowDownLeft, ArrowUpRight, RefreshCw, Send, Link2, AlertCircle, CheckCircle2, Paperclip } from 'lucide-react';
-import { ApiRequestError, apiGet, apiPost, getActiveOrganizationId, type ApiWriteScope } from '@/lib/api';
+import { ApiRequestError, apiGet, apiPost, type ApiWriteScope } from '@/lib/api';
 import { contactAddress, customerForContact } from '@/lib/contact-match';
 import { createPartyEngagement, listCustomers, listParties, listPartyEngagements, type Customer, type Party, type PartyEngagement, type WorkspaceCapability } from '@/lib/operational-api';
 
@@ -21,21 +20,16 @@ type Contact = { id:string; connection_id:string|null; channel:string; external_
 type MessagePage = { messages:Message[]; nextBefore:string|null };
 type ContactList = { contacts:Contact[] };
 type MessageContact = NonNullable<Message['contact']>;
-type GmailSyncFeedback = { kind: 'confirmed' | 'partial' | 'access' | 'sign-in' | 'unconfirmed'; message: string };
 const signInMessage='Google needs you to sign in again. New email isn’t coming in. Email already here is safe.';
-const googleAccessCodes = new Set([
-  'INTEGRATION_CREDENTIALS_MISSING', 'INTEGRATION_AUTHORIZATION_PENDING',
-  'GOOGLE_GMAIL_READ_SCOPE_REQUIRED', 'CONNECTOR_READ_SCOPE_NOT_GRANTED',
-]);
 
 const whatsappAddress = /^wa:[1-9][0-9]{7,14}$/;
 
 const channelWords=(value:string)=>({PHONE:'Phone',EMAIL:'Email',WHATSAPP:'WhatsApp',SMS:'SMS',IN_PERSON:'In person',OTHER:'Other'} as Record<string,string>)[value]??value.charAt(0).toUpperCase()+value.slice(1).toLowerCase().replaceAll('_',' ');
 export default function CommunicationHistory({permissions,inbox,scope,relationshipsOnly=false,canManage=false,onSyncComplete}:{permissions:string[];inbox?:WorkspaceCapability;scope?:ApiWriteScope;relationshipsOnly?:boolean;canManage?:boolean;onSyncComplete?:(status:string)=>Promise<unknown>|unknown}) {
   const [messages,setMessages]=useState<Message[]>([]);
-  const [syncing,setSyncing]=useState(false);
-  const syncInProgress=useRef(false);
-  const [gmailFeedback,setGmailFeedback]=useState<GmailSyncFeedback|null>(null);
+  const statusRefresh=useRef(onSyncComplete);
+  statusRefresh.current=onSyncComplete;
+  const loadedEarlier=useRef(false);
   const [emailQuery,setEmailQuery]=useState('');
   const [contacts,setContacts]=useState<Contact[]>([]);
   const [whatsappContacts,setWhatsappContacts]=useState<Contact[]>([]);
@@ -70,6 +64,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
   const canLinkCustomers=!relationshipsOnly&&!isWhatsAppInbox&&permissions.includes('customer.write')&&permissions.includes('customer.read');
   const messageRequest = useRef(0);
   const connectionId = inbox?.connectionId;
+  const hasInbox=Boolean(inbox);
   const isEmail=Boolean(inbox?.resourceKeys?.includes('gmail_messages'));
   const inboxChannel=isEmail?'EMAIL':'WHATSAPP';
   const canSendWhatsApp=!isEmail&&!relationshipsOnly&&permissions.includes('communication.send') && (!inbox || inbox.canReply === true && Boolean(scope?.userId && connectionId));
@@ -104,18 +99,22 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     return ()=>{stale=true;};
   },[connectionId,canRead,canSendWhatsApp,contactFilter,filters,replyWindowCheck]);
 
-  const loadMessages=useCallback(async (before?:string,append=false)=>{
+  const loadMessages=useCallback(async (before?:string,append=false,background=false)=>{
     if(!canRead||relationshipsOnly||(inbox&&!connectionId))return;
     const request=++messageRequest.current;
-    setHistoryError('');
-    if(append)setLoadingEarlier(true);else setLoading(true);
+    if(!background) setHistoryError('');
+    if(append)setLoadingEarlier(true);else if(!background){loadedEarlier.current=false;setLoading(true);}
     try {
       const suffix=before?'&before='+encodeURIComponent(before):'';
       const result=await apiGet<MessagePage>('/communications/messages?limit=50'+filters+suffix+(contactFilter?'&contactId='+encodeURIComponent(contactFilter):''));
       if(request!==messageRequest.current)return;
       const scopedMessages = inbox ? result.messages.filter(message=>message.connection_id===connectionId
         && message.channel===inboxChannel && (!contactFilter || message.contact_id===contactFilter)) : result.messages;
-      setMessages(current=>append?[...current,...scopedMessages]:scopedMessages);
+      setMessages(current=>{
+        if(append){loadedEarlier.current=true;return [...new Map([...current,...scopedMessages].map(message=>[message.id,message])).values()];}
+        if(background&&loadedEarlier.current){return [...new Map([...scopedMessages,...current].map(message=>[message.id,message])).values()];}
+        return scopedMessages;
+      });
       if (inbox) setDiscoveredContacts(current=>{
         const next = new Map(current);
         for (const message of scopedMessages) {
@@ -124,10 +123,10 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
         }
         return next;
       });
-      setNextBefore(result.nextBefore);
+      if(!background||!loadedEarlier.current)setNextBefore(result.nextBefore);
     } catch(e) { if(request===messageRequest.current)setHistoryError(e instanceof ApiRequestError&&e.status===403?'Your role no longer has access to this conversation. Return to Home or ask your administrator.':e instanceof Error?e.message:'Could not load communication history'); }
     finally {if(request===messageRequest.current){setLoading(false);setLoadingEarlier(false);}}
-  },[canRead,filters,contactFilter,relationshipsOnly,inbox,connectionId,inboxChannel]);
+  },[canRead,filters,contactFilter,relationshipsOnly,hasInbox,connectionId,inboxChannel]);
 
   const loadContacts=useCallback(async()=>{
     if(!canRead||!canLinkCustomers)return;
@@ -181,46 +180,23 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     await Promise.all([loadMessages(),loadContacts(),loadCustomers(),loadParties(),loadEngagements(),loadWhatsAppContacts()]);
   }
 
-  async function syncEmail(){
-    if(!isEmail||!canManage||!scope?.userId||!connectionId||syncInProgress.current)return;
-    syncInProgress.current=true;setSyncing(true);setError('');setNotice('');setGmailFeedback(null);
-    const sameWorkspace=()=>scope.organizationId===getActiveOrganizationId();
-    try {
-      const result=await apiPost<{status:string;recordsSeen:number;moreAvailable?:boolean;identityResolution?:{failed:number}}>('/integrations/connections/'+encodeURIComponent(connectionId)+'/sync',{},scope);
-      if(!sameWorkspace())return;
-      if(result.status==='PARTIAL'){
-        setGmailFeedback({kind:'partial',message:result.moreAvailable
-          ? result.identityResolution?.failed ? 'This Gmail batch is available. More messages can be synced, and some still need to be matched to contacts.'
-            : 'This Gmail batch is ready. Choose Sync now to load the next batch.'
-          : 'Gmail was checked, but some messages still need to be matched to the right contacts.'});
-      } else if(result.status==='SUCCEEDED'){
-        setGmailFeedback({kind:'confirmed',message:result.recordsSeen===0
-          ? 'Gmail check complete. The sync did not find any messages to import.'
-          : 'Gmail check complete.'});
-      } else {
-        setGmailFeedback({kind:'unconfirmed',message:'Couldn’t confirm that Gmail was checked. Previously imported email may still be available.'});
-        return;
-      }
-      // A failed status read does not undo a completed provider check.
-      await Promise.allSettled([Promise.resolve().then(()=>onSyncComplete?.(result.status)),refresh()]);
-    } catch(e) {
-      if(!sameWorkspace())return;
-      if(e instanceof ApiRequestError && e.code==='REQUEST_SCOPE_CHANGED')return;
-      if(e instanceof ApiRequestError && GOOGLE_SIGN_IN_AGAIN_CODES.has(e.code??'')){
-        setGmailFeedback({kind:'sign-in',message:signInMessage});
-      } else if(e instanceof ApiRequestError && googleAccessCodes.has(e.code??'')){
-        setGmailFeedback({kind:'access',message:'Gmail access needs attention. New email couldn’t be checked.'});
-      } else if(e instanceof ApiRequestError && e.code==='GMAIL_SYNC_IN_PROGRESS'){
-        setGmailFeedback({kind:'unconfirmed',message:'Gmail is already being checked. Imported messages are still available.'});
-      } else if(e instanceof ApiRequestError && e.code==='UNAUTHENTICATED'){
-        setGmailFeedback({kind:'unconfirmed',message:'Your Enerlectra session ended. Sign in again before checking Gmail.'});
-      } else if(e instanceof ApiRequestError && e.code==='GOOGLE_GMAIL_API_NOT_ENABLED'){
-        setGmailFeedback({kind:'unconfirmed',message:'Gmail isn’t enabled for this connection. Signing in to Google again won’t fix it.'});
-      } else {
-        setGmailFeedback({kind:'unconfirmed',message:'Couldn’t confirm that Gmail was checked. Try Sync now again in a moment.'});
-      }
-    } finally {syncInProgress.current=false;setSyncing(false);}
-  }
+  // The server imports email without this tab. While visible we only read
+  // the stored messages and account status; never trigger provider work from UI.
+  useEffect(()=>{
+    if(!isEmail||!connectionId||!canRead)return;
+    let running=false;
+    const tick=async()=>{
+      if(document.visibilityState!=='visible'||running||loadingEarlier)return;
+      running=true;
+      try {
+        await Promise.allSettled([loadMessages(undefined,false,true),Promise.resolve().then(()=>statusRefresh.current?.('AUTOMATIC'))]);
+      } finally {running=false;}
+    };
+    const timer=setInterval(()=>void tick(),30_000);
+    const visible=()=>{if(document.visibilityState==='visible')void tick();};
+    document.addEventListener('visibilitychange',visible);
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
+  },[isEmail,connectionId,canRead,loadMessages,loadingEarlier]);
 
   async function sendWhatsApp(event:FormEvent){
     event.preventDefault();
@@ -315,16 +291,13 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     .some(text=>typeof text==='string'&&text.toLowerCase().includes(term))) : messages;
 
   return <section className="communication-history">
-    <header className="page-title"><div>{!inbox&&<h2>Call and meeting notes</h2>}<p>{inbox ? (isEmail?(inbox.canReply?'Read, reply, and turn an enquiry into a quote.':'Read email and turn an enquiry into a quote.'):'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{isEmail ? canManage && !inbox?.signInNeeded && <button className="button button-light" type="button" onClick={()=>void syncEmail()} disabled={syncing}><RefreshCw size={15}/> {syncing?'Syncing…':'Sync now'}</button> : <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
+    <header className="page-title"><div>{!inbox&&<h2>Call and meeting notes</h2>}<p>{inbox ? (isEmail?(inbox.canReply?'Read, reply, and turn an enquiry into a quote.':'Read email and turn an enquiry into a quote.'):'Open a conversation to read its history and see whether you can reply.') : 'Calls, meetings and other interactions recorded against business relationships.'}</p></div>{!isEmail && <button className="button button-light" onClick={()=>void refresh()} disabled={!relationshipsOnly && loading}><RefreshCw size={15}/> {inbox ? 'Check for new messages' : 'Refresh'}</button>}</header>
     {(error||historyError)&&<div className="evidence-alert evidence-error" role="alert"><AlertCircle size={16}/>{historyError||error} <button type="button" className="text-link" onClick={()=>void refresh()}>Try loading again</button></div>}
     {notice&&<div className="evidence-alert evidence-success"><CheckCircle2 size={16}/>{notice}</div>}
     {inbox && !isEmail && <label className="field-wrap"><span className="field-label">Conversation</span><select className="field" value={contactFilter} disabled={sendingWhatsApp} onChange={event=>{const id=event.target.value;++messageRequest.current;setContactFilter(id);setWhatsappContactId(id);setWhatsappText('');setMessages([]);setNextBefore(null);setLoadingEarlier(false);setReplyWindow(undefined);setLoading(true);setError('');setHistoryError('');setNotice('');}}><option value="">All conversations</option>{Array.from(contactOptions.values()).map(contact=><option key={contact.id} value={contact.id}>{contact.display_name || contact.external_contact_id.replace(/^wa:/,'+')}</option>)}</select></label>}
     {inbox && !isEmail && !canSendWhatsApp && <p className="muted">You can read messages. Replies aren’t available with your current access or connection.</p>}
-    {isEmail && <div className="form-stack"><p className="muted">{inbox?.lastSyncAt ? 'Last synced '+new Date(inbox.lastSyncAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Not synced yet'}.</p>
-      {gmailFeedback && gmailFeedback.kind!=='sign-in' && <div role={['access','unconfirmed'].includes(gmailFeedback.kind)?'alert':'status'}>
-        {gmailFeedback.message}{' '}{gmailFeedback.kind==='access'&&<ConnectTool label="Fix Gmail" provider="GOOGLE_WORKSPACE"/>}
-      </div>}
-      {(gmailFeedback?.kind==='sign-in' || (!gmailFeedback && inbox?.signInNeeded)) && <div role="alert" className="google-sign-in-again"><p><AlertCircle size={18} aria-hidden="true"/>
+    {isEmail && <div className="form-stack"><p className="muted">{inbox?.lastSyncAt ? 'Last synced '+new Date(inbox.lastSyncAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Mail imports automatically once an account is connected'}.</p>
+      {inbox?.signInNeeded && <div role="alert" className="google-sign-in-again"><p><AlertCircle size={18} aria-hidden="true"/>
         <span>{canManage?signInMessage:'New email isn’t coming in. The owner needs to sign in to Google again. Email already here is safe.'}</span></p>
         {canManage&&<ConnectTool label="Sign in to Google again" provider="GOOGLE_WORKSPACE" signIn className="button button-dark"/>}</div>}
       <label className="field-wrap"><span className="field-label">Search email</span><input className="field" value={emailQuery} onChange={event=>setEmailQuery(event.target.value)}/></label></div>}
@@ -334,7 +307,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
     <div className="communication-layout">
       <div className="communication-main">
         {!relationshipsOnly && <>{!isEmail&&<div className="evidence-list-heading"><div><h2>Recent activity</h2></div><span>{visibleMessages.length} messages</span></div>}
-        {loading&&messages.length===0?<div className="evidence-empty">Loading communication history…</div>:historyError&&messages.length===0?null:messages.length===0?<div className="evidence-empty"><Activity size={24}/><strong>{isEmail?'No imported email to show':'No communication history yet'}</strong><span>{isEmail ? 'This inbox shows only email already imported into Enerlectra.' : inbox ? 'Messages will appear here as they are received from this connection.' : 'Connect WhatsApp or record an interaction against a business relationship to build the timeline.'}</span></div>:visibleMessages.length===0?<p role="status">No email matches that search.</p>:isEmail?<div className="gmail-list" aria-label="Email">
+        {loading&&messages.length===0?<div className="evidence-empty">Loading communication history…</div>:historyError&&messages.length===0?null:messages.length===0?<div className="evidence-empty"><Activity size={24}/><strong>{isEmail?'No imported email to show':'No communication history yet'}</strong><span>{isEmail ? 'New email will appear here automatically.' : inbox ? 'Messages will appear here as they are received from this connection.' : 'Connect WhatsApp or record an interaction against a business relationship to build the timeline.'}</span></div>:visibleMessages.length===0?<p role="status">No email matches that search.</p>:isEmail?<div className="gmail-list" aria-label="Email">
           {visibleMessages.map(message=>{const body=(message.text_body||'').replace(/\s+/g,' ').trim();const files=attachmentNames(message.content?.attachments);return <details className="gmail-row" key={message.id}>
             <summary><span className="gmail-row-top"><b>{message.direction==='INBOUND'?senderName(message):'You'}</b><time dateTime={message.occurred_at}>{when(message.occurred_at)}</time></span>
               <span className="gmail-row-subject">{subject(message)||'(No subject)'}{files.length>0&&<Paperclip size={13} aria-label="Has attachments"/>}</span>

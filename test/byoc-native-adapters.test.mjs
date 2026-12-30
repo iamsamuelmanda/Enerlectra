@@ -226,7 +226,7 @@ test('Google adapter discovery does not expose Gmail for the broad full-mail sco
 });
 
 
-test('Gmail drains bounded details, recovers a specifically invalid legacy token, and checks newest again', async t => {
+test('Gmail drains bounded details, restarts a legacy cursor safely and checks newest', async t => {
   const { googleWorkspaceAdapter } = await import('../server/src/services/googleWorkspaceAdapter.ts');
   const credentialRef = JSON.stringify({ access_token: 'fixture', scope: 'https://www.googleapis.com/auth/gmail.readonly' });
   const resource = { key: 'gmail_messages', entityType: 'ACTIVITY', supportsIncrementalRead: true };
@@ -235,6 +235,7 @@ test('Gmail drains bounded details, recovers a specifically invalid legacy token
   t.mock.method(globalThis, 'fetch', async url => {
     const parsed = new URL(String(url));
     assert.equal(parsed.hostname, 'gmail.googleapis.com');
+    if (parsed.pathname.endsWith('/profile')) return Response.json({historyId:'100'});
     if (parsed.pathname.endsWith('/messages')) {
       assert.equal(parsed.searchParams.get('maxResults'), '25');
       const token = parsed.searchParams.get('pageToken');
@@ -256,7 +257,53 @@ test('Gmail drains bounded details, recovers a specifically invalid legacy token
   failDetail = false;
   const page = await googleWorkspaceAdapter.readPage({credentialRef,resource,cursor:null,pageSize:25});
   assert.equal(page.records.length,9);
-  assert.equal(page.nextCursor,null);
-  assert.deepEqual(tokens,['legacy-token',null,null]);
+  assert.equal(JSON.parse(page.nextCursor).historyId,'100');
+  assert.equal(page.hasMore,false);
+  assert.deepEqual(tokens,[null,null]);
   assert.equal(peak,4);
+});
+
+test('Gmail history imports new arrivals during historical backfill, drains pending safely and resumes after expired history', async t => {
+  const { googleWorkspaceAdapter: adapter } = await import('../server/src/services/googleWorkspaceAdapter.ts');
+  const credentialRef=JSON.stringify({access_token:'fixture',scope:'https://www.googleapis.com/auth/gmail.readonly'});
+  const resource={key:'gmail_messages',entityType:'ACTIVITY',supportsIncrementalRead:true};
+  let phase=0, fail=false, calls=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    const p=new URL(String(url)); calls.push(p.pathname);
+    if(p.pathname.endsWith('/profile')) return Response.json({historyId:phase===5?'300':'100'});
+    if(p.pathname.endsWith('/history')){
+      assert.equal(p.searchParams.get('historyTypes'),'messageAdded');
+      if(phase===5)return Response.json({error:{message:'Not Found'}},{status:404});
+      if(phase===1) return Response.json({historyId:'105',history:[{messagesAdded:[{message:{id:'new-a'}},{message:{id:'new-a'}},{message:{id:'new-b'}},{message:{id:'new-c'}}]}]});
+      return Response.json({historyId:'110'});
+    }
+    if(p.pathname.endsWith('/messages')){
+      const token=p.searchParams.get('pageToken');
+      if(!token)return Response.json({messages:[{id:'head-a'},{id:'head-b'}],nextPageToken:'tail'});
+      if(token==='tail')return Response.json({messages:[{id:'tail-a'},{id:'new-a'}],nextPageToken:'end'});
+      return Response.json({messages:[{id:'tail-b'}]});
+    }
+    if(fail&&p.pathname.endsWith('new-b'))return Response.json({error:{errors:[{reason:'userRateLimitExceeded'}]}},{status:403});
+    return Response.json({threadId:'thread',payload:{}});
+  });
+  const read=cursor=>adapter.readPage({credentialRef,resource,cursor,pageSize:2});
+  let page=await read('legacy-opaque');
+  assert.deepEqual(page.records.map(x=>x.id),['head-a','head-b']);
+  assert.equal(JSON.parse(page.nextCursor).tail,'tail');
+  phase=1; fail=true;
+  await assert.rejects(()=>read(page.nextCursor),/RATE_LIMITED/);
+  assert.equal(JSON.parse(page.nextCursor).historyId,'100','failed read did not advance checkpoint');
+  fail=false; page=await read(page.nextCursor);
+  assert.deepEqual(page.records.map(x=>x.id),['new-a','new-b','tail-a']);
+  assert.deepEqual(JSON.parse(page.nextCursor).pending,['new-c']);
+  phase=2; calls=[]; page=await read(page.nextCursor);
+  assert.deepEqual(page.records.map(x=>x.id),['new-c','tail-b']);
+  assert.equal(JSON.parse(page.nextCursor).historyId,'105');
+  assert.equal(page.hasMore,false);
+  phase=3; calls=[]; page=await read(page.nextCursor);
+  assert.deepEqual(page.records,[]);assert.equal(calls.length,1);
+  assert.equal(JSON.parse(page.nextCursor).historyId,'110');
+  phase=5;page=await read(page.nextCursor);
+  assert.equal(JSON.parse(page.nextCursor).historyId,'300');
+  assert.deepEqual(page.records.map(x=>x.id),['head-a','head-b']);
 });

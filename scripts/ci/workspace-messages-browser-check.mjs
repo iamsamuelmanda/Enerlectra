@@ -57,7 +57,7 @@ async function run(mode) {
     assert.equal(route.request().headers()['x-organization-id'],org.id);
     if (path==='/organization/context') return route.fulfill({json:{organizationId:org.id,permissions,canManage:gmailAdmin,capabilityActivation:[],operatingContext:{profileName:'Sample operations',capabilities:['CUSTOMER_SUPPORT'],capabilityConfiguration:{},capabilityStatuses:{CUSTOMER_SUPPORT:'ENABLED'},policies:{}}}});
     if (path==='/workspace/capabilities') {
-      const degraded=gmailPartial&&state.syncCalls>0;
+      const degraded=gmailPartial&&state.backgroundDegraded===true;
       if(degraded){startRefresh();await refreshRelease;}
       const show=available&&!degraded;
       return route.fulfill({json:{organizationId:org.id,capabilities:show?[source]:[],registry:{entries:[...native,...(available?[{...source,kind:'CONNECTED',enabled:true,authorized:true,readiness:show&&!gmailSaved?'AVAILABLE':'PARTIAL'}]:[])],connectionsVisible:true,connections:[{connectionId,providerKey:source.providerKey,connectorKey:source.providerKey,readiness:show?'AVAILABLE':'PARTIAL'}]}}});
@@ -171,7 +171,7 @@ async function run(mode) {
       assert.equal(await page.getByText(/Wrong (channel|connection) fixture/).count(),0);
       assert.equal(await page.getByRole('button',{name:/Send WhatsApp message/}).count(),0);
       const sync=page.getByRole('button',{name:'Sync now'});
-      assert.equal(await sync.count(),gmailAdmin?1:0);
+      assert.equal(await sync.count(),0);
       assert.equal(state.syncCalls,0);
       assert.equal(await page.getByRole('heading',{name:'WhatsApp',exact:true}).count(),0);
       await page.getByRole('button',{name:'Find Support cases'}).click();
@@ -202,22 +202,19 @@ async function run(mode) {
       assert.equal(state.reads,preSearchReads);
       if(gmailAdmin) {
         if(gmailPartial){
-          await sync.click();
+          state.backgroundDegraded=true;
+          await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
           await refreshStarted;
-          const warning=page.getByRole('status').filter({hasText:'some messages still need to be matched to the right contacts.'});
-          await warning.waitFor();
           await page.getByRole('heading',{name:'Gmail',exact:true}).waitFor();
           assert.equal(await page.getByText('Checking your connected message sources…').count(),0);
           releaseRefresh();
           await page.getByRole('heading',{name:'Gmail isn’t connected yet'}).waitFor();
-          assert.equal(await warning.isVisible(),true);
           assert.equal(await page.getByRole('heading',{name:'Gmail',exact:true}).count(),1);
         } else {
-          await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/communications/messages' && response.ok()),sync.click()]);
-          await sync.waitFor();
+          await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/communications/messages' && response.ok()),page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))]);
           assert.ok(state.reads>preSearchReads);
         }
-        assert.equal(state.syncCalls,1);
+        assert.equal(state.syncCalls,0);
       }
     } else if (mode==='relationships') {
       await page.getByRole('button',{name:/^Messages/}).click();
