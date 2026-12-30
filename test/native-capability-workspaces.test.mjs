@@ -141,7 +141,7 @@ test('warranty coverage is managed by equipment and claim decisions use saved co
 
 test('commissioning workspace exposes typed test execution and finalisation',async()=>{const ui=await read('client/src/components/NativeDomainOperations.tsx');const api=await read('client/src/lib/operational-api.ts');const migration=await read('supabase/v2/migrations/179_commissioning_test_execution.sql');assert.match(ui,/recordCommissioningTest/);assert.match(ui,/Record a test/);assert.match(ui,/Mark the run passed or failed from all required tests/);assert.match(api,/\/commissioning\//);assert.match(migration,/record_commissioning_test/);assert.match(migration,/COMMISSIONING_REQUIRED_TEST_CANNOT_BE_NOT_APPLICABLE/);});
 
-test('field service scheduling rejects invalid or non-positive appointment windows',async()=>{const source=await read('server/src/routes/capabilityOperations.ts');assert.match(source,/FIELD_SERVICE_SCHEDULE_INVALID/);assert.match(source,/scheduledEnd must be later than scheduledStart/);assert.match(source,/Date\.parse\(end\)<=Date\.parse\(start\)/);});
+test('field service scheduling rejects invalid or non-positive appointment windows',async()=>{const source=await read('server/src/routes/capabilityOperations.ts');assert.match(source,/FIELD_SERVICE_SCHEDULE_INVALID/);assert.match(source,/The job must end after it starts/);assert.match(source,/Date\.parse\(end\)<=Date\.parse\(start\)/);});
 
 test('contract actions surface deadlines and can hand off to assigned Work',async()=>{const source=await read('client/src/components/ContractObligations.tsx');const registry=await read('server/src/services/organizationCapabilityRegistry.ts');assert.match(source,/Overdue by/);assert.match(source,/Due today/);assert.match(source,/Due in/);assert.match(source,/Overdue and upcoming dates are highlighted here for your team/);assert.match(source,/createContractActionWork/);assert.match(source,/Add action to Work/);assert.match(source,/Open related work/);assert.match(registry,/send an open contract action into Work/);});
 
@@ -330,7 +330,7 @@ test('pay-as-you-go accounts have their own screen and keep only a token hint', 
 test('quotes and invoices have their own screen; printed documents escape every value', async () => {
   const ui = await read('client/src/components/NativeCapabilityWorkspace.tsx');
   const sales = await read('client/src/components/SalesWorkspace.tsx');
-  assert.match(ui, /capabilityKey==='SALES'&&<SalesWorkspace permissions=\{permissions\} organizationName=\{organizationName\}/);
+  assert.match(ui, /capabilityKey==='SALES'&&<SalesWorkspace collectionsOn=\{collectionsOn\} permissions=\{permissions\} organizationName=\{organizationName\}/);
   for (const words of ['Accept and raise invoice','New invoice','Print or save as PDF','Receipts and payment follow-up for this invoice are in Payment follow-ups.','Void this invoice']) assert.ok(sales.includes(words), words);
   assert.doesNotMatch(sales,/document\.write|dangerouslySetInnerHTML/,'document preview renders through escaped React text');
   assert.match(sales,/\{previewDoc\.organizationName\}/);

@@ -170,3 +170,40 @@ export function canOpenGmailReader(connection: ConnectionStatusInput & { access_
     hasAccountIdentity(connection) &&
     (!Array.isArray(scopes) || scopes.includes(GMAIL_READ_SCOPE));
 }
+
+/** Label the account separately from the individual provider capabilities. */
+export function googleAccountAccessLabel(connection: ConnectionStatusInput): string {
+  if (connection.status === 'REVOKED') return 'Disconnected';
+  if (connection.status === 'SUSPENDED') return 'Paused';
+  if (googleSignInNeeded(connection)) return 'Google access ended';
+  if (!hasAccountIdentity(connection) || connection.authorization_required) return 'Sign-in not finished';
+  if (connection.sync_status === 'PENDING_AUTH') return 'Account linked · access update unfinished';
+  if (connection.last_error_code || ['ERROR', 'DEGRADED'].includes(connection.sync_status ?? '')) return 'Account linked · needs attention';
+  return 'Account linked';
+}
+
+/** Never display provider error bodies or unverified messages to the user. */
+export function googleCompletionFailure(error: unknown): { message: string; canCheck: boolean } {
+  switch ((error as {code?: unknown}|null)?.code) {
+    case 'GOOGLE_CALENDAR_CONSENT_MISMATCH': return {message:'Google Calendar access was not confirmed. Use the same account and keep existing permissions selected when adding Calendar.',canCheck:false};
+    case 'GMAIL_SEND_CONSENT_MISMATCH': return {message:'Gmail sending access was not confirmed. Use the same account and keep existing permissions selected when allowing sending.',canCheck:false};
+    case 'GOOGLE_SHEETS_CONSENT_MISMATCH': return {message:'Spreadsheet read access was not confirmed. Use the same account and approve the requested read access.',canCheck:false};
+    case 'GOOGLE_RETURN_NOT_CURRENT': return {message:'This Google connection attempt has expired or belongs to another session. Return to the account below to start a new authorization.',canCheck:false};
+    case 'GOOGLE_DATA_USE_NOTICE_REQUIRED': return {message:'Review how Enerlectra uses Google data before starting a new authorization.',canCheck:false};
+    case 'GOOGLE_RETURN_RETRY_REQUIRED':
+    case 'GOOGLE_OAUTH_CALLBACK_FAILED': return {message:'Google did not finish this access update. No new access is confirmed. Review the existing account below before trying again.',canCheck:false};
+    case 'GOOGLE_RETURN_STILL_FINISHING': return {message:'Google authorization is still finishing. Check connection status shortly; do not start another sign-in.',canCheck:true};
+    default: return {message:'The access update has not been confirmed. Check connection status before starting another sign-in.',canCheck:true};
+  }
+}
+
+/** Tell the user about the known permissions retained alongside a new request. */
+export function googleConsentCapabilities(requested: readonly string[], granted: unknown): string[] {
+  const known: Record<string,string> = {
+    'https://www.googleapis.com/auth/gmail.readonly':'gmail_read',
+    'https://www.googleapis.com/auth/gmail.send':'gmail_send',
+    'https://www.googleapis.com/auth/spreadsheets.readonly':'sheets_read',
+    'https://www.googleapis.com/auth/calendar.events.owned':'calendar',
+  };
+  return [...new Set([...requested, ...(Array.isArray(granted)?granted.flatMap(scope=>typeof scope==='string'&&Object.prototype.hasOwnProperty.call(known,scope)?[known[scope]]:[]):[])])];
+}

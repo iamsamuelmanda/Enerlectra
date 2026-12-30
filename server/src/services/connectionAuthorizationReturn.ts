@@ -24,6 +24,6 @@ export function connectionAuthorizationReturnUrl(
 export function publicConnectionConfiguration(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const { pending_google_oauth: _google, pending_meta_signup: _meta,
-    latest_google_oauth_attempt: _attempt, ...publicConfiguration } = value as Record<string,unknown>;
+    latest_google_oauth_attempt: _attempt, last_google_oauth_failure: _lastGoogleFailure, ...publicConfiguration } = value as Record<string,unknown>;
   return withoutLiveTestSecrets(publicConfiguration);
 }

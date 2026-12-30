@@ -186,7 +186,7 @@ export default function HomeExperience({
     ...(canStart('MONITORING', ['situation.read'])
       ? [{ workArea: 'MONITORING', title: 'Check equipment alerts', description: 'Inspect site faults and assign follow-ups to your team.', href: '/workspace/capabilities/MONITORING', Icon: ShieldAlert }]
       : []),
-    ...(canStart('CONTRACT_MANAGEMENT', ['work.execute'])
+    ...(canStart('CONTRACT_MANAGEMENT', ['organization.manage'])
       ? [{ workArea: 'CONTRACT_MANAGEMENT', title: 'Add a service or power contract', description: 'Record agreed service terms, what is owed and renewal dates.', href: '/workspace/capabilities/CONTRACT_MANAGEMENT?start=1', Icon: ClipboardList }]
       : []),
     ...(canStart('MAINTENANCE', ['work.execute'])

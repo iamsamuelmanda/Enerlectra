@@ -546,8 +546,7 @@ export function homeSubtitleForSetup(params: {
   if (fieldFirst) return 'Your site visits, equipment checks and field jobs for today.';
   if (financeFirst) return 'Payments, reconciliations, invoices and overdue balances.';
   if (valid.length > 1) {
-    const names = valid.map(key => BLUEPRINT_BY_KEY.get(key)!.shortLabel).slice(0, 3).join(', ');
-    return `Tailored for ${names}: your enabled work areas, customers and payments in one place.`;
+    return 'Your customers, jobs and payments in one place.';
   }
   return 'Customers, work areas and daily actions in one place.';
 }

@@ -1,5 +1,6 @@
 import { plainMoney, plainTime } from '@/lib/calendar-days';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiRequestError, apiGet, apiPost } from '@/lib/api';
 
 type Balance = { id:string; title:string; currency:string; paid:number; remaining:number };
@@ -23,7 +24,7 @@ const paymentState = (payment: Payment) => payment.paymentStatus === 'REVERSED' 
 const money = (payment: Payment) => payment.currency + ' ' + plainMoney(Number(payment.amount));
 const when = (iso: string | null) => iso ? plainTime(iso) : '';
 
-export default function CasePaymentEvidence({ caseId, source='support' }: { caseId: string; source?:'support'|'customer'|'invoice' }) {
+export default function CasePaymentEvidence({ caseId, source='support', receivePath }: { caseId: string; source?:'support'|'customer'|'invoice'; receivePath?:string }) {
   const paths={support:'customer-support/records',customer:'customers',invoice:'invoices'};
   const path='/capability-operations/'+paths[source]+'/'+encodeURIComponent(caseId)+'/payments';
   const [evidence,setEvidence] = useState<Evidence | null>(null);
@@ -59,7 +60,7 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
     pending.current={key,payload};setBusy(true);setError('');setNotice('');
     try {
       await apiPost(path,{requestId:key,...body});
-      pending.current=null;setOpen(false);setNotice('Payment recorded. It is not verified yet.');await load();
+      pending.current=null;setOpen(false);setNotice('Payment noted. The balance changes once finance confirms it.');await load();
     } catch(e) {setError(e instanceof Error?e.message:'Could not record payment.');}
     finally {setBusy(false);}
   };
@@ -134,10 +135,12 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
         : <p className="muted">No single WhatsApp chat is linked to this customer, so the receipt can’t go from your business number. Link their chat in Messages first.</p>}
       <button type="button" className="button button-light" onClick={()=>void share()}>Share from this phone instead (not tracked)</button>
     </div>}
-    {evidence.canRecord && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Record a payment</button>}
+    {/* Finance records money against the balance itself. Everyone else leaves a note for finance to check. */}
+    {receivePath && !open && <Link className="button button-dark" to={receivePath}>Record a payment</Link>}
+    {evidence.canRecord && !receivePath && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Tell finance about a payment</button>}
     {open && <form className="form-stack" onSubmit={event=>void submit(event)}>
       {evidence.obligations.length>0 && <label>Pays towards<select className="field" name="obligation">
-        <option value="">Leave for Finance to link</option>{evidence.obligations.map(row=><option key={row.id} value={row.id}>{row.title} · {row.currency} {row.remaining.toFixed(2)} still owed</option>)}
+        <option value="">Leave for Finance to link</option>{evidence.obligations.map(row=><option key={row.id} value={row.id}>{row.title} · {row.currency} {plainMoney(row.remaining)} still owed</option>)}
       </select></label>}
       <label>Amount<input className="field" name="amount" inputMode="decimal" type="number" min="0.01" step="0.01" required/></label>
       <label>Currency<input className="field" name="currency" maxLength={3} defaultValue={evidence.currency??"ZMW"} readOnly={Boolean(evidence.currency)} required/></label>
@@ -147,7 +150,7 @@ export default function CasePaymentEvidence({ caseId, source='support' }: { case
       <label>Merchant account reference<input className="field" name="merchant" maxLength={160}/></label>
       <label>Payment reference<input className="field" name="reference" maxLength={160}/></label>
       <p className="muted">Enter the provider, merchant account and payment reference to match against a statement later. Do not enter a PIN.</p>
-      <button className="button button-dark" disabled={busy}>{busy?'Recording…':'Save payment record'}</button>
+      <button className="button button-dark" disabled={busy}>{busy?'Saving…':'Save for finance to check'}</button>
     </form>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
   </section>;

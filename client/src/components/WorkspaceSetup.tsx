@@ -21,7 +21,7 @@ import {
   Zap,
 } from 'lucide-react';
 import EllieFlowmark from '@/components/EllieFlowmark';
-import { BUSINESS_MODELS, type BusinessModelKey } from '@/lib/business-models';
+import { BUSINESS_MODELS, type BusinessModelKey, modelNames } from '@/lib/business-models';
 import { firstWorkJobs, type FirstWorkJob } from '@/lib/first-work-intent';
 import {
   defaultCapabilitiesForModels,
@@ -341,7 +341,7 @@ export default function WorkspaceSetup({
             </div>
             <h1 id="setup-heading">How do you run daily work?</h1>
             <p className="setup-lead">
-              Choose whether you work solo or with staff. Role names below are tailored to {selectedModelLabels.length ? selectedModelLabels.join(' & ') : 'your business'}.
+              Choose whether you work solo or with staff. Role names below are tailored to {selectedModelLabels.length ? modelNames(selectedModelLabels) : 'your business'}.
             </p>
 
             <div className="setup-options">
@@ -551,14 +551,10 @@ export default function WorkspaceSetup({
           </>
         )}
 
-        {error && (
-          <p className="setup-error" role="alert">
-            {error}
-          </p>
-        )}
       </section>
 
       <footer className="setup-foot">
+        {error && <p className="setup-error" role="alert">{error}</p>}
         {step > 2 && (
           <button
             type="button"

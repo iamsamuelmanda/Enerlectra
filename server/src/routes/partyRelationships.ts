@@ -410,7 +410,7 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
       if (readError) throw readError;
       if (!current) return res.status(404).json({ error: 'Relationship not found' });
       if (current.status === 'ENDED') return res.status(409).json({ error: 'Relationship has already ended', code: 'RELATIONSHIP_ALREADY_ENDED' });
-      if (Date.parse(endedAt) <= Date.parse(current.valid_from)) return res.status(400).json({ error: 'endedAt must be after validFrom' });
+      if (Date.parse(endedAt) <= Date.parse(current.valid_from)) return res.status(400).json({ error: 'The end date must be after the start date' });
       const { data, error } = await db.from('party_relationships').update({ status: 'ENDED', valid_to: endedAt })
         .eq('id', current.id).eq('organization_id', t.organizationId).neq('status', 'ENDED')
         .select('id,party_id,relationship_type_id,status,valid_from,valid_to,notes,metadata').maybeSingle();
@@ -437,7 +437,7 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
       if (readError) throw readError;
       if (!current) return res.status(404).json({ error: 'Association not found' });
       if (current.status === 'ENDED') return res.status(409).json({ error: 'Association has already ended', code: 'ASSOCIATION_ALREADY_ENDED' });
-      if (Date.parse(endedAt) <= Date.parse(current.valid_from)) return res.status(400).json({ error: 'endedAt must be after validFrom' });
+      if (Date.parse(endedAt) <= Date.parse(current.valid_from)) return res.status(400).json({ error: 'The end date must be after the start date' });
       const { data, error } = await db.from('party_associations').update({ status: 'ENDED', valid_to: endedAt })
         .eq('id', current.id).eq('organization_id', t.organizationId).neq('status', 'ENDED')
         .select('id,from_party_id,to_party_id,association_type,status,valid_from,valid_to,metadata').maybeSingle();
