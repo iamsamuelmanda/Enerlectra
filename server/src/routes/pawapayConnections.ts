@@ -3,8 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { encryptConnectorCredentials, decryptConnectorCredentials } from '../services/integrationCredentialVault.js';
-import {
-  initiatePawapayDeposit, isPawapayDepositId, isPawapayEnvironment, pawapayDepositIdFor,
+import { isPawapayDepositId, isPawapayEnvironment, pawapayDepositIdFor,
   verifyPawapayAccount, type ZambiaOperator,
 } from '../services/pawapayMobileMoneyAdapter.js';
 import {
@@ -12,6 +11,7 @@ import {
   reconcilePawapayCollection, type PawapayConnectionRow,
 } from '../services/pawapayCollections.js';
 
+import { postProviderCollection, sendReservedPawapayRequest } from '../services/providerPayments.js';
 import type { FetchLike } from '../services/pawapayMobileMoneyAdapter.js';
 type Tenant = { organizationId: string; permissions: readonly string[]; actorId?: string };
 export type PawapayRouterOptions = {
@@ -259,27 +259,11 @@ export function createPawapayConnectionsRouter(authDb: SupabaseClient, serviceDb
         }
         return res.status(previous.status === 'pending' ? 202 : 200).json(response(previous.status, previous.failure_reason ?? null, previous.status === 'pending'));
       }
-      try {
-        const initiated = await initiatePawapayDeposit({ token, environment, depositId, amountZmw: body.amountZmw, phone, operator, fetchImpl });
-        const failureReason = initiated.localStatus === 'failed' ? (initiated.failureCode ?? 'PAWAPAY_DEPOSIT_REJECTED') : null;
-        const { data: updated, error: updateError } = await serviceDb.from('integration_mobile_money_collections').update({
-          status: initiated.localStatus, failure_reason: failureReason, provider_payload: initiated.payload,
-          completed_at: initiated.localStatus === 'failed' ? new Date().toISOString() : null, updated_at: new Date().toISOString(),
-        }).eq('organization_id', t.organizationId).eq('connection_id', connection.id).eq('reference', depositId).eq('status', 'pending').select('id').maybeSingle();
-        if (updateError || !updated) return res.status(202).json(response('pending', null, true));
-        const unknown = initiated.initiationStatus === 'UNKNOWN';
-        return res.status(initiated.localStatus === 'failed' ? 200 : unknown ? 202 : 201).json(response(initiated.localStatus, failureReason, initiated.localStatus === 'pending'));
-      } catch (error) {
-        const code = errorCode(error, 'PAWAPAY_PROVIDER_REQUEST_FAILED');
-        if (code === 'INVALID_ZAMBIAN_MOBILE_NUMBER' || code === 'INVALID_MOBILE_MONEY_AMOUNT') {
-          await serviceDb.from('integration_mobile_money_collections').update({ status: 'failed', failure_reason: code, updated_at: new Date().toISOString() })
-            .eq('organization_id', t.organizationId).eq('connection_id', connection.id).eq('reference', depositId).eq('status', 'pending');
-          return res.status(400).json({ error: 'The payment details were not accepted', code });
-        }
-        // pawaPay may have accepted the deposit even though we did not get its
-        // answer. Keep the reservation and reconcile it; never resend a new id.
-        return res.status(202).json(response('pending', null, true));
-      }
+      const sent = await sendReservedPawapayRequest(serviceDb, {
+        organizationId: t.organizationId, connectionId: connection.id, reference: depositId, token, environment, amountZmw: body.amountZmw, phone, operator, fetchImpl,
+      });
+      if (sent.status === 'failed') await postProviderCollection(serviceDb, { organizationId: t.organizationId, connectionId: connection.id, reference: depositId, environment, env }).catch(() => undefined);
+      return res.status(sent.status === 'failed' ? 200 : sent.unknown ? 202 : 201).json(response(sent.status, sent.failureReason, sent.status === 'pending'));
     } catch (error) {
       if (error instanceof TenantContextError) return tenantError(error, res, '');
       return res.status(502).json({ error: 'Mobile-money collection could not be initiated', code: errorCode(error, 'MOBILE_MONEY_COLLECTION_FAILED') });
@@ -316,6 +300,7 @@ export function createPawapayConnectionsRouter(authDb: SupabaseClient, serviceDb
         organizationId: t.organizationId, connectionId: connection.id, depositId: req.params.depositId, token, environment, fetchImpl,
       });
       if (!outcome.collection) return res.status(404).json({ error: 'Collection reference not found locally' });
+      if (outcome.collection.status !== 'pending') await postProviderCollection(serviceDb, { organizationId: t.organizationId, connectionId: connection.id, reference: req.params.depositId, environment, env });
       return res.json({ collection: outcome.collection, providerStatus: outcome.state.providerStatus, foundAtProvider: outcome.state.found, mismatch: outcome.mismatch });
     } catch (error) {
       if (error instanceof TenantContextError) return tenantError(error, res, '');

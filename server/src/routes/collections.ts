@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { validateNewCollectionObligation, validateCollectionAttempt, isValidCollectionAmount } from '../services/collectionsDomain.js';
+import { checkProviderPayment, paymentRequestView, PaymentRequestError, requestPayment, stopWaitingForPayment, type PaymentProviderOptions } from '../services/providerPayments.js';
 
 function bearer(req: Request): string {
   const value=req.headers.authorization;
@@ -18,7 +19,8 @@ function tenantError(error: unknown,res: Response) {
   }
   return false;
 }
-export function createCollectionsRouter(authDb: SupabaseClient, serviceDb: SupabaseClient): Router {
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export function createCollectionsRouter(authDb: SupabaseClient, serviceDb: SupabaseClient, options: PaymentProviderOptions = {}): Router {
   const router=Router();
   const resolver=createTenantContextResolver(authDb);
   async function context(req: Request) {
@@ -84,7 +86,7 @@ export function createCollectionsRouter(authDb: SupabaseClient, serviceDb: Supab
       if(obligationError) throw obligationError;
       if(!obligation) return res.status(404).json({error:'Collection obligation not found',code:'COLLECTION_OBLIGATION_NOT_FOUND'});
       const [attemptsResult,eventsResult,allocationsResult,remindersResult]=await Promise.all([
-        serviceDb.from('collection_attempts').select('id,channel,amount_requested,currency,provider_reference,status,failure_code,initiated_at,confirmed_at,created_at,updated_at')
+        serviceDb.from('collection_attempts').select('id,connection_id,channel,amount_requested,currency,provider_reference,status,failure_code,initiated_at,confirmed_at,created_at,updated_at')
           .eq('organization_id',tenant.organizationId).eq('obligation_id',obligation.id).order('created_at',{ascending:false}).limit(100),
         serviceDb.from('collection_events').select('id,attempt_id,event_type,actor_id,source,payload,occurred_at')
           .eq('organization_id',tenant.organizationId).eq('obligation_id',obligation.id).order('occurred_at',{ascending:false}).limit(200),
@@ -187,6 +189,54 @@ export function createCollectionsRouter(authDb: SupabaseClient, serviceDb: Supab
     }
   });
 
+  // Asking a customer to pay an amount they owe, whichever provider the business uses.
+  router.get('/payment-options',async(req,res)=>{
+    try {
+      const tenant=await context(req); if(!authorize(tenant,res)) return;
+      const obligationId=typeof req.query.obligationId==='string'?req.query.obligationId:'';
+      if(!UUID.test(obligationId)) return res.status(400).json({error:'Invalid payment link.',code:'COLLECTION_RECORD_ID_INVALID'});
+      const view=await paymentRequestView(serviceDb,tenant.organizationId,obligationId,tenant.permissions.includes('customer.read'),options);
+      if(!view) return res.status(404).json({error:'This amount owed was not found.',code:'COLLECTION_OBLIGATION_NOT_FOUND'});
+      return res.json(view);
+    } catch(error) { if(tenantError(error,res)) return; return res.status(500).json({error:'Could not load your payment accounts',code:'PAYMENT_OPTIONS_FAILED'}); }
+  });
+  router.post('/obligations/:obligationId/payment-requests',async(req,res)=>{
+    try {
+      const tenant=await context(req); if(!authorize(tenant,res)) return;
+      const body=req.body;
+      if(!UUID.test(req.params.obligationId)||!object(body)||Object.keys(body).some(key=>!['requestKey','connectionId','amount','phone','operator'].includes(key))||
+         typeof body.requestKey!=='string'||!UUID.test(body.requestKey)||typeof body.connectionId!=='string'||!UUID.test(body.connectionId)||
+         !isValidCollectionAmount(body.amount)||body.amount>1000000||typeof body.phone!=='string'||body.phone.length>30||!['mtn','airtel','zamtel'].includes(String(body.operator))) {
+        return res.status(422).json({error:'Check the amount, phone number and network',code:'PAYMENT_REQUEST_INVALID'});
+      }
+      const request=await requestPayment(serviceDb,{organizationId:tenant.organizationId,actorId:tenant.actorId,obligationId:req.params.obligationId,
+        connectionId:body.connectionId,requestKey:body.requestKey,amount:body.amount,phone:body.phone,operator:String(body.operator)},options);
+      return res.status(request.status==='pending'?202:200).json({request});
+    } catch(error) {
+      if(tenantError(error,res)) return;
+      if(error instanceof PaymentRequestError) return res.status(error.status).json({error:error.message,code:error.code});
+      return res.status(500).json({error:'The payment request could not be sent. Open this amount again to see whether it is waiting before you try again.',code:'PAYMENT_REQUEST_FAILED'});
+    }
+  });
+  // Check asks the provider again. Stop waiting is only allowed when the provider has no record of the request.
+  router.post('/payment-requests/:attemptId/:step(check|stop-waiting)',async(req,res)=>{
+    try {
+      const tenant=await context(req); if(!authorize(tenant,res)) return;
+      if(!UUID.test(req.params.attemptId)) return res.status(404).json({error:'Payment request not found',code:'PAYMENT_REQUEST_NOT_FOUND'});
+      const {data:attempt,error}=await serviceDb.from('collection_attempts').select('id,obligation_id,connection_id,provider_reference')
+        .eq('organization_id',tenant.organizationId).eq('id',req.params.attemptId).maybeSingle();
+      if(error) throw error;
+      if(!attempt?.connection_id||!attempt.provider_reference) return res.status(404).json({error:'Payment request not found',code:'PAYMENT_REQUEST_NOT_FOUND'});
+      const target={organizationId:tenant.organizationId,connectionId:attempt.connection_id,reference:attempt.provider_reference};
+      const result=req.params.step==='check'?await checkProviderPayment(serviceDb,target,options)
+        :await stopWaitingForPayment(serviceDb,{...target,actorId:tenant.actorId,attemptId:attempt.id,obligationId:attempt.obligation_id},options);
+      return res.json({request:{attemptId:attempt.id,...result}});
+    } catch(error) {
+      if(tenantError(error,res)) return;
+      if(error instanceof PaymentRequestError) return res.status(error.status).json({error:error.message,code:error.code});
+      return res.status(502).json({error:'Your payment provider didn’t answer. Nothing changed. Try again in a moment.',code:'PAYMENT_CHECK_FAILED'});
+    }
+  });
   router.post('/obligations/:obligationId/attempts',async(req,res)=>{
     try {
       const tenant=await context(req);

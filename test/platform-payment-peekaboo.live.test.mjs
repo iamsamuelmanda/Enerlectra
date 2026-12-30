@@ -96,17 +96,17 @@ test('signed-in Peekaboo: no-token case, statement replay and reversal, real quo
       await page.getByRole('button',{name:'Import statement',exact:true}).click();
       await page.getByText(expected,{exact:false}).first().waitFor();
     }
-    await upload('CONFIRMED','different-till','1 rows need attention');
+    await upload('CONFIRMED','different-till','1 row needs attention');
     assert.equal((await evidence()).records[0].paymentStatus,null);
-    await upload('CONFIRMED','ci-till','1 verified');
-    await upload('CONFIRMED','ci-till','1 duplicate rows skipped');
+    await upload('CONFIRMED','ci-till','1 matched to payments you already have');
+    await upload('CONFIRMED','ci-till','1 duplicate row skipped');
     assert.equal((await ledger()).amount_allocated,0);
     await page.goto(focus);
     await page.getByRole('button',{name:'Apply payment to amount owed'}).click();
     await page.getByText(/74.50 still owed/).first().waitFor();
     await req(reconPayment+'/apply','POST',{});
     assert.equal((await ledger()).amount_allocated,25.5);
-    await upload('REVERSED','ci-till','1 reversals');
+    await upload('REVERSED','ci-till','1 reversal');
     assert.equal((await ledger()).amount_allocated,25.5);
     await page.goto(focus);
     await page.getByLabel('Reason for correcting the balance').fill('Synthetic statement confirms reversal');

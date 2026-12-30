@@ -8,6 +8,7 @@ import {
   PAWAPAY_PROVIDER_KEY, pawapayEnvironmentAllowed, pawapayEnvironmentOf, reconcilePawapayCollection, type PawapayConnectionRow,
 } from '../services/pawapayCollections.js';
 
+import { postProviderCollection } from '../services/providerPayments.js';
 import type { FetchLike } from '../services/pawapayMobileMoneyAdapter.js';
 export type PawapayIngressOptions = {
   fetchImpl?: FetchLike;
@@ -64,6 +65,7 @@ export function createPawapayIngressRouter(serviceDb: SupabaseClient, options: P
       // Recorded for every final state, not only the first change, so a retry
       // after a failed write still lands it. The event id makes it idempotent.
       if (status === 'successful' || status === 'failed') {
+        await postProviderCollection(serviceDb, { organizationId: connection.organization_id, connectionId: connection.id, reference: depositId, environment, env });
         await receiveEvent(serviceDb, {
           organizationId: connection.organization_id, connectorKey: connection.connector_key,
           sourceEventId: `pawapay:${depositId}:${status}`,

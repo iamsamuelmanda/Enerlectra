@@ -3,6 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveTrustedConnector } from '../services/trustedConnectorRegistry.js';
+import { postProviderCollection } from '../services/providerPayments.js';
 import { receiveIntegrationEvent } from '../services/integrationEventInbox.js';
 import { decryptConnectorCredentials } from '../services/integrationCredentialVault.js';
 import { verifyLencoWebhook } from '../services/lencoMobileMoneyAdapter.js';
@@ -79,11 +80,23 @@ export function createIntegrationIngressRouter(serviceDb: SupabaseClient) {
     const status = body.event === 'collection.successful' ? 'successful' : body.event === 'collection.failed' ? 'failed' : typeof data.status === 'string' ? data.status : '';
     if (!reference || !['pending','successful','failed','pay-offline'].includes(status)) return res.sendStatus(400);
     try {
-      const { error: updateError } = await serviceDb.from('integration_mobile_money_collections').update({
-        status, provider_reference: typeof data.lencoReference === 'string' ? data.lencoReference : null,
-        provider_payload: data, completed_at: data.completedAt ?? null, updated_at: new Date().toISOString(),
-      }).eq('organization_id', connection.organization_id).eq('connection_id', connection.id).eq('reference', reference);
-      if (updateError) return res.sendStatus(503);
+      const { data: saved, error: savedError } = await serviceDb.from('integration_mobile_money_collections').select('id,status,amount,currency')
+        .eq('organization_id', connection.organization_id).eq('connection_id', connection.id).eq('reference', reference).maybeSingle();
+      if (savedError) return res.sendStatus(503);
+      // A signed message still has to be about the amount this business asked for.
+      const agrees = !saved || status !== 'successful' || Number(data.amount) === Number(saved.amount) && (data.currency === undefined || data.currency === saved.currency);
+      // A final answer is final: a late or repeated message can't turn a paid request back into a failed one.
+      if (saved && ['pending', 'pay-offline'].includes(saved.status)) {
+        const { error: updateError } = await serviceDb.from('integration_mobile_money_collections').update({
+          status: agrees ? status : 'pending', failure_reason: agrees ? (status === 'failed' ? 'LENCO_COLLECTION_FAILED' : null) : 'LENCO_AMOUNT_MISMATCH',
+          ...(typeof data.lencoReference === 'string' ? { provider_reference: data.lencoReference } : {}),
+          provider_payload: data, completed_at: agrees && ['successful', 'failed'].includes(status) ? data.completedAt ?? new Date().toISOString() : null, updated_at: new Date().toISOString(),
+        }).eq('organization_id', connection.organization_id).eq('connection_id', connection.id).eq('reference', reference).in('status', ['pending', 'pay-offline']);
+        if (updateError) return res.sendStatus(503);
+      }
+      if (saved && agrees && ['successful', 'failed'].includes(status)) {
+        await postProviderCollection(serviceDb, { organizationId: connection.organization_id, connectionId: connection.id, reference, environment: 'production' });
+      }
       await receiveIntegrationEvent(serviceDb, {
         organizationId: connection.organization_id, connectorKey: connection.connector_key,
         sourceEventId: typeof data.lencoReference === 'string' ? data.lencoReference + ':' + body.event : reference + ':' + body.event,

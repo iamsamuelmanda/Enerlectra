@@ -3,13 +3,14 @@ import type {SupabaseClient} from '@supabase/supabase-js';
 import type {EllieEvidence,EllieNativeCoverage} from 'enerlectra-core/domain/intelligence/ellie-context.js';
 import {equipmentConnectionsEnabled} from '../../services/equipment/index.js';
 import {monitoringAlertNextStep, monitoringAlertOutcomeMeaning} from '../../services/monitoringAlertGuidance.js';
+import {paymentFindings} from '../../services/paymentFindings.js';
 import {NATIVE_RECORD_DOMAINS} from '../../services/nativeRecordDomains.js';
 
 type Source={key:string;capability:string;table:string;permission:string;fields:readonly string[];equipment?:boolean};
 const sources:Source[]=[
  ...Object.entries(NATIVE_RECORD_DOMAINS).map(([key,value])=>({key,capability:key,table:value.table,permission:value.read,fields:value.fields})),
  {key:'CONTRACT_PAYMENT_TERMS',capability:'CONTRACT_MANAGEMENT',table:'contract_payment_terms',permission:'organization.manage',fields:[]},
- {key:'COLLECTIONS',capability:'COLLECTIONS',table:'collection_obligations',permission:'organization.manage',fields:['customerId']},
+ {key:'COLLECTIONS',capability:'COLLECTIONS',table:'collection_obligations',permission:'payments.manage',fields:['customerId']},
  {key:'COMMISSIONING_EQUIPMENT',capability:'COMMISSIONING',table:'asset_commissioning_records',permission:'site.read',fields:['assetId'],equipment:true},
 ];
 const sampleLimit=10;
@@ -85,7 +86,7 @@ export function scopeNativeEvidence(evidence:readonly EllieEvidence[],organizati
   if(['CUSTOMER_SUPPORT','WARRANTY'].includes(source.key)&&permissions.includes('site.read')&&enabled.includes('FIELD_SERVICE')){safe.relatedVisits=serviceVisits(metadata.relatedVisits,permissions.includes('work.read'));safe.visitSampleLimit=5;safe.visitSampleComplete=false;safe.visitInterpretation='A recorded visit outcome is not case resolution, warranty approval or independent verification. Visit history is a partial sample; other visits may exist.';}
   if(source.key==='MAINTENANCE'&&permissions.includes('work.read')){safe.maintenanceWork=maintenanceWork(metadata.maintenanceWork);safe.maintenanceWorkSampleLimit=5;safe.maintenanceWorkSampleComplete=false;safe.maintenanceWorkInterpretation='Plan completion and Work completion are separate recorded states. Planned dates retain overdue work. Legacy task deadlines may differ. This is a partial history sample, not an execution receipt.';}
   if(source.key==='FIELD_SERVICE'){if(permissions.includes('work.read')){safe.assignedActorId=assignmentActor(metadata.assignedActorId);safe.assignmentInterpretation=assignmentMeaning;}safe.serviceReport=visitReport(metadata.serviceReport);safe.completedReportId=metadata.completedReportId??null;}
-  if(source.key==='PAYMENT_RECONCILIATION'){for(const key of ['transactionAmount','settlementAmount','currency'])safe[key]=metadata[key];}
+  if(source.key==='PAYMENT_RECONCILIATION'){for(const key of ['transactionAmount','settlementAmount','currency','confirmedByProvider','findings'])safe[key]=metadata[key];safe.paymentInterpretation='Only confirmedByProvider or a matched statement shows that a customer paid. A message, a screenshot or a staff note does not. Findings are possible problems with a suggested next step; a person with payment access decides and records it. Never say a payment succeeded, settled or was refunded unless this record says so.';}
   const resourceId=[safe.assetId,safe.siteId,safe.customerId,safe.recordId].find(value=>typeof value==='string'&&value.length>0) as string;
   return [{id:item.id,type:expectedType,summary:typeof item.summary==='string'?item.summary.slice(0,1000):undefined,occurredAt:item.occurredAt,resourceId,
    provenance:{source:'NATIVE_DOMAIN_RECORD',table:source.table,recordId:metadata.recordId,scope:'CURRENT_RECORDED_STATE',notAnExecutionReceipt:true},metadata:safe}];
@@ -125,7 +126,7 @@ export async function loadNativeOperationalEvidence(db:SupabaseClient,organizati
   if(state!=='VISIBLE')return unavailable(state);
   try{
    const links=['customerId','siteId','assetId'].filter(key=>source.fields.includes(key)).map(key=>key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase()));
-   const finance=source.key==='CONTRACT_PAYMENT_TERMS'?',amount_due,currency,contract_id,collection_obligation_id':source.key==='COLLECTIONS'?',amount_due,amount_allocated,currency':source.key==='PAYMENT_RECONCILIATION'?',transaction_amount,settlement_amount,currency':'';
+   const finance=source.key==='CONTRACT_PAYMENT_TERMS'?',amount_due,currency,contract_id,collection_obligation_id':source.key==='COLLECTIONS'?',amount_due,amount_allocated,currency':source.key==='PAYMENT_RECONCILIATION'?',transaction_amount,settlement_amount,currency,details,collection_allocation_id':'';
    const connected=source.key==='MONITORING'&&equipmentConnectionsEnabled(organizationId);
    const columns=source.equipment
     ?'id,organization_id,asset_id,commissioning_run_id,acceptance_id,recorded_at,run:commissioning_runs!inner(status,title,site_id),equipment:assets!asset_commissioning_records_asset_fk(asset_type,manufacturer,model,serial_number,status,site_id),corrections:asset_commissioning_corrections(id,action,reason,revision,recorded_at)'
@@ -183,7 +184,7 @@ export async function loadNativeOperationalEvidence(db:SupabaseClient,organizati
       ...(['CUSTOMER_SUPPORT','WARRANTY'].includes(source.key)&&permissions.includes('site.read')&&enabled.includes('FIELD_SERVICE')?{relatedVisits:serviceVisits((visits.data??[]).filter((link:any)=>link.source_record_id===row.id).map((link:any)=>({id:link.visit.id,status:link.visit.status,scheduledStart:link.visit.scheduled_start,recordedOutcome:link.visit.outcome,assignedActorId:link.visit.assigned_to})),permissions.includes('work.read'))}:{}),
       ...(source.key==='CONTRACT_PAYMENT_TERMS'?{amountDue:amount(row.amount_due),currency:row.currency,contractId:row.contract_id,collectionObligationId:enabled.includes('COLLECTIONS')?row.collection_obligation_id:undefined}:{}),
       ...(source.key==='COLLECTIONS'?{amountDue:amount(row.amount_due),amountAllocated:amount(row.amount_allocated),currency:row.currency}:{}),
-      ...(source.key==='PAYMENT_RECONCILIATION'?{transactionAmount:amount(row.transaction_amount),settlementAmount:amount(row.settlement_amount),currency:row.currency}:{}),
+      ...(source.key==='PAYMENT_RECONCILIATION'?{transactionAmount:amount(row.transaction_amount),settlementAmount:amount(row.settlement_amount),currency:row.currency,confirmedByProvider:Boolean(row.details?.providerConfirmation)&&row.details.providerConfirmation.testMoney!==true,findings:paymentFindings(row,data??[])}:{}),
      }};
    });
    return {evidence,coverage:{sourceKey:source.key,capabilityKey:source.capability,visibility:'VISIBLE',totalRecords:typeof count==='number'?count:null,sampledRecords:evidence.length,sampleLimit,truncated:typeof count==='number'?count>evidence.length:evidence.length>=sampleLimit} as EllieNativeCoverage};
