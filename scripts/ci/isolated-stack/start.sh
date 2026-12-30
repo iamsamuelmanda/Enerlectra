@@ -46,10 +46,11 @@ case "$fault" in
   *) echo "Unknown fault $fault" >&2; exit 1 ;;
 esac
 
-( umask 077; node -e '
-  const line = require("fs").readFileSync(process.argv[1], "utf8").split("\n").find(l => l.startsWith("{") && l.includes("\"API_URL\""));
-  const s = JSON.parse(line);
+# Ask for a fixed format: what "start" prints differs between machines.
+( umask 077; "$here/node_modules/.bin/supabase" status -o json 2>/dev/null | node -e '
+  const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
   if (s.API_URL !== "http://127.0.0.1:54321") throw new Error("Unexpected address for the test database.");
+  if (!s.PUBLISHABLE_KEY || !s.SECRET_KEY) throw new Error("The test database gave no local keys.");
   process.stdout.write(`SUPABASE_TEST_ANON_KEY=${s.PUBLISHABLE_KEY}\nSUPABASE_TEST_SERVICE_ROLE_KEY=${s.SECRET_KEY}\n`);
-' "$work/start.log" > "$keys" )
+' > "$keys" )
 echo "Throwaway test database ready: $applied migrations, no data, fault: $fault."
