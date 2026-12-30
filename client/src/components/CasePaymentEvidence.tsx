@@ -1,13 +1,14 @@
 import { plainMoney, plainTime } from '@/lib/calendar-days';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import AskForPayment from './AskForPayment';
 import { ApiRequestError, apiGet, apiPost } from '@/lib/api';
 
 type Balance = { id:string; title:string; currency:string; paid:number; remaining:number };
 type Payment = {
   id: string; amount: number; currency: string; paidAt: string | null; reference: string | null;
   recordedByStaff: boolean; paymentStatus: string | null; reconciliationStatus: string; tokenStatus: string; applied: boolean; corrected:boolean; balance: Balance | null;
-  receipts?: Receipt[];
+  receipts?: Receipt[]; confirmedByProvider?: boolean; testMoney?: boolean;
 };
 type Receipt = { channel: 'WHATSAPP_BUSINESS' | 'STAFF_SHARE'; at: string; status: string | null };
 type ReceiptContact = { id: string; name: string | null; windowEndsAt: string | null };
@@ -18,13 +19,13 @@ const receiptLine = (receipt: Receipt) => receipt.channel === 'WHATSAPP_BUSINESS
   ? 'Receipt sent from your business WhatsApp · ' + (SENT[receipt.status ?? 'UNKNOWN'] ?? receipt.status ?? 'Not confirmed yet')
   : 'Receipt shared from a staff phone · Enerlectra can’t confirm it arrived';
 const states: Record<string, string> = { NOT_TRACKED:'Not recorded', PENDING:'Pending', DELIVERED:'Delivered', FAILED:'Not delivered' };
-const paymentState = (payment: Payment) => payment.paymentStatus === 'REVERSED' ? 'Reversal reported' :
+const paymentState = (payment: Payment) => payment.testMoney && payment.paymentStatus !== 'REVERSED' ? 'Test payment, no real money' : payment.paymentStatus === 'REVERSED' ? 'Reversal reported' :
   payment.paymentStatus === 'CONFIRMED' && ['MATCHED','PARTIALLY_MATCHED','RESOLVED'].includes(payment.reconciliationStatus) ?
-    'Verified against an imported merchant statement' : payment.recordedByStaff ? 'Recorded by staff' : 'Payment check';
+    'Verified against an imported merchant statement' : payment.confirmedByProvider ? 'Confirmed by your payment provider' : payment.recordedByStaff ? 'Recorded by staff' : 'Payment check';
 const money = (payment: Payment) => payment.currency + ' ' + plainMoney(Number(payment.amount));
 const when = (iso: string | null) => iso ? plainTime(iso) : '';
 
-export default function CasePaymentEvidence({ caseId, source='support', receivePath }: { caseId: string; source?:'support'|'customer'|'invoice'; receivePath?:string }) {
+export default function CasePaymentEvidence({ caseId, source='support', receivePath, obligationId, onChanged }: { caseId: string; source?:'support'|'customer'|'invoice'; receivePath?:string; obligationId?:string; onChanged?:()=>void }) {
   const paths={support:'customer-support/records',customer:'customers',invoice:'invoices'};
   const path='/capability-operations/'+paths[source]+'/'+encodeURIComponent(caseId)+'/payments';
   const [evidence,setEvidence] = useState<Evidence | null>(null);
@@ -124,7 +125,7 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
             payment.tokenStatus==='DELIVERED'?'Payment applied to the balance.':'Payment applied. Check token delivery separately.'}</p>
         {evidence.canMarkTokenPending && payment.tokenStatus==='NOT_TRACKED' && payment.paymentStatus!=='REVERSED' &&
           <button type="button" className="button button-light" disabled={busy} onClick={()=>void markTokenPending(payment)}>Mark token as pending</button>}
-        {payment.recordedByStaff && payment.paymentStatus!=='REVERSED' && evidence.businessName &&
+        {(payment.recordedByStaff || payment.confirmedByProvider) && !payment.testMoney && payment.paymentStatus!=='REVERSED' && evidence.businessName &&
           <button type="button" className="button button-light" onClick={()=>acknowledgement(payment)}>Prepare payment acknowledgement</button>}
       </li>)}</ul>}
     {ack && <div className="form-stack">
@@ -136,6 +137,7 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
       <button type="button" className="button button-light" onClick={()=>void share()}>Share from this phone instead (not tracked)</button>
     </div>}
     {/* Finance records money against the balance itself. Everyone else leaves a note for finance to check. */}
+    {receivePath && obligationId && <AskForPayment obligationId={obligationId} onChanged={()=>{void load();onChanged?.();}}/>}
     {receivePath && !open && <Link className="button button-dark" to={receivePath}>Record a payment</Link>}
     {evidence.canRecord && !receivePath && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Tell finance about a payment</button>}
     {open && <form className="form-stack" onSubmit={event=>void submit(event)}>

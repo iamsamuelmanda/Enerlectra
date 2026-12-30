@@ -5,7 +5,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import { savePaymentReconciliationReview, type PaymentReconciliationReview as Review } from '@/lib/operational-api';
 
-type Props={id:string;status:string;transactionReference?:unknown;transactionAmount?:unknown;currency?:unknown;settlementReference?:unknown;settlementAmount?:unknown;details?:unknown;recordEvidence?:unknown;outcome?:string|null;providerReviewCue?:boolean;paygOpsEligible?:boolean;canWrite:boolean;onChanged:()=>void};
+type PaymentFinding={code:string;finding:string;recommendation:string};
+type Props={id:string;status:string;transactionReference?:unknown;transactionAmount?:unknown;currency?:unknown;settlementReference?:unknown;settlementAmount?:unknown;feeAmount?:unknown;findings?:PaymentFinding[];details?:unknown;recordEvidence?:unknown;outcome?:string|null;providerReviewCue?:boolean;paygOpsEligible?:boolean;canWrite:boolean;onChanged:()=>void};
 const resultLabels:Record<Review['decision'],string>={MATCHED:'Amount and currency match',PARTIALLY_MATCHED:'Part of the amount matched',UNMATCHED:'No settlement record found',DISPUTED:'Details do not agree'};
 const text=(value:unknown)=>typeof value==='string'?value.trim():'';
 function money(currency:unknown,amount:unknown){
@@ -17,7 +18,7 @@ function references(evidence:unknown){return Array.isArray(evidence)?[...new Set
  return reference?[reference]:[];
  }))]:[];}
 
-export default function PaymentReconciliationReview({id,status,transactionReference,transactionAmount,currency,settlementReference,settlementAmount,details,recordEvidence,outcome,providerReviewCue,paygOpsEligible,canWrite,onChanged}:Props){
+export default function PaymentReconciliationReview({id,status,transactionReference,transactionAmount,currency,settlementReference,settlementAmount,feeAmount,findings=[],details,recordEvidence,outcome,providerReviewCue,paygOpsEligible,canWrite,onChanged}:Props){
  const saved=details&&typeof details==='object'?details as Record<string,unknown>:{};
  const history=useMemo(()=>Array.isArray(saved.reconciliationReviews)?saved.reconciliationReviews as Review[]:[],[saved.reconciliationReviews]);
  const latest=history[history.length-1];
@@ -29,18 +30,21 @@ export default function PaymentReconciliationReview({id,status,transactionRefere
  // A payment noted by staff without a reference carries an internal code, which nobody should see or send.
  const paymentReference=/^staff:/.test(text(transactionReference))?'':text(transactionReference);
  const transaction=money(currency,transactionAmount);
- const settlement=money(latest?.settlementCurrency,settlementAmount);
+ const settlement=money(latest?.settlementCurrency??currency,settlementAmount);
  const result=status==='RESOLVED'?'Resolved':resultLabels[status as Review['decision']]||'Awaiting review';
- const [decision,setDecision]=useState<Review['decision'] | ''>(''),[reference,setReference]=useState(String(settlementReference||'')),[amount,setAmount]=useState(settlementAmount===null||settlementAmount===undefined?'':String(settlementAmount)),[settlementCurrency,setSettlementCurrency]=useState(String(currency||'')),[note,setNote]=useState(''),[evidence,setEvidence]=useState(''),[busy,setBusy]=useState(false);
+ const [decision,setDecision]=useState<Review['decision'] | ''>(''),[reference,setReference]=useState(String(settlementReference||'')),[amount,setAmount]=useState(settlementAmount===null||settlementAmount===undefined?'':String(settlementAmount)),[settlementCurrency,setSettlementCurrency]=useState(String(currency||'')),[fee,setFee]=useState(Number(feeAmount)>0?String(feeAmount):''),[note,setNote]=useState(''),[evidence,setEvidence]=useState(''),[busy,setBusy]=useState(false);
  const decisions=Object.keys(resultLabels) as Review['decision'][];
  const locked=status==='RESOLVED',needsSettlement=decision!==''&&decision!=='UNMATCHED';
  // A match means the statement shows this same amount, so nobody types it again.
+ const confirmation=saved.providerConfirmation&&typeof saved.providerConfirmation==='object'?saved.providerConfirmation as {testMoney?:boolean;confirmedAt?:string}:null;
+ const savedFee=Number(feeAmount)>0?Number(feeAmount):0;
  const choose=(next:Review['decision'] | '')=>{setDecision(next);if(next==='MATCHED'&&!amount&&Number(transactionAmount)>0)setAmount(String(transactionAmount));};
- const submit=async(event:FormEvent)=>{event.preventDefault();if(!decision||!note.trim()||!evidence.trim()||(needsSettlement&&(!reference.trim()||!amount||!settlementCurrency.trim())))return;setBusy(true);try{await savePaymentReconciliationReview(id,{decision,...(needsSettlement?{settlementReference:reference.trim(),settlementAmount:Number(amount),currency:settlementCurrency.trim()}:{}),note:note.trim(),evidenceReference:evidence.trim()});toast.success('Payment review saved.');setNote('');setEvidence('');onChanged();}catch(error){toast.error(error instanceof Error?error.message:'Could not save the payment review.');}finally{setBusy(false);}};
+ const submit=async(event:FormEvent)=>{event.preventDefault();if(!decision||!note.trim()||!evidence.trim()||(needsSettlement&&(!reference.trim()||!amount||!settlementCurrency.trim())))return;setBusy(true);try{await savePaymentReconciliationReview(id,{decision,...(needsSettlement?{settlementReference:reference.trim(),settlementAmount:Number(amount),...(fee||savedFee?{feeAmount:Number(fee||0)}:{}),currency:settlementCurrency.trim()}:{}),note:note.trim(),evidenceReference:evidence.trim()});toast.success('Payment review saved.');setNote('');setEvidence('');onChanged();}catch(error){toast.error(error instanceof Error?error.message:'Could not save the payment review.');}finally{setBusy(false);}};
  return <section className="panel form-stack" aria-label="Payment reconciliation">
   <div><h4>Payment check result: {result}</h4>
-   <p className="muted">{latest?'Your team recorded this review. It does not confirm settlement automatically.':'This check has no team-recorded settlement review.'}</p>
+   <p className="muted">{latest?'Your team recorded this review. It does not confirm settlement automatically.':csv&&settlement?'Matched from your imported statement.':'This check has no team-recorded settlement review.'}</p>
   </div>
+  {confirmation&&<p className="notice">{confirmation.testMoney?'Test payment. Your provider’s test account reported it as paid, and no real money moved.':'Your provider confirmed the customer paid'+(confirmation.confirmedAt?' on '+new Date(confirmation.confirmedAt).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'')+'.'}{!confirmation.testMoney&&!settlement?' The settlement to your account is still to be matched.':''}</p>}
   {latest&&<div><h4>Latest team review</h4>
    <p>{resultLabels[latest.decision]||'Review recorded'} · {new Date(latest.recordedAt).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p>
    {text(latest.evidenceReference)&&<p><b>Evidence:</b> {latest.evidenceReference}</p>}
@@ -59,20 +63,24 @@ export default function PaymentReconciliationReview({id,status,transactionRefere
    <div><dt className="text-xs font-medium text-slate-500">Difference</dt><dd className="mt-0.5 font-semibold">{(() => {
      const tx = Number(transactionAmount), st = Number(settlementAmount);
      if (!Number.isFinite(tx) || settlementAmount === null || settlementAmount === undefined || settlementAmount === '' || !Number.isFinite(st)) return 'Awaiting amount';
-     const diff = Math.round((st - tx) * 100) / 100;
+     const diff = Math.round((st + savedFee - tx) * 100) / 100;
+     if (diff === 0 && savedFee > 0) return <span className="text-emerald-700">Matches after the {money(currency, savedFee)} fee</span>;
      if (diff === 0) return <span className="text-emerald-700">Exact match</span>;
      return <span className={diff < 0 ? 'text-amber-700' : 'text-slate-800'}>{money(currency, Math.abs(diff))} {diff < 0 ? 'short' : 'over'}</span>;
    })()}</dd><dd className="text-xs text-slate-600">{csv&&text(csv.fileName)?`${text(csv.fileName)}${typeof csv.rowNumber==='number'?' · Row '+csv.rowNumber:''}`:'Manual check'}</dd></div>
   </dl>
+  {!locked&&findings.length>0&&<section className="form-stack" aria-label="What Ellie noticed"><h4>What Ellie noticed</h4>{findings.map(item=><div key={item.code}><p><b>{item.finding}</b></p><p>{item.recommendation}</p></div>)}<p className="muted">Nothing changes until someone on your team records it.</p></section>}
   {!locked && (() => {
     const tx = Number(transactionAmount), st = Number(settlementAmount);
     const hasSettlement = settlementAmount !== null && settlementAmount !== undefined && settlementAmount !== '' && Number.isFinite(st);
-    const diff = Number.isFinite(tx) && hasSettlement ? Math.round((st - tx) * 100) / 100 : null;
+    const diff = Number.isFinite(tx) && hasSettlement ? Math.round((st + savedFee - tx) * 100) / 100 : null;
+    // A provider confirmed it, so the customer has nothing to prove. The findings below say what to check.
+    if (confirmation || findings.length > 0) return null;
     const suggestedDecision: Review['decision'] = diff === 0 ? 'MATCHED' : diff !== null && diff < 0 ? 'PARTIALLY_MATCHED' : diff !== null && diff > 0 ? 'DISPUTED' : 'UNMATCHED';
     const summary = diff === 0
-      ? `The transaction and settlement both equal ${money(currency, tx)}. Verify reference ${text(settlementReference) || paymentReference || 'on your statement'}, then confirm as matched.`
+      ? `The settlement${savedFee > 0 ? ' and the ' + money(currency, savedFee) + ' fee add up to' : ' equals'} the ${money(currency, tx)} payment. Verify reference ${text(settlementReference) || paymentReference || 'on your statement'}, then confirm as matched.`
       : diff !== null && diff < 0
-        ? `Settlement is ${money(currency, Math.abs(diff))} short of ${money(currency, tx)}. This is often a mobile-money fee or partial transfer. Confirm the bank statement before recording it.`
+        ? `Settlement is ${money(currency, Math.abs(diff))} short of ${money(currency, tx)}. This is often the provider’s fee. If your statement shows one, enter it below.`
         : diff !== null && diff > 0
           ? `Settlement is ${money(currency, Math.abs(diff))} higher than the transaction. Check whether the customer paid two invoices together.`
           : 'No settlement amount is recorded yet. Search your Airtel Money, MTN, or bank statement by reference before marking unmatched.';
@@ -97,6 +105,6 @@ export default function PaymentReconciliationReview({id,status,transactionRefere
   })()}
   {recordNote&&recordNote!==finalNote&&!history.some(item=>text(item.note)===recordNote)&&<p><b>Notes:</b> {recordNote}</p>}
   {older.length>0&&<details><summary>Earlier reviews ({older.length})</summary><ol>{older.map(item=><li key={item.id}><b>{resultLabels[item.decision]||'Review recorded'}</b><p>{new Date(item.recordedAt).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})} · {money(item.transactionCurrency,item.transactionAmount)}{item.settlementAmount!==null? ' compared with '+money(item.settlementCurrency,item.settlementAmount):''}</p>{text(item.settlementReference)&&<p>Settlement reference: {item.settlementReference}</p>}{text(item.evidenceReference)&&<p>Evidence: {item.evidenceReference}</p>}{text(item.note)&&<p>{item.note}</p>}</li>)}</ol></details>}
-  {canWrite&&!locked?<form className="form-stack" onSubmit={event=>void submit(event)}><label className="field-wrap"><span className="field-label">What does your statement show?</span><select className="field" value={decision} onChange={event=>choose(event.target.value as Review['decision'] | '')}><option value="">Choose what you found</option>{decisions.map(result=><option key={result} value={result}>{resultLabels[result]}</option>)}</select></label>{needsSettlement&&<><div className="two-fields"><label className="field-wrap"><span className="field-label">Bank or provider reference *</span><input className="field" maxLength={160} required value={reference} onChange={event=>setReference(event.target.value)}/></label><label className="field-wrap"><span className="field-label">Amount received *</span><input className="field" type="number" min="0.01" step="0.01" required value={amount} onChange={event=>setAmount(event.target.value)}/></label></div><label className="field-wrap"><span className="field-label">Currency received *</span><input className="field" maxLength={3} minLength={3} required value={settlementCurrency} onChange={event=>setSettlementCurrency(event.target.value.toUpperCase())}/></label></>}{decision&&<><label className="field-wrap"><span className="field-label">Review note *</span><textarea className="field" rows={2} maxLength={2000} required value={note} onChange={event=>setNote(event.target.value)}/></label><label className="field-wrap"><span className="field-label">Where did you check? *</span><input className="field" maxLength={300} required value={evidence} onChange={event=>setEvidence(event.target.value)} placeholder="For example, a bank statement line or a receipt"/></label></>}<button className="button button-dark" disabled={busy||!decision||!note.trim()||!evidence.trim()||(needsSettlement&&(!reference.trim()||!amount||!settlementCurrency.trim()))}>{busy?'Saving…':'Save payment review'}</button></form>:<p className="muted">{locked?'This payment check is resolved.':'You do not have access to update this payment check.'}</p>}
+  {canWrite&&!locked?<form className="form-stack" onSubmit={event=>void submit(event)}><label className="field-wrap"><span className="field-label">What does your statement show?</span><select className="field" value={decision} onChange={event=>choose(event.target.value as Review['decision'] | '')}><option value="">Choose what you found</option>{decisions.map(result=><option key={result} value={result}>{resultLabels[result]}</option>)}</select></label>{needsSettlement&&<><div className="two-fields"><label className="field-wrap"><span className="field-label">Bank or provider reference *</span><input className="field" maxLength={160} required value={reference} onChange={event=>setReference(event.target.value)}/></label><label className="field-wrap"><span className="field-label">Amount received *</span><input className="field" type="number" min="0.01" step="0.01" required value={amount} onChange={event=>{setAmount(event.target.value);}}/></label></div><label className="field-wrap"><span className="field-label">Provider’s fee, if any</span><input className="field" type="number" min="0" step="0.01" value={fee} onChange={event=>setFee(event.target.value)}/></label><label className="field-wrap"><span className="field-label">Currency received *</span><input className="field" maxLength={3} minLength={3} required value={settlementCurrency} onChange={event=>setSettlementCurrency(event.target.value.toUpperCase())}/></label></>}{decision&&<><label className="field-wrap"><span className="field-label">Review note *</span><textarea className="field" rows={2} maxLength={2000} required value={note} onChange={event=>setNote(event.target.value)}/></label><label className="field-wrap"><span className="field-label">Where did you check? *</span><input className="field" maxLength={300} required value={evidence} onChange={event=>setEvidence(event.target.value)} placeholder="For example, a bank statement line or a receipt"/></label></>}<button className="button button-dark" disabled={busy||!decision||!note.trim()||!evidence.trim()||(needsSettlement&&(!reference.trim()||!amount||!settlementCurrency.trim()))}>{busy?'Saving…':'Save payment review'}</button></form>:<p className="muted">{locked?'This payment check is resolved.':'You do not have access to update this payment check.'}</p>}
  </section>;
 }

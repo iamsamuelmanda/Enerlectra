@@ -66,6 +66,7 @@ import { startEquipmentChecker } from './services/equipment/checker.js';
 import { createIntegrationConnectionsRouter } from './routes/integrationConnections.js';
 import { createConnectedAppsRouter } from './routes/connectedApps.js';
 import { createPawapayConnectionsRouter } from './routes/pawapayConnections.js';
+import { startPaymentWatch } from './services/providerPayments.js';
 import { createPawapayIngressRouter } from './routes/pawapayIngress.js';
 import { createMarketSourcingIngressRouter } from './routes/marketSourcingIngress.js';
 import { createMarketDemandIngressRouter } from './routes/marketDemandIngress.js';
@@ -597,6 +598,10 @@ void stopEquipmentChecker;
 const stopPaygoTokenWatch = process.env.NODE_ENV === 'test' ? undefined
   : startPaygoTokenWatch(supabase, (error) => logger.error({ err: error }, 'PAYGo token watch failed'));
 void stopPaygoTokenWatch;
+// Payments: ask providers about requests whose notification never arrived, and finish recording any answer.
+const stopPaymentWatch = process.env.NODE_ENV === 'test' ? undefined
+  : startPaymentWatch(supabase, (error) => logger.error({ err: error }, 'Payment watch failed'));
+void stopPaymentWatch;
 // Webhook relay: notifications kept at Cloudflare while this server was unavailable are run
 // through this server's own notification routes (see services/webhookRelayDrain.ts).
 const webhookRelayDrain = process.env.NODE_ENV === 'test' ? { nudge: () => undefined, stop: async () => undefined }

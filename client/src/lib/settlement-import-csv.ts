@@ -10,11 +10,12 @@ export type SettlementImportRow = {
   currency: string;
   settlementReference?: string;
   settlementAmount?: string;
+  feeAmount?: string;
   title?: string;
 };
 
 const requiredColumns = ['provider_transaction_reference', 'transaction_amount', 'currency'];
-const optionalColumns = ['provider_key', 'settlement_reference', 'settlement_amount', 'title', 'merchant_reference', 'transaction_status'];
+const optionalColumns = ['provider_key', 'settlement_reference', 'settlement_amount', 'title', 'merchant_reference', 'transaction_status', 'fee_amount'];
 
 export function parseSettlementImportCsv(source: string): SettlementImportRow[] {
   const rows = parseCustomerCsv(source.replace(/^\uFEFF/, ''));
@@ -36,6 +37,8 @@ export function parseSettlementImportCsv(source: string): SettlementImportRow[] 
     if (!money.test(transactionAmount) || Number(transactionAmount) <= 0) throw new Error('Statement row ' + (index + 2) + ' must have a positive amount with at most two decimal places.');
     if (!/^[A-Za-z]{3}$/.test(value('currency'))) throw new Error('Statement row ' + (index + 2) + ' must have a three-letter currency code.');
     if (settlementAmount && (!money.test(settlementAmount) || Number(settlementAmount) < 0)) throw new Error('Statement row ' + (index + 2) + ' has an invalid settlement amount.');
+    const feeAmount = value('fee_amount');
+    if (feeAmount && !money.test(feeAmount)) throw new Error('Statement row ' + (index + 2) + ' has an invalid fee.');
     if (Number(settlementAmount) > 0 && !value('settlement_reference')) throw new Error('Statement row ' + (index + 2) + ' needs a settlement reference when an amount is provided.');
     const merchantReference = value('merchant_reference');
     const transactionStatus = value('transaction_status').toUpperCase();
@@ -51,6 +54,7 @@ export function parseSettlementImportCsv(source: string): SettlementImportRow[] 
       ...(value('provider_key') ? { providerKey: value('provider_key') } : {}),
       ...(value('settlement_reference') ? { settlementReference: value('settlement_reference') } : {}),
       ...(settlementAmount ? { settlementAmount } : {}),
+      ...(feeAmount ? { feeAmount } : {}),
       ...(value('title') ? { title: value('title') } : {}),
     };
   });
@@ -64,6 +68,8 @@ const statementColumns = {
   moneyOut: ['debit', 'debits', 'debit amount', 'dr', 'withdrawal', 'withdrawals', 'withdrawn', 'paid out', 'money out'],
   amount: ['amount', 'transaction amount', 'value', 'amount zmw'],
   direction: ['dr cr', 'cr dr', 'debit credit', 'credit debit', 'type', 'transaction type', 'direction'],
+  fee: ['fee', 'fees', 'charge', 'charges', 'transaction fee', 'provider fee', 'commission'],
+  settled: ['net amount', 'net', 'settled amount', 'amount settled', 'settlement amount'],
   currency: ['currency', 'ccy'],
   status: ['status', 'transaction status'],
   title: ['description', 'narration', 'details', 'narrative', 'particulars', 'transaction details', 'from', 'payer', 'customer name'],
@@ -92,18 +98,29 @@ export function readStatement(source: string, currency: string, sourceRows: numb
     const written = cell(moneyIn >= 0 ? moneyIn : amount);
     const number = Number(written.replace(/[A-Za-z,\s+]/g, '').replace(/^\((.*)\)$/, '-$1') || 0);
     if (written && !Number.isFinite(number)) throw new Error('Row ' + row + ': “' + written.slice(0, 30) + '” is not an amount.');
+    const reversed = number !== 0 && /revers/i.test(cell(at('status'))) && Boolean(cell(reference));
     const direction = cell(at('direction')).toLowerCase();
     const isOut = number < 0 || /\bdr$/i.test(written) || /^(dr|d|debit|withdrawal|payment out|sent)$/.test(direction) ||
       (number === 0 && moneyOut >= 0 && /[1-9]/.test(cell(moneyOut)));
-    if (isOut) { result.moneyOut++; return; }
+    if (isOut && !reversed) { result.moneyOut++; return; }
     if (number === 0) return; // Opening balances, totals and blank lines.
-    if (/fail|revers|pending|cancel|declin|reject/i.test(cell(at('status')))) { result.notCompleted++; return; }
+    if (!reversed && /fail|revers|pending|cancel|declin|reject/i.test(cell(at('status')))) { result.notCompleted++; return; }
     if (!cell(reference)) { result.noReference++; return; }
     if (Math.abs(number * 100 - Math.round(number * 100)) > 1e-6) throw new Error('Row ' + row + ': the amount has more than two decimals.');
     const rowCurrency = (cell(at('currency')) || currency).toUpperCase();
     if (!/^[A-Z]{3}$/.test(rowCurrency)) throw new Error('Row ' + row + ': use a three-letter currency such as ZMW.');
     const title = cell(at('title')).slice(0, 250);
-    result.rows.push({ providerTransactionReference: cell(reference).slice(0, 160), transactionAmount: number.toFixed(2), currency: rowCurrency, ...(title ? { title } : {}) });
+    const extra = (key: 'fee' | 'settled') => {
+      const value = cell(at(key)).replace(/[A-Za-z,\s+]/g, '').replace(/^-/, '');
+      if (value && !/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error('Row ' + row + ': “' + cell(at(key)).slice(0, 30) + '” is not an amount.');
+      return value;
+    };
+    const fee = extra('fee'), settled = extra('settled');
+    result.rows.push({ providerTransactionReference: cell(reference).slice(0, 160), transactionAmount: Math.abs(number).toFixed(2), currency: rowCurrency, ...(title ? { title } : {}),
+      ...(reversed ? { transactionStatus: 'REVERSED' } : {
+        ...(Number(fee) > 0 ? { feeAmount: fee } : {}),
+        ...(Number(settled) > 0 ? { settlementAmount: settled, settlementReference: cell(reference).slice(0, 160) } : {}),
+      }) });
     result.rowNumbers.push(row);
   });
   if (!result.rows.length) throw new Error('No money received was found in this statement.');

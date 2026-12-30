@@ -35,3 +35,14 @@ test('a statement we cannot read says what to add, in plain words', () => {
   assert.throws(() => readStatement('Reference,Amount\nA,1.239\n', 'ZMW'), /more than two decimals/);
   assert.throws(() => readStatement('Reference,Debit,Credit\nA,5,\n', 'ZMW'), /No money received/);
 });
+
+test('an ordinary statement keeps the fee, the settled amount and reversals', () => {
+  const { rows, notCompleted } = readStatement('Transaction ID,Amount,Fee,Net Amount,Status\nA1,200.00,5.00,195.00,Completed\nA2,-200.00,,,Reversed\nA3,50.00,,,Failed\nA4,75.00,0.00,,Completed', 'ZMW');
+  assert.deepEqual(rows, [
+    { providerTransactionReference: 'A1', transactionAmount: '200.00', currency: 'ZMW', feeAmount: '5.00', settlementAmount: '195.00', settlementReference: 'A1' },
+    { providerTransactionReference: 'A2', transactionAmount: '200.00', currency: 'ZMW', transactionStatus: 'REVERSED' },
+    { providerTransactionReference: 'A4', transactionAmount: '75.00', currency: 'ZMW' },
+  ]);
+  assert.equal(notCompleted, 1);
+  assert.throws(() => readStatement('Reference,Amount,Fee\nA1,10,abc1.234', 'ZMW'), /not an amount/);
+});
