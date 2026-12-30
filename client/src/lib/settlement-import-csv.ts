@@ -92,7 +92,18 @@ export function readStatement(source: string, currency: string, sourceRows: numb
   if (moneyIn < 0 && amount < 0) throw new Error('We couldn’t find the money received in this statement. Add a heading such as Amount or Credit.');
 
   const result: Statement = { rows: [], rowNumbers: [], moneyOut: 0, notCompleted: 0, noReference: 0 };
+  // Some providers, such as pawaPay, write each fee on its own line under the payment's reference.
+  // Those lines belong to the payment: they are its fee, never another payment.
+  const isFeeLine = (cells: string[]) => at('direction') >= 0 && /\b(fee|fees|charge|charges|commission)\b/i.test(cells[at('direction')] ?? '');
+  const feeCents = new Map<string, number>();
+  for (const cells of table.slice(1)) {
+    if (!isFeeLine(cells)) continue;
+    const key = (cells[reference] ?? '').trim(), cents = Math.abs(Number((cells[moneyIn >= 0 ? moneyIn : amount] ?? '').replace(/[A-Za-z,\s+]/g, ''))) * 100;
+    if (key && Number.isFinite(cents)) feeCents.set(key, (feeCents.get(key) ?? 0) + Math.round(cents));
+  }
+  const paid = new Set<string>();
   table.slice(1).forEach((cells, index) => {
+    if (isFeeLine(cells)) return;
     const row = sourceRows[index + 1] ?? index + 2;
     const cell = (position: number) => position >= 0 ? (cells[position] ?? '').trim() : '';
     const written = cell(moneyIn >= 0 ? moneyIn : amount);
@@ -100,7 +111,7 @@ export function readStatement(source: string, currency: string, sourceRows: numb
     if (written && !Number.isFinite(number)) throw new Error('Row ' + row + ': “' + written.slice(0, 30) + '” is not an amount.');
     const reversed = number !== 0 && /revers/i.test(cell(at('status'))) && Boolean(cell(reference));
     const direction = cell(at('direction')).toLowerCase();
-    const isOut = number < 0 || /\bdr$/i.test(written) || /^(dr|d|debit|withdrawal|payment out|sent)$/.test(direction) ||
+    const isOut = number < 0 || /\bdr$/i.test(written) || /^(dr|d|debit|withdrawal|payment out|sent|payout|refund)$/.test(direction) ||
       (number === 0 && moneyOut >= 0 && /[1-9]/.test(cell(moneyOut)));
     if (isOut && !reversed) { result.moneyOut++; return; }
     if (number === 0) return; // Opening balances, totals and blank lines.
@@ -115,7 +126,11 @@ export function readStatement(source: string, currency: string, sourceRows: numb
       if (value && !/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error('Row ' + row + ': “' + cell(at(key)).slice(0, 30) + '” is not an amount.');
       return value;
     };
-    const fee = extra('fee'), settled = extra('settled');
+    const key = cell(reference), onItsOwnLine = reversed || paid.has(key) ? 0 : feeCents.get(key) ?? 0;
+    if (!reversed) paid.add(key);
+    const cents = Math.round(Math.abs(number) * 100);
+    const fee = extra('fee') || (onItsOwnLine ? (onItsOwnLine / 100).toFixed(2) : '');
+    const settled = extra('settled') || (onItsOwnLine && onItsOwnLine < cents ? ((cents - onItsOwnLine) / 100).toFixed(2) : '');
     result.rows.push({ providerTransactionReference: cell(reference).slice(0, 160), transactionAmount: Math.abs(number).toFixed(2), currency: rowCurrency, ...(title ? { title } : {}),
       ...(reversed ? { transactionStatus: 'REVERSED' } : {
         ...(Number(fee) > 0 ? { feeAmount: fee } : {}),

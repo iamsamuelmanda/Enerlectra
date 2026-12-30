@@ -187,6 +187,9 @@ test('payments: asked, confirmed, settled, reconciled and receipted once, whiche
       const id = await owe(100), { ref } = await paid(id, 100), [made] = await checks({ collection_obligation_id: id });
       const network = 'ptx-' + ref.slice(0, 8);
       assert.equal((await statement([{ providerTransactionReference: network, transactionAmount: 100, currency: 'ZMW', settlementReference: 'SET-1', settlementAmount: 97 }])).review, 1);
+      const again = settlementAmount => statement([{ providerTransactionReference: network, transactionAmount: 100, currency: 'ZMW', settlementReference: 'SET-1', settlementAmount }]);
+      assert.equal((await again(97)).skipped, 1, 'the same line again changes nothing');
+      assert.equal((await again(90)).review, 1, 'a statement that disagrees is never passed off as a duplicate');
       assert.deepEqual(await findings(made.id), ['SETTLED_SHORT']);
       const review = feeAmount => ({ decision: 'MATCHED', settlementReference: 'SET-1', settlementAmount: 97, feeAmount, currency: 'ZMW', note: 'CI review', evidenceReference: 'CI statement' });
       await as('POST', '/capability-operations/payment-reconciliation/records/' + made.id + '/reconcile', review(2), 422);

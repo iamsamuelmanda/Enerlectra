@@ -1170,6 +1170,11 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   const details=object(match.details)?match.details:{},prior=object(details.statementEvidence)?details.statementEvidence:{};
   if(Number(match.transaction_amount)!==input.transactionAmount||match.currency!==input.currency)return {status:'review',message:'The amount recorded for this reference is different. Nothing was changed.'};
   const reported=String(input.transactionStatus??'CONFIRMED');
+  // The same line again changes nothing. A line that gives a different settlement or fee is not the same line.
+  if(prior.status===reported&&reported==='CONFIRMED'&&typeof prior.settlementAmount==='number'&&(input.settlementAmount!==undefined||input.feeAmount!==undefined)){
+   const said=input.settlementAmount??Math.round((input.transactionAmount-(input.feeAmount??0))*100)/100;
+   if(said!==prior.settlementAmount||(input.feeAmount!==undefined&&input.feeAmount!==prior.feeAmount))return {status:'review',message:'This file says '+input.currency+' '+said.toFixed(2)+' reached your account, but '+prior.settlementAmount.toFixed(2)+' is already recorded from another statement. Nothing was changed. Check both.'};
+  }
   if(prior.status===reported)return {status:'duplicate',message:'This statement status is already recorded for the payment.'};
   if(!['CONFIRMED','REVERSED'].includes(reported)||prior.status==='REVERSED')return {status:'review',message:'This doesn’t agree with what is already recorded. Nothing was changed.'};
   const recordedAt=new Date().toISOString(),reversal=reported==='REVERSED';
