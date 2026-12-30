@@ -289,7 +289,7 @@ jobs:
         if: always()
         run: npx --prefix scripts/ci/isolated-stack --no-install supabase stop --no-backup --workdir "$RUNNER_TEMP/stack" || true
   release-scope:
-    # Does anything since the last release that passed touch the database or sign-in? Any doubt means yes.
+    # Has anything but screens, documents and tests changed since the last release that passed? Any doubt means yes.
     # On a working branch this only tells you what the release will need.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -311,7 +311,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/release-scope.mjs
   authenticated-peekaboo:
-    # The short hosted check, only for releases that touch the database or sign-in, and only after a person approves it.
+    # The short hosted check, for every release that changes more than screens, documents and tests, and only after a person approves it.
     # Only the canonical deployment branch and the explicitly protected, reviewer-gated isolated verification branch may run.
     if: >-
       github.repository == 'iamsamuelmanda/Enerlectra' &&

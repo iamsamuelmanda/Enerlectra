@@ -2,7 +2,7 @@
 # The signed-in tests, on GitHub only, in one of two places.
 #   isolated  every signed-in test, on a throwaway stack on this machine. Runs for every release, holds no
 #             secrets, and refuses every hosted address (test/support/test-database.mjs).
-#   hosted    a short check on the shared Peekaboo project, for releases that touch the database or sign-in:
+#   hosted    a short check on the shared Peekaboo project, for releases that change the server or database:
 #             does it have this release's database, does sign-in work, and are businesses kept apart?
 # Only these two databases may be used; never inherit production credentials.
 set -euo pipefail

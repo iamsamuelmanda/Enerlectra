@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,17 +9,37 @@ import { changesSince, hostedCheckReasons } from '../scripts/ci/release-scope.mj
 import { compareSurfaces, surfaceOf } from '../scripts/ci/database-surface.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const file = (path, lines = '+const x = 1;') => ({ path, lines });
+const file = (path, text = 'const x = 1;') => ({ path, text, lines: '+' + text });
 
-test('a database or sign-in change asks for the hosted check', () => {
-  for (const path of ['supabase/v2/migrations/293_x.sql', 'docs/security/sql/fix.sql', 'server/src/middleware/auth.ts', 'server/src/platform/tenant/resolver.ts',
-    'server/src/routes/onboarding.ts', 'client/src/pages/SignIn.tsx', '.github/workflows/candidate-ci.yml', 'scripts/ci/release-verdict.sh', 'test/support/test-database.mjs']) {
+test('a change to sign-in, tenant access or approval permissions asks for the hosted check', () => {
+  // The three routes a review found missing from an earlier list of files, and others like them.
+  for (const path of ['server/src/routes/organizationContext.ts', 'server/src/routes/organizationSecurity.ts', 'server/src/routes/agentApprovals.ts',
+    'server/src/middleware/auth.ts', 'server/src/platform/tenant/resolver.ts', 'server/src/routes/onboarding.ts', 'server/src/routes/organizationMembers.ts',
+    'server/src/services/agentRuntimeAuthorization.ts', 'server/src/services/agentApprovalAvailability.ts', 'server/src/services/smallTeamSignoff.ts', 'server/src/index.ts',
+    'client/src/pages/SignIn.tsx', 'client/src/lib/supabase.ts', 'client/src/components/ProtectedRoute.tsx', 'client/src/components/OrganizationApprovalsSettings.tsx',
+    'supabase/v2/migrations/293_x.sql', 'docs/security/sql/fix.sql', 'package-lock.json', 'render.yaml',
+    '.github/workflows/candidate-ci.yml', 'scripts/ci/release-scope.mjs', 'scripts/ci/release-verdict.sh', 'test/support/test-database.mjs',
+    'test/migration-203-tenant-access-hardening.live.test.mjs']) {
+    assert.ok(existsSync(join(root, path)) || path.includes('293_x') || path.includes('fix.sql'), path + ' has moved: check the rule still covers it');
     assert.deepEqual(hostedCheckReasons([file('client/src/index.css'), file(path)]), [path]);
   }
-  assert.deepEqual(hostedCheckReasons([file('server/src/routes/new.ts', '+  await admin.auth.admin.createUser({})')]), ['server/src/routes/new.ts']);
-  assert.deepEqual(hostedCheckReasons([file('package.json', '-    "@supabase/supabase-js": "2.0.0",')]), ['package.json']);
+});
+
+test('every server file asks for it, and so does anything unfamiliar', () => {
+  const tracked = execFileSync('git', ['ls-files', 'server', 'supabase', 'enerlectra-core', 'workers', 'database'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  assert.ok(tracked.length > 400);
+  assert.deepEqual(tracked.filter(path => !hostedCheckReasons([file(path)]).length), []);
+  for (const path of ['server/src/routes/written-tomorrow.ts', 'new-folder/anything.ts', 'Dockerfile', 'client/vite.config.ts', 'client/package.json']) assert.equal(hostedCheckReasons([file(path)]).length, 1, path);
   assert.equal(hostedCheckReasons([]).length, 1, 'nothing listed is a doubt, and a doubt means yes');
-  assert.deepEqual(hostedCheckReasons([file('client/src/components/ProviderIcon.tsx'), file('server/src/routes/ellie.ts'), file('docs/a.md', '+client.auth.getUser()')]), []);
+});
+
+test('screens, documents and tests do not, unless they hold sign-in code', () => {
+  const harmless = [file('client/src/components/ProviderIcon.tsx'), file('client/src/components/connection-catalogue.css'), file('docs/a.md', 'client.auth.getUser()'), file('test/lazy-screen.test.mjs')];
+  assert.deepEqual(hostedCheckReasons(harmless), []);
+  // The sign-in code is elsewhere in the file, not in the changed lines.
+  assert.equal(hostedCheckReasons([{ path: 'client/src/components/StockOperations.tsx', text: 'await supabase.auth.getSession()', lines: '+<p>Hi</p>' }]).length, 1);
+  assert.deepEqual(hostedCheckReasons([{ path: 'package.json', text: '', lines: '-    "test": "a",\n+    "test": "a b",' }]), []);
+  assert.deepEqual(hostedCheckReasons([{ path: 'package.json', text: '', lines: '+    "test": "a",\n+    "express": "9.0.0",' }]), ['package.json']);
 });
 
 test('changes are read from the last passed release, including deletions and moves', () => {
@@ -27,12 +47,12 @@ test('changes are read from the last passed release, including deletions and mov
   const git = args => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const commit = (name, files) => { for (const [p, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), body); } git(['add', '-A']); git(['commit', '-qm', name]); return git(['rev-parse', 'HEAD']).trim(); };
   git(['init', '-q']);
-  const released = commit('released', { 'server/src/middleware/auth.ts': 'a\n', 'a.css': 'a' });
+  const released = commit('released', { 'server/src/middleware/auth.ts': 'a\n', 'client/src/a.css': 'a' });
   const failed = commit('a release that failed', { 'supabase/v2/migrations/1.sql': 'select 1;' });
   git(['mv', 'server/src/middleware/auth.ts', 'server/src/other.ts']); git(['commit', '-qm', 'move']);
-  const head = commit('styles only', { 'a.css': 'b' });
-  assert.deepEqual(hostedCheckReasons(changesSince(released, head, git)), ['server/src/middleware/auth.ts', 'supabase/v2/migrations/1.sql'], 'the failed release is still covered');
-  assert.deepEqual(hostedCheckReasons(changesSince(failed, head, git)), ['server/src/middleware/auth.ts'], 'moving a file away counts');
+  const head = commit('styles only', { 'client/src/a.css': 'b' });
+  assert.deepEqual(hostedCheckReasons(changesSince(released, head, git)), ['server/src/middleware/auth.ts', 'server/src/other.ts', 'supabase/v2/migrations/1.sql'], 'the failed release is still covered');
+  assert.deepEqual(hostedCheckReasons(changesSince(failed, head, git)), ['server/src/middleware/auth.ts', 'server/src/other.ts'], 'moving a file away counts');
   git(['checkout', '-q', '--orphan', 'other']); const stranger = commit('unrelated', { 'b.css': 'b' });
   assert.throws(() => changesSince(stranger, head, git), undefined, 'a release that is not an ancestor is a doubt');
 });
