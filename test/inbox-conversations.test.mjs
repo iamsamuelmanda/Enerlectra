@@ -94,7 +94,8 @@ async function serve(permissions, run) {
   const base = 'http://127.0.0.1:' + server.address().port + '/api/communications';
   const headers = { authorization: 'Bearer t', 'x-organization-id': ORG, 'content-type': 'application/json' };
   const call = (method, path, body) => fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined }).then(async r => ({ status: r.status, body: await r.json() }));
-  try { await run(call, rows, rpcCalls); } finally { server.close(); }
+  const rawCall=(method,path,body,metadata)=>fetch(base+path,{method,headers:{authorization:'Bearer t','x-organization-id':ORG,...(body?{'content-type':'application/octet-stream','x-whatsapp-media':encodeURIComponent(JSON.stringify(metadata))}:{})},body}).then(async r=>({status:r.status,headers:r.headers,body:r.headers.get('content-type')?.includes('application/json')?await r.json():Buffer.from(await r.arrayBuffer())}));
+  try { await run(call, rows, rpcCalls,rawCall); } finally { server.close(); }
 }
 
 test('one inbox: one chat per person per channel (a notice and later texts on SMS are one SMS chat); strangers are new contacts; ignored and other companies’ messages never show', async () => {
@@ -234,4 +235,82 @@ test('a prospect reference can prepare a quote only with relationship reading ac
   const {body}=await call('GET','/conversations');const prospect=body.conversations.find(c=>c.kind==='PROSPECT');
   assert.equal(prospect.prospectPartyId,null);
  });
+});
+
+test('WhatsApp media upload + send + retrieval uses one tenant-owned connection, one durable attempt and a private authorized download',async()=>{
+ const original=global.fetch,priorKey=process.env.BYOC_CREDENTIAL_ENCRYPTION_KEY;
+ process.env.BYOC_CREDENTIAL_ENCRYPTION_KEY=Buffer.alloc(32,11).toString('base64');
+ const encrypted=encryptConnectorCredentials({access_token:'fixture-provider-token'});
+ const cid=randomUUID(),foreign=randomUUID(),messageId=randomUUID(),foreignMessageId=randomUUID();
+ const jpeg=Buffer.from([255,216,255,224,1,2,3,255,217]);
+ const photo={contactId:C.wa,idempotencyKey:'synthetic-media',kind:'image',mimeType:'image/jpeg',filename:'example.jpg',caption:'Synthetic fixture',voice:false};
+ let uploads=0,sends=0,downloads=0,mode='ok';
+ global.fetch=async(url,opts)=>{
+   const href=String(url);
+   if(href.startsWith('http://127.0.0.1'))return original(url,opts);
+   assert.equal(opts.headers.authorization,'Bearer fixture-provider-token');
+   if(href.endsWith('/1234567890/media')){
+     uploads++;
+     assert.equal(opts.body.get('messaging_product'),'whatsapp');assert.equal(opts.body.get('type'),'image/jpeg');
+     assert.deepEqual(Buffer.from(await opts.body.get('file').arrayBuffer()),jpeg);
+     return Response.json({id:'8765432101'});
+   }
+   if(href.endsWith('/1234567890/messages')){
+     sends++;const body=JSON.parse(opts.body);
+     assert.equal(body.to,'260971234567');assert.equal(body.type,'image');assert.equal(body.image.id,'8765432101');
+     if(mode==='unknown')throw Error('simulated network interruption');
+     return Response.json({messages:[{id:'wamid.fixture-'+sends}]});
+   }
+   if(href==='https://graph.facebook.com/v24.0/8765432101?phone_number_id=1234567890'){
+     return Response.json({url:'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=8765432101&hash=fixture',mime_type:'image/jpeg',file_size:jpeg.length});
+   }
+   if(href==='https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=8765432101&hash=fixture'){
+     downloads++;return new Response(jpeg,{headers:{'content-type':'image/jpeg'}});
+   }
+   throw Error('Unexpected provider or external request');
+ };
+ function populate(rows){
+   rows.integration_connections.push({id:cid,organization_id:ORG,provider_key:'WHATSAPP_BUSINESS',status:'ACTIVE',credential_ciphertext:encrypted,access_scopes:{read:true},configuration:{phone_number_id:'1234567890',granted_provider_scopes:['whatsapp_business_messaging']}},
+    {id:foreign,organization_id:OTHER_ORG,provider_key:'WHATSAPP_BUSINESS',status:'ACTIVE',credential_ciphertext:encrypted,access_scopes:{read:true},configuration:{phone_number_id:'9876543210',granted_provider_scopes:['whatsapp_business_messaging']}});
+   rows.communication_contacts.find(r=>r.id===C.wa).connection_id=cid;
+   rows.communication_contacts.find(r=>r.id===C.foreign).connection_id=foreign;
+   rows.communication_contacts.find(r=>r.id===C.foreign).channel='WHATSAPP';
+   rows.communication_messages.push({id:messageId,organization_id:ORG,connection_id:cid,contact_id:C.wa,channel:'WHATSAPP',message_type:'image',direction:'INBOUND',delivery_status:'RECEIVED',occurred_at:new Date().toISOString(),content:{mediaId:'8765432101',mimeType:'image/jpeg'}},
+    {id:foreignMessageId,organization_id:OTHER_ORG,connection_id:foreign,contact_id:C.foreign,channel:'WHATSAPP',message_type:'image',direction:'INBOUND',delivery_status:'RECEIVED',occurred_at:new Date().toISOString(),content:{mediaId:'8765432101'}});
+ }
+ try{
+  await serve(['communication.read','communication.send'],async(_call,rows,_rpc,rawCall)=>{
+   populate(rows);
+   const result=await rawCall('POST','/whatsapp/media/send',jpeg,photo);assert.equal(result.status,201,JSON.stringify(result.body));assert.equal(result.body.message.delivery_status,'SENT');
+   const repeated=await rawCall('POST','/whatsapp/media/send',jpeg,photo);assert.equal(repeated.body.alreadySubmitted,true);
+   assert.equal((await rawCall('POST','/whatsapp/media/send',jpeg,{...photo,caption:'other'})).status,409);
+   assert.equal(uploads,1);assert.equal(sends,1);
+   const file=await rawCall('GET','/whatsapp/media/'+messageId);
+   assert.equal(file.status,200);assert.deepEqual(file.body,jpeg);assert.equal(file.headers.get('cache-control'),'private, no-store');
+   assert.match(file.headers.get('content-disposition'),/^attachment;/);assert.equal(downloads,1);
+   assert.equal((await rawCall('GET','/whatsapp/media/'+foreignMessageId)).status,404);
+   assert.equal((await rawCall('POST','/whatsapp/media/send',jpeg,{...photo,idempotencyKey:'foreign',contactId:C.foreign})).status,404);
+   assert.equal((await rawCall('POST','/whatsapp/media/send',Buffer.from('<html>bad</html>'),{...photo,idempotencyKey:'wrong-type'})).status,400);
+   assert.equal(uploads,1);
+   mode='unknown';
+   const unknown={...photo,idempotencyKey:'unknown-fixture'};
+   const failure=await rawCall('POST','/whatsapp/media/send',jpeg,unknown);
+   assert.equal(failure.status,502);assert.equal(failure.body.confirmedNotSent,false);
+   assert.equal((await rawCall('POST','/whatsapp/media/send',jpeg,unknown)).body.message.delivery_status,'UNKNOWN');
+   assert.equal(uploads,2);assert.equal(sends,2);assert.equal(downloads,1);
+   const outbound=rows.communication_messages.filter(r=>r.direction==='OUTBOUND'&&r.message_type==='image');
+   assert.equal(outbound.length,2);assert.ok(outbound.every(row=>row.content.mediaId==='8765432101'&&!JSON.stringify(row).includes('fixture-provider-token')));
+   rows.communication_messages.find(r=>r.id===messageId).occurred_at=new Date(Date.now()-25*3600000).toISOString();
+   assert.equal((await rawCall('POST','/whatsapp/media/send',jpeg,{...photo,idempotencyKey:'old-window'})).status,409);
+   rows.integration_connections.find(r=>r.id===cid).status='DISABLED';
+   assert.equal((await rawCall('GET','/whatsapp/media/'+messageId)).status,409);
+  });
+  await serve(['communication.read'],async(_call,rows,_rpc,rawCall)=>{
+    populate(rows);assert.equal((await rawCall('POST','/whatsapp/media/send',jpeg,photo)).status,403);
+  });
+  await serve([],async(_call,rows,_rpc,rawCall)=>{
+    populate(rows);assert.equal((await rawCall('GET','/whatsapp/media/'+messageId)).status,403);
+  });
+  assert.equal(uploads,2);assert.equal(sends,2);assert.equal(downloads,1);
+ }finally{global.fetch=original;if(priorKey===undefined)delete process.env.BYOC_CREDENTIAL_ENCRYPTION_KEY;else process.env.BYOC_CREDENTIAL_ENCRYPTION_KEY=priorKey;}
 });
