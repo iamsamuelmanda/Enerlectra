@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
 import {ORGANIZATION_CAPABILITY_KEYS} from '../server/src/services/organizationCapabilityRegistry.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('assigned contract owners receive private actionable deadline reminders and complete their own actions',{
  skip:process.env.REQUIRE_LIVE_INTEGRATION!=='true',
 },async()=>{
  const url=process.env.SUPABASE_TEST_URL;
- assert.equal(new URL(url).hostname,'nbtsjtemfvnrnohmbzie.supabase.co');
+ assertTestDatabase(url);
  const admin=createClient(url,process.env.SUPABASE_TEST_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
  const base=process.env.ONBOARDING_TEST_API_URL,users=[],orgs=[],sessions=[];
  let customRole,membership,operatorRole;

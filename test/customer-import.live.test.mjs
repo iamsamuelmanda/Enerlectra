@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
 import {ORGANIZATION_CAPABILITY_KEYS} from '../server/src/services/organizationCapabilityRegistry.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('customer import previews real matches, saves numeric row receipts and safely resumes within current tenant authority',{
  skip:process.env.REQUIRE_LIVE_INTEGRATION!=='true',
 },async()=>{
- const url=process.env.SUPABASE_TEST_URL;assert.equal(new URL(url).hostname,'nbtsjtemfvnrnohmbzie.supabase.co');
+ const url=process.env.SUPABASE_TEST_URL;assertTestDatabase(url);
  const base=process.env.ONBOARDING_TEST_API_URL;
  const admin=createClient(url,process.env.SUPABASE_TEST_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
  const users=[],orgs=[],clients=[];let roleId,membershipId,fallbackRoleId;

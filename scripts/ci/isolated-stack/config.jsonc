@@ -1,0 +1,14 @@
+{
+  // The throwaway database for signed-in tests. Never linked to a hosted project.
+  "project_id": "enerlectra-isolated",
+  "api": { "enabled": true, "port": 54321, "schemas": ["public", "graphql_public"], "extra_search_path": ["public", "extensions"], "max_rows": 1000 },
+  "db": { "port": 54322, "major_version": 17, "migrations": { "enabled": true }, "seed": { "enabled": false } },
+  "auth": {
+    "enabled": true,
+    "site_url": "http://127.0.0.1:4173",
+    "enable_signup": true,
+    "email": { "enabled": true, "enable_confirmations": false },
+    // Synthetic people are created far faster here than real ones ever sign in.
+    "rate_limit": { "sign_in_sign_ups": 100000, "token_refresh": 100000, "token_verifications": 100000 }
+  }
+}

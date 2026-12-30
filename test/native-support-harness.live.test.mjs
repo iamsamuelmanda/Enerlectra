@@ -9,12 +9,13 @@ import {ORGANIZATION_CAPABILITY_KEYS} from '../server/src/services/organizationC
 import {createAgentApprovalsRouter} from '../server/src/routes/agentApprovals.ts';
 import {processAgentRunWithLease,createAgentStepHandlers} from '../server/src/services/agentRuntimeWorker.ts';
 import {createEllieActionAdapters} from '../server/src/services/agentActionAdapters.ts';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 test('real Supabase sign-ins take native Support evidence through Ellie approval and one saved link', {
  skip:process.env.REQUIRE_PARTY_RELATIONSHIP_TESTS!=='true' && process.env.REQUIRE_NATIVE_SUPPORT_BROWSER!=='true',
 },async(t)=>{
  const url=process.env.SUPABASE_TEST_URL, anon=process.env.SUPABASE_TEST_ANON_KEY;
- assert.equal(new URL(url).origin,'https://nbtsjtemfvnrnohmbzie.supabase.co');
+ assertTestDatabase(url);
  // The authenticated application RPC transport must use the same isolated
  // project; never let unrelated inherited server settings choose a target.
  assert.ok(process.env.SUPABASE_URL===url,'The app transport must use the isolated test Supabase URL.');

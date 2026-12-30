@@ -10,6 +10,7 @@ import { victronAdapter } from '../server/src/services/equipment/victron.ts';
 import { deyeAdapter } from '../server/src/services/equipment/deye.ts';
 import { equipmentReader } from '../server/src/services/equipment/http.ts';
 import { canRunProtectedPaymentCandidate } from './helpers/protected-payment-ci.mjs';
+import { assertTestDatabase } from './support/test-database.mjs';
 
 const protectedCandidate = canRunProtectedPaymentCandidate(process.env);
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
@@ -45,7 +46,7 @@ function deye(state) {
 
 test('signed-in Peekaboo: two makers’ systems feed one equipment record from sign-in to a checked repair', { skip: !protectedCandidate, timeout: 900_000 }, async () => {
   const local = process.env.ONBOARDING_TEST_API_URL, url = process.env.SUPABASE_TEST_URL;
-  assert.equal(url, 'https://nbtsjtemfvnrnohmbzie.supabase.co'); assert.equal(local, 'http://127.0.0.1:4173');
+  assertTestDatabase(url); assert.equal(local, 'http://127.0.0.1:4173');
   const plain = { auth: { persistSession: false, autoRefreshToken: false } };
   const admin = createClient(url, process.env.SUPABASE_TEST_SERVICE_ROLE_KEY, plain), session = createClient(url, process.env.SUPABASE_TEST_ANON_KEY, plain);
   const ok = async q => { const r = await q; assert.ifError(r.error); return r.data; };
