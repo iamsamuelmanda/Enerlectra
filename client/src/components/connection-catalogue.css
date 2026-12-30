@@ -90,11 +90,10 @@
 .tools-directory-row{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:start;padding:13px 0;border-bottom:1px solid var(--line,#dfe3da);min-width:0}
 .tools-directory-icon{display:grid;place-items:center;width:36px;height:36px;color:#425d49}
 .tools-directory-icon .provider-mark{width:30px;height:30px;background:transparent}
-.tools-directory-icon .provider-mark svg{width:26px;height:26px}
-.tools-directory-icon .provider-mark-logo img{width:30px;height:30px;border-radius:7px}
+.tools-directory-icon .provider-mark svg,.tools-directory-icon .provider-mark-logo img{width:80%;height:80%;object-fit:contain}
 .settings-back-tool{display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .settings-back-tool .provider-mark{width:26px;height:26px;background:transparent}
-.settings-back-tool .provider-mark svg,.settings-back-tool .provider-mark-logo img{width:24px;height:24px;border-radius:5px}
+.settings-back-tool .provider-mark svg,.settings-back-tool .provider-mark-logo img{width:80%;height:80%;object-fit:contain}
 .tools-directory-body{min-width:0;overflow-wrap:anywhere}
 .tools-directory-body h3{font-size:1rem;margin:0 0 8px;font-weight:750;letter-spacing:-.02em}
 .tools-capabilities{list-style:none;margin:0;padding:0;display:grid;gap:9px}
