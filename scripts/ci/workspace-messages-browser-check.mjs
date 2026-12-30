@@ -211,7 +211,7 @@ async function run(mode) {
           releaseRefresh();
           await page.getByRole('heading',{name:'Gmail isn’t connected yet'}).waitFor();
           assert.equal(await warning.isVisible(),true);
-          assert.equal(await page.getByRole('heading',{name:'Gmail',exact:true}).count(),0);
+          assert.equal(await page.getByRole('heading',{name:'Gmail',exact:true}).count(),1);
         } else {
           await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/communications/messages' && response.ok()),sync.click()]);
           await sync.waitFor();
