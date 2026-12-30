@@ -20,7 +20,7 @@ import {
 
 // Quotes and invoices (migration 240). Totals are worked out by the server from the lines.
 const quoteStatus: Record<string, string> = { DRAFT: 'Draft', SENT: 'Sent', ACCEPTED: 'Accepted', DECLINED: 'Declined', EXPIRED: 'Expired', CANCELLED: 'Cancelled' };
-const paymentStatus: Record<string, string> = { UNPAID: 'Not paid yet', PART_PAID: 'Part paid', PAID: 'Paid', OVERDUE: 'Overdue', VOID: 'Void' };
+const paymentStatus: Record<string, string> = { UNPAID: 'Not paid yet', PART_PAID: 'Part paid', PAID: 'Paid', OVERDUE: 'Overdue', CREDITED: 'Credited', VOID: 'Void' };
 const money = (value: number | string, currency = 'ZMW') => currency + ' ' + Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 type DraftLine = { productId: string; description: string; quantity: string; unitPrice: string; taxRate: string };
 const emptyLine = (): DraftLine => ({ productId: '', description: '', quantity: '1', unitPrice: '', taxRate: '16' });
@@ -55,7 +55,8 @@ function formatPreviewSummary(doc: PreviewDoc) {
   ].join('\n');
 }
 
-export default function SalesWorkspace({ permissions, organizationName, customers, sites }: { permissions: string[]; organizationName: string; customers: Customer[]; sites: Site[] }) {
+export default function SalesWorkspace({ permissions, organizationName, customers, sites, collectionsOn = false }: { permissions: string[]; organizationName: string; collectionsOn?: boolean; customers: Customer[]; sites: Site[] }) {
+  const canReceivePayments = collectionsOn && permissions.includes('payments.manage');
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [outstanding, setOutstanding] = useState(0);
@@ -369,7 +370,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
 
     {openInvoice && <section className="native-capability-section" aria-live="polite"><header><div><div className="eyebrow">INVOICE {openInvoice.invoice.invoice_number} · {paymentStatus[openInvoice.invoice.paymentStatus]}</div><h2>{customerName(openInvoice.invoice.customer_id)}</h2></div><button className="button button-light" type="button" onClick={() => setOpenInvoice(null)}>Close</button></header>
       <div className="native-record-list">{openInvoice.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openInvoice.invoice.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openInvoice.invoice.currency)}</small></div></article>)}</div>
-      <p><strong>Total {money(openInvoice.invoice.total, openInvoice.invoice.currency)}</strong> · paid {money(openInvoice.invoice.paid, openInvoice.invoice.currency)} · {money(openInvoice.invoice.outstanding, openInvoice.invoice.currency)} to collect · due {new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</p>
+      <p><strong>Total {money(openInvoice.invoice.total, openInvoice.invoice.currency)}</strong> · paid {money(openInvoice.invoice.paid, openInvoice.invoice.currency)}{Number(openInvoice.invoice.credited) > 0 ? ' · credited ' + money(Number(openInvoice.invoice.credited), openInvoice.invoice.currency) : ''} · {money(openInvoice.invoice.outstanding, openInvoice.invoice.currency)} to collect · due {new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</p>
       {openInvoice.invoice.void_reason && <p className="muted">Voided: {openInvoice.invoice.void_reason}</p>}
       {openInvoice.invoice.status !== 'VOID' && Number(openInvoice.invoice.outstanding) > 0 && (
         <EllieInlineHelper
@@ -380,7 +381,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         />
       )}
       <p className="muted">Receipts and payment follow-up for this invoice are in Payment follow-ups.</p>
-      <CasePaymentEvidence key={openInvoice.invoice.id} caseId={openInvoice.invoice.id} source="invoice"/>
+      <CasePaymentEvidence key={openInvoice.invoice.id} caseId={openInvoice.invoice.id} source="invoice" receivePath={canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && Number(openInvoice.invoice.outstanding) > 0 ? '/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id) + '&pay=1' : undefined}/>
       <InvoiceAfterSales invoice={openInvoice.invoice} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
       <div className="button-row flex flex-wrap gap-2">
         <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Invoice', number: openInvoice.invoice.invoice_number, organizationName, customer: customerName(openInvoice.invoice.customer_id), rows: openInvoice.lines, totals: { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, currency: openInvoice.invoice.currency, details: ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] })}><Printer size={15}/> Preview or share</button>

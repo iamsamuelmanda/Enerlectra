@@ -43,6 +43,18 @@ function presentApiError(details: ApiErrorPayload | undefined, status: number): 
   return new ApiRequestError(apiErrorMessage(details, status), status, details?.code, details?.confirmedNotSent === true);
 }
 
+// Browsers say "Failed to fetch" or "Load failed" when nothing answered. Stopped requests keep their own error.
+async function reach(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(`/api${path}`, init);
+  } catch (cause) {
+    if (!(cause instanceof TypeError)) throw cause;
+    throw new Error(init.method === 'GET'
+      ? 'We couldn’t reach Enerlectra. Check your connection and try again.'
+      : 'We couldn’t reach Enerlectra, so this may not have saved. Check your connection and try again.');
+  }
+}
+
 async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: unknown, scope?: ApiWriteScope, readSignal?: AbortSignal): Promise<T> {
   const organizationId = getActiveOrganizationId();
   const { data, error: sessionError } = await supabase.auth.getSession();
@@ -60,7 +72,7 @@ async function request<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH'
   }
 
   const requestId = crypto.randomUUID();
-  const response = await fetch(`/api${path}`, {
+  const response = await reach(path, {
     method,
     headers: {
       Accept: 'application/json',
@@ -106,7 +118,7 @@ export async function apiPostBinary<T>(path: string, blob: Blob, fallbackContent
   const organizationId = getActiveOrganizationId();
   if (!organizationId) throw new ApiRequestError('Choose a workspace before continuing.', 400, 'ORGANIZATION_CONTEXT_REQUIRED');
   const requestId = crypto.randomUUID();
-  const response = await fetch(`/api${path}`, {
+  const response = await reach(path, {
     method: 'POST',
     headers: {
       Accept: 'application/json',

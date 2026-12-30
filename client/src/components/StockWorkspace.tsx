@@ -24,7 +24,7 @@ const referenceLabels: Record<string, string> = { SUPPLIER: 'Supplier or deliver
 function Field({ label, value, onChange, type = 'text', required = false, placeholder }: { label: string; value: string; onChange: (v: string) => void; type?: string; required?: boolean; placeholder?: string }) {
   return <label className="field-wrap"><span className="field-label">{label}{required ? ' *' : ''}</span><input className="field" type={type} value={value} required={required} placeholder={placeholder} onChange={event => onChange(event.target.value)} step={type === 'number' ? 'any' : undefined} min={type === 'number' ? 0 : undefined}/></label>;
 }
-const quantityText = (value: number | string, unit: string) => `${Number(value).toLocaleString()} ${unit}`;
+const quantityText = (value: number | string, unit: string) => Number(value).toLocaleString() + (unit && unit !== 'each' ? ' ' + unit : '');
 
 export default function StockWorkspace({ permissions, sites, customers }: { permissions: string[]; sites: Site[]; customers: { id: string; name: string }[] }) {
   const [products, setProducts] = useState<StockProduct[]>([]);
@@ -150,7 +150,7 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
     {lowStock.length > 0 && <div className="notice" role="status"><AlertTriangle size={16}/> <strong>{lowStock.length} {lowStock.length === 1 ? 'product is' : 'products are'} at or below the reorder level:</strong> {lowStock.map(product => product.name).join(', ')}</div>}
 
     <section className="native-capability-section">
-      <header><div><div className="eyebrow">WHAT YOU HOLD</div><h2>Products</h2></div><span className="muted">{products.length} {query ? 'matches' : 'products'}</span></header>
+      <header><div><div className="eyebrow">WHAT YOU HOLD</div><h2>Products</h2></div><span className="muted">{products.length} {query ? (products.length === 1 ? 'match' : 'matches') : products.length === 1 ? 'product' : 'products'}</span></header>
       <form className="button-row" role="search" aria-label="Products" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); void load(search.trim()); }}>
         <Field label="Find a product by name or SKU" value={search} onChange={setSearch} placeholder="e.g. PV-450 or inverter"/>
         <button className="button button-dark" type="submit"><Search size={15}/> Search</button>
