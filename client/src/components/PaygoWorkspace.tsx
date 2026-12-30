@@ -259,6 +259,14 @@ export default function PaygoWorkspace({
     }
   };
 
+  // Home and Ellie link straight to one account.
+  const linkedAccount = searchParams.get('accountId');
+  useEffect(() => {
+    if (!linkedAccount) return;
+    void openDetail(linkedAccount);
+    setSearchParams(current => { const next = new URLSearchParams(current); next.delete('accountId'); return next; }, { replace: true });
+  }, [linkedAccount]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openQuickPay = (accountId?: string) => {
     setQuickPayAccountId(accountId);
     setQuickPayOpen(true);

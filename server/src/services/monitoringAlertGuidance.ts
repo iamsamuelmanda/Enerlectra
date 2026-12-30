@@ -7,9 +7,14 @@ export const MONITORING_NEXT_STEPS: Readonly<Record<string,string>> = Object.fre
 });
 export const MONITORING_ASSIGNMENT_NEXT_STEP = 'Assign this alert to someone who can investigate it.';
 
-export function monitoringAlertNextStep(status: unknown, ownerId: unknown, permissions: readonly string[], actorId?: string) {
+export const MONITORING_REPAIRED_NEXT_STEP = 'The repair is finished. Record what fixed it and close the alert.';
+
+/** repaired: the customer case or warranty claim opened from this alert is already finished. */
+export function monitoringAlertNextStep(status: unknown, ownerId: unknown, permissions: readonly string[], actorId?: string, repaired = false) {
   if (typeof status !== 'string' || !Object.hasOwn(MONITORING_NEXT_STEPS, status)) return null;
   const mayAssign = permissions.includes('work.assign');
+  const mayClose = permissions.includes('work.execute') && (ownerId === null || ownerId === actorId || mayAssign);
+  if (repaired && mayClose) return MONITORING_REPAIRED_NEXT_STEP;
   if (permissions.includes('work.execute') && mayAssign && ownerId === null) return MONITORING_ASSIGNMENT_NEXT_STEP;
   if (!permissions.includes('work.execute') || (ownerId !== null && ownerId !== actorId && !mayAssign)) {
     return 'Review the alert in Monitoring. Ask an authorised team member to update it.';

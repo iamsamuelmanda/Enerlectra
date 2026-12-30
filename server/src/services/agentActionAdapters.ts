@@ -125,6 +125,33 @@ export function createEllieActionAdapters(serviceDb: SupabaseClient): AgentActio
       evidence: { customerId: result.customer_id, actionId: context.actionId, verificationRequired: true },
     };
   };
+  const draftPurchaseOrder: AgentActionAdapter = async (context) => {
+    try { await context.assertActive(); } catch { return { status: 'FAILED', errorCode: 'ELLIE_ACTION_LEASE_NOT_ACTIVE' }; }
+    if (context.signal.aborted) return { status: 'FAILED', errorCode: 'ELLIE_ACTION_CANCELLED_BEFORE_EXECUTION' };
+    const invocation = getCapabilityInvocationForAction(context.actionType);
+    if (!invocation || invocation.adapterKey !== 'CREATE_PURCHASE_ORDER_DRAFT' || invocation.consequenceClass !== context.consequenceClass) {
+      return { status: 'FAILED', errorCode: 'ELLIE_ACTION_TYPE_NOT_SUPPORTED' };
+    }
+    const { data, error } = await serviceDb.rpc('execute_ellie_draft_purchase_order', {
+      p_organization_id: context.organizationId, p_action_id: context.actionId, p_agent_run_id: context.runId,
+      p_agent_step_id: context.stepId, p_run_lease_token: context.runLeaseToken,
+      p_step_lease_token: context.stepLeaseToken, p_execution_idempotency_key: context.executionIdempotencyKey,
+    });
+    // These are raised inside the database, which rolls the whole order back, so nothing was saved.
+    if (error && (error.code === '42501' || ['NATIVE_PURCHASE_TARGET_CHANGED', 'NATIVE_PURCHASE_TARGET_INVALID', 'NATIVE_PURCHASE_ORDER_RESULT_MISMATCH'].includes(error.message))) {
+      return { status: 'FAILED', errorCode: error.message.slice(0, 100), errorSummary: 'The approved order could no longer be saved as it was reviewed.' };
+    }
+    const result = data as Record<string, unknown> | null;
+    if (error || !result || typeof result !== 'object' || result.status !== 'CREATED' || typeof result.purchase_order_id !== 'string' ||
+        result.action_id !== context.actionId || result.verification_required !== true) {
+      return { status: 'EXECUTION_UNKNOWN', errorCode: 'ELLIE_PURCHASE_ORDER_OUTCOME_UNKNOWN' };
+    }
+    return {
+      status: 'SUCCEEDED', resultCode: 'PURCHASE_ORDER_DRAFTED', resultSummary: 'Draft purchase order saved through the approved native operation.',
+      externalSystem: 'enerlectra', externalReference: result.purchase_order_id,
+      evidence: { purchaseOrderId: result.purchase_order_id, actionId: context.actionId, verificationRequired: true },
+    };
+  };
   const attachSupportEvidence: AgentActionAdapter = async (context) => {
     if (process.env.PLATFORM_ELLIE_NATIVE_OPERATION_PLANNING_ENABLED !== 'true' ||
         context.actionType !== 'ATTACH_SUPPORT_EVIDENCE' || context.consequenceClass !== 'OPERATIONAL') {
@@ -148,5 +175,5 @@ export function createEllieActionAdapters(serviceDb: SupabaseClient): AgentActio
       evidence: { supportCaseId: data.caseId, evidenceLinkId: data.evidenceLinkId, duplicate:data.duplicate, verificationRequired:true },
     };
   };
-  return { CREATE_FOLLOW_UP_WORK_ITEM: createFollowUp, CREATE_CUSTOMER: createCustomer, ATTACH_SUPPORT_EVIDENCE: attachSupportEvidence };
+  return { CREATE_FOLLOW_UP_WORK_ITEM: createFollowUp, CREATE_CUSTOMER: createCustomer, CREATE_PURCHASE_ORDER_DRAFT: draftPurchaseOrder, ATTACH_SUPPORT_EVIDENCE: attachSupportEvidence };
 }

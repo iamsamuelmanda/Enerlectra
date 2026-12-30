@@ -6,6 +6,8 @@ import { OrganizationReadError, readOrganizationData } from '../platform/intelli
 import { countActiveWork, isActiveWorkStatus } from '../platform/intelligence/work-attention.js';
 import { attachConversationSources, citeMentionedMonitoringAlerts, workspaceRecordSource } from '../platform/intelligence/conversation-sources.js';
 import { conversationRecordLookup, recordLookupReference, recordLookupReply, scopeRecordLookup } from '../platform/intelligence/conversation-record-lookup.js';
+import { formReply, formRequest } from '../services/ellieFormRequests.js';
+import { businessAnswer, businessQuestion } from '../services/ellieBusinessAnswers.js';
 import { attentionReply, isAttentionQuestion } from '../services/ellieAttention.js';
 import { searchWorkspaceRecords } from '../services/workspaceRecordSearch.js';
 import { canReadNativeEventAttention, loadNativeEventAttention } from '../services/ellieNativeEventAttention.js';
@@ -30,7 +32,7 @@ import {createRequestScopedSupabaseClient} from '../platform/supabase/request-cl
 import { loadEllieConnectedAppTools } from './connectedApps.js';
 import { loadEllieToolContext } from '../services/ellieToolContext.js';
 import {createConversationActionProposalWriter,createEllieConversationOperationRegistry,
- readConversationActionReferences} from '../services/ellieConversationOperations.js';
+ readConversationActionReferences,canProposeOperation,type EllieConversationActionProposal} from '../services/ellieConversationOperations.js';
 // Ellie's platform model choice (migration 248); empty means the environment decides.
 const ellieInferenceOptions = async (db: SupabaseClient, organizationId:string) => ({env:await tenantEllieInferenceEnv(db,organizationId)});
 
@@ -1277,8 +1279,41 @@ export function createEllieRouter(
         return res.json({recommendation:null,inference,memoryCount:0,organizationId:tenant.organizationId,conversationId});
       }
 
-      if (isAttentionQuestion(message)) {
-        const inference = await attentionReply(db, tenant);
+      // Work with a form of its own opens that form, filled in. The person saves it.
+      const wantedForm = formRequest(message);
+      if (wantedForm && !(wantedForm.job === 'ADD_CUSTOMER' && canProposeOperation(tenant, 'CREATE_CUSTOMER'))) {
+        const { inference, openTools, restock } = await formReply(db, tenant, wantedForm);
+        // Where the business allows it, the same order can go to a colleague for approval and Ellie saves the draft.
+        const definition = restock && conversationId && pendingUserMessageId ? canProposeOperation(tenant, 'CREATE_PURCHASE_ORDER_DRAFT') : null;
+        let actionProposals: EllieConversationActionProposal[] = [];
+        if (definition) {
+          try {
+            const writer = createConversationActionProposalWriter(() => createRequestScopedSupabaseClient(bearer(req)),
+              { organizationId: tenant.organizationId, actorId: tenant.actorId, conversationId: conversationId!, messageId: pendingUserMessageId! });
+            await writer.writeProposal(definition, restock!, tenant);
+            actionProposals = writer.getProposals();
+          } catch (error) { console.error('ELLIE_ORDER_PROPOSAL_FAILED', error instanceof Error ? error.message : 'unknown'); }
+        }
+        if (conversationId) {
+          const { error: saveError } = await db.from('ellie_conversation_messages').insert({
+            organization_id: tenant.organizationId, conversation_id: conversationId, actor_id: null, role: 'ASSISTANT',
+            content: [inference.summary, inference.rationale].filter(Boolean).join('\n\n'),
+            metadata: { evidenceUsed: inference.evidenceUsed, attentionList: true, openTools },
+          });
+          if (saveError) throw saveError;
+          if (pendingUserMessageId) {
+            const { error: doneError } = await db.from('ellie_conversation_messages').update({ metadata: { deliveryStatus: 'COMPLETED', attentionList: true } })
+              .eq('id', pendingUserMessageId).eq('organization_id', tenant.organizationId).eq('conversation_id', conversationId).eq('actor_id', tenant.actorId);
+            if (doneError) throw doneError;
+          }
+        }
+        return res.json({ recommendation: null, inference, memoryCount: 0, organizationId: tenant.organizationId, conversationId, openTools, ...(actionProposals.length ? { actionProposals } : {}) });
+      }
+
+      // Questions the records can answer exactly never go to a model.
+      const recordQuestion = businessQuestion(message);
+      if (recordQuestion || isAttentionQuestion(message)) {
+        const inference = recordQuestion ? await businessAnswer(db, tenant, recordQuestion) : await attentionReply(db, tenant);
         if (conversationId) {
           const { error: saveError } = await db.from('ellie_conversation_messages').insert({
             organization_id: tenant.organizationId, conversation_id: conversationId, actor_id: null, role: 'ASSISTANT',

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { createCreditNote, deliverInvoice, recordCreditRefund, type CreditNote, type Invoice, type SalesLine, type Site, type StockLocation, type StockProduct } from '@/lib/operational-api';
 
@@ -6,13 +6,13 @@ import { createCreditNote, deliverInvoice, recordCreditRefund, type CreditNote, 
 const serialsOf = (text: string) => text.split(/[\n,;]/).map(item => item.trim()).filter(Boolean);
 const money = (value: number | string, currency: string) => currency + ' ' + Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function InvoiceAfterSales({ invoice, lines, creditNotes, products, locations, sites, permissions, onChanged }: {
-  invoice: Invoice; lines: SalesLine[]; creditNotes: CreditNote[]; products: StockProduct[]; locations: StockLocation[]; sites: Site[]; permissions: string[]; onChanged: () => Promise<void> | void;
+export default function InvoiceAfterSales({ invoice, lines, creditNotes, products, locations, sites, permissions, onChanged, startDelivery = false }: {
+  invoice: Invoice; lines: SalesLine[]; creditNotes: CreditNote[]; products: StockProduct[]; locations: StockLocation[]; sites: Site[]; permissions: string[]; onChanged: () => Promise<void> | void; startDelivery?: boolean;
 }) {
   const canSell = permissions.includes('sales.write'), canStock = permissions.includes('stock.write') && products.length > 0;
   const tracks = (line: SalesLine) => Boolean(products.find(product => product.id === line.product_id)?.tracks_serials);
   const stockLines = lines.filter(line => line.product_id);
-  const toDeliver = stockLines.filter(line => Number(line.quantity) - Number(line.quantity_delivered ?? 0) > 0);
+  const toDeliver = stockLines.filter(line => Number(line.quantity) - Number(line.quantity_delivered ?? 0) - Number(line.quantity_credited ?? 0) > 0);
   const activeLocations = locations.filter(location => location.status === 'ACTIVE');
   const [busy, setBusy] = useState(false);
   const [deliveryLocation, setDeliveryLocation] = useState(''); const [installSite, setInstallSite] = useState(invoice.site_id ?? '');
@@ -28,11 +28,22 @@ export default function InvoiceAfterSales({ invoice, lines, creditNotes, product
     catch (runError) { toast.error(runError instanceof Error ? runError.message : 'Could not save'); }
     finally { setBusy(false); }
   };
+  // Opened from "goods to hand over": everything the records already know is filled in to check.
+  const deliverForm = useRef<HTMLDetailsElement>(null), prepared = useRef(false);
+  const ready = startDelivery && invoice.status === 'ISSUED' && canStock && toDeliver.length > 0;
+  useEffect(() => {
+    if (!ready || prepared.current) return;
+    prepared.current = true;
+    setDeliverQty(Object.fromEntries(toDeliver.filter(line => !tracks(line)).map(line => [line.line_number, String(Number((Number(line.quantity) - Number(line.quantity_delivered ?? 0) - Number(line.quantity_credited ?? 0)).toFixed(3)))])));
+    const holds = activeLocations.filter(location => toDeliver.every(line => Number(products.find(product => product.id === line.product_id)?.levels.find(level => level.locationId === location.id)?.quantity ?? 0) > 0));
+    if (holds.length === 1) setDeliveryLocation(holds[0].id);
+    if (deliverForm.current) { deliverForm.current.open = true; deliverForm.current.scrollIntoView({ block: 'center' }); }
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
   if (invoice.status !== 'ISSUED') return null;
 
   return <div className="form-stack" data-invoice-after-sales>
     {stockLines.length > 0 && <p className="muted">Delivered: {stockLines.map(line => line.description + ' ' + Number(line.quantity_delivered ?? 0) + '/' + Number(line.quantity)).join(' · ')}</p>}
-    {canStock && toDeliver.length > 0 && <details><summary>Deliver goods out of stock</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => deliverInvoice(invoice.id, { id: deliveryRequest, locationId: deliveryLocation,
+    {canStock && toDeliver.length > 0 && <details ref={deliverForm}><summary>Deliver goods out of stock</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => deliverInvoice(invoice.id, { id: deliveryRequest, locationId: deliveryLocation,
       ...(installSite ? { installAtSiteId: installSite } : {}),
       lines: toDeliver.filter(line => tracks(line) ? serialsOf(deliverSerials[line.line_number] || '').length : Number(deliverQty[line.line_number] || 0) > 0).map(line => tracks(line)
         ? { lineNumber: line.line_number, quantity: serialsOf(deliverSerials[line.line_number]).length, serialNumbers: serialsOf(deliverSerials[line.line_number]) }
@@ -42,7 +53,7 @@ export default function InvoiceAfterSales({ invoice, lines, creditNotes, product
         <label className="field-wrap"><span className="field-label">Goods leave from *</span><select className="field" required value={deliveryLocation} onChange={event => setDeliveryLocation(event.target.value)}><option value="">Choose a location</option>{activeLocations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
         {toDeliver.some(tracks) && <label className="field-wrap"><span className="field-label">Installed at (registers serial-numbered units as equipment)</span><select className="field" value={installSite} onChange={event => setInstallSite(event.target.value)}><option value="">Not installed by us</option>{sites.filter(site => !site.customer_id || site.customer_id === invoice.customer_id).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>}
       </div>
-      {toDeliver.map(line => { const left = Number(line.quantity) - Number(line.quantity_delivered ?? 0);
+      {toDeliver.map(line => { const left = Number((Number(line.quantity) - Number(line.quantity_delivered ?? 0) - Number(line.quantity_credited ?? 0)).toFixed(3));
         return <label key={line.line_number} className="field-wrap"><span className="field-label">{line.description} · {left} to deliver{tracks(line) ? ' · serial numbers, one per line' : ''}</span>
           {tracks(line) ? <textarea className="field" rows={2} value={deliverSerials[line.line_number] || ''} onChange={event => setDeliverSerials(current => ({ ...current, [line.line_number]: event.target.value }))}/>
             : <input className="field" type="number" min="0" max={left} step="any" value={deliverQty[line.line_number] ?? ''} placeholder={String(left)} onChange={event => setDeliverQty(current => ({ ...current, [line.line_number]: event.target.value }))}/>}</label>; })}

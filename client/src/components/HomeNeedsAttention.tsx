@@ -9,13 +9,17 @@ const monitoring = '/capability-operations/monitoring/attention';
 const approvals = '/agent-approvals?view=signal';
 const monitoringPath = '/workspace/capabilities/MONITORING';
 
-export const responsibilityWritePermissions: Readonly<Record<string, string>> = {
+/** The access that lets someone finish the next step. Any one of the listed permissions is enough. */
+export const responsibilityWritePermissions: Readonly<Record<string, string | readonly string[]>> = {
   CUSTOMER_SUPPORT: 'work.execute', FIELD_SERVICE: 'work.execute',
-  PAYMENT_RECONCILIATION: 'payments.manage', WARRANTY: 'work.execute', SALES: 'sales.write',
+  PAYMENT_RECONCILIATION: 'payments.manage', WARRANTY: 'work.execute', SALES: ['sales.write', 'stock.write'],
+  COLLECTIONS: 'payments.manage', STOCK: ['stock.write', 'purchasing.write'], PAYGO: 'paygo.write',
 };
+export const canFinishResponsibility = (area: string, permissions: readonly string[]) =>
+  [responsibilityWritePermissions[area] ?? []].flat().some(permission => permissions.includes(permission));
 
 type More = { key: string; label: string; href: string };
-type Assignment = { id: string; capability: string; capabilityLabel: string; title: string; nextStep: string; href: string; dueAt?: string | null };
+type Assignment = { id: string; capability: string; capabilityLabel: string; title: string; nextStep: string; href: string; dueAt?: string | null; shared?: boolean };
 // "Overdue since 17 Dec" or "Due 19 Dec"; nothing when no date was set.
 const dueText = (dueAt?: string | null) => { if (!dueAt) return ''; const date = new Date(dueAt); if (Number.isNaN(date.getTime())) return ''; const day = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); return date.getTime() < Date.now() ? 'Overdue since ' + day : 'Due ' + day; };
 type Native = { organizationId: string; items: Assignment[]; more: More[] };
@@ -102,7 +106,7 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
   if (signal?.kind === 'approval') rows.push({ key: 'approvals', href: signal.href, kind: 'approval', title: 'Approval required', description: 'Review the pending action before it runs.' });
   if (native.state === 'ready') {
     rows.push(...native.value.items.filter(item => assignmentCapabilities.includes(item.capability)).map(item => ({ key: item.capability+':'+item.id, href: item.href, kind: 'assignment' as const, title: item.title,
-      description: [item.capabilityLabel, dueText(item.dueAt) || (item.capability === 'SALES' ? '' : 'Assigned to you'), item.nextStep].filter(Boolean).join(' · ') })));
+      description: [item.capabilityLabel, dueText(item.dueAt) || (item.shared || item.capability === 'SALES' ? '' : 'Assigned to you'), item.nextStep].filter(Boolean).join(' · ') })));
     more.push(...native.value.more.filter(source => assignmentCapabilities.includes(source.key)));
   }
   const priority = (row: AttentionRow) => row.urgent ? 0 : row.kind === 'approval' ? 1 : row.kind === 'assignment' ? 2 : 3;

@@ -91,6 +91,8 @@ export function createAgentApprovalsRouter(authDb: SupabaseClient, serviceDb: Su
           const action = actionById.get(row.action_id) as any;
           const definition = action ? getCapabilityInvocationForAction(action.action_type) : null;
           const nativeCustomer = action?.action_type === 'CREATE_CUSTOMER' || action?.metadata?.capabilityInvocation?.capabilityKey === 'enerlectra.customers';
+          const draftOrder = action?.action_type === 'CREATE_PURCHASE_ORDER_DRAFT' || action?.metadata?.capabilityInvocation?.capabilityKey === 'enerlectra.purchasing';
+          let orderDetails: Record<string, unknown> | undefined;
           const ownRequest = [row.requested_by_actor_id, run?.requested_by_actor_id, action?.requested_by_actor_id].includes(tenant.actorId);
           const expired = !!row.expires_at && Date.parse(row.expires_at) <= Date.now();
           const decisionReady = !!run && run.status === 'WAITING_APPROVAL' && !ownRequest && !expired;
@@ -115,6 +117,20 @@ export function createAgentApprovalsRouter(authDb: SupabaseClient, serviceDb: Su
             else if (!customerEnabled) blockedReason ??= 'Customer management is no longer enabled.';
             canApprove = canApprove && !!customerDetails && customerEnabled;
           }
+          if (draftOrder) {
+            const canRead = !!definition?.approvalReadPermissions?.every(permission => tenant.permissions.includes(permission));
+            const stockEnabled = tenant.operatingContext.capabilities.includes('STOCK');
+            if (canRead && definition?.approvalTargetRequired && hasCapabilityInvocationBinding(action.metadata, definition) &&
+                action.scope_type === definition.actionScope && action.scope_key === definition.organizationScopeKey &&
+                action.work_item_id === null && action.consequence_class === definition.consequenceClass) {
+              try {
+                orderDetails = validateCapabilityInvocationTarget(definition, action.target);
+                expectedActionTarget = action.target;
+              } catch { /* An invalid order stays unavailable for approval. */ }
+            }
+            blockedReason ??= !canRead ? 'Purchasing access is required to review this order.' : !orderDetails ? 'This request needs to be corrected by the requester.' : !stockEnabled ? 'Stock is no longer turned on.' : null;
+            canApprove = canApprove && !!orderDetails && stockEnabled;
+          }
           const supportEvidence = action?.action_type === 'ATTACH_SUPPORT_EVIDENCE';
           if (supportEvidence) {
             const supportEnabled = tenant.operatingContext.capabilities.includes('CUSTOMER_SUPPORT');
@@ -133,11 +149,12 @@ export function createAgentApprovalsRouter(authDb: SupabaseClient, serviceDb: Su
           }
           return {
             id: row.id, consequenceClass: row.consequence_class, status: row.status,
-            reason: nativeCustomer ? 'Review the customer details before allowing Ellie to save this record.' : row.reason,
+            reason: nativeCustomer ? 'Review the customer details before allowing Ellie to save this record.' : draftOrder ? 'Check this order before Ellie saves it as a draft. It is not sent to the supplier.' : row.reason,
             expiresAt: row.expires_at, createdAt: row.created_at,
             title: definition?.approvalTitle ?? (supportEvidence ? 'Attach Support evidence' : action?.action_type === 'CREATE_FOLLOW_UP_WORK_ITEM' ? 'Create follow-up work' : 'Ellie request'),
             canApprove, canReject: decisionReady, blockedReason,
             ...(customerDetails ? { customerDetails } : {}),
+            ...(orderDetails ? { orderDetails } : {}),
             ...(supportDetails ? { supportDetails } : {}),
             ...(expectedActionTarget ? { expectedActionTarget } : {}),
             run: run ? { id: run.id, objective: nativeCustomer ? 'Save a customer record' : run.objective, agent_key: run.agent_key, status: run.status } : null,

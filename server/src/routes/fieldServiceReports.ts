@@ -49,7 +49,9 @@ export function createFieldServiceReportsRouter(authDb:SupabaseClient,serviceDb:
   if(history.error)throw history.error;if(latest.error)throw latest.error;
   const decorated=await withActors([...(history.data??[]),...(latest.data?[latest.data]:[])]);
   const canRecord=v.status==='IN_PROGRESS'&&!!v.assigned_to&&t.permissions.includes('work.execute')&&(v.assigned_to===t.actorId||t.permissions.includes('organization.manage'));
-  return res.json({visit:v,reports:decorated.slice(0,history.data?.length??0),latest:latest.data?decorated[decorated.length-1]:null,page,total:history.count??0,canRecord,canComplete:canRecord&&!!latest.data&&latest.data.performed_by_actor_id===v.assigned_to,organizationId:t.organizationId});
+  // Naming a part the way Stock does is what lets it be taken out of stock afterwards.
+  const parts=canRecord&&t.operatingContext.capabilities.includes('STOCK')&&t.permissions.includes('stock.read')?await serviceDb.from('stock_products').select('name,unit').eq('organization_id',t.organizationId).eq('status','ACTIVE').order('name').limit(200):null;
+  return res.json({stockParts:parts&&!parts.error?parts.data??[]:[],visit:v,reports:decorated.slice(0,history.data?.length??0),latest:latest.data?decorated[decorated.length-1]:null,page,total:history.count??0,canRecord,canComplete:canRecord&&!!latest.data&&latest.data.performed_by_actor_id===v.assigned_to,organizationId:t.organizationId});
  }catch{return res.status(500).json({error:'Visit reports could not be loaded. Try again.',code:'VISIT_REPORT_LOAD_FAILED'});}});
  router.get<Params>('/:reportId',async(req,res)=>{try{
   const t=res.locals.visitReportTenant;if(!UUID.test(req.params.reportId??''))return res.status(404).json({error:'Report not found.',code:'VISIT_REPORT_NOT_FOUND'});
