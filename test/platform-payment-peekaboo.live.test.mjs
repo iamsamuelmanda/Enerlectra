@@ -55,14 +55,14 @@ test('signed-in Peekaboo: no-token case, statement replay and reversal, real quo
     });
     await page.goto(supportUrl);
     const panel=page.getByRole('region',{name:'Payment and token evidence'});
-    await panel.getByRole('button',{name:'Record a payment',exact:true}).click();
+    await panel.getByRole('button',{name:'Tell finance about a payment',exact:true}).click();
     await panel.getByLabel('Pays towards').selectOption(obligation.id);
     await panel.getByLabel('Amount',{exact:true}).fill('25.50');
     await panel.getByLabel('Date and time paid').fill('2026-12-21T09:00');
     await panel.getByLabel('Provider',{exact:true}).fill('CI Synthetic Provider');
     await panel.getByLabel('Merchant account reference').fill('ci-till');
     await panel.getByLabel('Payment reference',{exact:true}).fill('CI-PAY-'+id);
-    await panel.getByRole('button',{name:'Save payment record'}).click();
+    await panel.getByRole('button',{name:'Save for finance to check'}).click();
     await panel.getByText('ZMW 25.50',{exact:true}).waitFor();
     await panel.getByText('Token or credit: Not recorded').waitFor();
     await panel.getByRole('button',{name:'Prepare payment acknowledgement'}).click();
@@ -92,7 +92,7 @@ test('signed-in Peekaboo: no-token case, statement replay and reversal, real quo
       await page.getByText('Import a settlement statement',{exact:true}).first().click();
       const csv='provider_transaction_reference,transaction_amount,currency,provider_key,merchant_reference,transaction_status\n'+
         ['CI-PAY-'+id,'25.50','ZMW','CI Synthetic Provider',till,status].join(',');
-      await page.getByLabel('CSV statement').setInputFiles({name:'synthetic-'+status+'.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
+      await page.getByLabel('Statement (Excel or CSV)').setInputFiles({name:'synthetic-'+status+'.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
       await page.getByRole('button',{name:'Import statement',exact:true}).click();
       await page.getByText(expected,{exact:false}).first().waitFor();
     }
