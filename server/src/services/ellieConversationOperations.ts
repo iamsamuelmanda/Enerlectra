@@ -12,6 +12,13 @@ import {hasCapabilityInvocationBinding,getCapabilityInvocationForAction} from '.
 type ProposalWriter=(definition:CapabilityInvocationDefinition,target:Record<string,unknown>,tenant:TenantContext)=>Promise<{actionId:string}>;
 export type EllieConversationActionProposal={actionId:string;capabilityKey:string;operationKey:string;
  target:Record<string,unknown>;status:string;reviewRequired:true;executionOccurred:false};
+/** Whether this person may still read what the request would save. */
+export const canReviewOperation=(definition:CapabilityInvocationDefinition,permissions:readonly string[])=>
+ (definition.approvalReadPermissions??[]).every(permission=>permissions.includes(permission));
+export function canProposeOperation(tenant:TenantContext,adapterKey:string){
+ const definition=listRegisteredCapabilityInvocations().find(item=>item.adapterKey===adapterKey);
+ return definition&&allowed(definition,tenant)?definition:null;
+}
 function allowed(definition:CapabilityInvocationDefinition,tenant:TenantContext){
  if(!reviewedNativeOperationsEnabled()||!tenant.permissions.includes('action.create')||!definition.nativeCapabilityKey||definition.actionScope!=='ORGANIZATION')return false;
  if(tenant.operatingContext.capabilityStatuses?.[definition.nativeCapabilityKey]!=='ENABLED')return false;
@@ -26,7 +33,7 @@ function allowed(definition:CapabilityInvocationDefinition,tenant:TenantContext)
 export async function readConversationActionReferences(db:SupabaseClient,tenant:TenantContext,
  conversationId:string,messageIds:readonly string[]){
  const references=new Map<string,string[]>();
- if(!messageIds.length||!tenant.permissions.includes('customer.read'))return references;
+ if(!messageIds.length)return references;
  const result=await db.from('actions').select('id,action_type,scope_type,scope_key,work_item_id,consequence_class,metadata')
   .eq('organization_id',tenant.organizationId).eq('requested_by_actor_id',tenant.actorId)
   .contains('metadata',{proposalSource:'ELLIE_CONVERSATION',sourceConversationId:conversationId.toLowerCase()})
@@ -36,7 +43,8 @@ export async function readConversationActionReferences(db:SupabaseClient,tenant:
   const definition=getCapabilityInvocationForAction(row.action_type),messageId=row.metadata?.sourceMessageId;
   if(!definition?.nativeCapabilityKey||definition.actionScope!=='ORGANIZATION'||row.scope_type!=='ORGANIZATION'||
    row.scope_key!==definition.organizationScopeKey||row.work_item_id!==null||row.consequence_class!==definition.consequenceClass||
-   !hasCapabilityInvocationBinding(row.metadata,definition)||!messageIds.includes(messageId))continue;
+   !hasCapabilityInvocationBinding(row.metadata,definition)||!messageIds.includes(messageId)||
+   !canReviewOperation(definition,tenant.permissions))continue;
   references.set(messageId,[...references.get(messageId)??[],row.id]);
  }
  return references;

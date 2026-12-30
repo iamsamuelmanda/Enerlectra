@@ -670,7 +670,7 @@ export function arrangeServiceCaseVisit(capability:ServiceCaseCapability,id:stri
 export type VisitReportInput={workSummary:string;materialsDisposition:'NONE_USED'|'RECORDED';materials:Array<{description:string;quantity:number;unit:string;reference:string|null}>;acknowledgement:{status:'CONFIRMED'|'DECLINED'|'UNAVAILABLE'|'NOT_APPLICABLE';personName:string|null;note:string|null;reference:string|null};evidence:Array<{type:string;reference:string}>;correctionReason:string|null};
 export type VisitReportHeader={id:string;revision:number;recorded_by_actor_id:string;performed_by_actor_id:string;recorded_by_name?:string;performed_by_name?:string;recording_basis:'PERFORMER'|'REPORTED_TO_MANAGER';supersedes_report_id:string|null;created_at:string;correction_reason?:string|null};
 export type VisitReport=VisitReportHeader&{body:VisitReportInput};
-export type VisitReports={visit:{id:string;status:string;assigned_to:string|null;latest_completion_report_id:string|null;completion_report_id:string|null};reports:VisitReportHeader[];latest:VisitReport|null;canRecord:boolean;canComplete:boolean;page:number;total:number;organizationId:string};
+export type VisitReports={partsInStock?:boolean;stockParts?:Array<{name:string;unit:string|null}>;visit:{id:string;status:string;assigned_to:string|null;latest_completion_report_id:string|null;completion_report_id:string|null};reports:VisitReportHeader[];latest:VisitReport|null;canRecord:boolean;canComplete:boolean;page:number;total:number;organizationId:string};
 const visitReportsPath=(id:string)=>'/capability-operations/field-service/'+encodeURIComponent(id)+'/reports';
 export function listVisitReports(id:string,page=1){return apiGet<VisitReports>(visitReportsPath(id)+'?page='+page);}
 export function getVisitReport(id:string,reportId:string){return apiGet<{report:VisitReport;organizationId:string}>(visitReportsPath(id)+'/'+encodeURIComponent(reportId));}
@@ -748,6 +748,9 @@ export async function updateStockProduct(productId: string, body: Partial<{ name
 export async function createStockLocation(body: { name:string; locationType:string; siteId?:string|null }) {
   return apiPost<{ location: StockLocation }>('/stock/locations', body);
 }
+export type VisitStockPart = { productId:string; productName:string; tracksSerials:boolean; quantity:number; serialNumber:string|null; locationId:string|null; replacesSerial:string|null };
+export type VisitStockParts = { visitId:string; title:string; siteId:string|null; supportCaseId:string|null; warrantyClaimId:string|null; parts:VisitStockPart[] };
+export async function getVisitStockParts(visitId:string) { return apiGet<{ visit: VisitStockParts | null }>('/stock/visit-parts/' + encodeURIComponent(visitId)); }
 export async function recordStockMovement(body: { id:string; productId:string; movementType:StockMovementType; quantity:number; fromLocationId?:string; toLocationId?:string; serialNumbers?:string[]; condition?:'GOOD'|'FAULTY'; referenceType?:string; referenceId?:string; referenceText?:string; installAtSiteId?:string; note?:string }) {
   return apiPost<{ movement: StockMovement }>('/stock/movements', body);
 }

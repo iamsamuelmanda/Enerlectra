@@ -7,7 +7,7 @@ import toast from 'react-hot-toast';
 import {
   changeStockCount, createParty, createPartyRelationship, getQuote, getMarketPurchaseOffer, prepareMarketPurchaseOffer, listParties, listPurchaseOrders, listStockCounts, receivePurchaseOrder, recordMarketPurchaseCost, recordFaultyOutcome, recordStockCountLine,
   savePurchaseOrder, setPurchaseOrderStatus, startStockCount, swapStockUnit,
-  type Party, type PurchaseOrder, type MarketPurchaseOffer, type StockCount, type StockLocation, type StockProduct,
+  type Party, type PurchaseOrder, type VisitStockParts, type VisitStockPart, type MarketPurchaseOffer, type StockCount, type StockLocation, type StockProduct,
 } from '@/lib/operational-api';
 
 // Buying, stock-taking and faulty stock are separate jobs (migration 242):
@@ -19,14 +19,16 @@ type CostDoc={id:string;original_filename:string;sha256:string|null;status:strin
 type CostForm={order:PurchaseOrder;id:string;documentId:string;amount:string;reference:string;correctionReason:string;confirmed:boolean};
 const countStatus: Record<string, string> = { OPEN: 'Counting', SUBMITTED: 'Waiting for approval', APPROVED: 'Approved', CANCELLED: 'Cancelled' };
 const serialsOf = (text: string) => text.split(/[\n,;]/).map(item => item.trim()).filter(Boolean);
-type Props = { permissions: string[]; products: StockProduct[]; locations: StockLocation[]; faulty: { productId: string; locationId: string; quantity: number }[]; onChanged: () => void };
+type Props = { permissions: string[]; products: StockProduct[]; locations: StockLocation[]; faulty: { productId: string; locationId: string; quantity: number }[]; visitSwap?: { visit: VisitStockParts; part: VisitStockPart } | null; onChanged: () => void };
 
-export default function StockOperations({ permissions, products, locations, faulty, onChanged }: Props) {
+export default function StockOperations({ permissions, products, locations, faulty, visitSwap = null, onChanged }: Props) {
+  const fromVisit = visitSwap?.visit;
   const canOrder = permissions.includes('purchasing.write'), canStock = permissions.includes('stock.write');
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [counts, setCounts] = useState<StockCount[]>([]);
   const [suppliers, setSuppliers] = useState<Party[]>([]);
   const [newSupplier, setNewSupplier] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const productName = (id: string) => products.find(product => product.id === id)?.name || 'Product';
@@ -39,7 +41,7 @@ export default function StockOperations({ permissions, products, locations, faul
         permissions.includes('purchasing.read') || permissions.includes('stock.read') ? listPurchaseOrders() : Promise.resolve({ orders: [] as PurchaseOrder[] }),
         listStockCounts(),
       ]);
-      setOrders(orderResult.orders); setCounts(countResult.counts);
+      setOrders(orderResult.orders); setCounts(countResult.counts); setLoaded(true);
     } catch (loadError) { setError(loadError instanceof Error ? loadError.message : 'Could not load buying and counts'); }
     if (canOrder && permissions.includes('relationship.read')) Promise.all([listParties(), listParties('', 'SUPPLIER')])
       .then(results => setSuppliers([...new Map(results.flatMap(result => result.parties || []).map(party => [party.id, party])).values()])).catch(() => setSuppliers([]));
@@ -100,6 +102,43 @@ export default function StockOperations({ permissions, products, locations, faul
     await load();
     setSupplierId(party.id); setNewSupplier('');
   }, 'Supplier added.');
+  // A product running low opens the order form with the last supplier and price, and enough to be clear of the reorder level.
+  const orderProduct = params.get('orderProduct');
+  useEffect(() => {
+    if (!orderProduct || !loaded || !products.length) return;
+    const product = products.find(item => item.id === orderProduct && item.status === 'ACTIVE');
+    if (product && canOrder) {
+      const last = orders.find(order => order.status !== 'CANCELLED' && order.lines.some(line => line.product_id === product.id));
+      const quantity = Math.max(1, Math.ceil(2 * Number(product.reorder_level || 0) - Number(product.onHand)));
+      setSupplierId(last?.supplier_party_id ?? ''); setSourceQuote(null);
+      setPoLines([{ productId: product.id, quantity: String(quantity), unitCost: String(last?.lines.find(line => line.product_id === product.id)?.unit_cost ?? product.unit_cost ?? '') }]);
+      if (orderDetails.current) { orderDetails.current.open = true; orderDetails.current.scrollIntoView({ block: 'center' }); }
+    }
+    setParams(current => { const next = new URLSearchParams(current); next.delete('orderProduct'); return next; }, { replace: true });
+  }, [orderProduct, loaded, products]); // eslint-disable-line react-hooks/exhaustive-deps
+  const linkedOrder = params.get('purchaseOrderId');
+  useEffect(() => {
+    if (!linkedOrder || !loaded || !products.length) return;
+    const order = orders.find(item => item.id === linkedOrder);
+    if (order) {
+      if (canStock && ['ORDERED', 'PARTLY_RECEIVED'].includes(order.status)) {
+        setReceiving(order); setReceiveSerials({}); setReceiptRequest(crypto.randomUUID());
+        if (activeLocations.length === 1) setReceiveLocation(activeLocations[0].id);
+        setReceiveQty(Object.fromEntries(order.lines.filter(line => !products.find(product => product.id === line.product_id)?.tracks_serials)
+          .map(line => [line.line_number, String(Number(line.quantity_ordered) - Number(line.quantity_received))])));
+      }
+      window.requestAnimationFrame(() => (document.getElementById('receive-order') ?? document.getElementById('purchase-order-' + order.id))?.scrollIntoView({ block: 'center' }));
+    }
+    setParams(current => { const next = new URLSearchParams(current); next.delete('purchaseOrderId'); return next; }, { replace: true });
+  }, [linkedOrder, loaded, products]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A technician fitted a new unit in place of a faulty one: both sides of the swap are filled in.
+  const swapDetails = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!visitSwap) return;
+    setSwap({ productId: visitSwap.part.productId, faultySerial: visitSwap.part.replacesSerial ?? '', replacementSerial: visitSwap.part.serialNumber ?? '',
+      fromLocationId: visitSwap.part.locationId ?? '', returnLocationId: visitSwap.part.locationId ?? '' });
+    if (swapDetails.current) { swapDetails.current.open = true; swapDetails.current.scrollIntoView({ block: 'center' }); }
+  }, [visitSwap]);
   const validMarketSuppliers=marketOffer?suppliers.filter(p=>p.email?.trim().toLowerCase()===marketOffer.supplierEmail.trim().toLowerCase()):[];
   const clearMarket=()=>setParams(current=>{const next=new URLSearchParams(current);next.delete('marketOffer');return next;},{replace:true});
 
@@ -213,7 +252,7 @@ export default function StockOperations({ permissions, products, locations, faul
     <section className="native-capability-section">
       <header><div><div className="eyebrow">PROCUREMENT</div><h2>Buying from suppliers</h2></div><span className="muted">{orders.filter(order => ['ORDERED', 'PARTLY_RECEIVED'].includes(order.status)).length} on order</span></header>
       <p className="muted">{canOrder ? 'Order from a supplier, then receive the goods here when they arrive.' : 'Receive goods here when they arrive. Someone who can buy for the business places the orders.'}</p>
-      {orders.length === 0 ? <p className="muted">No purchase orders yet.</p> : <div className="native-record-list">{orders.map(order => <article key={order.id} style={{ flexWrap: 'wrap' }}>
+      {orders.length === 0 ? <p className="muted">No purchase orders yet.</p> : <div className="native-record-list">{orders.map(order => <article key={order.id} id={'purchase-order-' + order.id} style={{ flexWrap: 'wrap' }}>
         <div className="native-record-copy" style={{ flex: '1 1 240px', minWidth: 0 }}><b>{order.po_number} · {order.supplierName || 'Supplier'}</b>
           <small>{orderStatus[order.status]} · {Number(order.total) > 0 ? order.currency + ' ' + Number(order.total).toLocaleString() : 'no price yet'}{order.expected_on ? ' · expected ' + new Date(order.expected_on).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</small>
           <small>{order.lines.map(line => productName(line.product_id) + ' ' + Number(line.quantity_received) + '/' + Number(line.quantity_ordered)).join(' · ')}</small>
@@ -255,7 +294,7 @@ export default function StockOperations({ permissions, products, locations, faul
         <div className="button-row"><button type="submit" className="button button-dark" disabled={busy||costUploading||!costForm.confirmed||!costForm.documentId}>Save actual cost evidence</button><button type="button" className="button button-light" onClick={()=>setCostForm(null)}>Cancel</button></div>
       </form>}
 
-      {receiving && <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => receivePurchaseOrder(receiving.id, { id: receiptRequest, locationId: receiveLocation, ...(supplierReference.trim() ? { supplierReference: supplierReference.trim() } : {}),
+      {receiving && <form id="receive-order" className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => receivePurchaseOrder(receiving.id, { id: receiptRequest, locationId: receiveLocation, ...(supplierReference.trim() ? { supplierReference: supplierReference.trim() } : {}),
         lines: receiving.lines.filter(line => Number(receiveQty[line.line_number] || 0) > 0 || serialsOf(receiveSerials[line.line_number] || '').length).map(line => {
           const tracks = products.find(product => product.id === line.product_id)?.tracks_serials; const serials = serialsOf(receiveSerials[line.line_number] || '');
           return { lineNumber: line.line_number, quantity: tracks ? serials.length : Number(receiveQty[line.line_number]), ...(tracks ? { serialNumbers: serials } : {}) }; }) }),
@@ -364,7 +403,8 @@ export default function StockOperations({ permissions, products, locations, faul
         <label className="field-wrap"><span className="field-label">{outcome === 'SCRAPPED' ? 'Reason *' : 'Note (RMA or repair reference)'}</span><input className="field" required={outcome === 'SCRAPPED'} value={faultyNote} onChange={event => setFaultyNote(event.target.value)}/></label>
         <button className="button button-dark" disabled={busy}>Record outcome</button>
       </form>}
-      {canStock && products.some(product => product.tracks_serials) && <details><summary>Swap a unit at a customer site</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => swapStockUnit({ id: swapRequest, ...swap }), 'Swapped. The replacement is registered at the site and the faulty unit is back in store.', () => { setSwapRequest(crypto.randomUUID()); setSwap(current => ({ ...current, faultySerial: '', replacementSerial: '' })); }); }}>
+      {canStock && products.some(product => product.tracks_serials) && <details ref={swapDetails}><summary>Swap a unit at a customer site</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => swapStockUnit({ id: swapRequest, ...swap, ...(fromVisit?.warrantyClaimId ? { warrantyClaimId: fromVisit.warrantyClaimId } : fromVisit?.supportCaseId ? { supportCaseId: fromVisit.supportCaseId } : {}) }), 'Swapped. The replacement is registered at the site and the faulty unit is back in store.', () => { setSwapRequest(crypto.randomUUID()); setSwap(current => ({ ...current, faultySerial: '', replacementSerial: '' })); }); }}>
+        {fromVisit && <p className="notice" role="status">Filled in from the visit report for {fromVisit.title}. Check the serial numbers, then save.</p>}
         <p className="muted">For a warranty or support replacement: the faulty unit comes back as faulty stock and the replacement is installed at the same site.</p>
         <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={swap.productId} onChange={event => setSwap(current => ({ ...current, productId: event.target.value }))}><option value="">Choose</option>{products.filter(product => product.tracks_serials).map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
         <div className="two-fields"><label className="field-wrap"><span className="field-label">Faulty serial number *</span><input className="field" required value={swap.faultySerial} onChange={event => setSwap(current => ({ ...current, faultySerial: event.target.value }))}/></label>

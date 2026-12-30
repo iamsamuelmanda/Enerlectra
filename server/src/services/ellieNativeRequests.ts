@@ -2,6 +2,8 @@ import type {SupabaseClient} from '@supabase/supabase-js';
 import type {TenantContext} from '../platform/tenant/context.js';
 import {createAgentRunWithPlan} from './agentRuntimeStore.js';
 import {getCapabilityInvocationForAction,hasCapabilityInvocationBinding,resolveCapabilityInvocation,validateCapabilityInvocationTarget} from './capabilityInvocationRegistry.js';
+import {canReviewOperation} from './ellieConversationOperations.js';
+import {readOperationOutcome} from './ellieOperationOutcome.js';
 import {reviewedNativeOperationsEnabled} from './nativeOperationRollout.js';
 import {isEllieConsequenceClassBlocked} from './agentRuntimeAuthorization.js';
 import {recoverCommittedActionResult} from './agentExecutionReceipt.js';
@@ -14,7 +16,6 @@ export class EllieNativeRequestError extends Error {
 export async function readEllieNativeRequest(db:SupabaseClient,tenant:TenantContext,actionId:string){
  if(!UUID.test(actionId))throw new EllieNativeRequestError('ELLIE_REQUEST_ID_INVALID',400);
  actionId=actionId.toLowerCase();
- if(!tenant.permissions.includes('customer.read'))throw new EllieNativeRequestError('ELLIE_REQUEST_PERMISSION_REQUIRED',403);
  const action=await db.from('actions').select('id,status,action_type,consequence_class,scope_type,scope_key,work_item_id,target,metadata,created_at').eq('organization_id',tenant.organizationId)
   .eq('id',actionId).eq('requested_by_actor_id',tenant.actorId).maybeSingle();
  if(action.error)throw new EllieNativeRequestError('ELLIE_REQUEST_LOOKUP_FAILED',503);
@@ -25,6 +26,7 @@ export async function readEllieNativeRequest(db:SupabaseClient,tenant:TenantCont
   action.data.consequence_class!==definition.consequenceClass||!hasCapabilityInvocationBinding(action.data.metadata,definition)){
   throw new EllieNativeRequestError('ELLIE_REQUEST_OPERATION_UNSUPPORTED',422);
  }
+ if(!canReviewOperation(definition,tenant.permissions))throw new EllieNativeRequestError('ELLIE_REQUEST_PERMISSION_REQUIRED',403);
  const target=validateCapabilityInvocationTarget(definition,action.data.target);
  const r=await db.from('agent_runs').select('id,status,input,created_at,finished_at,error_code')
   .eq('organization_id',tenant.organizationId).eq('requested_by_actor_id',tenant.actorId)
@@ -61,6 +63,8 @@ export async function readEllieNativeRequest(db:SupabaseClient,tenant:TenantCont
   }
  }
  const actionStatus=action.data.status;
+ const outcome=receipt?.status==='SUCCEEDED'&&typeof receipt.output?.receiptId==='string'
+  ?await readOperationOutcome(db,tenant,definition.actionType,target,receipt.output.receiptId):null;
  const executionStatus=receipt?.status==='SUCCEEDED'?'SUCCEEDED':receipt?.errorCode==='AGENT_ACTION_EXECUTION_UNKNOWN'?'UNKNOWN':
   receipt?.status==='FAILED'?'FAILED':['SUCCEEDED','FAILED','EXECUTION_UNKNOWN'].includes(actionStatus)?'UNCONFIRMED':
   actionStatus==='CANCELLED'?'CANCELLED':run?'PENDING':'NOT_STARTED';
@@ -70,7 +74,7 @@ export async function readEllieNativeRequest(db:SupabaseClient,tenant:TenantCont
   canStart:!blockedReason&&actionStatus==='PROPOSED'&&!run,
   canResume:!blockedReason&&actionStatus==='PROPOSED'&&run?.status==='QUEUED'&&!steps.data?.length,
   blockedReason,executionStatus,receiptId:receipt?.output?.receiptId??null,
-  verificationRequired:true,verificationStatus,verificationId};
+  verificationRequired:true,verificationStatus,verificationId,outcome};
 }
 
 /** Admit the existing immutable Action into the shared run/step runtime in
@@ -110,12 +114,12 @@ export async function startEllieNativeRequest(db:SupabaseClient,tenant:TenantCon
  if(!prior.data&&action.status!=='PROPOSED')throw new EllieNativeRequestError('ELLIE_REQUEST_REQUIRES_PROPOSAL',409);
  const created=await createAgentRunWithPlan(db,{
   organizationId:tenant.organizationId,requestedByActorId:tenant.actorId,agentKey:'ellie',
-  objective:'Create the reviewed customer record',idempotencyKey:requestKey,correlationId:tenant.correlationId,
+  objective:definition.actionType==='CREATE_CUSTOMER'?'Create the reviewed customer record':'Save the reviewed draft purchase order',idempotencyKey:requestKey,correlationId:tenant.correlationId,
   input:{source:'NATIVE_CAPABILITY_REQUEST',actionId,capabilityKey:definition.capabilityKey,
    operationKey:definition.operationKey,conversationId:conversationId??null},maxAttempts:8,
   steps:[
    {stepKey:'approval',sequenceNumber:0,stepType:'REQUEST_APPROVAL',input:{actionId,
-    consequenceClass:definition.consequenceClass,reason:'Create this customer with the reviewed details.'},maxAttempts:3},
+    consequenceClass:definition.consequenceClass,reason:definition.actionType==='CREATE_CUSTOMER'?'Create this customer with the reviewed details.':'Save this draft order with the reviewed details.'},maxAttempts:3},
    {stepKey:'execute',sequenceNumber:1,stepType:'EXECUTE_ACTION',input:{actionId},maxAttempts:3},
   ],
  });

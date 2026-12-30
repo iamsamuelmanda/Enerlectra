@@ -9,6 +9,7 @@ type Approval = {
  id: string; title: string; reason: string; expiresAt: string | null; createdAt: string;
  canApprove: boolean; canReject: boolean; blockedReason: string | null;
  customerDetails?: { name?: unknown; email?: unknown; phone?: unknown; externalRef?: unknown };
+ orderDetails?: { supplierName: string; productName: string; quantity: number; unitCost: number; currency: string };
  expectedActionTarget?: Record<string, unknown>;
  supportDetails?: { caseId: string; expectedCustomerId: string; evidence: { kind: string; id: string } };
  run: { objective: string } | null;
@@ -78,6 +79,12 @@ export default function OrganizationApprovalsSettings({ organizationId }: { orga
    {item.customerDetails ? <dl className="approval-customer-details">{([
     ['name', 'Customer name'], ['email', 'Email'], ['phone', 'Phone'], ['externalRef', 'Business reference'],
    ] as const).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{typeof item.customerDetails?.[key] === 'string' && item.customerDetails[key] ? String(item.customerDetails[key]) : 'Not provided'}</dd></div>)}</dl> : !item.expectedActionTarget && item.title !== 'Create customer' ? <p className="muted">{item.run?.objective}</p> : null}
+   {item.orderDetails && <dl className="approval-customer-details">
+    <div><dt>Supplier</dt><dd>{item.orderDetails.supplierName}</dd></div>
+    <div><dt>Product</dt><dd>{item.orderDetails.productName}</dd></div>
+    <div><dt>Quantity</dt><dd>{item.orderDetails.quantity}</dd></div>
+    <div><dt>Cost</dt><dd>{item.orderDetails.currency} {item.orderDetails.unitCost.toLocaleString('en-GB')} each, {item.orderDetails.currency} {(item.orderDetails.unitCost * item.orderDetails.quantity).toLocaleString('en-GB', { maximumFractionDigits: 2 })} in all</dd></div>
+   </dl>}
    {item.supportDetails && <dl className="approval-customer-details">
     <div><dt>Support case</dt><dd><a href={'/workspace/capabilities/CUSTOMER_SUPPORT?recordId=' + encodeURIComponent(item.supportDetails.caseId)}>{item.supportDetails.caseId}</a></dd></div>
     <div><dt>Expected customer</dt><dd>{item.supportDetails.expectedCustomerId}</dd></div>

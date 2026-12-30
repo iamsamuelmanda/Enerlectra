@@ -1,3 +1,4 @@
+import { visitPartsStillInStock } from '../services/repairHandoffs.js';
 import { marketPurchaseOutcome } from '../services/marketPurchaseOutcome.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
@@ -433,6 +434,27 @@ export function createStockRouter(db: SupabaseClient): Router {
   forward('/faulty', 'record_faulty_stock_outcome', 'stock', withId('p_movement_id'), 'STOCK_FAULTY_OUTCOME', 'Could not record what happened to the faulty stock');
   forward('/swaps', 'swap_stock_unit', 'stock', withId('p_swap_id'), 'STOCK_UNIT_SWAPPED', 'Could not swap this unit');
 
+  // What a finished visit used that stock still counts, ready to check in the form that takes it out.
+  router.get('/visit-parts/:visitId', async (req, res) => {
+    try {
+      const t = await resolve(req);
+      if (!gate(t, 'read', res)) return;
+      if (!UUID.test(req.params.visitId)) return res.status(404).json({ error: 'Visit not found' });
+      const [visit] = await visitPartsStillInStock(db, t.organizationId, { visitId: req.params.visitId });
+      res.set('Cache-Control', 'private, no-store');
+      if (!visit) return res.json({ visit: null });
+      const [units, replaced] = await Promise.all([
+        db.from('stock_units').select('product_id,serial_number,location_id').eq('organization_id', t.organizationId).eq('status', 'IN_STOCK').in('product_id', visit.parts.map(part => part.productId)).limit(1000),
+        visit.assetId ? db.from('stock_units').select('product_id,serial_number').eq('organization_id', t.organizationId).eq('asset_id', visit.assetId).eq('status', 'INSTALLED').maybeSingle() : Promise.resolve({ data: null, error: null }),
+      ]);
+      if (units.error) throw units.error;
+      if (replaced.error) throw replaced.error;
+      const held = (part: { productId: string; serialNumber: string | null }) => (units.data ?? []).find((unit: any) => unit.product_id === part.productId && unit.serial_number.toLowerCase() === part.serialNumber?.toLowerCase()) as any;
+      return res.json({ visit: { ...visit, parts: visit.parts.map(part => ({ ...part, serialNumber: held(part)?.serial_number ?? part.serialNumber, locationId: held(part)?.location_id ?? null,
+        // The unit this one took the place of, when it is the same product and still recorded at the site.
+        replacesSerial: part.tracksSerials && replaced.data?.product_id === part.productId && replaced.data.serial_number !== held(part)?.serial_number ? replaced.data.serial_number : null })) } });
+    } catch (error) { return fail(res, error, 'Could not load the parts used on this visit'); }
+  });
   router.get('/purchase-orders', async (req, res) => {
     try {
       const t = await resolve(req);

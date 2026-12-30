@@ -126,6 +126,13 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     setLines(from ? from.lines.map(line => ({ productId: line.product_id ?? '', description: line.description, quantity: String(Number(line.quantity)), unitPrice: String(Number(line.unit_price)), taxRate: String(Number(line.tax_rate)) })) : [emptyLine()]);
   }, []);
   // Home and messages link straight to one quote.
+  const linkedInvoice = routeParams.get('invoiceId');
+  const [handOver, setHandOver] = useState('');
+  useEffect(() => {
+    if (!linkedInvoice || busy) return;
+    setView('invoices'); setHandOver(routeParams.get('deliver') === '1' ? linkedInvoice : ''); void openInvoiceDetail(linkedInvoice);
+    const next = new URLSearchParams(routeParams); next.delete('invoiceId'); next.delete('deliver'); setRouteParams(next, { replace: true });
+  }, [linkedInvoice, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   const linkedQuote = routeParams.get('quoteId');
   useEffect(() => {
     if (!linkedQuote || busy) return;
@@ -384,7 +391,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <p className="muted">Receipts and payment follow-up for this invoice are in Payment follow-ups.</p>
       {canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && <AskForPayment key={'ask:' + openInvoice.invoice.id} obligationId={openInvoice.invoice.collection_obligation_id} onChanged={() => { void load(); void openInvoiceDetail(openInvoice.invoice.id); }}/>}
       <CasePaymentEvidence key={openInvoice.invoice.id + ':' + openInvoice.invoice.paid} caseId={openInvoice.invoice.id} source="invoice" receivePath={canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && Number(openInvoice.invoice.outstanding) > 0 ? '/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id) + '&pay=1' : undefined}/>
-      <InvoiceAfterSales invoice={openInvoice.invoice} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
+      <InvoiceAfterSales invoice={openInvoice.invoice} key={'after:' + openInvoice.invoice.id} startDelivery={handOver === openInvoice.invoice.id} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
       <div className="button-row flex flex-wrap gap-2">
         <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Invoice', number: openInvoice.invoice.invoice_number, organizationName, customer: customerName(openInvoice.invoice.customer_id), rows: openInvoice.lines, totals: { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, currency: openInvoice.invoice.currency, details: ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] })}><Printer size={15}/> Preview or share</button>
         {openInvoice.invoice.collection_obligation_id && <Link className="button button-light" to={'/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id)}>Open payment follow-up</Link>}

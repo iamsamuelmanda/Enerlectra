@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NATIVE_RECORD_DOMAINS } from './nativeRecordDomains.js';
+import { listTeamResponsibilities } from './commerceResponsibilities.js';
 import { quoteCustomerReplies } from './quoteCustomerReplies.js';
 
 // Project only responsibilities that already exist on native records. Keep
@@ -84,8 +85,26 @@ const LIMIT = 8;
 type CurrentContext = { organizationId: string; actorId: string; permissions: readonly string[];
   operatingContext: { capabilities: readonly string[] } };
 
-type ResponsibilityItem = { id: string; capability: string; capabilityLabel: string; title: string; nextStep: string; updatedAt: string; dueAt: string | null; href: string };
+// ref names the kind of record when an area has several; shared marks work the whole team sees.
+type ResponsibilityItem = { id: string; ref?: string; shared?: boolean; rank?: 0 | 1; capability: string; capabilityLabel: string; title: string; nextStep: string; updatedAt: string; dueAt: string | null; href: string };
 type ResponsibilityGroup = { key: string; label: string; href: string; items: ResponsibilityItem[] };
+
+async function unassignedWork(db: SupabaseClient, organizationId: string, key: 'CUSTOMER_SUPPORT' | 'WARRANTY' | 'FIELD_SERVICE'): Promise<ResponsibilityGroup> {
+  const source = SOURCES.find(entry => entry.key === key)!, base = '/workspace/capabilities/' + key, visit = key === 'FIELD_SERVICE';
+  let query = db.from(NATIVE_RECORD_DOMAINS[key].table).select('id,title,updated_at,due_at' + (visit ? ',assigned_to,scheduled_start' : ',latestServiceVisit:details->latestServiceVisit'))
+    .eq('organization_id', organizationId);
+  // A visit is still waiting until it is sent, even when a technician was already chosen.
+  query = visit ? query.eq('status', 'OPEN') : query.is('owner_id', null).in('status', source.statuses);
+  const { data, error } = await query.order('updated_at', { ascending: false }).order('id').limit(LIMIT + 1);
+  if (error) throw error;
+  const rows = (data ?? []) as unknown as Array<{ id: string; title?: string | null; updated_at: string; due_at?: string | null; assigned_to?: string | null; scheduled_start?: string | null; latestServiceVisit?: unknown }>;
+  const visitSteps = await visitStepsFor(db, organizationId, key, rows);
+  return { key, label: source.label, href: base, items: rows.map(row => ({
+    id: row.id, shared: true, capability: key, capabilityLabel: source.label, title: row.title?.trim() || source.label,
+    nextStep: visit ? row.assigned_to ? 'The visit is booked. Send it to the technician.' : 'Choose a technician and send the visit.'
+      : visitSteps.get(row.id) ?? 'Nobody has this yet. Give it to someone.',
+    updatedAt: row.updated_at, dueAt: (visit ? row.scheduled_start : row.due_at) ?? null, href: base + '?recordId=' + encodeURIComponent(row.id) + (visit ? '&manageVisit=1' : '') })) };
+}
 
 export async function listNativeResponsibilities(db: SupabaseClient, context: CurrentContext) {
   const groups: ResponsibilityGroup[] = await Promise.all(SOURCES.filter(source => {
@@ -113,6 +132,10 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
           : source.key === 'PAYMENT_RECONCILIATION' ? paymentNextStep(row) ?? source.next : visitSteps.get(row.id) ?? source.next, updatedAt: row.updated_at, dueAt: row.due_at ?? null, href: base + '?recordId=' + encodeURIComponent(row.id),
       })) };
   }));
+  // Work nobody has been given yet: whoever hands out work sees it, so a case, claim or booked visit is never lost.
+  if (context.permissions.includes('work.assign')) groups.push(...await Promise.all((['CUSTOMER_SUPPORT', 'WARRANTY', 'FIELD_SERVICE'] as const).filter(key =>
+    context.operatingContext.capabilities.includes(key) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].read) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].write))
+    .map(key => unassignedWork(db, context.organizationId, key))));
   // A customer answered a quote from their own phone. Everyone who can write quotes sees it until
   // the invoice is raised or the quote is closed; without this nobody would know they had replied.
   if (context.operatingContext.capabilities.includes('SALES') && context.permissions.includes('sales.read') && context.permissions.includes('sales.write')) {
@@ -130,6 +153,7 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
           updatedAt: reply.decidedAt, dueAt: null, href: '/workspace/capabilities/SALES?quoteId=' + encodeURIComponent(quote.id) };
       }) });
   }
+  groups.push(...await listTeamResponsibilities(db, context));
   // Separate jobs assigned to this person (for example one created from a follow-up). They
   // open on their own page.
   if (context.permissions.includes('work.read')) {
@@ -147,17 +171,19 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
   }
   // Overdue work and customer replies first, then what is due soonest, then the rest by latest change.
   const now = Date.now();
-  const rank = (item: { dueAt: string | null; capability: string }) => item.capability === 'SALES' ? 0 : item.dueAt ? (Date.parse(item.dueAt) < now ? 0 : 1) : 2;
-  const all = groups.flatMap(group => group.items)
-    .sort((a, b) => rank(a) - rank(b)
+  const rank = (item: ResponsibilityItem) => item.rank !== undefined ? item.rank : item.capability === 'SALES' ? 0 : item.dueAt ? (Date.parse(item.dueAt) < now ? 0 : 1) : 2;
+  // The first entry for a record wins: a customer's reply says more than the quote's expiry date.
+  const keyOf = (item: ResponsibilityItem) => (item.ref ?? item.capability) + ':' + item.id;
+  const all = [...new Map(groups.flatMap(group => group.items).reverse().map(item => [keyOf(item), item])).values()].reverse()
+    .sort((a, b) => rank(a) - rank(b) || Number(Boolean(a.shared)) - Number(Boolean(b.shared))
       || (a.dueAt && b.dueAt ? Date.parse(a.dueAt) - Date.parse(b.dueAt) : 0)
       || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.capability.localeCompare(b.capability) || a.id.localeCompare(b.id));
   const shown = all.slice(0, LIMIT);
-  const visibleKeys = new Set(shown.map(row => row.capability + ':' + row.id));
+  const visibleKeys = new Set(shown.map(keyOf));
   return {
     organizationId: context.organizationId,
-    items: shown.map(({ updatedAt: _updatedAt, ...item }) => item),
-    more: groups.filter(group => group.items.some(item => !visibleKeys.has(item.capability + ':' + item.id)))
-      .map(({ key, label, href }) => ({ key, label, href })),
+    items: shown.map(({ updatedAt: _updatedAt, rank: _rank, ...item }) => item),
+    more: [...new Map(groups.filter(group => group.items.some(item => !visibleKeys.has(keyOf(item))))
+      .map(({ key, label, href }) => [key, { key, label, href }])).values()],
   };
 }

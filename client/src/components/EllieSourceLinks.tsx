@@ -22,7 +22,7 @@ const paths = {
   asset: '/workspace/capabilities/SITE_MANAGEMENT?assetId=', payment: '/workspace/capabilities/PAYMENT_RECONCILIATION?recordId=',
   alert: '/workspace/capabilities/MONITORING?recordId=',
 } as const;
-const nativeRecordPath = /^\/workspace\/capabilities\/[A-Z_]+\?(?:recordId|quoteId)=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const nativeRecordPath = /^\/workspace\/(?:messages\?contact|capabilities\/[A-Z_]+\?(?:recordId|quoteId|invoiceId|accountId|orderProduct|purchaseOrderId|partsVisit))=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:&(?:deliver|remind)=1)?$/i;
 function sourcePath(source: EllieSource) {
   if (source.kind === 'activity' || source.kind === 'record') return nativeRecordPath.test(source.href ?? '') ? source.href : undefined;
   return Object.prototype.hasOwnProperty.call(paths, source.kind) ? paths[source.kind] + encodeURIComponent(source.id) : undefined;

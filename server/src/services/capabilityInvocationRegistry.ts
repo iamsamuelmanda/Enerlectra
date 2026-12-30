@@ -50,6 +50,26 @@ const DEFINITIONS: readonly CapabilityInvocationDefinition[] = Object.freeze([
     } }),
     verificationRequirements: Object.freeze(['canonical successful execution receipt', 'independent current verifier', 'fresh outcome observation tied to the action']),
   }),
+  // Prepared from the records by the server, never offered to a model: it has no tool description.
+  Object.freeze({
+    capabilityKey: 'enerlectra.purchasing',
+    operationKey: 'draft_purchase_order',
+    version: 1,
+    actionType: 'CREATE_PURCHASE_ORDER_DRAFT',
+    approvalTitle: 'Draft purchase order',
+    approvalReadPermissions: Object.freeze(['purchasing.read']),
+    approvalTargetRequired: true,
+    consequenceClass: 'OPERATIONAL',
+    requiredPermission: 'purchasing.write',
+    additionalPermissions: Object.freeze(['purchasing.read', 'stock.read']),
+    nativeCapabilityKey: 'STOCK',
+    organizationScopeKey: 'STOCK',
+    executionBoundary: 'ACTION_LEDGER',
+    actionScope: 'ORGANIZATION',
+    adapterKey: 'CREATE_PURCHASE_ORDER_DRAFT',
+    targetKeys: Object.freeze(['supplierId', 'supplierName', 'productId', 'productName', 'quantity', 'unitCost', 'currency']),
+    verificationRequirements: Object.freeze(['canonical successful execution receipt', 'independent current verifier', 'fresh outcome observation tied to the action']),
+  }),
   Object.freeze({
     capabilityKey: 'enerlectra.work',
     operationKey: 'create_follow_up',
@@ -110,7 +130,7 @@ export function validateCapabilityInvocationTarget(
   definition: CapabilityInvocationDefinition,
   value: unknown,
 ): Record<string, unknown> {
-  if ((value === undefined || value === null) && definition.adapterKey !== 'CREATE_CUSTOMER') return {};
+  if ((value === undefined || value === null) && !definition.approvalTargetRequired) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new CapabilityInvocationError('CAPABILITY_TARGET_INVALID');
   }
@@ -122,6 +142,16 @@ export function validateCapabilityInvocationTarget(
     const fields = normalizeCustomerFields(target);
     if (fields.problem) throw new CapabilityInvocationError('CAPABILITY_TARGET_INVALID');
     return { name: fields.name, email: fields.email, phone: fields.phone, externalRef: fields.externalRef };
+  }
+  if (definition.adapterKey === 'CREATE_PURCHASE_ORDER_DRAFT') {
+    const { supplierId, supplierName, productId, productName, quantity, unitCost, currency } = target;
+    const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    const places = (value: unknown, digits: number) => typeof value === 'number' && Number.isFinite(value) && Number(value.toFixed(digits)) === value;
+    if (typeof supplierId !== 'string' || !id.test(supplierId) || typeof productId !== 'string' || !id.test(productId) ||
+        typeof supplierName !== 'string' || !supplierName || typeof productName !== 'string' || !productName ||
+        !places(quantity, 3) || Number(quantity) <= 0 || Number(quantity) > 1000000 || !places(unitCost, 2) || Number(unitCost) < 0 ||
+        typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) throw new CapabilityInvocationError('CAPABILITY_TARGET_INVALID');
+    return { supplierId, supplierName, productId, productName, quantity, unitCost, currency };
   }
   if (target.workType !== undefined &&
       !['INVESTIGATE', 'CONTACT_CUSTOMER', 'VISIT_SITE', 'RECONCILE_PAYMENT', 'ESCALATE_EXTERNAL'].includes(String(target.workType))) {

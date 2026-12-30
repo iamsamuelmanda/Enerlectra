@@ -120,6 +120,14 @@ export default function InboxConversations({ scope, permissions, emptyFallback, 
   const [openRef, setOpenRef] = useState<{ key: string; contacts: string[] } | null>(null);
   const openKey = openRef?.key ?? null;
   const openChat = (item: Conversation) => setOpenRef({ key: item.key, contacts: [item.contactId, ...Object.values(item.replyContacts).filter((v): v is string => Boolean(v))] });
+  // Home and Ellie link to the one chat a new enquiry came in on.
+  const contactFor = params.get('contact');
+  useEffect(() => {
+    if (!contactFor || !data) return;
+    const found = data.conversations.find((item) => item.contactId === contactFor || Object.values(item.replyContacts).includes(contactFor));
+    if (found) openChat(found);
+    setParams((current) => { const next = new URLSearchParams(current); next.delete('contact'); return next; }, { replace: true });
+  }, [contactFor, data, setParams]);
   const load = useCallback(async () => {
     try {
       const result = await apiGet<Partial<{ conversations: Conversation[]; newContacts: Conversation[]; syncWarnings: SyncWarning[]; smsMode: SmsMode }>>('/communications/conversations', scope);
