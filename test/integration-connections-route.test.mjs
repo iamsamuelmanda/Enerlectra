@@ -475,7 +475,7 @@ test('Google consent returns to Settings without code/state and only the startin
     assert.equal(authorizationCode,'test-sensitive-authorization-code');
     assert.ok(codeVerifier);
     exchange++;
-    if (rejectExchange) return {status:'FAILED'};
+    if (rejectExchange) return {status:'REVOKED',reasonCode:'GOOGLE_REFRESH_TOKEN_REQUIRED'};
     return {status:'CONNECTED',providerIdentity:{subject:exchangedSubject,...(grantedScopes?{email:'office@example.test',emailVerified:true}:{})}, credentialRef:'{"access_token":"fixture-secret"}', grantedScopes:grantedScopes??['https://www.googleapis.com/auth/gmail.readonly', ...(grantedSheets ? ['https://www.googleapis.com/auth/spreadsheets.readonly'] : [])]};
   });
   const router=createIntegrationConnectionsRouter(auth,service);
@@ -535,6 +535,7 @@ test('Google consent returns to Settings without code/state and only the startin
   rejectExchange=true;
   assert.equal((await call('/:connectionId/google/complete','post',{attemptId:failedAttempt})).body.code,'GOOGLE_RETURN_RETRY_REQUIRED');
   assert.equal(row.configuration.pending_google_oauth.phase,'RETRY_REQUIRED');
+  assert.equal(row.configuration.last_google_oauth_failure.adapter_reason,'GOOGLE_REFRESH_TOKEN_REQUIRED');
   assert.equal((await call('/:connectionId/google/complete','post',{attemptId:failedAttempt})).body.code,'GOOGLE_RETURN_RETRY_REQUIRED');
   assert.equal(exchange,2);
   const configuredSheets=(out)=>out.body.integrations.find(x=>x.providerKey==='GOOGLE_WORKSPACE').capabilities.find(x=>x.key==='sheets_read').availability;
@@ -551,7 +552,7 @@ test('Google consent returns to Settings without code/state and only the startin
   assert.equal(sheetsStart.code,200);
   const sheetsAuthURL = new URL(sheetsStart.body.authorizationUrl);
   assert.deepEqual(new Set(sheetsAuthURL.searchParams.get('scope').split(' ')),
-    new Set(['openid','email','https://www.googleapis.com/auth/spreadsheets.readonly']));
+    new Set(['openid','email','https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/spreadsheets.readonly']));
   const sheetsReturn = await call('/oauth/google/callback','get',{}, {state:sheetsAuthURL.searchParams.get('state'),error:'access_denied'});
   assert.equal(sheetsReturn.code,303);
   assert.deepEqual(Object.fromEntries(new URL(sheetsReturn.target).searchParams),
@@ -605,6 +606,33 @@ test('Google consent returns to Settings without code/state and only the startin
   const added=await addCalendar(id(43));
   assert.deepEqual([added.code,added.body.connected,added.scopes.includes(CALENDAR)],[200,true,true]);
   assert.ok(row.configuration.granted_provider_scopes.includes(CALENDAR));
+  assert.ok(added.scopes.includes(SHEETS));
+  // A Gmail send expansion must not repeatedly discard other permissions already granted
+  // by the same verified account. Google reports actual scopes after consent.
+  const unsupportedScope='https://www.googleapis.com/auth/drive.readonly';
+  row.configuration.granted_provider_scopes=[READ,SHEETS,CALENDAR,unsupportedScope];
+  const existingScopes=[...row.configuration.granted_provider_scopes];
+  const existingCredential=row.credential_ciphertext;
+  for (const [n,scopes] of [[46,[READ,SEND,SHEETS]],[47,[READ,SEND,CALENDAR]]]) {
+    grantedScopes=scopes;
+    const result=await addCalendar(id(n),['gmail_read','gmail_send']);
+    assert.equal(result.body.code,'GMAIL_SEND_CONSENT_MISMATCH');
+    assert.deepEqual(new Set(result.scopes),new Set(['openid','email',READ,SEND,SHEETS,CALENDAR]));
+    assert.equal(row.credential_ciphertext,existingCredential);
+    assert.deepEqual(row.configuration.granted_provider_scopes,existingScopes);
+    assert.equal(row.configuration.gmail_send_authorized_subject,undefined);
+    assert.equal(row.configuration.last_google_oauth_failure.code,'GMAIL_SEND_CONSENT_MISMATCH');
+    const exchanges=exchange;
+    const retry=await call('/:connectionId/google/complete','post',{attemptId:id(n)});
+    assert.equal(retry.body.code,'GMAIL_SEND_CONSENT_MISMATCH');
+    assert.equal(exchange,exchanges);
+  }
+  grantedScopes=[READ,SHEETS,SEND,CALENDAR];
+  const send=await addCalendar(id(48),['gmail_read','gmail_send']);
+  assert.equal(send.body.connected,true,JSON.stringify(send.body));
+  assert.deepEqual(row.configuration.granted_provider_scopes,grantedScopes);
+  assert.equal(row.configuration.gmail_send_authorized_subject,'fixture-subject');
+  assert.equal(row.configuration.last_google_oauth_failure,undefined);
   // First sign-in asks for everything once. What the person leaves unticked stays off, and the rest still connects.
   const settled={...row};
   for(const [n,scopes,sends] of [[44,[READ,SEND,CALENDAR],true],[45,[READ],false]]){

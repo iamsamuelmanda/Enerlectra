@@ -142,3 +142,28 @@
 .equipment-found .connection-row:first-child{border-top:0}
 .equipment-account p{margin:0}
 .connections-center .equipment-found-panel{margin-top:16px}
+
+/* Google is one account; applications have separate permissions and actions. */
+.connections-center .google-account{display:block}
+.google-account-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.google-account-heading>div{min-width:0}
+.google-account-heading .button,.google-app-row>.button{min-height:44px;text-align:center;justify-content:center}
+.google-account-notice{line-height:1.45}
+.google-app-list{margin-top:14px;border-block:1px solid var(--line,#dfe3da)}
+.google-app-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:10px;padding:14px 0;min-width:0}
+.google-app-row+.google-app-row{border-top:1px solid var(--line,#dfe3da)}
+.google-app-row>.google-tool-icon{align-self:start;margin-top:3px}
+.google-app-copy{min-width:0}
+.google-app-copy h3{margin:0;font-size:1rem}
+.google-app-copy p{font-size:.875rem;line-height:1.45}
+.google-app-permissions{margin-top:4px;font-size:.875rem}
+.google-app-permissions summary{cursor:pointer;min-height:44px;display:list-item;padding:12px 0;color:inherit}
+.google-app-permissions .button{min-height:44px;margin-top:8px}
+.google-app-row>.button{justify-self:end}
+@media(max-width:600px){
+ .google-account-heading{flex-direction:column;align-items:stretch}
+ .google-app-row{grid-template-columns:24px minmax(0,1fr);gap:4px 10px}
+ .google-app-row>.button{grid-column:2;justify-self:start;max-width:100%}
+}
+.google-account-history{border-top:1px solid var(--line,#dfe3da);margin-top:10px}
+.google-account-history>summary{cursor:pointer;min-height:44px;padding:12px 0;font-size:.875rem;overflow-wrap:anywhere}
