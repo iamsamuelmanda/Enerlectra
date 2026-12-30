@@ -1,6 +1,9 @@
 import {useEffect,useRef} from 'react';
 
 export const GOOGLE_DATA_USE_NOTICE = 'google-workspace-data-use-v1';
+// Google shows its own "hasn't verified this app" page until its OAuth review approves Enerlectra.
+// Set VITE_GOOGLE_APP_VERIFIED=true once Google approves, and this heads-up disappears.
+const googleReviewPending = import.meta.env.VITE_GOOGLE_APP_VERIFIED !== 'true';
 
 export default function GoogleDataUseConsent({capabilities,onCancel,onConfirm}:{
  capabilities:readonly string[];onCancel:()=>void;onConfirm:()=>void;
@@ -24,7 +27,8 @@ export default function GoogleDataUseConsent({capabilities,onCancel,onConfirm}:{
    {capabilities.includes('calendar')&&<li>Calendar: show events from your primary calendar and create, update or remove eligible appointments. Private or confidential events show busy time.</li>}
   </ul>
   <p>We store connection credentials securely. Hosting and database services process connected data to provide the workspace. When you use Ellie, relevant connected information may be sent to the configured AI service to answer your work questions. We do not authorise use of Google data for advertising, lending decisions or general-purpose AI training.</p>
-  <p>You can disconnect the account in Connections and request deletion of stored copies. <a href="https://enerlectra.com/privacy-policy/#google-workspace" target="_blank" rel="noopener noreferrer">Read how we handle Google data</a>.</p>
+  {googleReviewPending&&<p className="muted">Until Google approves its review of Enerlectra, Google may first show a page saying it hasn’t verified this app. To carry on, choose Advanced, then the link to continue to Enerlectra. That page goes away once Google approves the review.</p>}
+ <p>You can disconnect the account in Connections and request deletion of stored copies. <a href="https://enerlectra.com/privacy-policy/#google-workspace" target="_blank" rel="noopener noreferrer">Read how we handle Google data</a>.</p>
   <div className="connection-actions">
    <button type="button" className="button button-light" onClick={onCancel}>Cancel</button>
    <button type="button" className="button button-dark" onClick={onConfirm}>Agree and continue to Google</button>

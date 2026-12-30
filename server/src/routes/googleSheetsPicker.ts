@@ -276,7 +276,8 @@ export function createGoogleSheetsPickerRouter(authDb:SupabaseClient,db:Supabase
    const {error}=await db.from(edits).insert({organization_id:scope.org,connection_id:scope.connection,actor_id:scope.actor,file_id:file,
     sheet_id:saved.tab.id,row_index:saved.row,column_index:saved.column,cell_count:saved.values.length});
    if(error)console.warn('[google-sheets] edit record not saved');
-   return res.json({organizationId:scope.org,connectionId:scope.connection,saved});
+   // saved.values were read back from Google after the write, so the reply says when Google confirmed them.
+   return res.json({organizationId:scope.org,connectionId:scope.connection,saved,checkedAt:now()});
   }catch(error){return fail(res,error);}
  });
  router.post(root+'/files/remove',async(req,res)=>{
