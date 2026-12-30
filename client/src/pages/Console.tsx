@@ -598,7 +598,7 @@ export default function Console() {
       if (!token || data.session?.user.id !== firstWorkUserId) throw new Error('Your session changed. Sign in again before creating a workspace.');
       const response = await fetch('/api/onboarding/organizations', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ name: organizationName.trim(), intent: 'OWNER' }) });
       const body = await response.json();
-      if (!response.ok) throw new Error(body?.message || body?.code || 'Could not create organization');
+      if (!response.ok) throw new Error(body?.error || 'Your business could not be created. Please try again.');
       const createdId = body?.organization?.id;
       if (typeof createdId === 'string' && createdId) {
         try {
