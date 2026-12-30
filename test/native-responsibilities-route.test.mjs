@@ -17,6 +17,8 @@ class Query {
   eq(key, value) { this.filters.push(r => r[key] === value); return this; }
   is(key, value) { this.filters.push(r => (r[key] ?? null) === value); return this; }
   in(key, values) { this.filters.push(r => values.includes(r[key])); return this; }
+  lt(key, value) { this.filters.push(r => r[key] < value); return this; }
+  lte(key, value) { this.filters.push(r => r[key] <= value); return this; }
   select(fields) { this.fields = fields; return this; }
   order(key, options = {}) { this.orders.push([key, options.ascending !== false]); return this; }
   limit(cap) { this.cap = cap; return this; }
@@ -90,7 +92,9 @@ test('one authenticated route fixture combines assigned Support, Finance, Field 
   const result=await invoke(router);
   assert.equal(result.statusCode,200);
   assert.equal(result.headers['Cache-Control'],'private, no-store');
-  assert.deepEqual(result.body.items.map(r=>r.id),['paid-no-token','field-visit','payment','return-claim']);
+  assert.deepEqual(result.body.items.map(r=>r.id),['paid-no-token','field-visit','payment','return-claim','unassigned','plan-not-dispatched']);
+  // Whoever hands out work also sees what nobody has yet, marked as the team's rather than theirs.
+  assert.deepEqual(result.body.items.filter(r=>r.shared).map(r=>[r.id,r.nextStep]),[['unassigned','Nobody has this yet. Give it to someone.'],['plan-not-dispatched','The visit is booked. Send it to the technician.']]);
   assert.equal(result.body.items[2].title,'Assigned payment check');
   assert.match(result.body.items[1].href,/FIELD_SERVICE\?recordId=field-visit$/);
   assert.doesNotMatch(JSON.stringify(result.body),/payer|Private payout amount|255|original inspector/);

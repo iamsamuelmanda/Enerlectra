@@ -201,6 +201,10 @@ if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
   env "${party_test_env[@]}" \
     node --import tsx --test-reporter=tap --test test/payment-journey.live.test.mjs | tee /tmp/payment-journey.tap
   node scripts/ci/assert-complete-tap.mjs /tmp/payment-journey.tap
+  # One repair followed to the end: Ellie notices, prepares, waits for approval and checks what became of it.
+  env "${party_test_env[@]}" REQUIRE_LIVE_INTEGRATION=true \
+    node --import tsx --test-reporter=tap --test test/ellie-closes-the-loop.live.test.mjs | tee /tmp/ellie-loop.tap
+  node scripts/ci/assert-complete-tap.mjs /tmp/ellie-loop.tap
 fi
 
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]

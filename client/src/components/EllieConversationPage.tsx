@@ -40,7 +40,7 @@ function nativeActionIds(item: EllieMessage): string[] {
 /** The tools Ellie read for this answer, so the person can carry on in them. */
 function toolsToOpen(item: EllieMessage): Array<{ label: string; to: string }> {
   if (item.role !== 'ASSISTANT' || !Array.isArray(item.metadata?.openTools)) return [];
-  return item.metadata.openTools.filter((tool): tool is { label: string; to: string } => typeof tool?.label === 'string' && typeof tool?.to === 'string' && /^\/workspace\/(tools\/[a-z.]+|messages)$/.test(tool.to)).slice(0, 3);
+  return item.metadata.openTools.filter((tool): tool is { label: string; to: string } => typeof tool?.label === 'string' && typeof tool?.to === 'string' && /^\/workspace\/(tools\/[a-z.]+|messages|capabilities\/(STOCK|SALES|COLLECTIONS|CUSTOMER_MANAGEMENT)\?[A-Za-z0-9=&%+._~!*'()-]{1,900})$/.test(tool.to)).slice(0, 3);
 }
 export default function EllieConversationPage({ canSend, organizationId, canApprove, canReadSituations, canReadMessageLinks }: {
   canSend: boolean; organizationId: string; canApprove: boolean; canReadSituations: boolean; canReadMessageLinks?: boolean;
@@ -412,7 +412,7 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
               <header>{item.role === 'USER' ? 'You' : item.role === 'SYSTEM' ? 'System note' : <><EllieFlowmark compact /> Ellie</>}</header>
               <p>{displayText}</p>
               {toolsToOpen(item).length > 0 && <div className="button-row ellie-open-tools">{toolsToOpen(item).map(tool => <Link key={tool.to} className="button button-light" to={tool.to}>{tool.label}</Link>)}</div>}
-              {item.metadata?.attentionList === true && !!item.sources?.length && <EllieSourceLinks sources={item.sources} heading="Open"/>}
+              {item.metadata?.attentionList === true && !!item.sources?.length && !toolsToOpen(item).length && <EllieSourceLinks sources={item.sources} heading="Open"/>}
               {hasEvidence && item.metadata?.attentionList !== true && <details className="ellie-dispatch-evidence"><summary><BookOpen size={16} aria-hidden="true"/> Supporting records {item.sources?.length ? '· ' + item.sources.length : ''}<ChevronDown size={14} aria-hidden="true"/></summary>
                 <EllieSourceLinks sources={item.sources} unavailable={item.sourcesUnavailable}/>
               </details>}

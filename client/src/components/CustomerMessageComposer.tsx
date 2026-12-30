@@ -30,14 +30,14 @@ const TITLES: Record<CustomerNoticePurpose, string> = {
   SERVICE_VISIT_STATUS_UPDATE:'Tell the customer about this visit',
 };
 
-type Props = { purpose: CustomerNoticePurpose; sourceId: string; canSend: boolean };
+type Props = { purpose: CustomerNoticePurpose; sourceId: string; canSend: boolean; startOpen?: boolean };
 
 /**
  * Sends one notice that the server writes from the record. Staff pick the
  * channel and press Send; nothing is sent automatically.
  */
-export default function CustomerMessageComposer({ purpose, sourceId, canSend }: Props) {
-  const [open, setOpen] = useState(false);
+export default function CustomerMessageComposer({ purpose, sourceId, canSend, startOpen = false }: Props) {
+  const [open, setOpen] = useState(startOpen);
   const [options, setOptions] = useState<CustomerNoticeOptions | null>(null);
   const [loadError, setLoadError] = useState('');
   const [channel, setChannel] = useState<CustomerNoticeChannel | ''>('');

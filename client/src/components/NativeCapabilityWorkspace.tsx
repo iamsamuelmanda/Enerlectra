@@ -135,13 +135,20 @@ const [siteCustomerId,setSiteCustomerId]=useState('');
   const [model,setModel]=useState('');
   const [serialNumber,setSerialNumber]=useState('');
   const [addingAsset,setAddingAsset]=useState(false);
+  // Once the form has them, a person's name, phone and location leave the page address.
+  useEffect(()=>{
+    const next=new URLSearchParams(window.location.search),details=['name','phone','address','lat','lng'];
+    if(next.get('add')!=='1'||!details.some(key=>next.has(key)))return;
+    details.forEach(key=>next.delete(key));setRouteParams(next,{replace:true});
+  },[setRouteParams]);
   const [rememberCustomEquipment,setRememberCustomEquipment]=useState(true);
   const [equipmentCatalogVersion,setEquipmentCatalogVersion]=useState(0);
   const [equipmentFormError,setEquipmentFormError]=useState('');
-  const [partyName,setPartyName]=useState('');
+  const startsParty=capabilityKey==='CUSTOMER_MANAGEMENT'&&routeParams.get('add')==='1';
+  const [partyName,setPartyName]=useState(()=>startsParty?(routeParams.get('name')??'').slice(0,160):'');
   const [partyKind,setPartyKind]=useState<'PERSON'|'ORGANIZATION'|'UNCLASSIFIED'>('ORGANIZATION');
   const [partyEmail,setPartyEmail]=useState('');
-  const [partyPhone,setPartyPhone]=useState('');
+  const [partyPhone,setPartyPhone]=useState(()=>startsParty?(routeParams.get('phone')??'').slice(0,40):'');
   const [partyRole,setPartyRole]=useState(()=>permissions.includes('customer.write')?'CUSTOMER':'CLIENT');
   const [partyRoleSelections,setPartyRoleSelections]=useState<Record<string,string>>({});
   const [editingRoles,setEditingRoles]=useState(false);

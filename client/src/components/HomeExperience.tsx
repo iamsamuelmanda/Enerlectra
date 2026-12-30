@@ -19,7 +19,7 @@ import {
   Wallet,
   Wrench,
 } from 'lucide-react';
-import HomeNeedsAttention, { responsibilityWritePermissions } from '@/components/HomeNeedsAttention';
+import HomeNeedsAttention, { canFinishResponsibility } from '@/components/HomeNeedsAttention';
 import './home-facelift.css';
 import type { WorkspaceConnectionStatus, WorkspaceCapabilityRegistryEntry } from '@/lib/operational-api';
 import { HomeTools, useWorkspaceTools } from './WorkspaceTools';
@@ -74,7 +74,6 @@ const groupIcons = {
 
 const attentionOutsideHome: Readonly<Record<string, string>> = {
   CONTRACT_MANAGEMENT: 'Contracts',
-  COLLECTIONS: 'Payment follow-ups',
   INSTALLATION: 'Installations',
   COMMISSIONING: 'Commissioning',
   MAINTENANCE: 'Maintenance',
@@ -227,9 +226,9 @@ export default function HomeExperience({
     : rankedActions;
   const firstActions = orderedActions.slice(0, actionLimit);
 
-  const assignmentCapabilities = native
-    .filter(item => Boolean(responsibilityWritePermissions[item.key]) && permissions.includes(responsibilityWritePermissions[item.key]))
-    .map(item => item.key);
+  const assignmentCapabilities = [...native.filter(item => canFinishResponsibility(item.key, permissions)).map(item => item.key),
+    // Messages is not a work area, but a new person waiting for an answer still needs someone.
+    ...(permissions.includes('communication.read') && permissions.includes('customer.write') ? ['MESSAGES'] : [])];
   const otherAttentionAreas = native.flatMap(item => (attentionOutsideHome[item.key] ? [attentionOutsideHome[item.key]] : []));
   const canReadMonitoring = native.some(item => item.key === 'MONITORING');
   const canRouteMonitoring = permissions.includes('work.assign') && permissions.includes('work.execute');

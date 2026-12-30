@@ -52,7 +52,7 @@ function handleError(error: unknown, res: Response, fallback: string) {
   }
   if (message === 'ACTION_IDEMPOTENCY_CONFLICT') return res.status(409).json({ error: 'This request key belongs to a different action.', code: message });
   if (message === 'ACTION_SCOPE_TARGET_INVALID' || message === 'ACTION_IDEMPOTENCY_KEY_INVALID') return res.status(422).json({ error: 'The action target or request key is invalid.', code: message });
-  if (message.includes('NATIVE_CUSTOMER_CAPABILITY_NOT_ENABLED')) return res.status(409).json({ error: 'Turn on this business operation before requesting it.', code: 'CAPABILITY_NOT_ENABLED' });
+  if (message.includes('NATIVE_CUSTOMER_CAPABILITY_NOT_ENABLED') || message.includes('NATIVE_PURCHASE_CAPABILITY_NOT_ENABLED')) return res.status(409).json({ error: 'Turn on this business operation before requesting it.', code: 'CAPABILITY_NOT_ENABLED' });
   if (['NATIVE_CUSTOMER_REVIEW_REQUIRED', 'NATIVE_ACTION_REVIEW_REQUIRED'].includes(message)) {
     return res.status(409).json({ error: 'Review and decide this request in Approval requests.', code: message });
   }
@@ -72,10 +72,10 @@ function handleError(error: unknown, res: Response, fallback: string) {
     'ACTION_TERMINAL_IMMUTABLE',
     'INVALID_ACTION_TRANSITION',
     'ACTION_NOT_EXECUTABLE',
-    'NATIVE_CUSTOMER_SYSTEM_EXECUTION_REQUIRED',
+    'NATIVE_CUSTOMER_SYSTEM_EXECUTION_REQUIRED', 'NATIVE_PURCHASE_SYSTEM_EXECUTION_REQUIRED',
     'NATIVE_CUSTOMER_PERMISSION_REQUIRED',
     'NATIVE_CUSTOMER_ACTOR_NOT_ACTIVE_MEMBER',
-    'NATIVE_CUSTOMER_ACTION_CONTRACT_INVALID',
+    'NATIVE_CUSTOMER_ACTION_CONTRACT_INVALID', 'NATIVE_PURCHASE_ACTION_CONTRACT_INVALID', 'NATIVE_PURCHASE_TARGET_INVALID', 'NATIVE_PURCHASE_TARGET_CHANGED',
     'ATTEMPT_NOT_FOUND',
     'HUMAN_EXECUTOR_MUST_BE_CURRENT_ACTOR',
     'ATTEMPT_IDENTITY_IMMUTABLE',

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { AlertTriangle, Boxes, MapPin, Search } from 'lucide-react';
 import {
-  createStockLocation, createStockProduct, findStockUnits, getStockSummary, importStock, listStockMovements, recordStockMovement,
-  type Site, type StockImportResult, type StockLocation, type StockMovement, type StockMovementType, type StockProduct, type StockUnit,
+  createStockLocation, createStockProduct, findStockUnits, getStockSummary, getVisitStockParts, importStock, listStockMovements, recordStockMovement,
+  type Site, type StockImportResult, type StockLocation, type StockMovement, type StockMovementType, type StockProduct, type StockUnit, type VisitStockParts,
 } from '@/lib/operational-api';
 import StockOperations from './StockOperations';
 import { parseStockCsv, stockHeadings, stockImportId, type StockImportOptions, type StockSheet } from '@/lib/stock-import-csv';
@@ -69,6 +70,31 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
   }, [permissions, query]);
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A finished visit that used parts: each one opens in the form that takes it out, already filled in.
+  const [routeParams, setRouteParams] = useSearchParams();
+  const partsVisit = routeParams.get('partsVisit');
+  const [visitParts, setVisitParts] = useState<VisitStockParts | null>(null);
+  const loadVisitParts = useCallback(async (visitId: string) => {
+    try {
+      const { visit } = await getVisitStockParts(visitId);
+      setVisitParts(visit);
+      if (!visit) setRouteParams(current => { const next = new URLSearchParams(current); next.delete('partsVisit'); return next; }, { replace: true });
+    } catch (partsError) { toast.error(partsError instanceof Error ? partsError.message : 'Could not load the parts used on this visit'); }
+  }, [setRouteParams]);
+  useEffect(() => { if (partsVisit) void loadVisitParts(partsVisit); else setVisitParts(null); }, [partsVisit, loadVisitParts]);
+  const nextPart = visitParts?.parts[0];
+  const visitSwap = useMemo(() => visitParts && nextPart?.replacesSerial && nextPart.serialNumber ? { visit: visitParts, part: nextPart } : null, [visitParts, nextPart]);
+  useEffect(() => {
+    if (!visitParts || !nextPart || visitSwap || !canWrite || busy) return;
+    const holding = products.find(product => product.id === nextPart.productId)?.levels.filter(level => level.quantity > 0) ?? [];
+    setMovementType('ISSUE'); setMovementProduct(nextPart.productId); setMovementId(crypto.randomUUID());
+    setQuantity(nextPart.tracksSerials ? '' : String(nextPart.quantity)); setSerials(nextPart.serialNumber ?? '');
+    setFromLocation(nextPart.locationId ?? (holding.length === 1 ? holding[0].locationId : ''));
+    setReferenceType('FIELD_VISIT'); setReferenceId(visitParts.visitId); setReferenceText('');
+    setInstallSite(nextPart.tracksSerials ? visitParts.siteId ?? '' : '');
+    window.requestAnimationFrame(() => document.getElementById('stock-movement-form')?.scrollIntoView({ block: 'start' }));
+  }, [visitParts, nextPart, visitSwap, canWrite, busy, products]);
+
   const productById = useMemo(() => new Map(products.map(product => [product.id, product])), [products]);
   const locationById = useMemo(() => new Map(locations.map(location => [location.id, location])), [locations]);
   const activeLocations = locations.filter(location => location.status === 'ACTIVE');
@@ -98,7 +124,7 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
   const submitMovement = async (event: FormEvent) => {
     event.preventDefault(); setSaving(true);
     try {
-      const reference = referenceType === 'CUSTOMER' ? { referenceType, referenceId } : referenceType ? { referenceType, referenceText } : {};
+      const reference = ['CUSTOMER', 'FIELD_VISIT'].includes(referenceType) ? { referenceType, referenceId } : referenceType ? { referenceType, referenceText } : {};
       await recordStockMovement({
         id: movementId, productId: movementProduct, movementType, quantity: chosen?.tracks_serials ? serialList.length : Number(quantity),
         ...(needsFrom ? { fromLocationId: fromLocation } : {}), ...(needsTo ? { toLocationId: toLocation } : {}),
@@ -107,6 +133,7 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
       });
       toast.success(pastLabels[movementType] + ' ' + (chosen?.name || 'stock') + '.');
       setMovementId(crypto.randomUUID()); setQuantity(''); setSerials(''); setNote(''); setReferenceText(''); setReferenceId(''); setInstallSite('');
+      if (referenceType === 'FIELD_VISIT') { setReferenceType(''); setMovementProduct(''); await loadVisitParts(referenceId); }
       await load();
     } catch (saveError) { toast.error(saveError instanceof Error ? saveError.message : 'Could not record this movement'); }
     finally { setSaving(false); }
@@ -195,12 +222,13 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
         <p>{[count('created') + ' added', count('kept') ? count('kept') + ' kept the count already here' : '', count('failed') ? count('failed') + ' need attention' : ''].filter(Boolean).join(' · ')}</p></div>}
     </div></details>}
 
-    <StockOperations permissions={permissions} products={products} locations={locations} faulty={faulty} onChanged={() => void load()}/>
+    <StockOperations permissions={permissions} products={products} locations={locations} faulty={faulty} visitSwap={visitSwap} onChanged={() => { void load(); if (partsVisit) void loadVisitParts(partsVisit); }}/>
 
     {canWrite && <section className="native-capability-section" id="stock-movement-form">
       <header><div><div className="eyebrow">EVERY CHANGE IS RECORDED</div><h2>Record a stock movement</h2></div></header>
       {products.length === 0 || activeLocations.length === 0 ? <p className="muted">Add at least one product and one location first.</p> :
       <form className="panel form-stack" onSubmit={submitMovement}>
+        {visitParts && nextPart && !visitSwap && <p className="notice" role="status">Filled in from the visit report for {visitParts.title}{visitParts.parts.length > 1 ? ' (' + visitParts.parts.length + ' parts to go)' : ''}. Check it, then save.</p>}
         <div className="two-fields">
           <label className="field-wrap"><span className="field-label">What happened *</span><select className="field" value={movementType} onChange={event => setMovementType(event.target.value as StockMovementType)}>{(Object.keys(movementLabels) as StockMovementType[]).map(key => <option key={key} value={key}>{movementLabels[key]}</option>)}</select></label>
           <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={movementProduct} onChange={event => setMovementProduct(event.target.value)}><option value="">Choose a product</option>{products.filter(product => product.status === 'ACTIVE' || !['RECEIVE', 'ADJUST_IN'].includes(movementType)).map(product => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}</select></label>
@@ -215,9 +243,9 @@ export default function StockWorkspace({ permissions, sites, customers }: { perm
         {movementType === 'RETURN' && <label className="field-wrap"><span className="field-label">Condition</span><select className="field" value={condition} onChange={event => setCondition(event.target.value as 'GOOD' | 'FAULTY')}><option value="GOOD">Good, back into usable stock</option><option value="FAULTY">Faulty, keep apart</option></select></label>}
         {movementType === 'ISSUE' && chosen?.tracks_serials && <label className="field-wrap"><span className="field-label">Installed at a site (registers each unit as equipment)</span><select className="field" value={installSite} onChange={event => setInstallSite(event.target.value)}><option value="">Not installed yet</option>{sites.filter(site => site.status === 'ACTIVE').map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>}
         <div className="two-fields">
-          <label className="field-wrap"><span className="field-label">{movementType === 'ISSUE' && !installSite ? 'For *' : 'Reference'}</span><select className="field" required={movementType === 'ISSUE' && !installSite} value={referenceType} onChange={event => setReferenceType(event.target.value)}><option value="">None</option>{Object.entries(referenceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+          <label className="field-wrap"><span className="field-label">{movementType === 'ISSUE' && !installSite ? 'For *' : 'Reference'}</span><select className="field" required={movementType === 'ISSUE' && !installSite} value={referenceType} onChange={event => setReferenceType(event.target.value)}><option value="">None</option>{referenceType === 'FIELD_VISIT' && <option value="FIELD_VISIT">Site visit{visitParts ? ': ' + visitParts.title : ''}</option>}{Object.entries(referenceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
           {referenceType === 'CUSTOMER' ? <label className="field-wrap"><span className="field-label">Customer *</span><select className="field" required value={referenceId} onChange={event => setReferenceId(event.target.value)}><option value="">Choose a customer</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
-            : referenceType ? <Field label="Reference *" value={referenceText} onChange={setReferenceText} required placeholder="e.g. Delivery note 2291"/> : null}
+            : referenceType && referenceType !== 'FIELD_VISIT' ? <Field label="Reference *" value={referenceText} onChange={setReferenceText} required placeholder="e.g. Delivery note 2291"/> : null}
         </div>
         <Field label={needsReason ? 'Reason *' : 'Note'} value={note} onChange={setNote} required={needsReason} placeholder={needsReason ? 'e.g. Counted 27 on the shelf; one cracked' : ''}/>
         <button className="button button-dark" disabled={saving || !movementProduct}>{saving ? 'Saving…' : 'Record movement'}</button>

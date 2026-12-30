@@ -5,7 +5,7 @@ import { loadMonitoringAttention } from './monitoringAttention.js';
 import { loadHomeBriefCounts, type HomeBriefCounts } from './homeBriefCounts.js';
 
 type Caller = Parameters<typeof listNativeResponsibilities>[1];
-type Item = { capability: string; label: string; id: string; title: string; nextStep: string; dueAt: string | null; rank: number };
+type Item = { ref: string; capability: string; label: string; id: string; title: string; nextStep: string; dueAt: string | null; rank: number };
 const LISTED = 6;
 const ATTENTION_REFERENCE = /^attention:([A-Z_]+):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
@@ -64,17 +64,17 @@ export async function attentionReply(db: SupabaseClient, tenant: Caller, now = n
   let more = false;
   if (alerts.status === 'fulfilled' && alerts.value) {
     const { items: mine, routing } = alerts.value;
-    for (const alert of [...mine, ...(routing?.items ?? [])]) items.push({ capability: 'MONITORING', label: 'Equipment alert', id: alert.id,
+    for (const alert of [...mine, ...(routing?.items ?? [])]) items.push({ ref: 'MONITORING', capability: 'MONITORING', label: 'Equipment alert', id: alert.id,
       title: alert.title, nextStep: alert.nextStep ?? '', dueAt: null, rank: ['HIGH', 'CRITICAL'].includes(alert.severity) ? 0 : 2 });
     more ||= alerts.value.more || Boolean(routing?.more);
   }
   if (work.status === 'fulfilled') {
-    for (const item of work.value.items) items.push({ capability: item.capability, label: item.capabilityLabel, id: item.id,
+    for (const item of work.value.items) items.push({ ref: item.ref ?? item.capability, capability: item.capability, label: item.capabilityLabel, id: item.id,
       title: item.title, nextStep: item.nextStep, dueAt: item.dueAt, rank: 1 });
     more ||= work.value.more.length > 0;
   }
   // Array sort is stable, so each source keeps its own order: overdue first, then what is due soonest.
-  const ordered = [...new Map(items.map(item => [item.capability + ':' + item.id, item])).values()].sort((a, b) => a.rank - b.rank);
+  const ordered = [...new Map(items.map(item => [item.ref + ':' + item.id, item])).values()].sort((a, b) => a.rank - b.rank);
   const shown = ordered.slice(0, LISTED);
   more ||= ordered.length > LISTED;
   const waiting = approvals.status === 'fulfilled' ? approvals.value : 0;
@@ -98,7 +98,7 @@ export async function attentionReply(db: SupabaseClient, tenant: Caller, now = n
   ].filter(Boolean).join('\n\n');
   return { summary, rationale, recommendationType: 'NO_ACTION', confidence: 1, targetResourceIds: [],
     // A separate job is an ordinary work item, which Ellie already links to by its own id.
-    evidenceUsed: shown.map(item => item.capability === 'WORK' ? item.id : 'attention:' + item.capability + ':' + item.id) };
+    evidenceUsed: shown.map(item => item.capability === 'WORK' ? item.id : 'attention:' + item.ref + ':' + item.id) };
 }
 
 async function pendingApprovals(db: SupabaseClient, tenant: Caller, now: Date): Promise<number> {

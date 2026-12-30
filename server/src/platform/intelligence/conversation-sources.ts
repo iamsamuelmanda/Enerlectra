@@ -2,6 +2,8 @@ import { searchWorkspaceRecords, type WorkspaceSearchHit } from '../../services/
 import { parseRecordLookupReference, recordLookupReference } from './conversation-record-lookup.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NATIVE_RECORD_DOMAINS } from '../../services/nativeRecordDomains.js';
+import { isTeamRecordKind, TEAM_RECORDS, teamRecordHref, type TeamRecordKind } from '../../services/commerceResponsibilities.js';
+import { finishedRepairs } from '../../services/repairHandoffs.js';
 import { parseAttentionReference } from '../../services/ellieAttention.js';
 import { monitoringAlertNextStep } from '../../services/monitoringAlertGuidance.js';
 
@@ -87,22 +89,25 @@ export async function attachConversationSources<T extends SavedTurn>(
       const item = parseAttentionReference(ref);
       if (item) wanted.set(item.capability, [...(wanted.get(item.capability) ?? []), item.id]);
     }
-    return (await Promise.all([...wanted].map(async ([capability, recordIds]) => {
-      if (!tenant.operatingContext?.capabilities.includes(capability)) return [];
-      const quotes = capability === 'SALES';
-      const domain = quotes ? { table: 'quotes', read: 'sales.read' }
-        : NATIVE_RECORD_DOMAINS[capability as keyof typeof NATIVE_RECORD_DOMAINS];
-      if (!domain || !tenant.permissions.includes(domain.read)) return [];
+    return (await Promise.all([...wanted].map(async ([kind, recordIds]) => {
+      const team = isTeamRecordKind(kind) ? TEAM_RECORDS[kind] : null;
+      const domain = team ?? NATIVE_RECORD_DOMAINS[kind as keyof typeof NATIVE_RECORD_DOMAINS];
+      const area = team?.capability ?? kind;
+      // Messages is always there; every other area must still be turned on.
+      if (!domain || !tenant.permissions.includes(domain.read) || (area !== 'MESSAGES' && !tenant.operatingContext?.capabilities.includes(area))) return [];
       // A payment title can hold private details, so it is never read here.
-      const titled = capability === 'PAYMENT_RECONCILIATION' ? null : quotes ? 'quote_number' : 'title';
+      const titled = team ? team.column : kind === 'PAYMENT_RECONCILIATION' ? null : 'title';
+      const status = kind === 'MESSAGES' ? 'verification_status' : 'status';
       try {
-        const { data, error } = await db.from(domain.table).select('id,status' + (titled ? ',' + titled : ''))
+        const { data, error } = await db.from(domain.table).select('id,' + status + (titled ? ',' + titled : ''))
           .eq('organization_id', tenant.organizationId).in('id', recordIds);
         if (error) return [];
         return ((data ?? []) as unknown as Array<Record<string, string | null>>).map(row => ({
-          ref: 'attention:' + capability + ':' + row.id, kind: 'record' as const, id: String(row.id), status: row.status ?? '', updatedAt: null,
-          title: quotes ? 'Quote ' + row.quote_number : (titled && row[titled]) || 'Payment check',
-          href: '/workspace/capabilities/' + capability + '?' + (quotes ? 'quoteId=' : 'recordId=') + row.id,
+          ref: 'attention:' + kind + ':' + row.id, kind: 'record' as const, id: String(row.id), updatedAt: null,
+          // "Active" or "unmatched" says nothing useful about a product or a new contact.
+          status: ['STOCK_PRODUCT', 'STOCK_VISIT', 'MESSAGES'].includes(kind) ? '' : row[status] ?? '',
+          title: team ? team.title(String(titled ? row[titled] : '')) : (titled && row[titled]) || 'Payment check',
+          href: team ? teamRecordHref(kind as TeamRecordKind, String(row.id)) : '/workspace/capabilities/' + kind + '?recordId=' + row.id,
         }));
       } catch { return []; }
     }))).flat();
@@ -131,13 +136,15 @@ export async function attachConversationSources<T extends SavedTurn>(
         !tenant.permissions.includes(NATIVE_RECORD_DOMAINS.MONITORING.read)) return [];
     try {
       const { data, error } = await db.from(NATIVE_RECORD_DOMAINS.MONITORING.table)
-        .select('id,organization_id,title,status,updated_at,owner_id')
+        .select('id,organization_id,title,status,updated_at,owner_id,caseId:details->>caseId,warrantyClaimId:details->>warrantyClaimId')
         .eq('organization_id', tenant.organizationId).in('id', monitoringIds);
       if (error) return [];
-      return ((data ?? []) as (SourceRow & { organization_id: string; owner_id: string | null })[])
+      const rows = (data ?? []) as (SourceRow & { organization_id: string; owner_id: string | null; caseId?: string | null; warrantyClaimId?: string | null })[];
+      const repaired = await finishedRepairs(db, tenant.organizationId, rows);
+      return rows
         .filter(row => row.organization_id === tenant.organizationId && monitoringIds.includes(row.id))
         .map(row => ({ kind: 'MONITORING', id: row.id, title: row.title, status: row.status,
-          updatedAt: row.updated_at, nextStep: monitoringAlertNextStep(row.status, row.owner_id, tenant.permissions, tenant.actorId) }));
+          updatedAt: row.updated_at, nextStep: monitoringAlertNextStep(row.status, row.owner_id, tenant.permissions, tenant.actorId, repaired.has(row.id), Boolean(row.caseId)) }));
     } catch {
       return [];
     }
