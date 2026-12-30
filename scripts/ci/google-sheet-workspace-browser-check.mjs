@@ -117,9 +117,9 @@ try{for(const width of [390,1360]){
   googlePending=true;
   await page.goto(origin+'/workspace/messages/google.gmail?connection='+conn);
   await page.getByText('Finish Google sign-in before your messages can open here.').waitFor();
-  await page.getByRole('button',{name:'Continue Google connection'}).click();
-  await page.getByRole('region',{name:'Connect a tool'}).getByRole('button',{name:'Continue Google connection'}).waitFor();
-  assert.equal(new URL(page.url()).pathname,'/workspace/messages/google.gmail','Finishing the sign-in happens here, not in Settings');
+  await page.getByRole('link',{name:'Continue Google connection'}).click();
+  await page.getByRole('button',{name:'Continue Google connection'}).waitFor();
+  assert.equal(new URL(page.url()).pathname,'/workspace/settings/connections','Finishing the sign-in happens in Settings');
   assert.equal(await page.getByRole('button',{name:'Open Gmail',exact:true}).count(),0);
   assert.equal(requests.filter(([p,method])=>p.endsWith('/sync')&&method==='POST').length,2);
   assertions+=4;

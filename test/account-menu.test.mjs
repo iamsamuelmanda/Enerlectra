@@ -14,14 +14,14 @@ test('profile menu shows who is signed in and opens the business profile; sign o
   assert.match(source, /clearActiveOrganizationId\(\);\s*await supabase\.auth\.signOut\(\)/);
 });
 
-test('Gmail reader is reachable before the first healthy sync and sync remains explicit', async () => {
+test('Gmail reader is reachable before the first healthy sync and sync runs automatically after authorization', async () => {
   const consolePage = await readFile(new URL('../client/src/pages/Console.tsx', import.meta.url), 'utf8');
   const connections = await readFile(new URL('../client/src/components/ConnectionsCenter.tsx', import.meta.url), 'utf8');
   const reader = await readFile(new URL('../client/src/components/ConnectedWorkspaceTools.tsx', import.meta.url), 'utf8');
   assert.match(connections, /Open Gmail<\/button>/);
   assert.match(consolePage, /onOpenGoogleReader=\{id=>navigate\('\/workspace\/messages\/google\.gmail\?connection='\+encodeURIComponent\(id\)\)\}/);
   assert.match(reader, /connections\.find\(item => item\.providerKey === 'GOOGLE_WORKSPACE' && item\.status === 'ACTIVE' && item\.grantedRead\)/);
-  assert.match(reader, /No Gmail messages are available yet\. Choose Check for new messages\./);
-  assert.match(reader, /const sync = isGmailCapability \? await runByocSync\(connectionId\) : null/);
+  assert.match(reader, /No Gmail messages are available yet\. New email appears automatically\./);
+  assert.doesNotMatch(reader, /runByocSync/);
   assert.doesNotMatch(reader, /if \(isGmailCapability && !lastSyncAt\) await runByocSync/);
 });

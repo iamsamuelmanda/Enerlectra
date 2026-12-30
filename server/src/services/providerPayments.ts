@@ -207,7 +207,7 @@ export async function runPaymentWatch(db: SupabaseClient, options: PaymentProvid
   const now = options.now ?? Date.now();
   const before = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   const { data, error } = await db.from('integration_mobile_money_collections')
-    .select('organization_id,connection_id,reference,status,environment,connection:integration_connections!inner(provider_key,status)')
+    .select('organization_id,connection_id,reference,status,environment,connection:integration_connections!inner(provider_key,status,configuration)')
     .is('posted_at', null).lt('initiated_at', before(2)).gt('initiated_at', before(7 * 24 * 60))
     .or('last_reconciled_at.is.null,last_reconciled_at.lt.' + before(5)).eq('connection.status', 'ACTIVE')
     .order('last_reconciled_at', { ascending: true, nullsFirst: true }).limit(options.limit ?? 20);
@@ -220,7 +220,11 @@ export async function runPaymentWatch(db: SupabaseClient, options: PaymentProvid
       if (row.status === 'pending') {
         if (row.connection.provider_key !== PAWAPAY_PROVIDER_KEY) continue;
         await checkProviderPayment(db, input, options);
-      } else await postProviderCollection(db, { ...input, environment: row.environment, env: options.env });
+      } else {
+        // A request sent before the label existed takes it from the account, so test money is never read as real.
+        const environment = row.environment ?? (row.connection.provider_key === PAWAPAY_PROVIDER_KEY ? pawapayEnvironmentOf(row.connection as PawapayConnectionRow) ?? 'sandbox' : null);
+        await postProviderCollection(db, { ...input, environment, env: options.env });
+      }
       checked++;
     } catch {
       failed++;

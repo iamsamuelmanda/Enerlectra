@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronRight, MapPin, MessageSquare } from 'lucide-react';
 import ConnectTool from './ConnectTool';
-import type { ConnectProvider } from '@/lib/connection-return';
+import { connectionSettingsPath, type ConnectProvider } from '@/lib/connection-return';
 import ProviderIcon from '@/components/ProviderIcon';
 import GoogleToolIcon from '@/components/GoogleToolIcon';
 import { ConnectedAppItems, ConnectedAppRunner, useConnectedAppTools } from './ConnectedApps';
@@ -31,13 +31,14 @@ export function useWorkspaceTools({ organizationId, inventory, available, permis
     (item.readiness === 'AVAILABLE' || item.savedOnly || canManage)) : [];
   const sheets = connected.filter(item => item.key === 'google.sheets' && (item.sheetsPicker || item.resourceKeys?.includes('google_sheets')) &&
     (item.readiness === 'AVAILABLE' || canManage));
-  const canOpenMessages = messageAccess && connected.some(item => item.resourceKeys?.includes('whatsapp_messages'));
+  const whatsapp = messageAccess ? connected.find(item => item.key === 'whatsapp.inbox' && item.resourceKeys?.includes('whatsapp_messages')) : undefined;
+  const canOpenMessages = messageAccess && (gmail.length > 0 || Boolean(whatsapp));
   const others = connected.filter(item => !isMessage(item) && item.key !== 'google.sheets' && item.key !== 'google.calendar');
   const calendars = connected.filter(item => item.key === 'google.calendar');
   const { apps } = useConnectedAppTools(organizationId, available);
   const canOpenMap = available && Boolean(GOOGLE_MAPS_API_KEY) && permissions.includes('site.read') &&
     inventory.some(item => item.key === 'SITE_MANAGEMENT' && item.enabled && item.authorized);
-  return { canManage, gmail, sheets, calendars, canOpenMessages, others, apps, canOpenMap,
+  return { ready: available, canManage, gmail, whatsapp, sheets, calendars, canOpenMessages, others, apps, canOpenMap,
     any: canOpenMessages || canOpenMap || gmail.length > 0 || sheets.length > 0 || calendars.length > 0 || others.length > 0 || apps.length > 0 };
 }
 export type WorkspaceToolSet = ReturnType<typeof useWorkspaceTools>;
@@ -48,7 +49,7 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
 }) {
   const [openAppTool, setOpenAppTool] = useState<{ appId: string; tool: string } | null>(null);
   const navigate = useNavigate();
-  const { gmail, sheets, others, apps, canManage } = tools;
+  const { gmail, whatsapp, sheets, others, apps, canManage } = tools;
   return <>
     <div className="home-work-group">
       <ul>
@@ -76,6 +77,9 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
         {tools.calendars.map(item => <li key={item.key + ':' + item.connectionId}><button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
           <span className="home-connected-tool-name"><GoogleToolIcon tool="calendar" /> {tools.calendars.length > 1 && item.connectionName ? 'Google Calendar · ' + item.connectionName : 'Google Calendar'}</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>)}
+        {whatsapp && <li><button type="button" onClick={() => onOpenCapability(whatsapp.key, 'CONNECTED', whatsapp.connectionId)}>
+          <span className="home-connected-tool-name"><span className="home-work-provider" aria-hidden="true"><ProviderIcon providerKey="WHATSAPP_BUSINESS" /></span> WhatsApp Business</span><ChevronRight size={16} aria-hidden="true" />
+        </button></li>}
         {tools.canOpenMessages && <li><button type="button" onClick={onOpenMessages}>
           <span className="home-connected-tool-name"><MessageSquare size={20} aria-hidden="true" /> Messages</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
@@ -83,8 +87,8 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
           <span className="home-connected-tool-name"><MapPin size={20} aria-hidden="true" /> Google Maps</span><ChevronRight size={16} aria-hidden="true" />
         </button></li>}
         {others.map(item => <li key={item.key + ':' + item.connectionId}><button type="button" onClick={() => onOpenCapability(item.key, 'CONNECTED', item.connectionId)}>
-          <span aria-hidden="true" className="home-work-provider"><ProviderIcon providerKey={item.providerKey || item.key} /></span>
-          <span>{item.label}{item.connectionName ? <small>{item.connectionName}</small> : null}</span><ChevronRight size={16} aria-hidden="true" />
+          <span className="home-connected-tool-name"><span aria-hidden="true" className="home-work-provider"><ProviderIcon providerKey={item.providerKey || item.key} /></span>
+          <span>{item.label}{item.connectionName ? <small>{item.connectionName}</small> : null}</span></span><ChevronRight size={16} aria-hidden="true" />
         </button></li>)}
         <ConnectedAppItems apps={apps} open={openAppTool} onOpen={setOpenAppTool} />
       </ul>
@@ -93,7 +97,7 @@ export function WorkspaceToolList({ tools, onOpenMessages, onOpenCapability }: {
   </>;
 }
 
-/** Home's Tools section: open an app and work in it, see at once when one stopped opening, or add another. */
+/** Home's Tools section: open an app that is already allowed, and see at once when one stopped opening. Setting one up happens in Settings. */
 export function HomeTools({ tools, connections, onOpenMessages, onOpenCapability }: {
   tools: WorkspaceToolSet; connections: WorkspaceConnectionStatus[]; onOpenMessages: () => void;
   onOpenCapability: (key: string, kind: 'NATIVE' | 'CONNECTED', connectionId?: string) => void;
@@ -105,8 +109,8 @@ export function HomeTools({ tools, connections, onOpenMessages, onOpenCapability
     {tools.any && <WorkspaceToolList tools={tools} onOpenMessages={onOpenMessages} onOpenCapability={onOpenCapability} />}
     {broken.length > 0 && <div className="workspace-tools-broken" role="group" aria-label="Not opening">{broken.map(item =>
       <div key={item.connectionId}><p>{item.signInNeeded ? <>Google needs you to sign in again. New email isn’t coming in.</> : <><b>{item.displayName}</b> isn’t opening.</>}</p>
-        <ConnectTool label={item.signInNeeded ? 'Sign in to Google again' : 'Fix it'} provider={item.providerKey as ConnectProvider} signIn={item.signInNeeded} /></div>)}</div>}
-    {tools.canManage && <ConnectTool label="Connect a tool" />}
+        <ConnectTool label={item.signInNeeded ? 'Sign in to Google again' : 'Open in Settings'} provider={item.providerKey as ConnectProvider} signIn={item.signInNeeded} /></div>)}</div>}
+    {tools.ready && !tools.any && !broken.length && <p className="home-facelift-note">{tools.canManage ? <>No tools yet. <Link to={connectionSettingsPath()}>Add one in Settings</Link>.</> : 'No tools yet. The owner adds them in Settings.'}</p>}
   </section>;
 }
 

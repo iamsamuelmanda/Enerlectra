@@ -34,6 +34,7 @@ import { createOrganizationBillingRouter } from './routes/organizationBilling.js
 import { createResourcesRouter } from './routes/resources.js';
 import { createEvidenceDocumentsRouter } from './routes/evidenceDocuments.js';
 import { createGoogleCalendarRouter } from './routes/googleCalendar.js';
+import { createMicrosoft365Router } from './routes/microsoft365.js';
 import { createCommunicationHistoryRouter } from './routes/communicationHistory.js';
 import { createMessageSupportLinksRouter } from './routes/messageSupportLinks.js';
 import { createWhatsAppSupportCasesRouter } from './routes/whatsappSupportCases.js';
@@ -93,6 +94,7 @@ import { createAgentEventTriggersRouter } from './routes/agentEventTriggers.js';
 import { createAgentScheduleTriggersRouter } from './routes/agentScheduleTriggers.js';
 import { createAgentStepHandlers, startAgentWorker } from './services/agentRuntimeWorker.js';
 import { createEllieActionAdapters } from './services/agentActionAdapters.js';
+import { startGmailSyncWorker } from './services/gmailSyncScheduler.js';
 import { startIntegrationEventWorker } from './services/integrationEventWorker.js';
 import { runCloudflareProductionProbe } from './services/cloudflareInferenceProbe.js';
 
@@ -487,6 +489,7 @@ app.use('/api/resources', createResourcesRouter(supabase));
 app.use('/api/evidence/documents', createEvidenceDocumentsRouter(supabase));
 app.use('/api/communications', createCommunicationHistoryRouter(supabase));
 app.use('/api/calendar', createGoogleCalendarRouter(supabase));
+app.use('/api/microsoft', createMicrosoft365Router(supabase));
 app.use('/api/communications', createMessageSupportLinksRouter(supabase));
 app.use('/api/communications', createWhatsAppSupportCasesRouter(supabase));
 app.use('/api/communications', createMessageSupportRoutingRouter(supabase));
@@ -563,6 +566,10 @@ const stopIntegrationEventWorker = process.env.DISABLE_INTEGRATION_EVENT_WORKER 
       retryAfterSeconds: 60,
       onError: (error) => logger.error({ err: error }, 'Integration event worker cycle failed'),
     });
+
+const stopGmailSyncWorker = process.env.NODE_ENV === 'test' || process.env.DISABLE_GMAIL_SYNC_WORKER === 'true'
+  ? async () => undefined
+  : startGmailSyncWorker(supabase, error => logger.warn({ err: error }, 'Gmail background sync failed'));
 
 const stopIdentityResolutionWorker = process.env.ENABLE_INTEGRATION_IDENTITY_WORKER !== 'true'
   ? undefined
@@ -653,7 +660,7 @@ setupExpressErrorHandler(posthog, app);
 process.once('SIGTERM', async () => {
   logger.info('Finishing active requests before shutdown');
   if (stopIdentityResolutionWorker) clearInterval(stopIdentityResolutionWorker);
-  const stopped = await Promise.allSettled([drainHttpServer(httpServer), stopAgentWorker(), stopIntegrationEventWorker(), webhookRelayDrain.stop()]);
+  const stopped = await Promise.allSettled([drainHttpServer(httpServer), stopAgentWorker(), stopIntegrationEventWorker(), stopGmailSyncWorker(), webhookRelayDrain.stop()]);
   if (stopped.some(task => task.status === 'rejected')) logger.warn('A worker failed to stop cleanly');
   await posthog.shutdown();
   process.exit(0);

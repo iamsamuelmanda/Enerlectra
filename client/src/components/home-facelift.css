@@ -26,7 +26,8 @@
 .home-facelift-area-list { display: grid; column-gap: 1.25rem; border-top: 1px solid #d9e0d5; }
 .home-facelift-area-link { grid-template-columns: minmax(0, 1fr) auto; }
 .home-facelift-area-link:has(> .provider-mark) { grid-template-columns: 1.5rem minmax(0, 1fr) auto; }
-.home-facelift-area-link .provider-mark, .home-facelift-area-link .provider-mark svg, .home-facelift-area-link .provider-mark img { width: 1.5rem; height: 1.5rem; }
+.home-facelift-area-link .provider-mark { width: 1.5rem; height: 1.5rem; }
+.home-facelift-area-link .provider-mark svg, .home-facelift-area-link .provider-mark img { width: 80%; height: 80%; }
 @media (min-width: 700px) { .home-facelift-area-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1120px) {
   .home-facelift-lead { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); column-gap: 3rem; }
@@ -43,7 +44,11 @@
 .home-work-group button:hover { text-decoration-thickness: 2px; }
 .home-work-group button:focus-visible { outline: 2px solid #507149; outline-offset: -2px; }
 .home-work-group small { display: block; color: #516055; }
-.home-work-provider .provider-mark, .home-work-provider svg, .home-work-provider img { width: 1.05rem; height: 1.05rem; border-radius: 0; }
+/* A common 20px tool slot: Google's supplied SVGs include inset whitespace; provider
+   artwork fills 90% so visible marks have comparable optical weight. Preserve aspect ratio. */
+.home-work-provider { display: inline-grid; place-items: center; flex: 0 0 20px; width: 20px; height: 20px; }
+.home-work-provider .provider-mark { width: 20px; height: 20px; border-radius: 0; font-size: 16px; }
+.home-work-provider .provider-mark svg, .home-work-provider .provider-mark img { width: 90%; height: 90%; object-fit: contain; }
 
 /* Connected Precision: take the next responsibility first, then open another work area. */
 .cp-workspace .home-facelift.home-experience {max-width:none;gap:clamp(18px,2.8vw,34px)}
@@ -76,7 +81,7 @@
 .cp-workspace .home-work-group button:hover {background:var(--cp-hover)}
 .cp-workspace .home-work-group button svg {flex:none;color:var(--cp-accent)}
 .cp-workspace .home-work-group button span:has(svg) {display:flex;align-items:center;gap:6px}
-.cp-workspace .home-work-group button .home-connected-tool-name:has(svg) {gap:10px}
+.cp-workspace .home-work-group button .home-connected-tool-name {gap:10px}
 .home-connected-tool-name > svg {width:20px;height:20px}
 .cp-clear-state {display:flex;align-items:center;gap:12px;min-height:66px;padding:12px;background:var(--cp-raised);border-block:1px solid var(--cp-line);color:var(--cp-ink)}
 .cp-clear-mark {display:grid;place-items:center;flex:none;width:30px;height:30px;background:var(--cp-surface);color:var(--cp-muted);font-weight:800;border-radius:var(--cp-radius)}

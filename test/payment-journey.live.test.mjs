@@ -86,6 +86,19 @@ test('payments: asked, confirmed, settled, reconciled and receipted once, whiche
     const findings = async id => (await as('GET', '/capability-operations/PAYMENT_RECONCILIATION/records?recordId=' + id)).records[0].findings.map(item => item.code);
     const paid = async (id, amount, extra) => { const { request: sent } = await ask(id, amount, extra); await live(); const ref = await reference(sent.attemptId); await callback(ref); await callback(ref); return { attemptId: sent.attemptId, ref }; };
 
+    await t.test('an invoice: what the customer approves on their phone comes off that invoice', async () => {
+      const sales = (method, path, data, expected) => request(local, owner, org, method, '/sales' + path, data, expected);
+      const raised = (await sales('POST', '/invoices', { id: randomUUID(), customerId: customer.id, lines: [{ description: 'CI battery', quantity: 1, unitPrice: 300, taxRate: 0 }] }, 201)).invoice;
+      const now = async () => { const { invoice } = await sales('GET', '/invoices/' + raised.id); return [Number(invoice.paid), Number(invoice.outstanding), invoice.paymentStatus]; };
+      const id = (await sales('GET', '/invoices/' + raised.id)).invoice.collection_obligation_id;
+      const { request: sent } = await ask(id, 100);
+      assert.deepEqual(await now(), [0, 300, 'UNPAID'], 'asking is not being paid');
+      await live(); const ref = await reference(sent.attemptId); await callback(ref); await callback(ref); await callback(ref);
+      assert.deepEqual(await now(), [100, 200, 'PART_PAID']);
+      await paid(id, 200);
+      assert.deepEqual(await now(), [300, 0, 'PAID']);
+      assert.deepEqual([(await view(id)).amountLeft, (await view(id)).options.length], [0, 0], 'nobody is asked again for a paid invoice');
+    });
     await t.test('pending, then confirmed: a repeated or forged notification changes nothing', async () => {
       const id = await owe(500), options = await view(id);
       assert.deepEqual(options.options.map(item => [item.connectionId, item.testMoney]), [[account, true]]);
@@ -154,6 +167,12 @@ test('payments: asked, confirmed, settled, reconciled and receipted once, whiche
       await admin.from('payment_reconciliation_cases').update({ status: 'MATCHED', settlement_amount: 90 }).eq('id', made.id);
       assert.equal((await as('POST', '/capability-operations/payment-reconciliation/records/' + made.id + '/apply', {}, 409)).code, 'PAYMENT_APPLY_TEST_MONEY');
       await as('POST', '/capability-operations/customers/' + customer.id + '/payments/' + made.id + '/receipts', { channel: 'STAFF_SHARE', requestId: randomUUID() }, 409);
+      // Finished while the database change was arriving, before requests were labelled: the account says it was a test.
+      const early = await owe(40), { request: old } = await ask(early, 40), oldRef = await reference(old.attemptId);
+      await ok(admin.from('integration_mobile_money_collections').update({ environment: null, status: 'successful', completed_at: new Date().toISOString(), initiated_at: new Date(Date.now() - 10 * 60_000).toISOString() }).eq('reference', oldRef));
+      await runPaymentWatch(admin, { ...options, limit: 200 });
+      assert.deepEqual(await owed(early), { amount_allocated: 0, status: 'OPEN' });
+      assert.match((await checks({ collection_obligation_id: early }))[0].title, /^Test payment/);
     });
 
     await t.test('duplicates: a staff note or statement line and the provider’s answer are one payment', async () => {

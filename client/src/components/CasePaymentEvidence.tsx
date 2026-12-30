@@ -1,7 +1,6 @@
 import { plainMoney, plainTime } from '@/lib/calendar-days';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import AskForPayment from './AskForPayment';
 import { ApiRequestError, apiGet, apiPost } from '@/lib/api';
 
 type Balance = { id:string; title:string; currency:string; paid:number; remaining:number };
@@ -25,7 +24,7 @@ const paymentState = (payment: Payment) => payment.testMoney && payment.paymentS
 const money = (payment: Payment) => payment.currency + ' ' + plainMoney(Number(payment.amount));
 const when = (iso: string | null) => iso ? plainTime(iso) : '';
 
-export default function CasePaymentEvidence({ caseId, source='support', receivePath, obligationId, onChanged }: { caseId: string; source?:'support'|'customer'|'invoice'; receivePath?:string; obligationId?:string; onChanged?:()=>void }) {
+export default function CasePaymentEvidence({ caseId, source='support', receivePath }: { caseId: string; source?:'support'|'customer'|'invoice'; receivePath?:string }) {
   const paths={support:'customer-support/records',customer:'customers',invoice:'invoices'};
   const path='/capability-operations/'+paths[source]+'/'+encodeURIComponent(caseId)+'/payments';
   const [evidence,setEvidence] = useState<Evidence | null>(null);
@@ -137,8 +136,7 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
       <button type="button" className="button button-light" onClick={()=>void share()}>Share from this phone instead (not tracked)</button>
     </div>}
     {/* Finance records money against the balance itself. Everyone else leaves a note for finance to check. */}
-    {receivePath && obligationId && <AskForPayment obligationId={obligationId} onChanged={()=>{void load();onChanged?.();}}/>}
-    {receivePath && !open && <Link className={'button '+(obligationId?'button-light':'button-dark')} to={receivePath}>Record a payment</Link>}
+    {receivePath && !open && <Link className="button button-light" to={receivePath}>Record a payment</Link>}
     {evidence.canRecord && !receivePath && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Tell finance about a payment</button>}
     {open && <form className="form-stack" onSubmit={event=>void submit(event)}>
       {evidence.obligations.length>0 && <label>Pays towards<select className="field" name="obligation">

@@ -24,7 +24,7 @@ try {
       localStorage.setItem(key,JSON.stringify(session));
       sessionStorage.setItem('enerlectra.activeOrganizationId',scope);
     },{key:storageKey,session,scope});
-    let mode='expired', syncCalls=0, forbiddenWrites=0, sendCalls=0;
+    let mode='normal', syncCalls=0, forbiddenWrites=0, sendCalls=0;
     await context.route('**/*',async route=>{
       const req=route.request(),url=new URL(req.url());
       if(url.origin===authOrigin&&url.pathname==='/auth/v1/user')return route.fulfill({json:user});
@@ -36,7 +36,7 @@ try {
         permissions:['organization.manage','payments.manage','communication.read','communication.send'],operatingContext:{capabilities:[]},capabilityActivation:[]}});
       if(p==='/api/workspace/capabilities')return route.fulfill({json:{organizationId:org,capabilities:[capability],
         registry:{entries:[],connections:[],connectedCapabilities:[capability]}}});
-      if(p==='/api/communications/messages')return route.fulfill({json:{messages:mode==='empty'?[]:[original],nextBefore:null}});
+      if(p==='/api/communications/messages')return route.fulfill({json:{messages:mode==='empty'?[]:mode==='fresh'?[{...original,id:'new-id',content:{subject:'Newly arrived message'},occurred_at:'2026-12-30T11:30:00Z'},original]:[original],nextBefore:null}});
       if(p==='/api/communications/gmail/'+connectionId+'/reply/'+original.id)return route.fulfill({json:{to:'customer@example.test',subject:'Re: Prior imported inspection'}});
       if(p==='/api/communications/gmail/'+connectionId+'/send'){
         assert.equal(req.headers()['x-organization-id'],scope);
@@ -85,38 +85,32 @@ try {
     await composer.getByRole('button',{name:'Close',exact:true}).click();
     assert.equal(sendCalls,2);
 
-    await page.getByRole('button',{name:'Sync now',exact:true}).click();
-    await page.getByRole('alert').getByText('Google needs you to sign in again.',{exact:false}).waitFor();
-    await page.getByRole('alert').getByRole('button',{name:'Sign in to Google again'}).waitFor();
-    assert.equal(await page.getByText('Internal provider detail').count(),0);
+    assert.equal(await page.getByRole('button',{name:'Sync now'}).count(),0);
+    // Advance browser time to the next visible read. No provider POST is made.
+    mode='fresh';
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText('Newly arrived message',{exact:true}).waitFor();
     assert.equal(await page.getByText('Prior imported inspection').count(),1);
-    assert.equal(await page.getByText('Last synced',{exact:false}).count(),1);
-    mode='temporary';
-    await page.getByRole('button',{name:'Sync now',exact:true}).click();
-    await page.getByText('Couldn’t confirm that Gmail was checked.',{exact:false}).waitFor();
-    assert.equal(await page.getByRole('link',{name:'Check Google access in Settings'}).count(),0);
+    mode='temporary';Object.assign(capability,{savedOnly:true});
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText('Showing saved Gmail messages.',{exact:false}).waitFor();
     assert.equal(await page.getByText('Prior imported inspection').count(),1);
-    mode='partial';
-    await page.getByRole('button',{name:'Sync now',exact:true}).click();
-    await page.getByText('some messages still need to be matched to the right contacts.',{exact:false}).waitFor();
-    await page.getByRole('button',{name:'Sync now',exact:true}).waitFor();
-    mode='empty';
-    await page.getByRole('button',{name:'Sync now',exact:true}).click();
-    await page.getByText('The sync did not find any messages to import.',{exact:false}).waitFor();
+    mode='empty';delete capability.savedOnly;
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.getByText('No imported email to show',{exact:true}).waitFor();
     // Google ended the permission earlier: opening Gmail says so at once, with saved email still there.
     mode='expired';Object.assign(capability,{savedOnly:true,signInNeeded:true,canReply:false});
     await page.reload({waitUntil:'domcontentloaded'});
     await page.getByRole('alert').getByText('Google needs you to sign in again.',{exact:false}).waitFor();
-    await page.getByRole('alert').getByRole('button',{name:'Sign in to Google again'}).waitFor();
+    await page.getByRole('alert').getByRole('link',{name:'Sign in to Google again'}).waitFor();
     await page.getByText('Prior imported inspection').waitFor();
     assert.equal(await page.getByRole('button',{name:'Sync now'}).count(),0,'No button that cannot work');
     assert.equal(await page.getByRole('button',{name:'Write email',exact:true}).count(),0);
     assert.equal(await page.getByText('Showing saved Gmail messages.',{exact:false}).count(),0,'One message about one problem');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No sideways scrolling');
     if(process.env.JOBS_SHOT_DIR)await page.screenshot({path:process.env.JOBS_SHOT_DIR+'/gmail-sign-in-'+width+'.png'});
-    delete capability.savedOnly;delete capability.signInNeeded;capability.canReply=true;mode='expired';
-    assert.equal(syncCalls,4);
+    delete capability.savedOnly;delete capability.signInNeeded;capability.canReply=true;mode='normal';
+    assert.equal(syncCalls,0);
     assert.equal(forbiddenWrites,0);
     assert.deepEqual(errors,[]);
     await context.close();

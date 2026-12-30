@@ -32,6 +32,24 @@ export async function sendWhatsAppTextMessage(
   }, fetcher);
 }
 
+/** A file previously uploaded by this tenant's WhatsApp phone number. */
+export async function sendWhatsAppMediaMessage(input: {
+  phoneNumberId:string;recipient:string;accessToken:string;graphApiVersion:string;
+  kind:'image'|'audio'|'video'|'document';mediaId:string;caption:string|null;filename:string;voice:boolean;
+},fetcher:FetchLike=fetch):Promise<WhatsAppTextSendResult> {
+  if(!/^[0-9]{5,30}$/.test(input.phoneNumberId)||!/^[1-9][0-9]{7,14}$/.test(input.recipient)||
+     !/^[0-9]{5,30}$/.test(input.mediaId)||!input.accessToken||!/^v[0-9]+\.[0-9]+$/.test(input.graphApiVersion)) {
+    throw new Error('WHATSAPP_OUTBOUND_PAYLOAD_INVALID');
+  }
+  const media:Record<string,unknown>={id:input.mediaId};
+  if(input.caption&&input.kind!=='audio')media.caption=input.caption;
+  if(input.kind==='document')media.filename=input.filename;
+  if(input.kind==='audio'&&input.voice)media.voice=true;
+  return postWhatsAppMessage(new URL('https://graph.facebook.com/'+input.graphApiVersion+'/'+input.phoneNumberId+'/messages'),input.accessToken,{
+    messaging_product:'whatsapp',recipient_type:'individual',to:input.recipient,type:input.kind,[input.kind]:media,
+  }, fetcher);
+}
+
 export interface WhatsAppTemplateSendInput {
   phoneNumberId: string;
   recipient: string;
@@ -76,7 +94,7 @@ async function postWhatsAppMessage(url: URL, accessToken: string, body: Record<s
     response = await fetcher(url, {
       method:'POST',
       headers:{authorization:'Bearer ' + accessToken,'content-type':'application/json'},
-      body:JSON.stringify(body),
+      body:JSON.stringify(body),redirect:'error',
       signal:AbortSignal.timeout(20000),
     });
   } catch {
