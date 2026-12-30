@@ -1,3 +1,4 @@
+import { postProviderCollection } from '../services/providerPayments.js';
 import { GOOGLE_SIGN_IN_AGAIN_CODES } from '../services/googleSignIn.js';
 import { GMAIL_SEND_SCOPE, GMAIL_READ_SCOPE, gmailSendingEnabled } from '../services/gmailOutbound.js';
 import {GOOGLE_SHEETS_READ_SCOPE,googleSheetsEnabled,parseGoogleSheetsRange,sheetsSelection,succeededSheetsSelection,sheetsSnapshotId} from '../services/googleSheetsRange.js';
@@ -909,19 +910,23 @@ export function createIntegrationConnectionsRouter(authDb: SupabaseClient, servi
         return res.status(409).json({error:'Reconnect and verify this merchant before reconciling collections',code:'LENCO_TENANT_MERCHANT_ROUTING_NOT_VERIFIED'});
       }
       const {data: saved,error: savedError}=await serviceDb.from('integration_mobile_money_collections')
-        .select('id').eq('connection_id',connection.id).eq('organization_id',t.organizationId).eq('reference',req.params.reference).maybeSingle();
+        .select('id,status,amount').eq('connection_id',connection.id).eq('organization_id',t.organizationId).eq('reference',req.params.reference).maybeSingle();
       if (savedError) return res.status(503).json({error:'Could not read the saved payment reference',code:'MOBILE_MONEY_RESERVATION_READ_FAILED'});
       if (!saved) return res.status(404).json({error:'Collection reference not found locally'});
       const credentials = decryptConnectorCredentials(connection.credential_ciphertext);
       if (typeof credentials.api_token !== 'string') return res.status(409).json({ error: 'Lenco API token unavailable' });
       const provider = await getLencoCollectionStatus(credentials.api_token, req.params.reference) as Record<string, unknown>;
       const status = ['pending','successful','failed','pay-offline'].includes(String(provider.status)) ? String(provider.status) : 'pending';
+      // Final answers stay final, and a paid answer must be for the amount this business asked for.
+      const open = ['pending', 'pay-offline'].includes(String(saved.status));
+      const agrees = status !== 'successful' || provider.amount === undefined || Number(provider.amount) === Number(saved.amount);
       const { data: local } = await serviceDb.from('integration_mobile_money_collections').update({
-        status, provider_payload: provider, completed_at: provider.completedAt ?? null,
+        ...(open ? { status: agrees ? status : 'pending', provider_payload: provider, completed_at: agrees ? provider.completedAt ?? null : null, ...(agrees ? {} : { failure_reason: 'LENCO_AMOUNT_MISMATCH' }) } : {}),
         last_reconciled_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       }).eq('connection_id', connection.id).eq('organization_id', t.organizationId).eq('reference', req.params.reference)
         .select('reference,amount,currency,phone,operator,status,provider_reference,completed_at').maybeSingle();
       if (!local) return res.status(404).json({ error: 'Collection reference not found locally' });
+      if (['successful', 'failed'].includes(local.status)) await postProviderCollection(serviceDb, { organizationId: t.organizationId, connectionId: connection.id, reference: req.params.reference, environment: 'production' });
       return res.json({ collection: local });
     } catch (error) {
       const code = error instanceof Error && /^[A-Z0-9_]{3,80}$/.test(error.message) ? error.message : 'MOBILE_MONEY_STATUS_FAILED';

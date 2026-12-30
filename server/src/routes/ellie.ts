@@ -1281,7 +1281,7 @@ export function createEllieRouter(
 
       // Work with a form of its own opens that form, filled in. The person saves it.
       const wantedForm = formRequest(message);
-      if (wantedForm && !(wantedForm.job === 'ADD_CUSTOMER' && canProposeOperation(tenant, 'CREATE_CUSTOMER'))) {
+      if (wantedForm) {
         const { inference, openTools, restock } = await formReply(db, tenant, wantedForm);
         // Where the business allows it, the same order can go to a colleague for approval and Ellie saves the draft.
         const definition = restock && conversationId && pendingUserMessageId ? canProposeOperation(tenant, 'CREATE_PURCHASE_ORDER_DRAFT') : null;
@@ -1302,7 +1302,7 @@ export function createEllieRouter(
           });
           if (saveError) throw saveError;
           if (pendingUserMessageId) {
-            const { error: doneError } = await db.from('ellie_conversation_messages').update({ metadata: { deliveryStatus: 'COMPLETED', attentionList: true } })
+            const { error: doneError } = await db.from('ellie_conversation_messages').update({ metadata: { deliveryStatus: 'COMPLETED', ...(wantedForm.job === 'ADD_CUSTOMER' ? {} : { attentionList: true }) } })
               .eq('id', pendingUserMessageId).eq('organization_id', tenant.organizationId).eq('conversation_id', conversationId).eq('actor_id', tenant.actorId);
             if (doneError) throw doneError;
           }

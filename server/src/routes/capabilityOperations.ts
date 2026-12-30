@@ -1,3 +1,4 @@
+import { paymentFindings } from '../services/paymentFindings.js';
 import { followJobOnCalendar, isPlanned } from '../services/calendarJobs.js';
 import { googleCalendarEnabled } from '../services/googleCalendar.js';
 import {createPaygOpsPilotCaseReader} from '../services/paygOpsPilotCaseReader.js';
@@ -823,11 +824,14 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   const t=await ctx(req);if(!gate(t,'PAYMENT_RECONCILIATION','write',res))return;
   if(!UUID.test(req.params.caseId))return err(res,400,'Invalid payment check ID','PAYMENT_RECONCILIATION_ID_INVALID');
   const b=req.body,decisions=['MATCHED','PARTIALLY_MATCHED','UNMATCHED','DISPUTED'];
-  if(!object(b)||Object.keys(b).some(key=>!['decision','settlementReference','settlementAmount','currency','note','evidenceReference'].includes(key))||!decisions.includes(String(b.decision)))return err(res,422,'Choose a reconciliation result and provide an outcome and evidence','PAYMENT_RECONCILIATION_INPUT_INVALID');
+  if(!object(b)||Object.keys(b).some(key=>!['decision','settlementReference','settlementAmount','feeAmount','currency','note','evidenceReference'].includes(key))||!decisions.includes(String(b.decision)))return err(res,422,'Choose a reconciliation result and provide an outcome and evidence','PAYMENT_RECONCILIATION_INPUT_INVALID');
   if(typeof b.note!=='string'||!b.note.trim()||b.note.trim().length>2000||typeof b.evidenceReference!=='string'||!b.evidenceReference.trim()||b.evidenceReference.trim().length>300)return err(res,422,'Add a review note and evidence reference','PAYMENT_RECONCILIATION_EVIDENCE_REQUIRED');
   const decision=String(b.decision),hasSettlement=decision!=='UNMATCHED';
   if(!hasSettlement&&['settlementReference','settlementAmount','currency'].some(key=>Object.hasOwn(b,key)&&b[key]!==null&&b[key]!==''))return err(res,422,'Do not enter settlement details when no settlement was found','PAYMENT_RECONCILIATION_UNMATCHED_HAS_SETTLEMENT');
   let settlementAmount:number|null=null,settlementReference:string|null=null,currency:string|null=null;
+  // What the provider kept. A payment is fully matched when settlement and fee add up to it.
+  const feeAmount=b.feeAmount===undefined||b.feeAmount===null||b.feeAmount===''?0:Number(b.feeAmount);
+  if(!validPaymentAmount(feeAmount,true)||!hasSettlement&&feeAmount>0)return err(res,422,'Enter the fee as an amount, or leave it empty','PAYMENT_RECONCILIATION_FEE_INVALID');
   if(hasSettlement){settlementAmount=typeof b.settlementAmount==='number'?b.settlementAmount:typeof b.settlementAmount==='string'&&/^\d+(?:\.\d{1,2})?$/.test(b.settlementAmount)?Number(b.settlementAmount):Number.NaN;if(!validPaymentAmount(settlementAmount))return err(res,422,'Enter a settlement amount greater than zero','PAYMENT_RECONCILIATION_AMOUNT_INVALID');if(typeof b.settlementReference!=='string'||!b.settlementReference.trim()||b.settlementReference.trim().length>160)return err(res,422,'Add the settlement reference','PAYMENT_RECONCILIATION_REFERENCE_REQUIRED');if(typeof b.currency!=='string'||! /^[A-Za-z]{3}$/.test(b.currency))return err(res,422,'Enter a valid three-letter settlement currency','PAYMENT_RECONCILIATION_CURRENCY_INVALID');currency=b.currency.toUpperCase();settlementReference=b.settlementReference.trim();}
   const {data:current,error:readError}=await serviceDb.from('payment_reconciliation_cases').select('id,status,transaction_amount,currency,provider_transaction_reference,settlement_amount,settlement_reference,details,updated_at').eq('organization_id',t.organizationId).eq('id',req.params.caseId).maybeSingle();
   if(readError)throw readError;if(!current)return err(res,404,'Payment check not found','PAYMENT_RECONCILIATION_NOT_FOUND');
@@ -835,15 +839,16 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   if(!allowed.includes(decision))return err(res,409,'This payment check cannot move to the selected result','PAYMENT_RECONCILIATION_TRANSITION_INVALID');
   const transactionAmount=Number(current.transaction_amount),transactionCurrency=String(current.currency||'').toUpperCase();
   if(!Number.isFinite(transactionAmount)||transactionAmount<=0)return err(res,409,'The payment check has no valid transaction amount','PAYMENT_RECONCILIATION_TRANSACTION_INVALID');
-  if(decision==='MATCHED'&&(currency!==transactionCurrency||settlementAmount!==transactionAmount))return err(res,422,'A full match requires the same currency and exact amount','PAYMENT_RECONCILIATION_FULL_MATCH_MISMATCH');
-  if(decision==='PARTIALLY_MATCHED'&&(currency!==transactionCurrency||settlementAmount===null||settlementAmount>=transactionAmount))return err(res,422,'A partial match must be a positive amount below the transaction total in the same currency','PAYMENT_RECONCILIATION_PARTIAL_MATCH_INVALID');
-  if(decision==='DISPUTED'&&currency===transactionCurrency&&settlementAmount===transactionAmount)return err(res,422,'Use a full match when the amount and currency agree','PAYMENT_RECONCILIATION_DISPUTE_NOT_FOUND');
+  const accountedFor=settlementAmount===null?null:Math.round((settlementAmount+feeAmount)*100)/100;
+  if(decision==='MATCHED'&&(currency!==transactionCurrency||accountedFor!==transactionAmount))return err(res,422,'A full match needs the same currency, and the settlement plus any fee must equal the payment','PAYMENT_RECONCILIATION_FULL_MATCH_MISMATCH');
+  if(decision==='PARTIALLY_MATCHED'&&(currency!==transactionCurrency||accountedFor===null||accountedFor>=transactionAmount))return err(res,422,'A partial match must be a positive amount below the transaction total in the same currency','PAYMENT_RECONCILIATION_PARTIAL_MATCH_INVALID');
+  if(decision==='DISPUTED'&&currency===transactionCurrency&&accountedFor===transactionAmount)return err(res,422,'Use a full match when the amount and currency agree','PAYMENT_RECONCILIATION_DISPUTE_NOT_FOUND');
   const now=new Date().toISOString(),details=object(current.details)?current.details:{},history=Array.isArray(details.reconciliationReviews)?details.reconciliationReviews:[];
   if(history.length>=100)return err(res,409,'This payment check already has the maximum number of review records','PAYMENT_RECONCILIATION_HISTORY_LIMIT');
   if(object(details.statementEvidence)&&details.statementEvidence.status==='REVERSED')
    return err(res,409,'This statement shows a reversal. Review the balance correction instead.','PAYMENT_REVERSED');
-  const review={id:crypto.randomUUID(),decision,transactionReference:current.provider_transaction_reference,transactionAmount,transactionCurrency,settlementReference,settlementAmount,settlementCurrency:currency,note:b.note.trim(),evidenceReference:b.evidenceReference.trim(),recordedAt:now,recordedBy:t.actorId};
-  const patch={status:decision,outcome:b.note.trim(),evidence:[{type:'SETTLEMENT_REVIEW',reference:b.evidenceReference.trim()}],settlement_reference:settlementReference,settlement_amount:settlementAmount,details:{...details,reconciliationReviews:[...history,review]},last_actor_id:t.actorId,resolved_at:null,updated_at:now};
+  const review={id:crypto.randomUUID(),decision,transactionReference:current.provider_transaction_reference,transactionAmount,transactionCurrency,settlementReference,settlementAmount,...(feeAmount>0?{feeAmount}:{}),settlementCurrency:currency,note:b.note.trim(),evidenceReference:b.evidenceReference.trim(),recordedAt:now,recordedBy:t.actorId};
+  const patch={status:decision,outcome:b.note.trim(),evidence:[{type:'SETTLEMENT_REVIEW',reference:b.evidenceReference.trim()}],settlement_reference:settlementReference,settlement_amount:settlementAmount,...(feeAmount>0||b.feeAmount===0?{provider_fee_amount:feeAmount}:{}),details:{...details,reconciliationReviews:[...history,review]},last_actor_id:t.actorId,resolved_at:null,updated_at:now};
   const {data,error}=await serviceDb.from('payment_reconciliation_cases').update(patch).eq('organization_id',t.organizationId).eq('id',req.params.caseId).eq('status',current.status).eq('updated_at',current.updated_at).select('*').maybeSingle();
   if(error)throw error;if(!data)return err(res,409,'The payment check changed. Reload it before saving your review.','PAYMENT_RECONCILIATION_CONCURRENT_UPDATE');
   return res.status(201).json({success:true,record:data,review});
@@ -865,7 +870,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   if(!t.operatingContext.capabilities.includes('COLLECTIONS'))return err(res,409,'Turn on Collections to apply payments to what customers owe','COLLECTIONS_NOT_ENABLED');
   if(!UUID.test(req.params.caseId)||object(req.body)&&Object.keys(req.body).length)return err(res,422,'Choose a payment check','PAYMENT_APPLY_INVALID');
   const {data,error}=await serviceDb.rpc('apply_payment_check_to_obligation',{p_organization_id:t.organizationId,p_case_id:req.params.caseId,p_actor_id:t.actorId});
-  if(error){const m=String(error.message??'');if(m.includes('PAYMENT_CHECK_NOT_FOUND'))return err(res,404,'Payment check not found','PAYMENT_CHECK_NOT_FOUND');if(m.includes('OBLIGATION_REQUIRED'))return err(res,409,'Link the amount the customer owes first','PAYMENT_APPLY_OBLIGATION_REQUIRED');if(m.includes('NOT_SETTLED'))return err(res,409,'Review the settlement first: only a matched or partly matched payment can be applied','PAYMENT_APPLY_NOT_SETTLED');if(m.includes('OVER_ALLOCATION'))return err(res,409,'This payment is more than the customer still owes','COLLECTION_OVER_ALLOCATION');if(m.includes('NOT_ALLOCATABLE'))return err(res,409,'That amount owed is paid, disputed, written off or cancelled','COLLECTION_OBLIGATION_NOT_ALLOCATABLE');if(m.includes('REFERENCE_CONFLICT'))return err(res,409,'This transaction reference was already applied elsewhere','COLLECTION_PAYMENT_REFERENCE_CONFLICT');throw error;}
+  if(error){const m=String(error.message??'');if(m.includes('PAYMENT_CHECK_NOT_FOUND'))return err(res,404,'Payment check not found','PAYMENT_CHECK_NOT_FOUND');if(m.includes('OBLIGATION_REQUIRED'))return err(res,409,'Link the amount the customer owes first','PAYMENT_APPLY_OBLIGATION_REQUIRED');if(m.includes('TEST_MONEY'))return err(res,409,'This is a test payment. It can’t be taken off what a customer owes','PAYMENT_APPLY_TEST_MONEY');if(m.includes('NOT_SETTLED'))return err(res,409,'Review the settlement first: only a matched or partly matched payment can be applied','PAYMENT_APPLY_NOT_SETTLED');if(m.includes('OVER_ALLOCATION'))return err(res,409,'This payment is more than the customer still owes','COLLECTION_OVER_ALLOCATION');if(m.includes('NOT_ALLOCATABLE'))return err(res,409,'That amount owed is paid, disputed, written off or cancelled','COLLECTION_OBLIGATION_NOT_ALLOCATABLE');if(m.includes('REFERENCE_CONFLICT'))return err(res,409,'This transaction reference was already applied elsewhere','COLLECTION_PAYMENT_REFERENCE_CONFLICT');throw error;}
   return res.status(data?.idempotent?200:201).json({allocation:data});
  }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not apply the payment','PAYMENT_APPLY_FAILED');}});
  // Finance applies a posted reversal explicitly; importing it alone cannot change a balance.
@@ -1001,7 +1006,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    ||[b.providerKey,b.merchantReference,b.paymentReference].some(value=>value!=null&&(typeof value!=='string'||value.length>160)))
    return err(res,422,'Check the amount, date, payment method and reference','STAFF_PAYMENT_INVALID');
   if(paymentSource==='INVOICE'&&b.obligationId!=null)return err(res,422,'The invoice already determines the amount owed','STAFF_PAYMENT_INVALID');
-  if(b.obligationId!=null&&!t.permissions.includes('organization.manage'))return err(res,403,'Ask Finance to link the amount owed','MISSING_PERMISSION');
+  if(b.obligationId!=null&&!t.permissions.includes('payments.manage'))return err(res,403,'Ask Finance to link the amount owed','MISSING_PERMISSION');
   if(b.obligationId!=null&&!t.operatingContext.capabilities.includes('COLLECTIONS'))
    return err(res,409,'Turn on Collections to link what a customer owes','COLLECTIONS_NOT_ENABLED');
   const {data,error}=await serviceDb.rpc(paymentSource==='SUPPORT'?'record_staff_payment_for_support':'record_staff_payment_evidence',{
@@ -1057,8 +1062,9 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    const details=object(row.details)?row.details:{};
    const staff=object(details.staffRecording)?details.staffRecording:{};
    const statement=object(details.statementEvidence)?details.statementEvidence:{};
-   return {id:row.id,amount:row.transaction_amount,currency:row.currency,reference:staff.paymentReference??null,
-    recordedByStaff:object(details.staffRecording),paidAt:staff.paidAt??null,paymentStatus:statement.status??null,
+   const confirmed=object(details.providerConfirmation)?details.providerConfirmation:null;
+   return {id:row.id,amount:row.transaction_amount,currency:row.currency,reference:staff.paymentReference??confirmed?.providerReference??null,confirmedByProvider:Boolean(confirmed),testMoney:confirmed?.testMoney===true,
+    recordedByStaff:object(details.staffRecording),paidAt:confirmed?.confirmedAt??staff.paidAt??null,paymentStatus:statement.status??null,
     balance:obligations.get(row.collection_obligation_id)??null,corrected:Boolean(details.balanceCorrection),reconciliationStatus:row.status,tokenStatus:row.service_delivery_status,applied:Boolean(row.collection_allocation_id),
     receipts:paymentReceipts(details).map(entry=>({channel:entry.channel,at:entry.recordedAt,status:entry.channel==='WHATSAPP_BUSINESS'?(sentMessages.get(String(entry.messageId))?.status??'UNKNOWN'):null}))};
   })});
@@ -1077,7 +1083,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    return err(res,422,'Choose the WhatsApp message you sent, or say the receipt was shared another way','PAYMENT_RECEIPT_INVALID');
   if(viaWhatsApp&&(!t.permissions.includes('communication.read')||!t.permissions.includes('communication.send')))
    return err(res,403,'Sending a receipt on WhatsApp needs message access','MISSING_PERMISSION');
-  if(!viaWhatsApp&&!t.permissions.includes('work.execute'))return err(res,403,'Your role can’t record receipts','MISSING_PERMISSION');
+  if(!viaWhatsApp&&!t.permissions.includes('work.execute')&&!t.permissions.includes('payments.manage'))return err(res,403,'Your role can’t record receipts','MISSING_PERMISSION');
   const scope=await paymentSourceScope(t,req.params.caseId);
   if(!scope)return err(res,404,'The customer, case or invoice was not found','STAFF_PAYMENT_SOURCE_NOT_FOUND');
   const {data:payment,error:paymentError}=await serviceDb.from('payment_reconciliation_cases').select('id,customer_id,transaction_amount,currency,details,updated_at')
@@ -1085,7 +1091,9 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   if(paymentError)throw paymentError;
   const details=object(payment?.details)?payment.details:{};
   const staff=object(details.staffRecording)?details.staffRecording:null;
-  if(!payment||!staff)return err(res,404,'Payment not found here','PAYMENT_RECEIPT_PAYMENT_NOT_FOUND');
+  const confirmation=object(details.providerConfirmation)?details.providerConfirmation:null;
+  if(!payment||!staff&&!confirmation)return err(res,404,'Payment not found here','PAYMENT_RECEIPT_PAYMENT_NOT_FOUND');
+  if(confirmation?.testMoney===true)return err(res,409,'This is a test payment, so there is no receipt to give','PAYMENT_RECEIPT_TEST_MONEY');
   if(object(details.statementEvidence)&&details.statementEvidence.status==='REVERSED')return err(res,409,'This payment was reported reversed, so no receipt is sent','PAYMENT_RECEIPT_REVERSED');
   const receipts=paymentReceipts(details);
   let entry:PaymentReceipt;
@@ -1101,7 +1109,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    if(contactError)throw contactError;
    if(!contact||contact.verification_status!=='VERIFIED'||contact.customer_id!==payment.customer_id)return err(res,409,'That message went to someone other than this payment’s customer','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
    const text=String(message.text_body??'');
-   const reference=typeof staff.paymentReference==='string'?staff.paymentReference:'';
+   const reference=typeof staff?.paymentReference==='string'?staff.paymentReference:typeof confirmation?.providerReference==='string'?confirmation.providerReference:'';
    if(!text.includes(payment.currency+' '+Number(payment.transaction_amount).toFixed(2))||reference&&!text.includes(reference))
     return err(res,409,'That message doesn’t name this payment’s amount and reference','PAYMENT_RECEIPT_MESSAGE_MISMATCH');
    entry={id:crypto.randomUUID(),channel:'WHATSAPP_BUSINESS',messageId:message.id,recordedBy:t.actorId,recordedAt:new Date().toISOString()};
@@ -1120,7 +1128,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
  router.get('/payment-attention',async(req,res)=>{try{
   const t=await ctx(req);
   const enabled=t.operatingContext.capabilities.includes('PAYMENT_RECONCILIATION');
-  const finance=enabled&&t.permissions.includes('organization.manage');
+  const finance=enabled&&t.permissions.includes('payments.manage');
   const support=enabled&&t.permissions.includes('customer.read')&&t.permissions.includes('work.execute')&&t.operatingContext.capabilities.includes('CUSTOMER_SUPPORT');
   const rows:Array<{id:string;area:'PAYMENT_RECONCILIATION'|'CUSTOMER_SUPPORT';label:string}>=[];
   if(finance){
@@ -1149,6 +1157,44 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   }
   return res.json({organizationId:t.organizationId,rows});
  }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not load payment work','PAYMENT_ATTENTION_FAILED');}});
+ const STATEMENT_MATCH_COLUMNS='id,status,details,transaction_amount,currency,updated_at,merchant_account_reference';
+ type StatementRow={providerTransactionReference:string;transactionAmount:number;currency:string;settlementReference?:string;settlementAmount?:number;feeAmount?:number;transactionStatus?:string};
+ const providerConfirmedPayment=async(organizationId:string,reference:string)=>{
+  const read=(column:string)=>serviceDb.from('payment_reconciliation_cases').select(STATEMENT_MATCH_COLUMNS).eq('organization_id',organizationId).eq(column,reference).not('details->providerConfirmation','is',null).limit(2);
+  // A statement may show the network's reference or the provider's own number for the request.
+  const [byNetwork,byRequest]=await Promise.all([read('provider_transaction_reference'),read('details->providerConfirmation->>requestReference')]);
+  if(byNetwork.error||byRequest.error)throw byNetwork.error??byRequest.error;
+  const found=[...new Map([...(byNetwork.data??[]),...(byRequest.data??[])].map((row:any)=>[row.id,row])).values()] as any[];
+  return found.length===1?found[0]:null;
+ };
+ const settleConfirmedPayment=async(t:Awaited<ReturnType<typeof ctx>>,match:any,input:StatementRow,file:{batchId:string;fileName:string;rowNumber:number}):Promise<{status:'verified'|'reversed'|'duplicate'|'review';message:string}>=>{
+  const details=object(match.details)?match.details:{},prior=object(details.statementEvidence)?details.statementEvidence:{};
+  if(Number(match.transaction_amount)!==input.transactionAmount||match.currency!==input.currency)return {status:'review',message:'The amount recorded for this reference is different. Nothing was changed.'};
+  const reported=String(input.transactionStatus??'CONFIRMED');
+  // The same line again changes nothing. A line that gives a different settlement or fee is not the same line.
+  if(prior.status===reported&&reported==='CONFIRMED'&&typeof prior.settlementAmount==='number'&&(input.settlementAmount!==undefined||input.feeAmount!==undefined)){
+   const said=input.settlementAmount??Math.round((input.transactionAmount-(input.feeAmount??0))*100)/100;
+   if(said!==prior.settlementAmount||(input.feeAmount!==undefined&&input.feeAmount!==prior.feeAmount))return {status:'review',message:'This file says '+input.currency+' '+said.toFixed(2)+' reached your account, but '+prior.settlementAmount.toFixed(2)+' is already recorded from another statement. Nothing was changed. Check both.'};
+  }
+  if(prior.status===reported)return {status:'duplicate',message:'This statement status is already recorded for the payment.'};
+  if(!['CONFIRMED','REVERSED'].includes(reported)||prior.status==='REVERSED')return {status:'review',message:'This doesn’t agree with what is already recorded. Nothing was changed.'};
+  const recordedAt=new Date().toISOString(),reversal=reported==='REVERSED';
+  if(!reversal&&!['OPEN','UNMATCHED','PARTIALLY_MATCHED'].includes(match.status))return {status:'review',message:'This payment was already reviewed. Nothing was changed.'};
+  // Without its own settlement column, a statement line is the money that reached the account.
+  const fee=input.feeAmount??0,net=input.settlementAmount??Math.round((input.transactionAmount-fee)*100)/100;
+  const accounted=Math.round((net+fee)*100),paid=Math.round(input.transactionAmount*100);
+  const status=reversal?'DISPUTED':accounted===paid?'MATCHED':accounted<paid?'PARTIALLY_MATCHED':'DISPUTED';
+  const evidence={status:reported,recordedAt,recordedBy:t.actorId,...file,...(reversal?{}:{settlementAmount:net,feeAmount:fee})};
+  const {data:saved,error}=await serviceDb.from('payment_reconciliation_cases').update({status,
+   ...(reversal?{}:{settlement_reference:input.settlementReference?.trim()||input.providerTransactionReference.trim(),settlement_amount:net,...(fee>0?{provider_fee_amount:fee}:{})}),
+   outcome:reversal?'Statement reports a reversal. Review any balance allocation.':status==='MATCHED'?'Settlement matched on an imported statement':'The settlement on the statement doesn’t add up to this payment',
+   details:{...details,statementEvidence:evidence,statementEvidenceHistory:[...(Array.isArray(details.statementEvidenceHistory)?details.statementEvidenceHistory:[]),evidence],csvImport:{...file,importedAt:recordedAt}},
+   updated_at:recordedAt,last_actor_id:t.actorId,resolved_at:null}).eq('organization_id',t.organizationId).eq('id',match.id).eq('updated_at',match.updated_at).select('id').maybeSingle();
+  if(error)throw error;
+  if(!saved)return {status:'review',message:'This payment changed while the statement was being read. Import it again.'};
+  return reversal?{status:'reversed',message:'Reversal recorded. Review the customer’s balance.'}
+   :status==='MATCHED'?{status:'verified',message:'Matched to a payment you already have.'}:{status:'review',message:'The settlement was saved, but it doesn’t add up to the payment. Check the fee.'};
+ };
  router.get('/payment-reconciliation/imports',async(req,res)=>{try{
   const t=await ctx(req);if(!gate(t,'PAYMENT_RECONCILIATION','read',res))return;
   const {data,error}=await serviceDb.from('payment_reconciliation_cases').select('id,details,created_at').eq('organization_id',t.organizationId).order('created_at',{ascending:false}).limit(500);
@@ -1176,11 +1222,30 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   const seen=new Set<string>(),results:Array<{row:number;status:'imported'|'duplicate'|'failed'|'verified'|'reversed'|'review';message?:string}>=[];let imported=0,skipped=0,failed=0,verified=0,reversed=0,review=0;
   for(let index=0;index<body.rows.length;index++){
    const input=body.rows[index],rowNumber=index+2;
-   if(!object(input)||Object.keys(input).some(field=>!['providerKey','providerTransactionReference','transactionAmount','currency','settlementReference','settlementAmount','title','merchantReference','transactionStatus'].includes(field))||typeof input.providerTransactionReference!=='string'||!input.providerTransactionReference.trim()||input.providerTransactionReference.length>160||!validPaymentAmount(input.transactionAmount)||typeof input.currency!=='string'||!/^[A-Z]{3}$/.test(input.currency)){
+   if(!object(input)||Object.keys(input).some(field=>!['providerKey','providerTransactionReference','transactionAmount','currency','settlementReference','settlementAmount','feeAmount','title','merchantReference','transactionStatus'].includes(field))||typeof input.providerTransactionReference!=='string'||!input.providerTransactionReference.trim()||input.providerTransactionReference.length>160||!validPaymentAmount(input.transactionAmount)||typeof input.currency!=='string'||!/^[A-Z]{3}$/.test(input.currency)){
     results.push({row:rowNumber,status:'failed',message:'Check the transaction reference, amount and currency.'});failed++;continue;
    }
-   if(input.providerKey!==undefined&&(typeof input.providerKey!=='string'||input.providerKey.length>100)||input.settlementReference!==undefined&&(typeof input.settlementReference!=='string'||input.settlementReference.length>160)||input.title!==undefined&&(typeof input.title!=='string'||input.title.length>250)||input.settlementAmount!==undefined&&(!validPaymentAmount(input.settlementAmount,true))||typeof input.settlementAmount==='number'&&input.settlementAmount>0&&(typeof input.settlementReference!=='string'||!input.settlementReference.trim())){
+   if(input.providerKey!==undefined&&(typeof input.providerKey!=='string'||input.providerKey.length>100)||input.settlementReference!==undefined&&(typeof input.settlementReference!=='string'||input.settlementReference.length>160)||input.title!==undefined&&(typeof input.title!=='string'||input.title.length>250)||input.settlementAmount!==undefined&&(!validPaymentAmount(input.settlementAmount,true))||input.feeAmount!==undefined&&(!validPaymentAmount(input.feeAmount,true)||Number(input.feeAmount)>input.transactionAmount)||typeof input.settlementAmount==='number'&&input.settlementAmount>0&&(typeof input.settlementReference!=='string'||!input.settlementReference.trim())){
     results.push({row:rowNumber,status:'failed',message:'Check the provider and settlement details.'});failed++;continue;
+   }
+   // A payment the provider already confirmed gets its settlement from this row. It never becomes a second payment.
+   const confirmed=await providerConfirmedPayment(t.organizationId,input.providerTransactionReference.trim());
+   if(confirmed){
+    const outcome=await settleConfirmedPayment(t,confirmed,input as StatementRow,{batchId:body.batchId,fileName:body.fileName.trim(),rowNumber});
+    results.push({row:rowNumber,...outcome});
+    if(outcome.status==='verified')verified++;else if(outcome.status==='reversed')reversed++;else if(outcome.status==='duplicate')skipped++;else review++;
+    continue;
+   }
+   // A plain statement line that says a payment was reversed, with no merchant account beside it.
+   if(input.merchantReference===undefined&&input.transactionStatus==='REVERSED'){
+    const {data:known,error:knownError}=await serviceDb.from('payment_reconciliation_cases').select(STATEMENT_MATCH_COLUMNS)
+     .eq('organization_id',t.organizationId).eq('provider_transaction_reference',input.providerTransactionReference.trim()).limit(2);
+    if(knownError)throw knownError;
+    const outcome=known?.length===1&&!known[0].merchant_account_reference?await settleConfirmedPayment(t,known[0],input as StatementRow,{batchId:body.batchId,fileName:body.fileName.trim(),rowNumber})
+     :{status:'review' as const,message:'The statement reverses a payment that isn’t recorded here once. Check it with your provider.'};
+    results.push({row:rowNumber,...outcome});
+    if(outcome.status==='reversed')reversed++;else if(outcome.status==='duplicate')skipped++;else review++;
+    continue;
    }
    if(input.merchantReference!==undefined||input.transactionStatus!==undefined){
     const account=typeof input.merchantReference==='string'?input.merchantReference.trim():'';
@@ -1224,19 +1289,25 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    const providerKey=typeof input.providerKey==='string'&&input.providerKey.trim()?input.providerKey.trim():null;
    const reference=input.providerTransactionReference.trim(),identity=(providerKey??'')+'\u0000'+reference;
    if(seen.has(identity)){results.push({row:rowNumber,status:'duplicate',message:'This transaction appears more than once in the file.'});skipped++;continue;}seen.add(identity);
-   let existingQuery=serviceDb.from('payment_reconciliation_cases').select('id,merchant_account_reference')
+   let existingQuery=serviceDb.from('payment_reconciliation_cases').select(STATEMENT_MATCH_COLUMNS)
     .eq('organization_id',t.organizationId).eq('provider_transaction_reference',reference);
    if(providerKey!==null)existingQuery=existingQuery.in('provider_key',[...new Set([providerKey,providerKey.toLowerCase(),providerKey.toUpperCase()])]);
    const {data:existing,error:lookupError}=await existingQuery.limit(2);if(lookupError)throw lookupError;
    if((existing?.length??0)>1||existing?.[0]?.merchant_account_reference){
     results.push({row:rowNumber,status:'review',message:'This reference is already used. Include the provider and merchant account before matching it.'});review++;continue;
    }
+   // Staff noted this payment first. The statement confirms that note; it is not another payment.
+   if(existing?.length===1&&object(existing[0].details)&&object(existing[0].details.staffRecording)&&!existing[0].details.statementEvidence&&['OPEN','UNMATCHED'].includes(existing[0].status)){
+    const outcome=await settleConfirmedPayment(t,existing[0],input as StatementRow,{batchId:body.batchId,fileName:body.fileName.trim(),rowNumber});
+    results.push({row:rowNumber,...outcome});if(outcome.status==='verified')verified++;else review++;
+    continue;
+   }
    if(existing?.length){results.push({row:rowNumber,status:'duplicate',message:'A payment check already uses this provider reference.'});skipped++;continue;}
    const now=new Date().toISOString(),title=typeof input.title==='string'&&input.title.trim()?input.title.trim():('Payment check · '+reference).slice(0,250);
    // The primary key also protects simultaneous imports of the same transaction.
    const digest=crypto.createHash('sha256').update(JSON.stringify([t.organizationId,providerKey,reference])).digest('hex');
    const id=[digest.slice(0,8),digest.slice(8,12),'8'+digest.slice(13,16),'a'+digest.slice(17,20),digest.slice(20,32)].join('-');
-   const record={id,organization_id:t.organizationId,provider_key:providerKey,provider_transaction_reference:reference,transaction_amount:input.transactionAmount,currency:input.currency,settlement_reference:typeof input.settlementReference==='string'&&input.settlementReference.trim()?input.settlementReference.trim():null,settlement_amount:typeof input.settlementAmount==='number'?input.settlementAmount:null,title,details:{csvImport:{batchId:body.batchId,fileName:body.fileName.trim(),rowNumber,importedAt:now}},status:'OPEN',created_by:t.actorId,last_actor_id:t.actorId};
+   const record={id,organization_id:t.organizationId,provider_key:providerKey,provider_transaction_reference:reference,transaction_amount:input.transactionAmount,currency:input.currency,settlement_reference:typeof input.settlementReference==='string'&&input.settlementReference.trim()?input.settlementReference.trim():null,settlement_amount:typeof input.settlementAmount==='number'?input.settlementAmount:null,...(typeof input.feeAmount==='number'&&input.feeAmount>0?{provider_fee_amount:input.feeAmount}:{}),title,details:{csvImport:{batchId:body.batchId,fileName:body.fileName.trim(),rowNumber,importedAt:now}},status:'OPEN',created_by:t.actorId,last_actor_id:t.actorId};
    const {error:insertError}=await serviceDb.from('payment_reconciliation_cases').insert(record).select('id').single();
    if(insertError?.code==='23505'){results.push({row:rowNumber,status:'duplicate',message:'This transaction has already been imported.'});skipped++;continue;}
    if(insertError){results.push({row:rowNumber,status:'failed',message:'Enerlectra could not save this row. Try it again after checking the register.'});failed++;continue;}
@@ -1252,8 +1323,14 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   });
   next();
  });
- router.get('/:capability/records',async(req,res)=>{try{const t=await ctx(req),k=keyOf(req.params.capability);if(!k)return err(res,404,'Unknown capability','CAPABILITY_UNKNOWN');if(!gate(t,k,'read',res))return;const page=Number(req.query.page??1),pageSize=Number(req.query.pageSize??50),status=typeof req.query.status==='string'?req.query.status.trim():'';const search=typeof req.query.q==='string'?req.query.q.trim().slice(0,120):'';const recordId=typeof req.query.recordId==='string'?req.query.recordId:'';if(recordId&&!UUID.test(recordId))return err(res,400,'Invalid record link','CAPABILITY_RECORD_ID_INVALID');if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>100)return err(res,422,'Page must be positive and page size must be between 1 and 100','CAPABILITY_PAGE_INVALID');if(status&&!STATUSES[k].includes(status))return err(res,422,'Choose a valid status for this workspace','CAPABILITY_STATUS_FILTER_INVALID');let query:any=serviceDb.from(D[k].table).select('*',{count:'exact'}).eq('organization_id',t.organizationId).order('created_at',{ascending:false});if(recordId)query=query.eq('id',recordId);const visitScope=k==='FIELD_SERVICE'?fieldVisitAssigneeScope(t):null;if(visitScope)query=query.eq('assigned_to',visitScope);if(status)query=query.eq('status',status);if(search)query=query.ilike('title','%'+search.replace(/[\\%_]/g,'\\$&')+'%');const {data,error,count}=await query.range((page-1)*pageSize,page*pageSize-1);if(error)throw error;let records=data??[];if(k==='MONITORING'&&records.length){const links=await serviceDb.from('monitoring_alert_work_links').select('monitoring_alert_id,work_item_id').eq('organization_id',t.organizationId).in('monitoring_alert_id',records.map((record:any)=>record.id));if(links.error)throw links.error;const linked=new Map((links.data??[]).map((link:any)=>[link.monitoring_alert_id,link.work_item_id]));const repaired=await finishedRepairs(serviceDb,t.organizationId,records.filter((record:any)=>!['RESOLVED','IGNORED'].includes(record.status)).map((record:any)=>({id:record.id,caseId:record.details?.caseId,warrantyClaimId:record.details?.warrantyClaimId})));records=records.map((record:any)=>({...record,linked_work_item_id:linked.get(record.id)??null,finished_repair:t.permissions.includes('customer.read')?repaired.get(record.id)??null:null,next_step:monitoringAlertNextStep(record.status,record.owner_id,t.permissions,t.actorId,repaired.has(record.id)),monitoring_outcome_meaning:monitoringAlertOutcomeMeaning(record.status)}));}if(k==='FIELD_SERVICE'&&records.length&&t.permissions.includes('customer.read')){const visibleSources=['CUSTOMER_SUPPORT','WARRANTY'].filter(key=>t.operatingContext.capabilities.includes(key));if(visibleSources.length){const result=await serviceDb.from('service_case_field_visits').select('field_service_order_id,source_capability,source_record_id').eq('organization_id',t.organizationId).in('source_capability',visibleSources).in('field_service_order_id',records.map((record:any)=>record.id));if(result.error)throw result.error;const sources=new Map((result.data??[]).map((link:any)=>[link.field_service_order_id,{capabilityKey:link.source_capability,recordId:link.source_record_id}]));records=records.map((record:any)=>({...record,service_case_source:sources.get(record.id)??null}));}}if(k==='PAYMENT_RECONCILIATION'&&recordId&&records.length===1&&await hasCurrentPaymentReviewCue(serviceDb,t,records[0]).catch(()=>false)){
+ router.get('/:capability/records',async(req,res)=>{try{const t=await ctx(req),k=keyOf(req.params.capability);if(!k)return err(res,404,'Unknown capability','CAPABILITY_UNKNOWN');if(!gate(t,k,'read',res))return;const page=Number(req.query.page??1),pageSize=Number(req.query.pageSize??50),status=typeof req.query.status==='string'?req.query.status.trim():'';const search=typeof req.query.q==='string'?req.query.q.trim().slice(0,120):'';const recordId=typeof req.query.recordId==='string'?req.query.recordId:'';if(recordId&&!UUID.test(recordId))return err(res,400,'Invalid record link','CAPABILITY_RECORD_ID_INVALID');if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>100)return err(res,422,'Page must be positive and page size must be between 1 and 100','CAPABILITY_PAGE_INVALID');if(status&&!STATUSES[k].includes(status))return err(res,422,'Choose a valid status for this workspace','CAPABILITY_STATUS_FILTER_INVALID');let query:any=serviceDb.from(D[k].table).select('*',{count:'exact'}).eq('organization_id',t.organizationId).order('created_at',{ascending:false});if(recordId)query=query.eq('id',recordId);const visitScope=k==='FIELD_SERVICE'?fieldVisitAssigneeScope(t):null;if(visitScope)query=query.eq('assigned_to',visitScope);if(status)query=query.eq('status',status);if(search)query=query.ilike('title','%'+search.replace(/[\\%_]/g,'\\$&')+'%');const {data,error,count}=await query.range((page-1)*pageSize,page*pageSize-1);if(error)throw error;let records=data??[];if(k==='MONITORING'&&records.length){const links=await serviceDb.from('monitoring_alert_work_links').select('monitoring_alert_id,work_item_id').eq('organization_id',t.organizationId).in('monitoring_alert_id',records.map((record:any)=>record.id));if(links.error)throw links.error;const linked=new Map((links.data??[]).map((link:any)=>[link.monitoring_alert_id,link.work_item_id]));const repaired=await finishedRepairs(serviceDb,t.organizationId,records.filter((record:any)=>!['RESOLVED','IGNORED'].includes(record.status)).map((record:any)=>({id:record.id,caseId:record.details?.caseId,warrantyClaimId:record.details?.warrantyClaimId})));records=records.map((record:any)=>({...record,linked_work_item_id:linked.get(record.id)??null,finished_repair:t.permissions.includes('customer.read')?repaired.get(record.id)??null:null,next_step:monitoringAlertNextStep(record.status,record.owner_id,t.permissions,t.actorId,repaired.has(record.id),Boolean(record.details?.caseId)),monitoring_outcome_meaning:monitoringAlertOutcomeMeaning(record.status)}));}if(k==='FIELD_SERVICE'&&records.length&&t.permissions.includes('customer.read')){const visibleSources=['CUSTOMER_SUPPORT','WARRANTY'].filter(key=>t.operatingContext.capabilities.includes(key));if(visibleSources.length){const result=await serviceDb.from('service_case_field_visits').select('field_service_order_id,source_capability,source_record_id').eq('organization_id',t.organizationId).in('source_capability',visibleSources).in('field_service_order_id',records.map((record:any)=>record.id));if(result.error)throw result.error;const sources=new Map((result.data??[]).map((link:any)=>[link.field_service_order_id,{capabilityKey:link.source_capability,recordId:link.source_record_id}]));records=records.map((record:any)=>({...record,service_case_source:sources.get(record.id)??null}));}}if(k==='PAYMENT_RECONCILIATION'&&recordId&&records.length===1&&await hasCurrentPaymentReviewCue(serviceDb,t,records[0]).catch(()=>false)){
   records=[{...records[0],ellie_payment_review_cue:true}];
+ }if(k==='PAYMENT_RECONCILIATION'&&records.length){
+  // What the saved evidence shows about each payment, compared with this customer's other recent payments.
+  const customers=[...new Set(records.map((record:any)=>record.customer_id).filter(Boolean))];
+  const nearby=customers.length?await serviceDb.from('payment_reconciliation_cases').select('id,customer_id,currency,transaction_amount,created_at,details').eq('organization_id',t.organizationId).in('customer_id',customers).order('created_at',{ascending:false}).limit(300):{data:[],error:null};
+  if(nearby.error)throw nearby.error;
+  records=records.map((record:any)=>({...record,findings:paymentFindings(record,nearby.data??[])}));
  }return res.json({capability:k,actorId:t.actorId,records,page,pageSize,total:count??0});}catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not list capability records','CAPABILITY_LIST_FAILED');}});
  router.post('/:capability/records',async(req,res)=>{try{const t=await ctx(req),k=keyOf(req.params.capability);if(!k)return err(res,404,'Unknown capability','CAPABILITY_UNKNOWN');if(!gate(t,k,'write',res))return;if(k==='FIELD_SERVICE'&&fieldVisitAssigneeScope(t))return err(res,403,'An owner or dispatcher books and assigns site visits','FIELD_SERVICE_DISPATCH_ACCESS_REQUIRED');const body=req.body;if(!object(body)||typeof body.title!=='string'||!body.title.trim()||body.title.length>250)return err(res,400,'A valid title is required','CAPABILITY_RECORD_INVALID');if(object(body.details)&&Object.hasOwn(body.details,ACCEPTED_QUOTE_DETAILS_KEY))return err(res,422,'Link an accepted quote from the saved record','ACCEPTED_QUOTE_DETAILS_RESERVED');const spec=D[k];const unknown=Object.keys(body).filter(f=>!(spec.fields as readonly string[]).includes(f));if(unknown.length)return err(res,400,'Unsupported or server-managed fields supplied','CAPABILITY_FIELD_NOT_ALLOWED');const missing=(spec.required as readonly string[]).filter(f=>body[f]===undefined||body[f]===null||body[f]==='');if(missing.length)return err(res,422,'Required domain fields are missing','CAPABILITY_REQUIRED_FIELDS_MISSING');if(k==='PAYMENT_RECONCILIATION'){const amount=body.transactionAmount,settlement=body.settlementAmount;if(!validPaymentAmount(amount))return err(res,422,'Enter an amount above zero, with no more than two decimals','PAYMENT_RECONCILIATION_AMOUNT_INVALID');if(settlement!==undefined&&settlement!==null&&(!validPaymentAmount(settlement,true)))return err(res,422,'Enter a settled amount of zero or more, with no more than two decimals','PAYMENT_RECONCILIATION_SETTLEMENT_INVALID');if(typeof body.currency!=='string'||!/^[A-Z]{3}$/.test(body.currency))return err(res,422,'currency must be an uppercase ISO 4217 code','PAYMENT_RECONCILIATION_CURRENCY_INVALID');if(typeof settlement==='number'&&settlement>0&&(typeof body.settlementReference!=='string'||!body.settlementReference.trim()))return err(res,422,'A settlement reference is required when a settlement amount is supplied','PAYMENT_RECONCILIATION_REFERENCE_REQUIRED');}
  const references:[string,string][]=[['customerId','customers'],['siteId','sites'],['assetId','assets']];

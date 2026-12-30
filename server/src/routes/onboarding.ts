@@ -105,14 +105,15 @@ export function createOnboardingRouter(db: SupabaseClient): Router {
       p_owner_email: intent === 'DELEGATED_OPERATOR' ? ownerEmail : null,
     });
     if (error) {
-      const known = new Map<string, { status: number; code: string }>([
+      const known = new Map<string, { status: number; code: string; error?: string }>([
+        ['organizations_name_ci_uq', { status: 409, code: 'ORGANIZATION_NAME_TAKEN', error: 'A business with this name is already on Enerlectra. If it’s yours, ask its owner to invite you. If not, add your town to the name.' }],
         ['ACTOR_INACTIVE', { status: 403, code: 'ACTOR_INACTIVE' }],
         ['ONBOARDING_ROLE_MISSING', { status: 503, code: 'ONBOARDING_ROLE_MISSING' }],
         ['VALID_OWNER_EMAIL_REQUIRED', { status: 400, code: 'VALID_OWNER_EMAIL_REQUIRED' }],
       ]);
       const match = [...known.entries()].find(([key]) => error.message.includes(key));
       return res.status(match?.[1].status ?? 500).json({
-        error: match ? 'Onboarding could not be completed' : 'Onboarding service failed',
+        error: match?.[1].error ?? 'Your business could not be created. Please try again.',
         code: match?.[1].code ?? 'ONBOARDING_FAILED',
       });
     }

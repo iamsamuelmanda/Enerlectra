@@ -144,7 +144,7 @@ export async function attachConversationSources<T extends SavedTurn>(
       return rows
         .filter(row => row.organization_id === tenant.organizationId && monitoringIds.includes(row.id))
         .map(row => ({ kind: 'MONITORING', id: row.id, title: row.title, status: row.status,
-          updatedAt: row.updated_at, nextStep: monitoringAlertNextStep(row.status, row.owner_id, tenant.permissions, tenant.actorId, repaired.has(row.id)) }));
+          updatedAt: row.updated_at, nextStep: monitoringAlertNextStep(row.status, row.owner_id, tenant.permissions, tenant.actorId, repaired.has(row.id), Boolean(row.caseId)) }));
     } catch {
       return [];
     }

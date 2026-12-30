@@ -27,6 +27,7 @@ export function importSettlementCsv(fileName: string, rows: SettlementImportRow[
       ...row,
       transactionAmount: Number(row.transactionAmount),
       settlementAmount: row.settlementAmount === undefined ? undefined : Number(row.settlementAmount),
+      feeAmount: row.feeAmount === undefined ? undefined : Number(row.feeAmount),
     })),
   });
 }

@@ -32,7 +32,7 @@ function orderDescription(review:Review){
  if(review.blockedReason==='CAPABILITY_NOT_ENABLED')return 'Stock is turned off. These details are kept here.';
  if(review.blockedReason==='BLOCKED_BY_POLICY')return 'Your organisation’s rules do not currently allow Ellie to save this order.';
  if(review.blockedReason)return 'Ellie can’t save this for you here. You can still save it yourself in Stock.';
- return 'Open the order above to save it yourself, or ask a colleague to approve it and Ellie saves the draft. Nothing goes to the supplier.';
+ return 'Ask a colleague to approve this and Ellie saves the draft, or open the order and save it yourself. Nothing goes to the supplier.';
 }
 function description(review:Review){
  if(isOrder(review))return orderDescription(review);
@@ -104,8 +104,9 @@ export default function EllieNativeActionReview({organizationId,conversationId,a
    if(!current?.runStatus&&getActiveOrganizationId()===organizationId)setError('The request could not be confirmed. Refresh its status before trying again.');
   }finally{startLock.current=false;setStarting(false);}
  };
- return <section ref={root} className="ellie-action-review" aria-label={isOrder(review)?'Order request':'Customer request'} aria-busy={loading||starting}>
-  <div className="ellie-action-review-heading">{isOrder(review)?<PackagePlus size={19} aria-hidden="true"/>:<UserRoundPlus size={19} aria-hidden="true"/>}<h4>{isOrder(review)?'Order request':'Customer request'}</h4></div>
+ const heading=!review?'Request':isOrder(review)?'Order request':'Customer request';
+ return <section ref={root} className="ellie-action-review" aria-label={heading} aria-busy={loading||starting}>
+  <div className="ellie-action-review-heading">{isOrder(review)?<PackagePlus size={19} aria-hidden="true"/>:review?<UserRoundPlus size={19} aria-hidden="true"/>:<ClipboardCheck size={19} aria-hidden="true"/>}<h4>{heading}</h4></div>
   {loading?<p role="status">Checking saved details…</p>:review&&<>
    <dl className="ellie-action-review-fields">
     {details(review)
@@ -116,7 +117,7 @@ export default function EllieNativeActionReview({organizationId,conversationId,a
   {error&&<p className="ellie-action-review-error" role="alert">{error}</p>}
   <div className="ellie-action-review-controls">
    {(review?.canStart||review?.canResume)&&<button type="button" className="ellie-action-review-submit" onClick={()=>void start()} disabled={starting||loading}>{starting?'Checking request…':review.canResume?'Continue saved request':'Request approval'}</button>}
-   {review?.outcome?.href&&<Link className="ellie-action-review-refresh" to={review.outcome.href}>Open the order</Link>}
+   {review?.outcome?.href&&<Link className="button button-light" to={review.outcome.href}>Open the order</Link>}
    <button type="button" className="ellie-action-review-refresh" onClick={()=>void refresh()} disabled={starting||loading}><RefreshCw size={15} aria-hidden="true"/>Refresh status</button>
   </div>
  </section>;
