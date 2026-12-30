@@ -266,14 +266,14 @@ try {
     assert.equal(await reply.inputValue(), 'Please fail this one', 'A failed reply stays in the box');
 
     const paymentPanel=page.getByRole('region',{name:'Payment and token evidence'});
-    await paymentPanel.getByRole('button',{name:'Record a payment',exact:true}).click();
+    await paymentPanel.getByRole('button',{name:'Tell finance about a payment',exact:true}).click();
     await paymentPanel.getByLabel('Pays towards').selectOption(obligationId);
     await paymentPanel.getByLabel('Amount',{exact:true}).fill('25.50');
     await paymentPanel.getByLabel('Date and time paid').fill('2026-11-28T09:00');
     await paymentPanel.getByLabel('Provider',{exact:true}).fill('MTN');
     await paymentPanel.getByLabel('Merchant account reference').fill('test-till');
     await paymentPanel.getByLabel('Payment reference',{exact:true}).fill('TEST-TX');
-    await paymentPanel.getByRole('button',{name:'Save payment record'}).click();
+    await paymentPanel.getByRole('button',{name:'Save for finance to check'}).click();
     await paymentPanel.getByText('ZMW 25.50',{exact:true}).waitFor();
     await paymentPanel.getByText('Token or credit: Not recorded').waitFor();
     await paymentPanel.getByRole('button',{name:'Mark token as pending'}).click();
@@ -299,7 +299,7 @@ try {
       await page.getByText('Import a settlement statement',{exact:true}).first().click();
       const csv=['provider_transaction_reference,transaction_amount,currency,provider_key,merchant_reference,transaction_status',
         [reference,25.5,'ZMW','MTN','test-till',status].join(',')].join('\n');
-      await page.getByLabel('CSV statement').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
+      await page.getByLabel('Statement (Excel or CSV)').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
       await page.getByRole('button',{name:'Import statement',exact:true}).click();
       await page.getByText(expected,{exact:false}).first().waitFor();
     };

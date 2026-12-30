@@ -41,8 +41,8 @@
 .setup-area-toggle.is-on .setup-area-check { border-color: #2f6b4f; background: #2f6b4f; }
 
 .setup-note { margin: 16px 0 0; padding: 12px 16px; border-radius: 12px; background: #e6efe8; color: #1f4a35; font-size: 13px; line-height: 19px; }
-.setup-error { margin: 16px 0 0; color: #a33b31; font-size: 13px; }
-.setup-foot { position: sticky; bottom: 0; display: flex; gap: 12px; align-items: center; width: min(740px, 100%); margin: 0 auto; padding: 12px 24px 20px; box-sizing: border-box; background: #f4f5f2; border-top: 1px solid #e3e6e0; }
+.setup-error { flex: 1 0 100%; margin: 0; color: #a33b31; font-size: 13px; }
+.setup-foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; width: min(740px, 100%); margin: 0 auto; padding: 12px 24px 20px; box-sizing: border-box; background: #f4f5f2; border-top: 1px solid #e3e6e0; }
 .setup-next { flex: 1; min-height: 48px; border: 0; border-radius: 10px; background: #18221d; color: #fff; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .setup-next:disabled { background: #c9cec7; color: #4d5752; cursor: not-allowed; }
 .setup-next-quiet { background: #fff; color: #18221d; border: 1px solid #c9cec7; }

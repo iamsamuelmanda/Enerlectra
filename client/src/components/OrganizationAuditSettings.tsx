@@ -19,9 +19,9 @@ type AuditRecord = {
 };
 
 // "PAYGO_ACCOUNTS_IMPORTED" reads "Pay-as-you-go accounts imported".
-const WORDS: Record<string, string> = { paygo: 'pay-as-you-go', organization: 'business', organisation: 'business', context: 'settings', capability: 'work area', capabilities: 'work areas', ellie: 'Ellie' };
+const WORDS: Record<string, string> = { paygo: 'pay-as-you-go', organization: 'business', organisation: 'business', context: 'settings', capability: 'work area', capabilities: 'work areas', ellie: 'Ellie', party: 'contact', relationship: 'role', native: '' };
 function sentence(value: string): string {
-  const words = value.toLowerCase().split('_').filter(Boolean).map(word => WORDS[word] ?? word).join(' ');
+  const words = value.toLowerCase().split('_').filter(Boolean).map(word => WORDS[word] ?? word).filter(Boolean).join(' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

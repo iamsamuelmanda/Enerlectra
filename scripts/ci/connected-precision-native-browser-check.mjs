@@ -90,7 +90,7 @@ try {
       const paymentRoot=surface('PAYMENT_RECONCILIATION');
       await paymentRoot.getByText('Import a settlement statement',{exact:true}).first().click();
       const statement=paymentRoot.getByRole('region',{name:'Import settlement statement'});
-      await statement.getByLabel('CSV statement').setInputFiles({
+      await statement.getByLabel('Statement (Excel or CSV)').setInputFiles({
         name:'fixture-statement.csv',mimeType:'text/csv',
         buffer:Buffer.from('provider_transaction_reference,transaction_amount,currency,provider_key,merchant_reference,transaction_status\nCI-PAY-12345678-1234-1234-1234-123456789012,25.50,ZMW,Fixture Provider,different-till,CONFIRMED')
       });

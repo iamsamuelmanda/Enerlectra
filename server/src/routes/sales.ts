@@ -118,9 +118,13 @@ export function createSalesRouter(db: SupabaseClient): Router {
     const today = new Date().toISOString().slice(0, 10);
     return invoices.map(i => {
       const o: any = byId.get(i.collection_obligation_id);
-      const paid = Number(o?.amount_allocated ?? 0), outstanding = i.status === 'VOID' ? 0 : Math.max(0, Number(i.total) - paid);
-      const paymentStatus = i.status === 'VOID' ? 'VOID' : outstanding === 0 ? 'PAID' : paid > 0 ? 'PART_PAID' : i.due_date < today ? 'OVERDUE' : 'UNPAID';
-      return { ...i, paid, outstanding, paymentStatus, collectionStatus: o?.status ?? null };
+      const cents = (value: unknown) => Math.round(Number(value ?? 0) * 100), total = cents(i.total);
+      // A credit note lowers what the obligation asks for; one that credits everything still unpaid cancels it.
+      const due = i.status === 'VOID' || o?.status === 'CANCELLED' ? 0 : o ? Math.min(total, cents(o.amount_due)) : total;
+      const paid = Number(o?.amount_allocated ?? 0), outstanding = Math.max(0, due - cents(paid)) / 100;
+      const credited = i.status === 'VOID' ? 0 : (total - due) / 100;
+      const paymentStatus = i.status === 'VOID' ? 'VOID' : outstanding === 0 ? (paid === 0 && credited > 0 ? 'CREDITED' : 'PAID') : paid > 0 ? 'PART_PAID' : i.due_date < today ? 'OVERDUE' : 'UNPAID';
+      return { ...i, paid, credited, outstanding, paymentStatus, collectionStatus: o?.status ?? null };
     });
   };
   const lines = async (t: Tenant, kind: 'QUOTE' | 'INVOICE', id: string) => {

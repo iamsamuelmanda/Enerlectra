@@ -1,3 +1,4 @@
+import { plainMoney } from '@/lib/calendar-days';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import PaygoPaymentApply from './PaygoPaymentApply';
@@ -32,7 +33,7 @@ const deliveryLabel: Record<PaymentDeliveryStatus, string> = {
   DELIVERED: 'Delivered',
   FAILED: 'Did not arrive',
 };
-const money = (currency: string, amount: number) => currency + ' ' + amount.toFixed(2);
+const money = (currency: string, amount: number) => currency + ' ' + plainMoney(amount);
 
 /** Who paid, what the payment settles, and whether the customer received their token or credit. */
 export default function PaymentCustomerAndToken({
@@ -76,6 +77,8 @@ export default function PaymentCustomerAndToken({
   const choices = useMemo(() => obligations.filter(item => item.customer_id === customer && item.currency === paymentCurrency
     && (item.id === savedObligation || ['OPEN', 'PARTIALLY_PAID'].includes(item.status))), [obligations, customer, paymentCurrency, savedObligation]);
   const linked = obligations.find(item => item.id === savedObligation);
+  // Someone may already have recorded this money straight on the balance.
+  const alreadyTaken = Number(linked?.amount_allocated) || 0;
   const customerName = customers.find(item => item.id === savedCustomer)?.name;
   const settled = ['MATCHED', 'PARTIALLY_MATCHED'].includes(status);
   const dirty = customer !== savedCustomer || obligation !== savedObligation;
@@ -142,7 +145,10 @@ export default function PaymentCustomerAndToken({
     </form>}
     {canWrite && collectionsEnabled && savedObligation && !applied && <div className="form-stack">
       {settled
-        ? <div className="button-row"><button className="button button-dark" type="button" disabled={busy || dirty} onClick={apply}>Apply payment to amount owed</button></div>
+        ? <>
+          {alreadyTaken > 0 && <p className="notice">{money(paymentCurrency, alreadyTaken)} has already been taken off this amount. If that was this same payment, don’t apply it again.</p>}
+          <div className="button-row"><button className="button button-dark" type="button" disabled={busy || dirty || !linked} onClick={apply}>{alreadyTaken > 0 ? 'Apply as another payment' : 'Apply payment to amount owed'}</button></div>
+        </>
         : <p className="muted">Review the settlement above first. Only a matched or partly matched payment can reduce what the customer owes.</p>}
     </div>}
     {canWrite && delivery !== 'DELIVERED' && <div className="form-stack">

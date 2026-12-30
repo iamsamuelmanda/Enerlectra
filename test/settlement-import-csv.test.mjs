@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSettlementImportCsv } from '../client/src/lib/settlement-import-csv.ts';
+import { parseSettlementImportCsv, readStatement } from '../client/src/lib/settlement-import-csv.ts';
 
 test('settlement statements accept quoted references and normalise currency codes', () => {
   assert.deepEqual(parseSettlementImportCsv('provider_transaction_reference,transaction_amount,currency,title\n"txn, 1",12.50,zmw,"Daily, transfer"\n'), [
@@ -16,4 +16,22 @@ test('settlement statements reject missing columns, invalid money and inconsiste
 
 test('settlement amounts require a statement reference', () => {
   assert.throws(() => parseSettlementImportCsv('provider_transaction_reference,transaction_amount,currency,settlement_amount\na,1,ZMW,1\n'), /needs a settlement reference/);
+});
+
+test('an ordinary bank statement is read, and what is left out is counted', () => {
+  const read = readStatement('Date,Description,Reference No.,Debit,Credit,Balance\n1/12,Opening balance,,,,100.00\n2/12,"MUTALE, transfer",FT100,,"1,250.00",1350.00\n3/12,Bank charge,FT101,25.00,,1325.00\n4/12,Cash deposit,,,50.00,1375.00\n', 'ZMW', [6, 7, 8, 9, 10]);
+  assert.deepEqual(read, { rows: [{ providerTransactionReference: 'FT100', transactionAmount: '1250.00', currency: 'ZMW', title: 'MUTALE, transfer' }], rowNumbers: [8], moneyOut: 1, notCompleted: 0, noReference: 1 });
+});
+
+test('a mobile money statement skips failed and outgoing payments and keeps its own currency', () => {
+  const read = readStatement('Transaction ID,Type,Status,Amount (ZMW),Currency\nA1,Credit,Successful,ZMW 175,ZMW\nA2,Credit,Failed,90,ZMW\nA3,Debit,Successful,40,ZMW\nA4,Credit,Successful,-12.5,ZMW\nA5,Credit,Successful,10,usd\n', 'ZMW');
+  assert.deepEqual(read.rows.map(row => [row.providerTransactionReference, row.transactionAmount, row.currency]), [['A1', '175.00', 'ZMW'], ['A5', '10.00', 'USD']]);
+  assert.deepEqual([read.moneyOut, read.notCompleted], [2, 1]);
+});
+
+test('a statement we cannot read says what to add, in plain words', () => {
+  assert.throws(() => readStatement('Date,Credit\n1/12,5\n', 'ZMW'), /Reference or Transaction ID/);
+  assert.throws(() => readStatement('Reference,Note\nA,5\n', 'ZMW'), /Amount or Credit/);
+  assert.throws(() => readStatement('Reference,Amount\nA,1.239\n', 'ZMW'), /more than two decimals/);
+  assert.throws(() => readStatement('Reference,Debit,Credit\nA,5,\n', 'ZMW'), /No money received/);
 });
