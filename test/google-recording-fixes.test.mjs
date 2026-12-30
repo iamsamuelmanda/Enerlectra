@@ -33,6 +33,6 @@ test('a Sheets save reports the value Google read back, with the time it was che
   const provider = await read('server/src/services/googleSheetsPickerProvider.ts');
   assert.match(provider, /const saved=\(await readGrid\(fetcher,bearer,metadata\.id,gridRange\)\)\[0\]\?\?\[\];/, 'values come from a read after the write');
   const sheets = await read('client/src/components/GoogleSheetPickerWorkspace.tsx');
-  assert.match(sheets, /setNotice\('Saved\. Google Sheets confirms '\+shown\+' in '\+result\.saved\.tab\.title/);
+  assert.match(sheets, /setNotice\('Saved\. Google Sheets confirms '\+shown\+' in '\+\(result\.saved\.tab\.title\?/);
   assert.match(sheets, /setReadAt\(checked\);/);
 });

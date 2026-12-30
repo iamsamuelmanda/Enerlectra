@@ -217,7 +217,7 @@ export default function GoogleSheetPickerWorkspace({scope,connectionId,canManage
    const shown=result.saved.values.length===1?(result.saved.values[0]?'“'+result.saved.values[0]+'”':'an empty cell'):'the new row';
    const checked=result.checkedAt&&!Number.isNaN(Date.parse(result.checkedAt))?result.checkedAt:new Date().toISOString();
    setReadAt(checked);
-   setNotice('Saved. Google Sheets confirms '+shown+' in '+result.saved.tab.title+', '+cells+', checked at '+new Date(checked).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'.');
+   setNotice('Saved. Google Sheets confirms '+shown+' in '+(result.saved.tab.title?result.saved.tab.title+', ':'')+cells+', checked at '+new Date(checked).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'.');
    return true;
   }catch(err){
    if(current()){setError(providerError(err));if(err instanceof ApiRequestError&&err.code==='SHEETS_PICKER_CELL_CHANGED')await openFile(sheet.id,sheet.tab.id,sheet.rowEnd,true);}

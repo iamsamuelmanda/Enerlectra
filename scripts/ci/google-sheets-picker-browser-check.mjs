@@ -70,7 +70,7 @@ try{for(const width of [390,1360]){
     if(changedInGoogle){changedInGoogle=false;rows[b.row][b.column]='Changed in Google';return route.fulfill({status:409,json:{code:'SHEETS_PICKER_CELL_CHANGED'}});}
     b.expected.forEach((v,i)=>assert.equal(rows[b.row]?.[b.column+i]??'',v));
     while(rows.length<=b.row)rows.push([]);b.values.forEach((v,i)=>{rows[b.row][b.column+i]=v;});writes.push('cells:'+b.row+':'+b.column);
-    return route.fulfill({json:{...personal,saved:{id:b.fileId,tab:{id:b.sheetId,title:''},row:b.row,column:b.column,values:b.values}}});}
+    return route.fulfill({json:{...personal,saved:{id:b.fileId,tab:{id:b.sheetId,title:data[b.fileId].tabs[b.sheetId].title??''},row:b.row,column:b.column,values:b.values},checkedAt:new Date().toISOString()}});}
    assert.ok(!(p.includes('/google/sheets-range')||p.endsWith('/sync')||p.endsWith('/import')),'Sheets app must not use legacy range, sync or one-tab import');
    return route.fulfill({json:{organizationId:org,items:[],records:[]}});
   });
@@ -99,7 +99,7 @@ try{for(const width of [390,1360]){
   await page.getByRole('button',{name:'Status, row 2: Returned'}).click();
   const cell=page.getByRole('textbox',{name:'Edit Status, row 2'});
   await cell.fill('Replaced');await cell.press('Enter');
-  await page.getByRole('status').filter({hasText:'Saved to Google Sheets.'}).waitFor();
+  await page.getByRole('status').filter({hasText:/^Saved\. Google Sheets confirms “Replaced” in (.+, )?B2, checked at /}).waitFor();
   await page.getByRole('button',{name:'Status, row 2: Replaced'}).waitFor();
   assert.equal(data[fileA].tabs[5].rows[1][1],'Replaced');
   // Someone changed the same cell in Google Sheets meanwhile: never overwritten, latest shown.
