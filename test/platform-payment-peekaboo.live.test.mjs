@@ -98,7 +98,7 @@ test('signed-in Peekaboo: no-token case, statement replay and reversal, real quo
     }
     await upload('CONFIRMED','different-till','1 row needs attention');
     assert.equal((await evidence()).records[0].paymentStatus,null);
-    await upload('CONFIRMED','ci-till','1 verified');
+    await upload('CONFIRMED','ci-till','1 matched to payments you already have');
     await upload('CONFIRMED','ci-till','1 duplicate row skipped');
     assert.equal((await ledger()).amount_allocated,0);
     await page.goto(focus);
