@@ -23,7 +23,18 @@ export type NewSale = { trader_invoice_number: string; kind: 'NORMAL'; sale_date
 export type ProviderSale = { id: string; reference: string; status: ProviderStatus; createdAt: number; itemIds: string[]; total: number; taxable: number; tax: number;
   receiptNumber: string | null; signature: string | null; internalData: string | null; receiptUrl: string | null };
 
+export type BillKind = 'PURCHASE' | 'IMPORT';
+export type BillLine = { id: string; name: string; quantity: number; unit: string | null; total: number | null; tax: number | null; unitPrice: number | null; classCode: string | null; origin: string | null; itemId: string | null };
+export type ProviderBill = { id: string; state: 'WAITING' | 'ACCEPTED' | 'CANCELLED'; note: 'CREDIT' | 'DEBIT' | null; number: string | null; date: string | null; supplierId: string | null; supplierName: string | null; currency: string; total: number; tax: number | null; lines: BillLine[] };
+
 export interface TaxProvider {
+  /** What ZRA holds against this business, newest first, a page at a time. */
+  bills(kind: BillKind): AsyncGenerator<ProviderBill[]>;
+  bill(kind: BillKind, id: string): Promise<ProviderBill | null>;
+  reviewBill(kind: BillKind, id: string, reject: boolean, reason: string | null): Promise<void>;
+  /** Adds the quantities to the provider's count. A line it already linked is skipped. */
+  linkBill(kind: BillKind, id: string, links: Array<{ lineId: string; itemId: string; quantity: number }>): Promise<void>;
+  supplier(id: string): Promise<{ name: string | null; tpin: string | null }>;
   info(): Promise<ProviderInfo>;
   createItem(item: NewItem): Promise<ProviderItem>;
   item(id: string): Promise<ProviderItem>;
@@ -58,6 +69,26 @@ const readSale = (value: unknown): ProviderSale => {
   return { id: id(row.id), reference: String(row.trader_invoice_number ?? ''), status: status(row.status), createdAt: Date.parse(row.created_at) || 0,
     itemIds: lines.map(line => String(line.item_id)).sort(), total: lines.reduce((sum, line) => sum + amount(line.total_amount), 0), taxable: amount(sums.taxable_amount_vat), tax: amount(sums.tax_amount_vat),
     receiptNumber: text(row.receipt_number, 80), signature: text(row.receipt_signature, 200), internalData: text(row.internal_data, 200), receiptUrl: link(row.receipt_url) };
+};
+
+const day = (value: unknown) => { const found = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(String(value ?? '')); return found ? found.slice(1).join('-') : null; };
+const code = (value: unknown, shape: RegExp) => typeof value === 'string' && shape.test(value) ? value : null;
+/** Purchase statuses: 01 waiting, 02 approved, 05 credited after approval; the rest are cancelled or being cancelled. */
+const readPurchase = (value: unknown): ProviderBill => {
+  const row = record(value), rows: any[] = Array.isArray(row.item_list) ? row.item_list : [];
+  const lines = rows.map((line): BillLine => ({ id: id(line.id), name: String(line.item_name ?? '').slice(0, 300), quantity: amount(line.quantity), unit: null, total: amount(line.total_amount), tax: amount(line.vat_tax_amount), unitPrice: amount(line.unit_price),
+    classCode: code(line.item_class_code, /^\d{8}$/), origin: null, itemId: text(line.item_id, 120) }));
+  const at = String(row.purchase_status_code ?? '').padStart(2, '0');
+  return { id: id(row.id), state: at === '01' ? 'WAITING' : at === '02' || at === '05' ? 'ACCEPTED' : 'CANCELLED', note: row.receipt_type_code === 'R' ? 'CREDIT' : row.receipt_type_code === 'D' ? 'DEBIT' : null,
+    number: text(row.supplier_invoice_number, 100), date: day(row.purchase_date), supplierId: text(row.supplier_id, 120), supplierName: null, currency: 'ZMW',
+    total: lines.reduce((sum, line) => sum + line.total!, 0), tax: lines.reduce((sum, line) => sum + line.tax!, 0), lines };
+};
+/** Import statuses: 1 not sent, 2 waiting, 3 approved, 4 cancelled. One entry is one kind of goods. */
+const readImport = (value: unknown): ProviderBill => {
+  const row = record(value), total = amount(row.invoice_foreign_currency_amount), quantity = amount(row.quantity), at = String(row.import_item_status_code ?? '').replace(/^0/, '');
+  return { id: id(row.id), state: at === '3' ? 'ACCEPTED' : at === '4' ? 'CANCELLED' : 'WAITING', note: null, number: [row.declaration_number, row.item_sequence].filter(Boolean).join(' / ').slice(0, 100) || null, date: day(row.declaration_date),
+    supplierId: null, supplierName: text(row.supplier_name, 300), currency: code(row.invoice_foreign_currency_code, /^[A-Z]{3}$/) ?? 'ZMW', total, tax: null,
+    lines: [{ id: id(row.id), name: String(row.item_name ?? '').slice(0, 300), quantity, unit: text(row.quantity_unit_code, 5), total, tax: null, unitPrice: null, classCode: null, origin: code(row.origin_nation_code, /^[A-Z]{2}$/), itemId: text(row.item_id, 120) }] };
 };
 
 export function digitax(apiKey: string, options: { fetcher?: typeof fetch; wait?: (ms: number) => Promise<void>; stopAfterMs?: number } = {}): TaxProvider {
@@ -129,6 +160,22 @@ export function digitax(apiKey: string, options: { fetcher?: typeof fetch; wait?
     // Recorded as an adjustment, because that is what it is: making its count match the shelf.
     async adjustStock(itemId, quantity) {
       await call('PUT', '/stock/adjust', { item_id: id(itemId), quantity: Math.abs(quantity), action: quantity > 0 ? 'ADD' : 'DEDUCT', movement_type: quantity > 0 ? '06' : '16' });
+    },
+    async *bills(kind) { for await (const rows of pages(kind === 'PURCHASE' ? '/purchases' : '/imports', 100)) yield rows.map(kind === 'PURCHASE' ? readPurchase : readImport); },
+    async bill(kind, billId) {
+      if (kind === 'PURCHASE') { try { return readPurchase(await call('GET', '/purchases/' + id(billId))); } catch (error) { if (error instanceof TaxError && error.code === 'TAX_NOT_FOUND') return null; throw error; } }
+      // It offers no way to ask for one import.
+      for await (const rows of pages('/imports', 100)) { const found = rows.find(row => row?.id === billId); if (found) return readImport(found); }
+      return null;
+    },
+    async reviewBill(kind, billId, reject, reason) { await call('PUT', (kind === 'PURCHASE' ? '/purchases/' : '/imports/') + id(billId) + '/review', { reject, ...(reason ? { [kind === 'PURCHASE' ? 'comment' : 'remarks']: reason } : {}) }); },
+    async linkBill(kind, billId, links) {
+      if (kind === 'PURCHASE') await call('PUT', '/purchases/' + id(billId) + '/link-items', { items: links.map(link => ({ purchase_item_id: id(link.lineId), item_id: id(link.itemId), quantity: link.quantity })) });
+      else await call('PUT', '/imports/' + id(billId) + '/link', { item_id: id(links[0].itemId), quantity: links[0].quantity });
+    },
+    async supplier(supplierId) {
+      try { const row = await call('GET', '/suppliers/' + id(supplierId)); return { name: text(row.supplier_name, 300), tpin: text(row.supplier_tpin, 20) }; }
+      catch (error) { if (error instanceof TaxError && error.code === 'TAX_NOT_FOUND') return { name: null, tpin: null }; throw error; }
     },
     async sell(sale) { return readSale(await call('POST', '/sales', sale)); },
     async sale(saleId) { return readSale(await call('GET', '/sales/' + id(saleId))); },

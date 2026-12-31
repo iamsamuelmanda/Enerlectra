@@ -1,4 +1,6 @@
+import { supplierBillsDue } from './taxInvoices/bills.js';
 import { taxInvoicesDue } from './taxInvoices/due.js';
+import { taxInvoicesEnabled } from './taxInvoices/index.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readIn, visitPartsStillInStock } from './repairHandoffs.js';
 import { heldQuantities, roundStock, soldGoods } from './soldGoods.js';
@@ -23,6 +25,7 @@ export const TEAM_RECORDS = {
   LATE_PAYMENT: { capability: 'COLLECTIONS', table: 'collection_obligations', read: 'payments.manage', column: null, param: 'recordId', opens: 'remind', title: () => 'Customer payment' },
   STOCK_PRODUCT: { capability: 'STOCK', table: 'stock_products', read: 'stock.read', column: 'name', param: 'orderProduct', title: (value: string) => value },
   STOCK_ORDER: { capability: 'STOCK', table: 'purchase_orders', read: 'stock.read', column: 'po_number', param: 'purchaseOrderId', title: (value: string) => 'Purchase order ' + value },
+  SUPPLIER_BILL: { capability: 'STOCK', table: 'tax_supplier_bills', read: 'purchasing.read', column: 'bill_number', param: 'supplierBill', title: (value: string) => 'Supplier bill ' + value },
   STOCK_VISIT: { capability: 'STOCK', table: 'field_service_orders', read: 'stock.read', column: null, param: 'partsVisit', title: () => 'Parts used on a visit' },
   MESSAGES: { capability: 'MESSAGES', table: 'communication_contacts', read: 'communication.read', column: null, param: 'contact', title: () => 'New enquiry' },
   PAYGO: { capability: 'PAYGO', table: 'paygo_accounts', read: 'paygo.read', column: 'account_number', param: 'accountId', title: (value: string) => 'PAYGo account ' + value },
@@ -168,6 +171,16 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     }).sort((a, b) => a.rank - b.rank).slice(0, PER_KIND);
   }
 
+  // A supplier put our TPIN on a tax invoice, or customs did on an import. Until someone answers, ZRA does not know if it is ours.
+  async function supplierBills() {
+    if (!taxInvoicesEnabled(org)) return [];
+    return (await supplierBillsDue(db, org, PER_KIND)).map(bill => {
+      const name = (bill.kind === 'IMPORT' ? 'Import entry' : 'Supplier bill') + (bill.number ? ' ' + bill.number : '');
+      return bill.state === 'NEEDS_ATTENTION' ? item('SUPPLIER_BILL', bill.id, name + ' needs another look', 'See what went wrong, then answer it again.', bill.updatedAt, 0)
+        : item('SUPPLIER_BILL', bill.id, name + ' is waiting for your answer', 'Check it against what arrived, then accept or refuse it for ZRA.', bill.updatedAt, 1);
+    }).sort((a, b) => a.rank - b.rank);
+  }
+
   async function partsToTakeOut() {
     return (await visitPartsStillInStock(db, org, { now })).slice(0, PER_KIND).map(visit => item('STOCK_VISIT', visit.visitId,
       'Parts used on a visit are still in stock', 'Take ' + visit.parts.map(part => part.quantity + ' × ' + part.productName).join(', ') + ' out of stock.', visit.finishedAt, 1));
@@ -221,6 +234,7 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     group('STOCK', [
       ...(on('STOCK', 'stock.read', 'purchasing.write') ? [lowStock()] : []),
       ordersToMove(),
+      ...(on('STOCK', 'purchasing.read', 'purchasing.write') ? [supplierBills()] : []),
       ...(on('STOCK', 'stock.read', 'stock.write') && context.operatingContext.capabilities.includes('FIELD_SERVICE') ? [partsToTakeOut()] : []),
     ]),
     group('MESSAGES', ['communication.read', 'customer.write'].every(permission => context.permissions.includes(permission)) ? [newEnquiries()] : []),

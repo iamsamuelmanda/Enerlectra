@@ -437,6 +437,16 @@ export async function searchProductTypes(query: string) { return apiGet<{ types:
 export async function saveTaxLine(invoiceId: string, lineNumber: number, details: { classCode: string; vat: string; unit?: string; origin?: string }) {
   return apiPut<TaxInvoiceView>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId) + '/lines/' + lineNumber, details);
 }
+export type SupplierBillMatch = { lineId: string; productId: string; quantity: number };
+export type SupplierBill = { id: string; kind: 'PURCHASE' | 'IMPORT'; goods: boolean; note: 'CREDIT' | 'DEBIT' | null; supplier: string | null; supplierTpin: string | null; number: string | null; date: string | null; currency: string; total: number; tax: number | null;
+  status: 'NEW' | 'NEEDS_ATTENTION' | 'ACCEPTING' | 'REJECTING' | 'ACCEPTED' | 'REJECTED'; problem: string | null; canRefuse: boolean; orderId: string | null; matches: SupplierBillMatch[]; reason: string | null; likelyOrders: string[];
+  lines: Array<{ id: string; name: string; quantity: number; unit: string | null; total: number | null; tax: number | null; classCode: string | null; origin: string | null; before: string | null }> };
+export type SupplierBillsView = { organizationId: string; available: false } | { organizationId: string; available: true; canDecide: boolean; test: boolean; readyProducts: string[]; vatChoices: Array<{ code: string; label: string; rate: number }>; unitChoices: Array<{ code: string; label: string }>;
+  covered: Array<{ billId: string; orderId: string; productId: string; quantity: number }>; bills: SupplierBill[] };
+export async function listSupplierBills() { return apiGet<SupplierBillsView>('/tax-invoices/bills'); }
+export async function acceptSupplierBill(id: string, answer: { orderId?: string; matches: SupplierBillMatch[] }) { return apiPost<SupplierBillsView>('/tax-invoices/bills/' + encodeURIComponent(id) + '/accept', answer); }
+export async function refuseSupplierBill(id: string, reason: string) { return apiPost<SupplierBillsView>('/tax-invoices/bills/' + encodeURIComponent(id) + '/refuse', { reason }); }
+export async function saveProductTax(productId: string, details: { classCode: string; vat: string; unit?: string; origin?: string }) { return apiPut<SupplierBillsView>('/tax-invoices/products/' + encodeURIComponent(productId), details); }
 export async function sendTaxInvoice(invoiceId: string, details: { tpin?: string; exchangeRate?: number }) {
   return apiPost<TaxInvoiceView>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId) + '/send', details);
 }

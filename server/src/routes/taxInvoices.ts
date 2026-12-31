@@ -10,7 +10,7 @@ import { digitax, TaxError, type TaxProvider } from '../services/taxInvoices/dig
 import { liveTaxInvoicesAllowed, taxInvoicesEnabled, TAX_PROVIDER, TAX_WAKE } from '../services/taxInvoices/index.js';
 import { descriptionKey, MOST_DAYS_OLD, unitFor, UNIT_CHOICES } from '../services/taxInvoices/plan.js';
 import { readTaxSale } from '../services/taxInvoices/records.js';
-import { vatChoices } from '../services/vatRates.js';
+import { readVatChanges, standardVat, vatChoices, zambiaDay } from '../services/vatRates.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -57,14 +57,15 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
     correlationId: req.header('x-correlation-id') || crypto.randomUUID(), requestId: req.header('x-request-id') || crypto.randomUUID(), source: 'api',
   });
   type Tenant = Awaited<ReturnType<typeof tenant>>;
-  const run = (permission: string, work: (t: Tenant, req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
+  const run = (permission: string | string[], work: (t: Tenant, req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
     res.set('Cache-Control', 'private, no-store');
     try {
       const t = await tenant(req);
       // An invoice page asks this for every business, so "not here" is an ordinary answer.
-      if (!taxInvoicesEnabled(t.organizationId) && req.method === 'GET' && req.params.invoiceId) return res.json({ organizationId: t.organizationId, available: false });
+      if (!taxInvoicesEnabled(t.organizationId) && req.method === 'GET' && (req.params.invoiceId || req.path === '/bills')) return res.json({ organizationId: t.organizationId, available: false });
       if (!taxInvoicesEnabled(t.organizationId)) return res.status(404).json({ error: 'Not available', code: 'TAX_INVOICES_OFF' });
-      if (!t.permissions.includes(permission)) return res.status(403).json({ error: 'Your role cannot do this', code: 'MISSING_PERMISSION', permission });
+      const needed = [permission].flat();
+      if (!needed.some(key => t.permissions.includes(key))) return res.status(403).json({ error: 'Your role cannot do this', code: 'MISSING_PERMISSION', permission: needed[0] });
       return await work(t, req, res);
     } catch (error) {
       if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
@@ -118,7 +119,7 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
     return res.json({ connected: true, connectionId: saved.data.id, test: info.test, organizationId: t.organizationId });
   }));
 
-  router.get('/product-types', run('sales.write', async (_t, req, res) => {
+  router.get('/product-types', run(['sales.write', 'purchasing.write'], async (_t, req, res) => {
     const query = typeof req.query.q === 'string' ? req.query.q.slice(0, 100) : '';
     const exact = /^\d{8}$/.test(query.trim()) ? await itemClass(query.trim()) : null;
     return res.json({ types: exact ? [exact] : await searchItemClasses(query) });
@@ -165,6 +166,17 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
     return found ? res.json(found) : res.status(404).json({ error: 'Invoice not found', code: 'SALES_INVOICE_NOT_FOUND' });
   }));
 
+  async function saveDetails(t: Tenant, key: { product_id: string } | { description_key: string }, label: string, kind: { code: string; name: string }, vat: string, body: Record<string, unknown>): Promise<{ saved: true } | { problem: { error: string; code: string } }> {
+    const goods = 'product_id' in key, unit = UNIT_CHOICES.find(choice => choice.code === body.unit), origin = typeof body.origin === 'string' && /^[A-Z]{2}$/.test(body.origin) ? body.origin : null;
+    if (goods && !unit) return { problem: { error: 'Choose how it is sold.', code: 'TAX_UNIT_NEEDED' } };
+    if (goods && !origin) return { problem: { error: 'Choose the country it was made in.', code: 'TAX_ORIGIN_NEEDED' } };
+    const { data: saved, error: saveError } = await db.from('tax_item_details').upsert({ organization_id: t.organizationId, ...key, label: label.slice(0, 300), class_code: kind.code, class_name: kind.name.slice(0, 400), vat_category: vat,
+      unit_code: goods ? unit!.code : null, origin_code: goods ? origin : null, updated_by_actor_id: t.actorId, updated_at: now().toISOString() }, { onConflict: goods ? 'organization_id,product_id' : 'organization_id,description_key' }).select('id').single();
+    if (saveError) throw saveError;
+    await audit(t, 'TAX_DETAILS_SAVED', goods ? 'stock_product' : 'tax_item_details', goods ? key.product_id : saved.id, { classCode: kind.code, vat });
+    return { saved: true };
+  }
+
   // What ZRA needs to know about a line. Kept with the product, or with the wording of the work, so it is asked once.
   router.put('/invoices/:invoiceId/lines/:lineNumber', run('sales.write', async (t, req, res) => {
     const body = req.body, lineNumber = Number(req.params.lineNumber);
@@ -177,15 +189,75 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
     if (!kind) return res.status(422).json({ error: 'Choose what kind of ' + (goods ? 'product' : 'work') + ' this is.', code: 'TAX_CLASS_NEEDED' });
     if (!vat) return res.status(422).json({ error: 'Choose the VAT type.', code: 'TAX_VAT_NEEDED' });
     if (vat.rate !== Number(line.tax_rate) || (line.vat_category && line.vat_category !== vat.code)) return res.status(422).json({ error: 'This line was invoiced as ' + (line.vat_category ? vatChoices(sale.standardRate).find(choice => choice.code === line.vat_category)!.label.toLowerCase().replace('vat', 'VAT') : Number(line.tax_rate) + '% VAT') + '. Choose the VAT type that matches, or make a new invoice with the right VAT.', code: 'TAX_VAT_DIFFERENT' });
-    const unit = UNIT_CHOICES.find(choice => choice.code === body.unit), origin = typeof body.origin === 'string' && /^[A-Z]{2}$/.test(body.origin) ? body.origin : null;
-    if (goods && !unit) return res.status(422).json({ error: 'Choose how it is sold.', code: 'TAX_UNIT_NEEDED' });
-    if (goods && !origin) return res.status(422).json({ error: 'Choose the country it was made in.', code: 'TAX_ORIGIN_NEEDED' });
-    const key = goods ? { product_id: line.product_id } : { description_key: descriptionKey(line.description) };
-    const { data: saved, error: saveError } = await db.from('tax_item_details').upsert({ organization_id: t.organizationId, ...key, label: line.description.slice(0, 300), class_code: kind.code, class_name: kind.name.slice(0, 400), vat_category: vat.code,
-      unit_code: goods ? unit!.code : null, origin_code: goods ? origin : null, updated_by_actor_id: t.actorId, updated_at: now().toISOString() }, { onConflict: goods ? 'organization_id,product_id' : 'organization_id,description_key' }).select('id').single();
-    if (saveError) throw saveError;
-    await audit(t, 'TAX_DETAILS_SAVED', goods ? 'stock_product' : 'tax_item_details', goods ? line.product_id : saved.id, { classCode: kind.code, vat: vat.code });
+    const saved = await saveDetails(t, goods ? { product_id: line.product_id! } : { description_key: descriptionKey(line.description) }, line.description, kind, vat.code, body);
+    if ('problem' in saved) return res.status(422).json(saved.problem);
     return res.json(await view(t, req.params.invoiceId));
+  }));
+
+  const billProblem = (code: string | null, said: string | null) => !code ? null
+    : code === 'BILL_CANCELLED' ? 'The supplier or ZRA cancelled this bill, so it can’t be accepted. Ask the supplier for a new one.'
+    : code === 'BILL_ALREADY_ACCEPTED' ? 'ZRA already has this bill as accepted, so it can’t be refused. Ask the supplier for a credit note.'
+    : code === 'BILL_GONE' ? 'DigiTax no longer has this bill. Ask DigiTax support about it.'
+    : code === 'BILL_DETAILS_NEEDED' ? 'One of the products needs its details for ZRA. Add them, then accept again.'
+    : 'DigiTax did not take this.' + (said ? ' It said: “' + said.slice(0, 200) + '”.' : '') + ' Check the bill, then try again.';
+  const billsView = async (t: Tenant) => {
+    const connection = await connectionOf(t.organizationId);
+    if (!connection) return { organizationId: t.organizationId, available: false as const };
+    const org = t.organizationId, fields = 'id,kind,goods,note,supplier_name,supplier_tpin,bill_number,bill_date,currency,total,tax,lines,status,problem_code,problem_said,purchase_order_id,matches,reason,reviewed_at,settled_at';
+    const read = async (query: PromiseLike<{ data: unknown; error: unknown }>) => { const { data, error } = await query; if (error) throw error; return (data ?? []) as any[]; };
+    const mine = () => db.from('tax_supplier_bills').select(fields).eq('organization_id', org).eq('connection_id', connection.id);
+    const [open, done, orders, details, standard] = await Promise.all([
+      read(mine().in('status', ['NEW', 'NEEDS_ATTENTION', 'ACCEPTING', 'REJECTING']).order('bill_date').order('id').limit(50)),
+      read(mine().in('status', ['ACCEPTED', 'REJECTED']).order('settled_at', { ascending: false }).limit(50)),
+      read(db.from('purchase_orders').select('id,supplier_party_id').eq('organization_id', org).in('status', ['ORDERED', 'PARTLY_RECEIVED', 'RECEIVED', 'CLOSED']).order('updated_at', { ascending: false }).limit(100)),
+      read(db.from('tax_item_details').select('product_id').eq('organization_id', org).not('product_id', 'is', null).limit(1000)),
+      readVatChanges(db).then(changes => standardVat(changes, zambiaDay(now())).rate),
+    ]);
+    const suppliers = await read(db.from('parties').select('id,display_name').eq('organization_id', org).in('id', [...new Set(orders.map(order => order.supplier_party_id))]));
+    const orderIds = orders.map(order => order.id), used = orderIds.length ? await read(db.from('tax_supplier_bills').select('id,purchase_order_id,matches').eq('organization_id', org).eq('connection_id', connection.id).in('status', ['ACCEPTING', 'ACCEPTED', 'NEEDS_ATTENTION']).in('purchase_order_id', orderIds).limit(1000)) : [];
+    const plain = (value: unknown) => String(value ?? '').toLowerCase().replace(/\b(ltd|limited|plc)\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    return { organizationId: org, available: true as const, canDecide: t.permissions.includes('purchasing.write'), test: connection.configuration?.mode !== 'LIVE', readyProducts: details.map(row => row.product_id as string), vatChoices: vatChoices(standard), unitChoices: UNIT_CHOICES,
+      // Goods on an order that another bill already covers.
+      covered: used.flatMap(row => (row.matches as any[]).map(match => ({ billId: row.id, orderId: row.purchase_order_id, productId: match.productId, quantity: Number(match.quantity) }))),
+      bills: [...open, ...done.slice(0, 5)].map(row => {
+        const name = plain(row.supplier_name), theirs = name ? orders.filter(order => plain(suppliers.find(entry => entry.id === order.supplier_party_id)?.display_name) === name).map(order => order.id) : [];
+        return { id: row.id, kind: row.kind, goods: row.goods, note: row.note, supplier: row.supplier_name, supplierTpin: row.supplier_tpin, number: row.bill_number, date: row.bill_date, currency: row.currency, total: Number(row.total), tax: row.tax === null ? null : Number(row.tax),
+          status: row.status, problem: row.status === 'NEEDS_ATTENTION' ? billProblem(row.problem_code, row.problem_said) : null, canRefuse: !row.reviewed_at, orderId: row.purchase_order_id, matches: row.matches, reason: row.reason,
+          // Only suggestions. The person accepting it chooses.
+          likelyOrders: theirs,
+          lines: (row.lines as any[]).map(line => ({ id: line.id, name: line.name, quantity: line.quantity, unit: UNIT_CHOICES.find(choice => choice.code === line.unit)?.code ?? null, total: line.total, tax: line.tax, classCode: line.classCode, origin: line.origin,
+            before: row.supplier_name ? done.filter(old => old.supplier_name === row.supplier_name && old.status === 'ACCEPTED').flatMap(old => old.lines.filter((entry: any) => plain(entry.name) === plain(line.name)).flatMap((entry: any) => old.matches.filter((match: any) => match.lineId === entry.id).map((match: any) => match.productId)))[0] ?? null : null })) };
+      }) };
+  };
+  router.get('/bills', run('purchasing.read', async (t, _req, res) => res.json(await billsView(t))));
+
+  router.put('/products/:productId', run('purchasing.write', async (t, req, res) => {
+    const body = req.body, { data: product, error } = UUID.test(req.params.productId) ? await db.from('stock_products').select('id,name').eq('organization_id', t.organizationId).eq('id', req.params.productId).maybeSingle() : { data: null, error: null };
+    if (error) throw error;
+    if (!product) return res.status(404).json({ error: 'Product not found', code: 'STOCK_PRODUCT_NOT_FOUND' });
+    if (!object(body) || !only(body, ['classCode', 'vat', 'unit', 'origin'])) return res.status(422).json({ error: 'Check the details', code: 'TAX_DETAILS_INVALID' });
+    const kind = typeof body.classCode === 'string' ? await itemClass(body.classCode) : null, vat = ['A', 'C3', 'D'].find(code => code === body.vat);
+    if (!kind) return res.status(422).json({ error: 'Choose what kind of product this is.', code: 'TAX_CLASS_NEEDED' });
+    if (!vat) return res.status(422).json({ error: 'Choose the VAT type.', code: 'TAX_VAT_NEEDED' });
+    const saved = await saveDetails(t, { product_id: product.id }, product.name, kind, vat, body);
+    return 'problem' in saved ? res.status(422).json(saved.problem) : res.json(await billsView(t));
+  }));
+
+  const billErrors: Record<string, [number, string]> = {
+    PURCHASING_AUTHORITY_REQUIRED: [403, 'Your role cannot do this'], SUPPLIER_BILL_NOT_FOUND: [404, 'Bill not found'], PURCHASE_ORDER_NOT_FOUND: [404, 'Order not found'], TAX_NOT_CONNECTED: [409, 'Connect DigiTax in Settings first.'],
+    SUPPLIER_BILL_DECIDED: [409, 'This bill has already been answered. Reload to see where it is.'], SUPPLIER_BILL_REASON_REQUIRED: [422, 'Say why this bill is not yours.'], SUPPLIER_BILL_DETAILS_NEEDED: [422, 'One of the products needs its details for ZRA first.'],
+    SUPPLIER_BILL_NOT_RECEIVED: [409, 'That is more than has arrived on this order and is not on another bill. Receive the goods first, or enter only what came.'], SUPPLIER_BILL_INVALID: [422, 'Check the products and quantities, then try again.'],
+  };
+  router.post('/bills/:billId/:answer', run('purchasing.write', async (t, req, res) => {
+    const body = req.body ?? {}, accept = req.params.answer === 'accept', matches = body.matches ?? [];
+    if (!UUID.test(req.params.billId) || !['accept', 'refuse'].includes(req.params.answer)) return res.status(404).json({ error: 'Bill not found', code: 'SUPPLIER_BILL_NOT_FOUND' });
+    if (!object(body) || !only(body, accept ? ['orderId', 'matches'] : ['reason']) || !Array.isArray(matches) || matches.length > 200 || !matches.every(match => object(match) && only(match, ['lineId', 'productId', 'quantity']) && typeof match.quantity === 'number' && typeof match.lineId === 'string')
+      || (body.orderId !== undefined && !(typeof body.orderId === 'string' && UUID.test(body.orderId))) || (body.reason !== undefined && typeof body.reason !== 'string')) return res.status(422).json({ error: billErrors.SUPPLIER_BILL_INVALID[1], code: 'SUPPLIER_BILL_INVALID' });
+    const { data, error } = await db.rpc('decide_supplier_bill', { p_organization_id: t.organizationId, p_actor_id: t.actorId, p_bill_id: req.params.billId, p_accept: accept, p_order_id: body.orderId ?? null, p_matches: matches, p_reason: body.reason ?? null });
+    if (error) { const known = billErrors[error.message]; if (!known) throw error; return res.status(known[0]).json({ error: known[1], code: error.message }); }
+    await audit(t, accept ? 'SUPPLIER_BILL_ACCEPTED' : 'SUPPLIER_BILL_REFUSED', 'tax_supplier_bill', req.params.billId, { status: (data as any)?.status ?? null, orderId: body.orderId ?? null });
+    signalWork(TAX_WAKE);
+    return res.status(202).json(await billsView(t));
   }));
 
   router.post('/invoices/:invoiceId/send', run('sales.write', async (t, req, res) => {
