@@ -8,6 +8,7 @@ import { createEquipmentConnectionsRouter } from '../server/src/routes/equipment
 import { checkConnection, checkDueConnections } from '../server/src/services/equipment/checker.ts';
 import { victronAdapter } from '../server/src/services/equipment/victron.ts';
 import { deyeAdapter } from '../server/src/services/equipment/deye.ts';
+import { growattAdapter } from '../server/src/services/equipment/growatt.ts';
 import { equipmentReader } from '../server/src/services/equipment/http.ts';
 import { canRunProtectedPaymentCandidate } from './helpers/protected-payment-ci.mjs';
 import { assertTestDatabase } from './support/test-database.mjs';
@@ -43,8 +44,23 @@ function deye(state) {
     return ok({ total: state.faults.length, stationAlertItems: state.faults.map(f => ({ alertId: String(f.id), deviceSn: state.serial, alertName: 'Overload', alertCode: '18', level: 2, impact: 1, status: f.end ? 0 : 1, alertStartTime: sec(f.start), alertEndTime: f.end ? sec(f.end) : null })) });
   };
 }
+// Growatt says how a unit is now, and repeats an alarm in a daily list that never tells when it ended.
+function growatt(state) {
+  const stamp = ms => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+  return async (url, init) => {
+    const path = new URL(url).pathname, form = new URLSearchParams(init.body ?? ''); state.requests += 1;
+    if (state.refuse) return json({}, state.refuse);
+    const ok = data => json({ data, error_code: 0, error_msg: '' });
+    if (state.ended || !init.headers.token.startsWith(state.secret)) return json({ data: '', error_code: 10011, error_msg: 'error_permission_denied' });
+    if (path === '/v1/plant/list') return ok(state.empty ? { count: 0, plants: [] } : { count: 1, plants: [{ plant_id: 101, name: 'Synthetic shop' }] });
+    if (path === '/v1/device/list') return ok({ count: 1, devices: [{ device_sn: state.serial, type: 7, model: 'MIN 5000', lost: false, manufacturer: 'Growatt', datalogger_sn: 'LOG-' + state.serial }] });
+    if (path.endsWith('/tlxs_data')) return ok(state.silent ? {} : { [state.serial]: { [state.serial]: { status: state.faults.some(f => !f.end) ? 3 : 1, time: stamp(Date.now()), calendar: { timeInMillis: Date.now() }, pac: 900, faultType: 0, warnCode: 0 } } });
+    const alarms = state.faults.map(f => ({ alarm_code: 302, alarm_message: 'Overload', start_time: stamp(f.start) + '.0', end_time: stamp(f.start) + '.0', status: 1 })).filter(a => a.start_time.startsWith(form.get('date')));
+    return ok({ count: alarms.length, alarms });
+  };
+}
 
-test('signed-in Peekaboo: two makers’ systems feed one equipment record from sign-in to a checked repair', { skip: !protectedCandidate, timeout: 900_000 }, async () => {
+test('signed-in Peekaboo: three makers’ systems feed one equipment record from sign-in to a checked repair', { skip: !protectedCandidate, timeout: 900_000 }, async () => {
   const local = process.env.ONBOARDING_TEST_API_URL, url = process.env.SUPABASE_TEST_URL;
   assertTestDatabase(url); assert.equal(local, 'http://127.0.0.1:4173');
   const plain = { auth: { persistSession: false, autoRefreshToken: false } };
@@ -59,6 +75,8 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
       adapter: { ...victronAdapter, providerKey: 'CI_VICTRON_' + short, minRequestGapMs: 0 } },
     deye: { state: { requests: 0, ended: false, faults: [], account: 8, secret: 'ci-deye-' + run, serial: 'DY-' + short }, make: deye, maker: 'Deye', entered: () => ({ region: 'eu1', appId: '201911067156002', appSecret: 'ci-app-secret', account: 'ci@example.invalid', password: 'ci-password' }),
       adapter: { ...deyeAdapter, providerKey: 'CI_DEYE_' + short, minRequestGapMs: 0 } },
+    growatt: { state: { requests: 0, ended: false, faults: [], account: 9, secret: 'ci-growatt-' + run, serial: 'GW-' + short }, make: growatt, maker: 'Growatt', entered: s => ({ region: 'world', token: s.secret + '-' + s.account }),
+      adapter: { ...growattAdapter, providerKey: 'CI_GROWATT_' + short, minRequestGapMs: 0 } },
   };
   const readers = new Map(Object.values(systems).map(s => [s.adapter.providerKey, equipmentReader(s.adapter, { fetcher: s.make(s.state) })]));
   const adapters = Object.fromEntries(Object.values(systems).map(s => [s.adapter.providerKey, s.adapter]));
@@ -104,7 +122,7 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
 
     for (const [name, system] of Object.entries(systems)) {
       const { state, adapter } = system, form = '/' + adapter.providerKey;
-      const unit = (await as('/resources/assets', 'POST', { assetType: 'Inverter', manufacturer: name === 'victron' ? 'Victron' : 'Deye', model: 'CI-' + name, serialNumber: state.serial, customerId: customer.id, siteId: site.id, installedAt: '2026-03-01T08:00:00Z' }, [201])).asset;
+      const unit = (await as('/resources/assets', 'POST', { assetType: 'Inverter', manufacturer: name === 'victron' ? 'Victron' : system.maker, model: 'CI-' + name, serialNumber: state.serial, customerId: customer.id, siteId: site.id, installedAt: '2026-03-01T08:00:00Z' }, [201])).asset;
       await as('/capability-operations/warranty/coverages', 'POST', { assetId: unit.id, policyReference: name + '-' + short, coverageType: 'Manufacturer', startsOn: '2026-01-01', endsOn: '2031-01-01', evidenceReference: 'CI synthetic certificate' }, [201]);
       const life = () => as('/resources/assets/' + unit.id + '/lifecycle');
       const alerts = () => ok(admin.from('monitoring_alerts').select('*').eq('organization_id', org).eq('source_connection_id', connectionId).order('created_at'));
@@ -124,7 +142,7 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
       let view = await maker(form, 'GET');
       assert.equal(view.connection.problem, null); assert.ok(view.connection.lastCheckedAt); assert.equal(view.deviceCount, 2);
       const device = view.devices.find(d => d.kind === 'INVERTER');
-      if (name === 'deye') assert.equal(device.equipment.id, unit.id, 'the same maker and serial number match by themselves');
+      if (name !== 'victron') assert.equal(device.equipment.id, unit.id, 'the same maker and serial number match by themselves');
       else {
         assert.equal(device.equipment, null, 'Victron gives no serial number here, so a person says which unit it is');
         assert.equal((await life()).reports.length, 0);
@@ -220,11 +238,12 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
       assert.equal((await ok(admin.from('monitoring_alerts').select('id').eq('organization_id', otherOrg).eq('source_connection_id', other))).length, 0);
 
       // A system added later appears by itself, with the fault it already has.
-      state.empty = false; await older('equipment_connection_checks', 'devices_checked_at', other, 2);
-      assert.deepEqual(await check(system, other), { code: null, created: 1, changed: 1, closed: true });
+      state.empty = false; await older('equipment_connection_checks', 'devices_checked_at', other, 7);
+      assert.deepEqual(await check(system, other), { code: null, created: 1, changed: name === 'growatt' ? 0 : 1, closed: true });
       assert.equal((await theirs(form, 'GET')).deviceCount, 2);
       const found = await ok(admin.from('monitoring_alerts').select('source_occurrences,source_cleared_at').eq('organization_id', otherOrg).eq('source_connection_id', other));
-      assert.deepEqual(found, [{ source_occurrences: 2, source_cleared_at: null }], 'an alarm that stopped and came back is one fault, still open');
+      // Growatt tells how the unit is now, so a new account starts from there.
+      assert.deepEqual(found, [{ source_occurrences: name === 'growatt' ? 1 : 2, source_cleared_at: null }], 'an alarm that stopped and came back is one fault, still open');
 
       // The maker is down, then asks for fewer requests: say so, keep the equipment and sign-in, wait longer each time, then recover.
       const schedule = () => ok(admin.from('equipment_connection_checks').select('failure_count,next_check_at').eq('connection_id', other).single());
@@ -256,15 +275,57 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
 
       // Systems taken out of the maker's account are no longer shown.
       state.empty = true;
-      await older('equipment_connection_checks', 'devices_checked_at', other, 2); await older('equipment_connection_devices', 'last_seen_at', other, 2);
+      await older('equipment_connection_checks', 'devices_checked_at', other, 7); await older('equipment_connection_devices', 'last_seen_at', other, 7);
       assert.equal((await check(system, other)).code, null);
       assert.equal((await theirs(form, 'GET')).deviceCount, 0);
       state.empty = false;
     }
     const shapes = await ok(admin.from('monitoring_alerts').select('source_channel,evidence_class,identity_status,title,severity,status,source_occurrences,details').eq('organization_id', org).eq('source_channel', 'ADAPTER').order('created_at'));
-    assert.equal(shapes.length, 2);
+    assert.equal(shapes.length, 3);
     const comparable = ({ details, ...rest }) => ({ ...rest, identity_status: undefined, keys: ['deviceId', 'deviceName', 'siteName'].every(key => key in details) });
-    assert.deepEqual(comparable(shapes[0]), comparable(shapes[1]), 'both makers produced the same equipment event');
+    for (const shape of shapes.slice(1)) assert.deepEqual(comparable(shapes[0]), comparable(shape), 'every maker produced the same equipment event');
+
+    // One Growatt inverter seen through two of the business's systems: Growatt's own, and a logger cloud that carries many makers.
+    const g = systems.growatt, both = { serial: 'BOTH-' + short, requests: 0, account: 20, ended: false, empty: false, refuse: 0 };
+    const start = Date.now() - 20 * 60_000;
+    const direct = { ...both, secret: g.state.secret, faults: [{ id: 1, start }] }, cloud = { ...both, secret: systems.deye.state.secret, faults: [{ id: 1, start: start + 90_000 }] };
+    const second = { direct: { state: direct, make: growatt, entered: g.entered, adapter: { ...g.adapter, providerKey: 'CI_DIRECT_' + short } },
+      cloud: { state: cloud, make: deye, entered: systems.deye.entered, adapter: { ...systems.deye.adapter, providerKey: 'CI_CLOUD_' + short, manufacturer: 'Logger cloud',
+        listDevices: async (...input) => (await deyeAdapter.listDevices(...input)).map(d => ({ ...d, manufacturer: 'Growatt' })) } } };
+    for (const system of Object.values(second)) { adapters[system.adapter.providerKey] = system.adapter; readers.set(system.adapter.providerKey, equipmentReader(system.adapter, { fetcher: system.make(system.state) })); }
+    const connect = async (system, who, where) => (await maker('/' + system.adapter.providerKey + '/sign-in', 'POST', system.entered(system.state), [200], who, where)).connectionId;
+    const shared = (await as('/resources/assets', 'POST', { assetType: 'Inverter', manufacturer: 'Growatt', model: 'CI-both', serialNumber: both.serial, customerId: customer.id, siteId: site.id }, [201])).asset;
+    const ids = [await connect(second.direct, owner, org), await connect(second.cloud, owner, org)];
+    const theirs = await connect(second.direct, stranger, otherOrg);
+    const twoAtOnce = () => Promise.all([check(second.direct, ids[0]), check(second.cloud, ids[1])]);
+    // The other business has the very same serial number, and is asked first so its account is not the one claimed below.
+    const all = async where => ok(admin.from('monitoring_alerts').select('id,asset_id,status,source_connection_id,source_cleared_at,details').eq('organization_id', where).in('source_connection_id', [...ids, theirs]));
+    await ok(admin.from('equipment_connection_checks').update({ next_check_at: new Date(Date.now() + 3600_000).toISOString() }).eq('connection_id', theirs));
+    const counts = await twoAtOnce();
+    assert.deepEqual([counts[0].code, counts[1].code, counts[0].created + counts[1].created, counts[0].changed + counts[1].changed], [null, null, 1, 1]);
+    let one = await all(org);
+    assert.equal(one.length, 1, 'both systems report it at once and it is one fault'); assert.equal(one[0].asset_id, shared.id);
+    assert.deepEqual([...new Set([one[0].source_connection_id, ...one[0].details.alsoReportedBy.map(r => r.connectionId)])].sort(), [...ids].sort());
+    const sharedLife = () => as('/resources/assets/' + shared.id + '/lifecycle');
+    assert.equal((await sharedLife()).openFault.alsoReportedBy.length, 1);
+    // Someone opening a case while both systems are being read loses nothing.
+    const [made] = await Promise.all([as('/capability-operations/monitoring/records/' + one[0].id + '/case', 'POST', {}, [201]), twoAtOnce()]);
+    one = await all(org);
+    assert.equal(one.length, 1); assert.equal(one[0].details.caseId, made.case.id); assert.equal(one[0].details.alsoReportedBy.length, 1);
+    assert.equal((await as('/capability-operations/monitoring/records/' + one[0].id + '/case', 'POST', {})).duplicate, true, 'one case, not one per system');
+    // Another business never shares it.
+    assert.deepEqual(await check(second.direct, theirs), { code: null, created: 1, changed: 0, closed: true });
+    const away = await all(otherOrg);
+    assert.equal(away.length, 1); assert.equal(away[0].details.alsoReportedBy, undefined); assert.equal((await all(org))[0].details.alsoReportedBy.length, 1);
+    // Silence is neither a new fault nor a repair.
+    direct.silent = true;
+    assert.deepEqual(await check(second.direct, ids[0]), { code: null, created: 0, changed: 0, closed: true });
+    assert.equal((await all(org)).length, 1); assert.equal((await all(org))[0].status, 'OPEN');
+    // The unit says it is working again: both reports end, and closing the fault is still a person's decision.
+    direct.silent = false; direct.faults = [{ id: 1, start, end: Date.now() }]; cloud.faults = [{ id: 1, start: start + 90_000, end: Date.now() }];
+    await twoAtOnce();
+    one = await all(org);
+    assert.equal(one.length, 1); assert.equal(one[0].status, 'OPEN'); assert.ok(one[0].source_cleared_at); assert.ok(one[0].details.alsoReportedBy.every(r => r.clearedAt));
   } finally {
     await new Promise(resolve => listening.close(resolve));
     for (const [name, value] of [['BYOC_CREDENTIAL_ENCRYPTION_KEY', saved.key], ['EQUIPMENT_CONNECTIONS_ENABLED', saved.on]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;

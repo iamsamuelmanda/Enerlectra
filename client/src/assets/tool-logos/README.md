@@ -7,6 +7,7 @@ Each company's own logo, shown only beside its name so people can recognise the 
 | `gmail.svg`, `google-sheets.svg`, `google-calendar.svg` | Google's product logos, fonts.gstatic.com/s/i/productlogos |
 | `whatsapp.svg`, `victron.svg`, `mcp.svg` | simple-icons 16.42.0, in each brand's listed colour (MCP in black) |
 | `deye.png` | DeyeCloud logo, developer.deyecloud.com |
+| `growatt.png` | Growatt's own site icon, en.growatt.com. Replace it if they send a larger file |
 | `pawapay.png` | pawaPay app icon, pawapay.io (they publish a brand guide at pawapay.io/media-branding) |
 | `africas-talking.png` | The "at" mark on its green background, from the login page image in Africa's Talking's own guides (github.com/AfricasTalkingLtd/africastalking-devresources). Replace it if they send a file |
 

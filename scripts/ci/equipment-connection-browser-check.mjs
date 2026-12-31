@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Equipment makers: from Connections, an owner signs in to Victron or Deye on the same screen, sees the
+// Equipment makers: from Connections, an owner signs in to Victron, Deye or Growatt on the same screen, sees the
 // systems it found, and matches one to its equipment record. Synthetic fixtures only; no maker is contacted.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -20,13 +20,17 @@ const makers = {
     { key: 'password', label: 'DeyeCloud password', secret: true, help: 'Used once to sign in. Enerlectra does not keep it.' }, { key: 'company', label: 'Company name in DeyeCloud', secret: false, optional: true }],
     fill: { 'App ID': '201911067156002', 'App secret': 'made-up-secret', 'DeyeCloud email or username': 'office@example.test', 'DeyeCloud password': 'made-up-password' },
     sent: { region: 'eu1', appId: '201911067156002', appSecret: 'made-up-secret', account: 'office@example.test', password: 'made-up-password' } },
+  GROWATT: { name: 'Growatt', maker: 'Growatt', key: 'growatt', fields: [
+    { key: 'region', label: 'Where your Growatt account is', secret: false, options: [{ value: 'world', label: 'Africa, Europe and most countries' }, { value: 'us', label: 'North America' }, { value: 'cn', label: 'China' }] },
+    { key: 'token', label: 'API token', secret: true, help: 'In Growatt OSS or ShineServer, open your account settings and copy the API token.' }],
+    fill: { 'API token': 'madeuptokenforthischeckonly00001' }, sent: { region: 'world', token: 'madeuptokenforthischeckonly00001' } },
 };
 const asset = { id: 'asset-1', organization_id: org, site_id: 'site-1', customer_id: null, asset_type: 'Inverter', manufacturer: 'Victron Energy', model: 'MultiPlus-II', serial_number: 'HQ1', status: 'ACTIVE', installed_at: null, metadata: {} };
 const site = { id: 'site-1', organization_id: org, name: 'Chilenje clinic', address: 'Lusaka', status: 'ACTIVE', customer_id: null };
 
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 try {
-  await Promise.all([[360, 'VICTRON_VRM'], [1280, 'DEYE_CLOUD']].map(async ([width, providerKey]) => {
+  await Promise.all([[360, 'VICTRON_VRM'], [1280, 'DEYE_CLOUD'], [390, 'GROWATT']].map(async ([width, providerKey]) => {
     const maker = makers[providerKey];
     const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
     await context.addInitScript(({ key, session, org }) => {

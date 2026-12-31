@@ -33,6 +33,7 @@ jobs.push({key:'EMAIL_AND_FILES',title:'Customer emails',example:'Read mail',wor
   tool('gmail-send','GOOGLE_WORKSPACE','Gmail sending','ONE_TAP','AVAILABLE','SETTING_UP'),
   tool('victron-vrm','VICTRON_VRM','Victron','ONE_TAP','AVAILABLE','NOT_CONNECTED'),
   tool('deye-cloud','DEYE_CLOUD','Deye','WITH_HELP','AVAILABLE','NOT_CONNECTED'),
+  tool('growatt','GROWATT','Growatt','WITH_HELP','AVAILABLE','NOT_CONNECTED'),
   tool('mcp-app','MCP_APP','Connected apps','WITH_HELP','AVAILABLE','NOT_CONNECTED'),
   tool('unavailable',null,'Unavailable tool','ONE_TAP','COMING_SOON','NOT_CONNECTED'),
 ]});

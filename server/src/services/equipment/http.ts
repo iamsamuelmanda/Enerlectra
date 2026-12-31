@@ -58,7 +58,7 @@ export function equipmentReader(adapter: Pick<EquipmentAdapter, 'origins' | 'all
     return mine;
   };
   return {
-    async read({ method, origin, path, query, headers, body }) {
+    async read({ method, origin, path, query, headers, body, form }) {
       const allowed = adapter.origins.includes(origin) && origin.startsWith('https://')
         && /^\/[A-Za-z0-9/_.-]*$/.test(path) && !path.includes('..')
         && adapter.allowedReads.some(rule => rule.method === method && rule.path.test(path));
@@ -70,8 +70,8 @@ export function equipmentReader(adapter: Pick<EquipmentAdapter, 'origins' | 'all
       let raw: string;
       try {
         response = await fetcher(url, { method, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-          headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+          headers: { accept: 'application/json', ...(form ? { 'content-type': 'application/x-www-form-urlencoded' } : body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+          ...(form ? { body: new URLSearchParams(form).toString() } : body === undefined ? {} : { body: JSON.stringify(body) }) });
         raw = await boundedText(response);
       } catch (error) {
         if (error instanceof EquipmentConnectionError) throw error;

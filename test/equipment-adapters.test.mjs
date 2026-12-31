@@ -154,7 +154,7 @@ test('the layer is off unless switched on, for everyone or for one preview works
     assert.equal(equipmentConnectionsEnabled('a'), true); assert.equal(equipmentConnectionsEnabled('b'), false); assert.equal(equipmentConnectionsEnabled(), false);
     process.env.EQUIPMENT_CONNECTIONS_ENABLED = 'true'; assert.equal(equipmentConnectionsEnabled('b'), true);
   } finally { process.env = before; }
-  assert.deepEqual(Object.keys(EQUIPMENT_ADAPTERS), ['VICTRON_VRM', 'DEYE_CLOUD']);
+  assert.deepEqual(Object.keys(EQUIPMENT_ADAPTERS), ['VICTRON_VRM', 'DEYE_CLOUD', 'GROWATT']);
 });
 
 test('a fault that comes back after a visit needs a new visit, and a stopped alarm is evidence, not a verdict', () => {

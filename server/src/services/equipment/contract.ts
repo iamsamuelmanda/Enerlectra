@@ -35,8 +35,30 @@ export type EquipmentFault = {
   startedAt: string;
   /** When the maker's system says it stopped. Null while it is still happening. */
   clearedAt: string | null;
+  /** The maker never says when a fault ended, so `clearedAt` is only when it was seen to be over. The shared layer keeps the first such time. */
+  endTimeUnknown?: boolean;
+  /** The maker writes the same fault again and again while it is on. A repeat is not a new occurrence until the unit was seen working in between. */
+  repeatsWhileOn?: boolean;
+  /** The unit says it is in fault and nothing says which. Never a second record while another fault is open on the unit. */
+  unnamed?: boolean;
   /** Short facts worth showing a technician. Never credentials or a raw copy of the maker's answer. */
   details?: Record<string, string | number | boolean | null>;
+};
+
+/**
+ * What a unit says about itself right now. Silence is UNKNOWN: never a fault, and never proof that one is over.
+ * IDLE is a unit waiting, such as a solar inverter at night. It proves nothing either way.
+ */
+export type EquipmentReading = {
+  deviceExternalId: string;
+  state: 'WORKING' | 'IDLE' | 'WARNING' | 'FAULT' | 'UNKNOWN';
+  /** When the unit itself last reported, not when Enerlectra asked. */
+  reportedAt: string | null;
+  /** How far the clock the maker shows for this unit is from UTC. Null when it cannot be told. */
+  clockAheadMs: number | null;
+  powerWatts: number | null;
+  batteryPercent: number | null;
+  energyTodayKwh: number | null;
 };
 
 export type EquipmentCredentials = Record<string, string>;
@@ -58,7 +80,7 @@ export type CredentialField = { key: string; label: string; secret: boolean; opt
 export type AllowedRead = { method: 'GET' | 'POST'; path: RegExp };
 
 export type EquipmentReader = {
-  read(input: { method: 'GET' | 'POST'; origin: string; path: string; query?: Record<string, string>; headers?: Record<string, string>; body?: unknown }): Promise<unknown>;
+  read(input: { method: 'GET' | 'POST'; origin: string; path: string; query?: Record<string, string>; headers?: Record<string, string>; body?: unknown; form?: Record<string, string> }): Promise<unknown>;
 };
 
 export interface EquipmentAdapter {
@@ -73,14 +95,18 @@ export interface EquipmentAdapter {
   /** The maker's monthly allowance for one account, when it publishes one. Checks slow down to stay well inside it. */
   readonly monthlyRequestLimit: number | null;
   readonly checkEveryMinutes: number;
+  /** How often to ask for the list of equipment. An hour unless the maker allows only a few of those a day. */
+  readonly devicesEveryMinutes?: number;
   readonly credentialFields: readonly CredentialField[];
   /** Prove the sign-in works and return what to keep. Throws EquipmentConnectionError. */
   authorize(entered: EquipmentCredentials, reader: EquipmentReader): Promise<EquipmentAccount>;
   /** Swap an ending sign-in for a new one. Return null when the current one is still good. */
   refresh?(credentials: EquipmentCredentials, reader: EquipmentReader, now: number): Promise<EquipmentCredentials | null>;
   listDevices(credentials: EquipmentCredentials, reader: EquipmentReader): Promise<EquipmentDevice[]>;
-  /** Faults active now, or that started or cleared since `since`. */
-  listFaults(credentials: EquipmentCredentials, devices: readonly EquipmentDevice[], since: string, reader: EquipmentReader): Promise<EquipmentFault[]>;
+  /** What each unit says now. For makers whose list of faults does not say which are still on. */
+  readNow?(credentials: EquipmentCredentials, devices: readonly EquipmentDevice[], reader: EquipmentReader): Promise<EquipmentReading[]>;
+  /** Faults active now, or that started or cleared since `since`. `readings` is what readNow found, with old ones marked UNKNOWN. */
+  listFaults(credentials: EquipmentCredentials, devices: readonly EquipmentDevice[], since: string, reader: EquipmentReader, readings?: readonly EquipmentReading[]): Promise<EquipmentFault[]>;
 }
 
 export type EquipmentErrorCode = 'EQUIPMENT_SIGN_IN_REFUSED' | 'EQUIPMENT_ACCESS_DENIED' | 'EQUIPMENT_RATE_LIMITED'

@@ -634,8 +634,16 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   return {alert:data,asset:asset.data};
  }
  async function linkToFault(t:Awaited<ReturnType<typeof ctx>>,alert:any,patch:Record<string,string>){
-  const {error}=await serviceDb.from('monitoring_alerts').update({details:{...(object(alert.details)?alert.details:{}),...patch},last_actor_id:t.actorId}).eq('organization_id',t.organizationId).eq('id',alert.id).eq('updated_at',alert.updated_at);
-  if(error)throw error;
+  // The maker's system may add to this fault at the same moment. Neither side's change is lost.
+  for(let current=alert,tries=0;tries<4;tries+=1){
+   const {data,error}=await serviceDb.from('monitoring_alerts').update({details:{...(object(current.details)?current.details:{}),...patch},last_actor_id:t.actorId,updated_at:new Date().toISOString()}).eq('organization_id',t.organizationId).eq('id',alert.id).eq('updated_at',current.updated_at).select('id').maybeSingle();
+   if(error)throw error;
+   if(data)return;
+   const again=await serviceDb.from('monitoring_alerts').select('details,updated_at').eq('organization_id',t.organizationId).eq('id',alert.id).maybeSingle();
+   if(again.error||!again.data)throw again.error??new Error('MONITORING_FAULT_NOT_FOUND');
+   current=again.data;
+  }
+  throw new Error('MONITORING_FAULT_BUSY');
  }
  router.post('/monitoring/records/:id/case',async(req,res)=>{try{
   const t=await ctx(req);if(!gate(t,'MONITORING','read',res)||!gate(t,'CUSTOMER_SUPPORT','write',res))return;

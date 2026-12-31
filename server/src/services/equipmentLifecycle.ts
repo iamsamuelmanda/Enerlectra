@@ -19,6 +19,8 @@ export type EquipmentReport = {
   linkedTo?: string | null;
   /** What the maker's own system says after the first report: when it last happened, when it stopped, how often. */
   lastSeenAt?: string | null; stoppedAt?: string | null; occurrences?: number;
+  /** Other connected systems that report the same trouble on this unit. */
+  alsoReportedBy?: string[];
 };
 export type Coverage = { policyReference: string; startsOn: string; endsOn: string; status: string };
 export type Visit = { id: string; status: string; dueAt: string | null; assignedTo: string | null; updatedAt: string };
@@ -82,7 +84,7 @@ export function nextEquipmentAction(input: {
   if (fault) {
     const covered = input.warranty.state === 'COVERED' && input.warranty.coverage
       ? ' It is under warranty until ' + input.warranty.coverage.endsOn + '.' : '';
-    const source = fault.evidence === 'VERIFIED_TELEMETRY' ? 'Readings from the connected system show'
+    const source = fault.evidence === 'VERIFIED_TELEMETRY' ? (fault.alsoReportedBy?.length ? 'Readings from more than one connected system (also ' + fault.alsoReportedBy.join(', ') + ') show' : 'Readings from the connected system show')
       : fault.evidence === 'CUSTOMER_REPORT' ? 'The customer reported' : 'Staff reported';
     if (!input.openCaseId && input.canSeeCases && input.hasCustomer && fault.source === 'MONITORING')
       return { kind: 'OPEN_CASE', text: 'Open a customer case for this fault', reason: source + ' "' + fault.title + '" and no case is open for this equipment.' + covered, recordId: fault.id, recordSource: fault.source };
@@ -184,7 +186,7 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
 
   const [alerts, cases, coverages, claims, visits, plans, commissioned, devices] = await Promise.all([
     canReports ? db.from('monitoring_alerts')
-      .select('id,title,severity,alert_code,observed_at,received_at,created_at,status,evidence_class,source_channel,source_connection_id,stale_reason,resolution_cost,resolution_currency,cost_borne_by' + (makerSystems ? ',source_last_observed_at,source_cleared_at,source_occurrences' : ''))
+      .select('id,title,severity,alert_code,observed_at,received_at,created_at,status,evidence_class,source_channel,source_connection_id,stale_reason,resolution_cost,resolution_currency,cost_borne_by' + (makerSystems ? ',details,source_last_observed_at,source_cleared_at,source_occurrences' : ''))
       .eq('organization_id', org).eq('asset_id', assetId).order('observed_at', { ascending: false }).limit(50) : empty,
     canCases ? db.from('customer_support_cases').select('id,title,status,created_at,details')
       .eq('organization_id', org).eq('asset_id', assetId).order('created_at', { ascending: false }).limit(20) : empty,
@@ -197,7 +199,7 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
       .eq('organization_id', org).eq('asset_id', assetId).in('status', ['OPEN', 'ACTIVE']).order('due_at', { ascending: true }).limit(5) : empty,
     canCommissioning ? db.from('asset_commissioning_records').select('recorded_at')
       .eq('organization_id', org).eq('asset_id', assetId).order('recorded_at', { ascending: false }).limit(1) : empty,
-    makerSystems ? db.from('equipment_connection_devices').select('last_reported_at,online,device_kind,check:integration_connections!inner(last_sync_at,status)')
+    makerSystems ? db.from('equipment_connection_devices').select('connection_id,last_reported_at,online,device_kind,check:integration_connections!inner(last_sync_at,status)')
       .eq('organization_id', org).eq('asset_id', assetId).eq('check.status', 'ACTIVE').limit(10) : empty,
   ]);
   for (const result of [alerts, cases, coverages, claims, visits, plans, commissioned, devices]) if (result.error) throw result.error;
@@ -208,6 +210,7 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
       title: a.title, severity: a.severity, alertCode: a.alert_code, observedAt: a.observed_at, receivedAt: a.received_at ?? a.created_at,
       status: a.status, stale: a.stale_reason ?? null, open: OPEN_ALERT.includes(a.status),
       ...(a.source_last_observed_at ? { lastSeenAt: a.source_last_observed_at, stoppedAt: a.source_cleared_at ?? null, occurrences: a.source_occurrences ?? 1 } : {}),
+      ...(Array.isArray(a.details?.alsoReportedBy) ? { alsoReportedBy: [...new Set<string>(a.details.alsoReportedBy.map((r: any) => r?.source).filter((name: unknown) => typeof name === 'string'))] } : {}),
     })),
     ...(cases.data ?? []).map((c: any) => ({
       id: c.id, source: 'CUSTOMER_SUPPORT' as const, evidence: 'CUSTOMER_REPORT' as const,
@@ -233,7 +236,9 @@ export async function loadEquipmentLifecycle(db: SupabaseClient, t: Tenant, asse
   const resolved = (alerts.data ?? []).filter((a: any) => a.status === 'RESOLVED' && a.resolution_cost !== null)
     .map((a: any) => ({ id: a.id, title: a.title, cost: Number(a.resolution_cost), currency: a.resolution_currency, borneBy: a.cost_borne_by }));
 
-  const shownAfterVisit = fixEvidence(fault, lastCompletedVisitAt, latest((devices.data ?? []).map((d: any) => d.check?.last_sync_at)));
+  // Only the system that reported the fault can say it stopped; another one being up to date proves nothing about it.
+  const reportedThrough = (alerts.data ?? []).find((a: any) => a.id === fault?.id)?.source_connection_id;
+  const shownAfterVisit = fixEvidence(fault, lastCompletedVisitAt, latest((devices.data ?? []).filter((d: any) => d.connection_id === reportedThrough).map((d: any) => d.check?.last_sync_at)));
   const nextAction = nextEquipmentAction({
     fixEvidence: shownAfterVisit,
     manufacturer: asset.manufacturer, hasCustomer: Boolean(asset.customer_id), fault,

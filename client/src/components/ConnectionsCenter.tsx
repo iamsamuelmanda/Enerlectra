@@ -33,7 +33,7 @@ const providerNames: Partial<Record<ProviderKey, string>> = {
   CUSTOM_WEBHOOK: 'Signed webhook',
 };
 /** Equipment makers share one sign-in screen, which also shows their account and its equipment. */
-const isEquipmentMaker = (key: ProviderKey | null) => key === 'VICTRON_VRM' || key === 'DEYE_CLOUD';
+const isEquipmentMaker = (key: ProviderKey | null) => key === 'VICTRON_VRM' || key === 'DEYE_CLOUD' || key === 'GROWATT';
 const canOpenProviderSetup = (app: ByocCatalogueItem) => app.availability !== 'COMING_SOON'
   && (app.providerKey === 'MICROSOFT_365' || app.providerKey === 'GOOGLE_WORKSPACE' || app.providerKey === 'WHATSAPP_BUSINESS' || app.providerKey === 'AFRICAS_TALKING_SMS' || app.providerKey === 'PHONE_SMS_GATEWAY' || app.providerKey === 'PAWAPAY_MOBILE_MONEY' || app.providerKey === 'MCP_APP' || isEquipmentMaker(app.providerKey));
 

@@ -6,7 +6,7 @@ import { dayKey, monthDays, onDay } from '../client/src/lib/calendar-days.ts';
 test('setting up a tool always happens in Settings, already open on that tool', () => {
   assert.equal(connectionSettingsPath(), '/workspace/settings/connections');
   assert.equal(connectionSettingsPath('GOOGLE_WORKSPACE', true), '/workspace/settings/connections?tool=google&signIn=1');
-  for (const provider of ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'MICROSOFT_365', 'PAWAPAY_MOBILE_MONEY', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'MCP_APP', 'VICTRON_VRM', 'DEYE_CLOUD'])
+  for (const provider of ['GOOGLE_WORKSPACE', 'WHATSAPP_BUSINESS', 'MICROSOFT_365', 'PAWAPAY_MOBILE_MONEY', 'AFRICAS_TALKING_SMS', 'PHONE_SMS_GATEWAY', 'MCP_APP', 'VICTRON_VRM', 'DEYE_CLOUD', 'GROWATT'])
     assert.equal(settingsTool(new URL(connectionSettingsPath(provider), 'https://app.example')), provider);
   assert.equal(settingsTool(new URL('https://app.example/workspace/settings/connections?tool=unknown')), null);
   assert.equal(connectionSettingsPath('SOMETHING_ELSE'), '/workspace/settings/connections');

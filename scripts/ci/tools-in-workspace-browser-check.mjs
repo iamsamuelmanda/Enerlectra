@@ -33,6 +33,7 @@ async function open(width, permissions, { broken = false, mixed = false, pawapay
       ['sms.send', 'Africa’s Talking SMS', 'AFRICAS_TALKING_SMS', 'sms_messages'],
       ['victron.monitoring', 'Victron', 'VICTRON_VRM', 'equipment_monitoring'],
       ['deye.monitoring', 'Deye', 'DEYE_CLOUD', 'equipment_monitoring'],
+      ['growatt.monitoring', 'Growatt', 'GROWATT', 'equipment_monitoring'],
     ].map(([key, label, providerKey, resource], i) => ({ ...gmail, key, label, providerKey, connectionId: id(20 + i), connectionName: '', resourceKeys: [resource], requiredPermission: 'organization.read' }))
   );
   await context.addInitScript(({ storageKey, session, org }) => { localStorage.setItem(storageKey, JSON.stringify(session)); sessionStorage.setItem('enerlectra.activeOrganizationId', org); }, { storageKey, session, org });
