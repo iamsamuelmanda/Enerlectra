@@ -64,13 +64,20 @@ export async function reconcilePawapayCollection(serviceDb: SupabaseClient, inpu
   }
   const nextStatus = mismatch ? 'pending' : state.localStatus;
   if (local.status !== 'pending' || nextStatus === 'pending') {
-    const { data: touched } = await serviceDb.from('integration_mobile_money_collections').update({
+    // A callback can finish between the earlier lookup and this read-only poll.
+    // A pending response must not overwrite the terminal callback's evidence.
+    const { data: touched, error: touchError } = await serviceDb.from('integration_mobile_money_collections').update({
       last_reconciled_at: now,
       ...(local.status === 'pending' ? { failure_reason: mismatch, provider_payload: state.found ? state.payload : {} } : {}),
       ...(local.status === 'pending' && state.providerTransactionId ? { provider_reference: state.providerTransactionId } : {}),
     }).eq('organization_id', input.organizationId).eq('connection_id', input.connectionId).eq('reference', input.depositId)
-      .select(PAWAPAY_COLLECTION_COLUMNS).maybeSingle();
-    return { collection: touched ?? local, changed: false, mismatch, state };
+      .eq('status', local.status).select(PAWAPAY_COLLECTION_COLUMNS).maybeSingle();
+    if (touchError) throw new Error('MOBILE_MONEY_COLLECTION_UPDATE_FAILED');
+    if (touched) return { collection: touched, changed: false, mismatch, state };
+    const { data: current, error: readError } = await serviceDb.from('integration_mobile_money_collections').select(PAWAPAY_COLLECTION_COLUMNS)
+      .eq('organization_id', input.organizationId).eq('connection_id', input.connectionId).eq('reference', input.depositId).maybeSingle();
+    if (readError) throw new Error('MOBILE_MONEY_COLLECTION_LOOKUP_FAILED');
+    return { collection: current ?? local, changed: false, mismatch, state };
   }
   const { data: updated, error: updateError } = await serviceDb.from('integration_mobile_money_collections').update({
     status: nextStatus,

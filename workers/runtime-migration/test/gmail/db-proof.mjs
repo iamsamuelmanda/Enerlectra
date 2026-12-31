@@ -1,0 +1,43 @@
+import { PGlite } from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+const db=new PGlite();let passed=0;const q=(s,p=[])=>db.query(s,p);const u=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+const check=(name,ok)=>{assert.ok(ok,name);passed++;console.log('PASS',name);};
+const reject=async(name,promise,code)=>{try{await promise;assert.fail(name)}catch(e){if(e.name==='AssertionError')throw e;check(name,e.message.includes(code)||e.code===code)}};
+try{
+ await db.exec('create role service_role; create role authenticated; create role anon; create table public.organizations(id uuid primary key);');
+ for(const f of ['070_trusted_connector_registry','119_integration_connection_lifecycle','120_byoc_sync_identity_provenance','121_atomic_byoc_sync_page_persistence','123_byoc_encrypted_credential_vault','124_google_workspace_oauth_support','gmail_durable_schedule']) await db.exec(await readFile(new URL(f==='gmail_durable_schedule'?`../../sql/${f}.sql`:`../../../../supabase/v2/migrations/${f}.sql`,import.meta.url),'utf8'));
+ await q('insert into public.organizations values($1),($2)',[u(1),u(2)]);
+ await db.exec('set role service_role');
+ async function add(n,org,scope=true,status='ACTIVE',code=null){await q(`insert into integration_connections(id,organization_id,connector_key,provider_key,auth_method,credential_digest,status,access_scopes,configuration,credential_ciphertext,last_error_code,created_at) values($1,$2,$3,'GOOGLE_WORKSPACE','OAUTH2',$4,$5,$6,$7,'test-only-ciphertext',$8,now()-interval '1 day')`,[u(n),org,`test-${n}`,n.toString(16).padStart(64,'0'),status,JSON.stringify({read:scope}),JSON.stringify({granted_provider_scopes:scope?['https://www.googleapis.com/auth/gmail.readonly']:[]}),code]);}
+ await add(11,u(1));await add(12,u(2));await add(13,u(1),false);await add(14,u(1),true,'REVOKED');await add(15,u(1),true,'ACTIVE','GOOGLE_REFRESH_FAILED');
+ const claim=async(n=1,c=null,o=null)=>(await q('select * from public.claim_gmail_sync($1,$2,$3)',[n,c,o])).rows;
+ const a=(await claim())[0];check('earliest due account claimed',a.connection_id===u(11));
+ const b=(await claim())[0];check('second tenant progresses whilst first leased',b.connection_id===u(12));
+ check('repeated wake skips active leases, revoked, missing scope and reauth accounts',(await claim(5)).length===0);
+ check('manual sync cannot take active automatic lease',(await claim(1,u(11),u(1))).length===0);
+ check('manual claim cannot cross tenant',(await claim(1,u(11),u(2))).length===0);
+ await reject('manual claim without tenant fails closed',claim(1,u(11),null),'GMAIL_SYNC_TENANT_REQUIRED');
+ await q("update integration_connections set gmail_sync_lease_expires_at=clock_timestamp()-interval '1 second' where id=$1",[u(11)]);
+ const renewed=(await claim())[0];check('expired lease reclaimed with new token',renewed.connection_id===u(11)&&renewed.lease_token!==a.lease_token);
+ const sqlFinish='select public.finish_gmail_sync($1,$2,$3,$4) as ok';check('stale worker cannot release newer lease',(await q(sqlFinish,[u(1),u(11),a.lease_token,true])).rows[0].ok===false);
+ const run=u(31);await q(`insert into integration_sync_runs(id,organization_id,connection_id,run_kind,status) values($1,$2,$3,'INCREMENTAL','RUNNING')`,[run,u(1),u(11)]);
+ const page=[{externalRecordId:'synthetic-message',entityType:'ACTIVITY',payloadHash:'a'.repeat(64),raw:{subject:'Synthetic'},normalized:{subject:'Synthetic'},fieldProvenance:{},adapterKey:'GOOGLE_WORKSPACE',adapterVersion:'1',transformationVersion:'1'}];
+ const hash=createHash('sha256').update('test-only-ciphertext').digest('hex');
+ const persist=(org,id,lease,cursor,credentialHash=hash)=>q('select public.persist_gmail_sync_page_fenced($1,$2,$3,$4,$5,$6,$7,now()) as result',[org,id,lease,run,credentialHash,JSON.stringify(page),cursor]);
+ await reject('stale lease cannot persist or advance cursor',persist(u(1),u(11),a.lease_token,'bad-cursor'),'GMAIL_SYNC_LEASE_LOST');
+ await reject('cross-tenant lease cannot persist',persist(u(2),u(11),renewed.lease_token,'bad-cursor'),'GMAIL_SYNC_LEASE_LOST');
+ await reject('rotated credentials cannot advance cursor',persist(u(1),u(11),renewed.lease_token,'bad-cursor','b'.repeat(64)),'GMAIL_SYNC_LEASE_LOST');
+ check('current fenced lease persists actual canonical page',(await persist(u(1),u(11),renewed.lease_token,'good-cursor')).rows[0].result.cursorAdvanced===true);
+ const r=await q("select cursor_value from integration_sync_cursors where connection_id=$1",[u(11)]);check('cursor advanced solely on accepted lease',r.rows[0].cursor_value==='good-cursor');
+ check('one source record and observation committed',Number((await q('select count(*) as n from integration_source_records')).rows[0].n)===1&&Number((await q('select count(*) as n from integration_record_observations')).rows[0].n)===1);
+ check('successful worker commits active cooldown',(await q(sqlFinish,[u(1),u(11),renewed.lease_token,true])).rows[0].ok===true);
+ check('idle worker commits longer cooldown',(await q(sqlFinish,[u(2),u(12),b.lease_token,false])).rows[0].ok===true);
+ const due=await q("select id,extract(epoch from gmail_sync_due_at-clock_timestamp()) as seconds from integration_connections where id in ($1,$2) order by id",[u(11),u(12)]);check('active 2 minute idle 5 minute cadence',Number(due.rows[0].seconds)>110&&Number(due.rows[0].seconds)<=120&&Number(due.rows[1].seconds)>290&&Number(due.rows[1].seconds)<=300);
+ check('new wake respects persisted cooldown',(await claim(5)).length===0);
+ const m=(await claim(1,u(11),u(1)))[0];check('authorized manual request shares lease but overrides cooldown',m?.connection_id===u(11));
+ await q("update integration_connections set status='REVOKED' where id=$1",[u(11)]);await reject('revoked connection cannot advance cursor',persist(u(1),u(11),m.lease_token,'bad-cursor'),'GMAIL_SYNC_LEASE_LOST');
+ await db.exec('reset role; set role authenticated');await reject('authenticated clients cannot claim privileged sync',claim(5),'42501');
+ console.log('PASS',passed,'/ 21');
+}finally{await db.close()}

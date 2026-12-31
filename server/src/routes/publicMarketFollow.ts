@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import { Router, urlencoded } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import rateLimit from 'express-rate-limit';
@@ -11,7 +13,7 @@ import { CONSENT_TEXT, confirmFollow, decideDigest, escapeHtml, followConfig, re
 const visitor = (req: { header(name: string): string | undefined; ip?: string }) =>
   String(req.header('x-vercel-forwarded-for') ?? req.ip ?? 'unknown').split(',')[0].trim().slice(0, 64);
 
-export function createPublicMarketFollowRouter(db: SupabaseClient, options: { env?: NodeJS.ProcessEnv; resend?: Resend } = {}): Router {
+export function createPublicMarketFollowRouter(db: SupabaseClient, options: { env?: NodeJS.ProcessEnv; resend?: Resend } = {}, rateNamespace?:CounterNamespace): Router {
   const router = Router();
   const config = (): FollowConfig | null => followConfig(options.env ?? process.env);
   const deps = (cfg: FollowConfig) => ({ db, config: cfg, resend: options.resend ?? resendClient(cfg), env: options.env ?? process.env });
@@ -29,7 +31,7 @@ export function createPublicMarketFollowRouter(db: SupabaseClient, options: { en
     res.json({ open, consent: CONSENT_TEXT });
   });
 
-  const signupLimit = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false,
+  const signupLimit = routeLimiter(rateNamespace,'market-follow-signup',{ windowMs: 60 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false,
     message: { code: 'MARKET_FOLLOW_LIMIT' }, validate: false, keyGenerator: visitor });
   router.post('/', signupLimit, async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -52,7 +54,7 @@ export function createPublicMarketFollowRouter(db: SupabaseClient, options: { en
     return res.send(page('Confirm your Market email', `<p>${escapeHtml(CONSENT_TEXT)}</p>
 <form method="post" action="/api/market/follow/confirm"><input type="hidden" name="t" value="${escapeHtml(token)}"><button class="btn dark" type="submit">Confirm</button></form>`));
   });
-  const actionLimit = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, validate: false, keyGenerator: visitor });
+  const actionLimit = routeLimiter(rateNamespace,'market-follow-action',{ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, validate: false, keyGenerator: visitor });
   router.post('/confirm', actionLimit, form, async (req, res) => {
     res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer').type('html');
     const cfg = config();

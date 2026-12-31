@@ -457,6 +457,8 @@ test('worker persists a real action-handler rejection without invoking an unregi
           input: { actionId },
         }], error: null },
         start_agent_step: { data: true, error: null },
+        renew_agent_run_lease: { data: '2027-01-01T00:00:30Z', error: null },
+        renew_agent_step_lease: { data: '2027-01-01T00:00:30Z', error: null },
         finish_agent_step: { data: 'FAILED', error: null },
         release_agent_run: { data: true, error: null },
       };
@@ -482,6 +484,11 @@ test('worker persists a real action-handler rejection without invoking an unregi
 
   assert.equal(processed, 1);
   assert.deepEqual(errors, []);
+  const runFence = calls.find(call => call.name === 'renew_agent_run_lease');
+  const stepFence = calls.find(call => call.name === 'renew_agent_step_lease');
+  assert.equal(runFence.args.p_lease_token, lease);
+  assert.equal(stepFence.args.p_run_lease_token, lease);
+  assert.equal(stepFence.args.p_step_lease_token, stepLease);
   const finish = calls.find(call => call.name === 'finish_agent_step');
   assert.ok(finish, 'the worker must persist the handler outcome');
   assert.equal(finish.args.p_status, 'FAILED');

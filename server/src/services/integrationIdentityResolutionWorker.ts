@@ -6,7 +6,7 @@ import {
   scoreCustomerIdentityCandidates,
 } from './integrationIdentityResolution.js';
 
-type IdentityJob = { id: string; organization_id: string; source_record_id: string; source_payload_hash: string; attempt_count: number };
+type IdentityJob = { id: string; organization_id: string; source_record_id: string; source_payload_hash: string; attempt_count: number; lease_token?: string };
 type EntityType = 'CUSTOMER' | 'ASSET' | 'SITE';
 
 function record(value: unknown): Record<string, unknown> {
@@ -27,7 +27,14 @@ function normalizedAddress(value: unknown): string | null {
   return raw ? raw.toLowerCase().replace(/[^a-z0-9]/g, '') : null;
 }
 
-async function createOpenCase(db: SupabaseClient, input: {
+async function writeFenced(db: SupabaseClient, job: IdentityJob, action: string, value: Record<string, unknown> = {}) {
+  const { error, data } = await db.rpc('identity_job_write_fenced', {
+    p_job_id: job.id, p_organization_id: job.organization_id, p_source_record_id: job.source_record_id,
+    p_payload_hash: job.source_payload_hash, p_lease_token: job.lease_token, p_action: action, p_value: value,
+  });
+  if (error || data !== true) throw new Error('IDENTITY_LEASE_LOST');
+}
+async function createOpenCase(db: SupabaseClient, job: IdentityJob, input: {
   organizationId: string;
   sourceRecordId: string;
   conflictKey: string;
@@ -38,6 +45,7 @@ async function createOpenCase(db: SupabaseClient, input: {
   canonicalEntityId?: string;
   evidence: Record<string, unknown>;
 }) {
+  if (job.lease_token) return writeFenced(db, job, 'CASE', { ...input, entityType: input.canonicalEntityType ?? (input.canonicalEntityId ? 'CUSTOMER' : null) });
   const update = {
     canonical_entity_type: input.canonicalEntityType ?? (input.canonicalEntityId ? 'CUSTOMER' : null),
     conflict_kind: input.conflictKind,
@@ -86,6 +94,7 @@ async function loadSourceAndLinks(db: SupabaseClient, job: IdentityJob) {
 }
 
 async function supersedeProposals(db: SupabaseClient, job: IdentityJob) {
+  if (job.lease_token) return writeFenced(db, job, 'SUPERSEDE');
   const { error } = await db.from('integration_identity_links')
     .update({ status: 'SUPERSEDED', updated_at: new Date().toISOString() })
     .eq('organization_id', job.organization_id).eq('source_record_id', job.source_record_id)
@@ -100,6 +109,7 @@ async function proposeLink(db: SupabaseClient, job: IdentityJob, input: {
   confidence: number;
   evidence: Record<string, unknown>;
 }) {
+  if (job.lease_token) return writeFenced(db, job, 'PROPOSE', input);
   const { error } = await db.from('integration_identity_links').upsert({
     organization_id: job.organization_id,
     source_record_id: job.source_record_id,
@@ -129,7 +139,7 @@ async function processCustomerJob(db: SupabaseClient, job: IdentityJob, source: 
         const sourceValue = field === 'email' ? email : phone;
         const canonicalValue = field === 'email' ? normalizeIdentityEmail(canonical.email) : normalizeIdentityPhone(canonical.phone);
         if (sourceValue && canonicalValue && sourceValue !== canonicalValue) {
-          await createOpenCase(db, {
+          await createOpenCase(db, job, {
             organizationId: job.organization_id, sourceRecordId: job.source_record_id,
             conflictKey: 'customer.' + field, conflictKind: 'FIELD_VALUE_MISMATCH',
             canonicalEntityType: 'CUSTOMER', canonicalEntityId: String(canonical.id),
@@ -143,7 +153,7 @@ async function processCustomerJob(db: SupabaseClient, job: IdentityJob, source: 
   }
   await supersedeProposals(db, job);
   if (!email && !phone) {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'customer.identity', conflictKind: 'MAPPING_REQUIRED', canonicalEntityType: 'CUSTOMER',
       sourceValue: { email, phone }, canonicalValue: { candidates: [] },
@@ -158,7 +168,7 @@ async function processCustomerJob(db: SupabaseClient, job: IdentityJob, source: 
   const matches = scoreCustomerIdentityCandidates({ email, phoneE164: phone }, candidates ?? []);
   const classification = classifyCustomerIdentityMatches(matches);
   if (classification.outcome === 'AMBIGUOUS') {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'customer.identity', conflictKind: 'IDENTITY_AMBIGUITY', canonicalEntityType: 'CUSTOMER',
       sourceValue: { email, phone },
@@ -168,7 +178,7 @@ async function processCustomerJob(db: SupabaseClient, job: IdentityJob, source: 
     return;
   }
   if (classification.outcome === 'UNMATCHED') {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'customer.identity', conflictKind: 'MAPPING_REQUIRED', canonicalEntityType: 'CUSTOMER',
       sourceValue: { email, phone }, canonicalValue: { candidates: [] },
@@ -198,7 +208,7 @@ async function processAssetJob(db: SupabaseClient, job: IdentityJob, source: any
       .eq('organization_id', job.organization_id).eq('id', confirmed.canonical_entity_id).maybeSingle();
     if (error) throw new Error('IDENTITY_CANONICAL_LOOKUP_FAILED');
     if (canonical && serial && normalizedToken(canonical.serial_number) && serial !== normalizedToken(canonical.serial_number)) {
-      await createOpenCase(db, {
+      await createOpenCase(db, job, {
         organizationId: job.organization_id, sourceRecordId: job.source_record_id,
         conflictKey: 'asset.serial_number', conflictKind: 'FIELD_VALUE_MISMATCH',
         canonicalEntityType: 'ASSET', canonicalEntityId: String(canonical.id),
@@ -210,7 +220,7 @@ async function processAssetJob(db: SupabaseClient, job: IdentityJob, source: any
   }
   await supersedeProposals(db, job);
   if (!serial) {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'asset.identity', conflictKind: 'MAPPING_REQUIRED', canonicalEntityType: 'ASSET',
       sourceValue: { serial_number: serialRaw }, canonicalValue: { candidates: [] },
@@ -223,7 +233,7 @@ async function processAssetJob(db: SupabaseClient, job: IdentityJob, source: any
   });
   if (error) throw new Error('IDENTITY_CANDIDATE_LOOKUP_FAILED');
   if ((candidates ?? []).length > 1) {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'asset.identity', conflictKind: 'IDENTITY_AMBIGUITY', canonicalEntityType: 'ASSET',
       sourceValue: { serial_number: serialRaw },
@@ -237,7 +247,7 @@ async function processAssetJob(db: SupabaseClient, job: IdentityJob, source: any
       evidence: { signal: 'NORMALIZED_SERIAL_NUMBER', sourceSerial: serial, canonicalSerial: normalizedToken(candidates[0].serial_number), sourcePayloadHash: source.current_payload_hash },
     });
   } else {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'asset.identity', conflictKind: 'MAPPING_REQUIRED', canonicalEntityType: 'ASSET',
       sourceValue: { serial_number: serialRaw }, canonicalValue: { candidates: [] },
@@ -265,7 +275,7 @@ async function processSiteJob(db: SupabaseClient, job: IdentityJob, source: any,
           ? sourceValue?.toLowerCase() === canonicalValue?.toLowerCase()
           : normalizedAddress(sourceValue) === normalizedAddress(canonicalValue);
         if (sourceValue && canonicalValue && !equal) {
-          await createOpenCase(db, {
+          await createOpenCase(db, job, {
             organizationId: job.organization_id, sourceRecordId: job.source_record_id,
             conflictKey: 'site.' + field, conflictKind: 'FIELD_VALUE_MISMATCH',
             canonicalEntityType: 'SITE', canonicalEntityId: String(canonical.id),
@@ -279,7 +289,7 @@ async function processSiteJob(db: SupabaseClient, job: IdentityJob, source: any,
   }
   await supersedeProposals(db, job);
   if (!name || !address) {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'site.identity', conflictKind: 'MAPPING_REQUIRED', canonicalEntityType: 'SITE',
       sourceValue: { name, address }, canonicalValue: { candidates: [] },
@@ -292,7 +302,7 @@ async function processSiteJob(db: SupabaseClient, job: IdentityJob, source: any,
   });
   if (error) throw new Error('IDENTITY_CANDIDATE_LOOKUP_FAILED');
   if ((candidates ?? []).length > 1) {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'site.identity', conflictKind: 'IDENTITY_AMBIGUITY', canonicalEntityType: 'SITE',
       sourceValue: { name, address },
@@ -306,7 +316,7 @@ async function processSiteJob(db: SupabaseClient, job: IdentityJob, source: any,
       evidence: { signal: 'EXACT_NAME_AND_ADDRESS', sourcePayloadHash: source.current_payload_hash },
     });
   } else {
-    await createOpenCase(db, {
+    await createOpenCase(db, job, {
       organizationId: job.organization_id, sourceRecordId: job.source_record_id,
       conflictKey: 'site.identity', conflictKind: 'MAPPING_REQUIRED', canonicalEntityType: 'SITE',
       sourceValue: { name, address }, canonicalValue: { candidates: [] },
@@ -324,8 +334,8 @@ async function processIdentityJob(db: SupabaseClient, job: IdentityJob): Promise
   if (source.entity_type === 'SITE') return processSiteJob(db, job, source, links);
 }
 
-export async function processPendingIntegrationIdentityJobs(db: SupabaseClient, organizationId?: string, limit = 50) {
-  const { data, error } = await db.rpc('claim_integration_identity_resolution_jobs', {
+export async function processPendingIntegrationIdentityJobs(db: SupabaseClient, organizationId?: string, limit = 50, fenced = process.env.IDENTITY_JOB_FENCED_ENABLED === 'true') {
+  const { data, error } = await db.rpc(fenced ? 'claim_identity_jobs_fenced' : 'claim_integration_identity_resolution_jobs', {
     p_organization_id: organizationId ?? null,
     p_limit: Math.max(1, Math.min(limit, 100)),
   });
@@ -335,7 +345,9 @@ export async function processPendingIntegrationIdentityJobs(db: SupabaseClient, 
   let failed = 0;
   for (const job of jobs) {
     try {
+      if (fenced && !job.lease_token) throw new Error('IDENTITY_LEASE_LOST');
       await processIdentityJob(db, job);
+      if (job.lease_token) { await writeFenced(db, job, 'COMPLETE'); completed += 1; continue; }
       const { error: finishError } = await db.from('integration_identity_resolution_jobs')
         .update({ status: 'COMPLETED', completed_at: new Date().toISOString(), locked_at: null, error_code: null, updated_at: new Date().toISOString() })
         .eq('organization_id', job.organization_id).eq('id', job.id)
@@ -345,6 +357,10 @@ export async function processPendingIntegrationIdentityJobs(db: SupabaseClient, 
     } catch (error) {
       const code = error instanceof Error && /^[A-Z0-9_]{3,80}$/.test(error.message)
         ? error.message : 'IDENTITY_RESOLUTION_FAILED';
+      if (fenced || job.lease_token) {
+        if (job.lease_token) await writeFenced(db, job, 'FAIL', { code }).catch(() => undefined);
+        failed += 1; continue;
+      }
       await db.from('integration_identity_resolution_jobs').update({
         status: job.attempt_count >= 8 ? 'DEAD' : 'FAILED',
         available_at: new Date(Date.now() + Math.min(60_000 * (2 ** Math.max(0, job.attempt_count - 1)), 3_600_000)).toISOString(),

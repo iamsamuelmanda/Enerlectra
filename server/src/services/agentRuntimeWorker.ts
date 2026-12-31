@@ -1824,6 +1824,21 @@ export async function processAgentRunWithLease(
       controller.abort();
       throw new AgentWorkerCancelled('AGENT_RUN_CANCELLED');
     }
+    // A suspended or restarted runtime may miss its local heartbeat. The
+    // authoritative lease check must happen at each effect boundary.
+    try {
+      const runExpiry = await renewAgentRunLease(serviceDb, run.id, runLease, leaseSeconds);
+      const stepExpiry = runExpiry && await renewAgentStepLease(serviceDb, {
+        runId: run.id, runLeaseToken: runLease, stepId: step.id,
+        stepLeaseToken: stepLease, extendSeconds: leaseSeconds,
+      });
+      if (!runExpiry || !stepExpiry) throw new AgentWorkerLeaseLost('AGENT_WORKER_LEASE_LOST');
+      if (leaseLost || controller.signal.aborted) throw new AgentWorkerLeaseLost('AGENT_WORKER_LEASE_LOST');
+    } catch (error) {
+      leaseLost = true;
+      controller.abort();
+      throw new AgentWorkerLeaseLost('AGENT_WORKER_LEASE_LOST');
+    }
   };
 
   let outcome: AgentStepOutcome;

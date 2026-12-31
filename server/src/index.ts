@@ -48,7 +48,9 @@ import { createEllieNotificationsRouter } from './routes/ellieNotifications.js';
 import { startEllieOperationalLearning } from './services/ellieOperationalLearning.js';
 import { startEllieModelProbe } from './services/ellieModelProbe.js';
 import { startMarketFollow } from './services/marketFollow.js';
-import { demoRequest } from './routes/demoRequest.js';
+import { createDemoRequestRouter } from './routes/demoRequest.js';
+import {createRatePolicies} from './services/ratePolicies.js';
+import type {CounterNamespace} from './services/durableRateStore.js';
 import { createPublicMarketFollowRouter } from './routes/publicMarketFollow.js';
 import { startMarketDealFeed } from './services/marketDealFeed.js';
 import { startPaygoTokenWatch } from './services/paygoTokenWatch.js';
@@ -98,6 +100,9 @@ import { startGmailSyncWorker } from './services/gmailSyncScheduler.js';
 import { startIntegrationEventWorker } from './services/integrationEventWorker.js';
 import { runCloudflareProductionProbe } from './services/cloudflareInferenceProbe.js';
 
+export function startServer(options: {workerMode?:boolean; rateNamespace?:CounterNamespace} = {}) {
+const workerMode=options.workerMode===true, namespace=options.rateNamespace;
+if(workerMode&&!namespace)throw Error('DURABLE_RATE_LIMIT_BINDING_REQUIRED');
 const app = express();
 // Render terminates TLS and forwards requests through one trusted proxy hop.
 // Trust only that hop so req.ip is derived safely for express-rate-limit.
@@ -163,6 +168,7 @@ function hasDiagnosticsAccess(req: express.Request, tokenEnvName: 'METRICS_TOKEN
 
 // Coarse protection for the whole API, counted per signed-in person (see rateLimitKey). Route-specific limits below are
 // stricter for expensive operations.
+function createLocalApiPolicies(){
 const apiLimiter = rateLimit({
   windowMs: 60_000,
   limit: Number(process.env.API_RATE_LIMIT_PER_MINUTE || 300),
@@ -218,6 +224,11 @@ async function enforceAiDailyQuota(req: express.Request, res: express.Response, 
   }
 }
 
+return {apiLimiter,aiLimiter,enforceAiDailyQuota};
+}
+const workerLimits=namespace?createRatePolicies(process.env,namespace):null;
+const {apiLimiter,aiLimiter,enforceAiDailyQuota}=workerLimits??createLocalApiPolicies();
+
 // Canonical Supabase boundary. Enerlectra is one platform; database configuration
 // is not versioned by environment variable name.
 const supabaseUrl = process.env.SUPABASE_URL;
@@ -237,7 +248,7 @@ const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
 logger.info('Canonical Supabase connected');
 
 const register = new prometheus.Registry();
-prometheus.collectDefaultMetrics({ register });
+if (!workerMode) prometheus.collectDefaultMetrics({ register });
 
 const httpRequestsTotal = new prometheus.Counter({
   name: 'http_requests_total',
@@ -276,7 +287,8 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use('/api', apiLimiter);
+if(workerLimits) app.use('/api',workerLimits.apiLimiter);
+else app.use('/api', apiLimiter);
 app.use(express.json({ verify: (req, _res, buffer) => { (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer); } }));
 
 setupExpressRequestContext(posthog, app);
@@ -460,21 +472,24 @@ app.get('/api/docs', (req, res) => {
     note: 'All operational endpoints require authenticated tenant context.',
   });
 });
-app.use('/api/public/market/demo-request', demoRequest);
+app.use('/api/public/market/demo-request', createDemoRequestRouter(workerLimits?.demoLimiter));
 
 app.use('/api/public/market/companies', createPublicMarketCompanyRouter(supabase));
 // Market sourcing requests (no account). Closed unless MARKET_SOURCING_REQUESTS_ENABLED=true; the worker runs only with MARKET_SOURCING_WORKER_ENABLED=true.
-app.use('/api/public/market/sourcing', createPublicMarketSourcingRouter(supabase));
-startMarketSourcingWorker(() => sourcingTick({ store: supabaseRequestFlowStore(supabase), env: process.env }, new Date()), process.env,
+if(workerMode) app.use('/api/public/market/sourcing', createPublicMarketSourcingRouter(supabase,{},namespace));
+else app.use('/api/public/market/sourcing', createPublicMarketSourcingRouter(supabase));
+if (!workerMode) startMarketSourcingWorker(() => sourcingTick({ store: supabaseRequestFlowStore(supabase), env: process.env }, new Date()), process.env,
   (error) => logger.error({ err: error }, 'Market sourcing worker failed'));
-app.use('/api/public/market', createPublicMarketRouter(supabase));
+if(workerMode) app.use('/api/public/market', createPublicMarketRouter(supabase,namespace));
+else app.use('/api/public/market', createPublicMarketRouter(supabase));
 app.use('/api/operational-issues', createCustomerOperationalIssuesRouter(supabase));
 app.use('/api/actions', createActionsRouter(supabase));
 app.use('/api/agent-approvals', createAgentApprovalsRouter(supabase, supabase));
 app.use('/api/agent-runs', createAgentRuntimeRouter(supabase, supabase));
 app.use('/api/agent-event-triggers', createAgentEventTriggersRouter(supabase, supabase));
 // Follow Enerlectra Market by email (migration 263); the deal routes above are mounted at /api/public/market.
-app.use('/api/public/market/follow', createPublicMarketFollowRouter(supabase));
+if(workerMode) app.use('/api/public/market/follow', createPublicMarketFollowRouter(supabase,{},namespace));
+else app.use('/api/public/market/follow', createPublicMarketFollowRouter(supabase));
 app.use('/api/agent-schedules', createAgentScheduleTriggersRouter(supabase, supabase));
 app.use('/api', phoneAlertsAfterSaving(supabase));
 app.use('/api/operations', createOperationsRouter(supabase));
@@ -498,18 +513,21 @@ app.use('/api/verifications', createVerificationsRouter(supabase));
 // Notifications are tenant-scoped database operations, not model calls.
 // Keep the global API limit above and reserve AI budgets for intelligence routes.
 app.use('/api/intelligence/ellie/notifications', createEllieNotificationsRouter(supabase, supabase));
-app.use('/api/intelligence', aiLimiter, enforceAiDailyQuota);
+if(workerLimits) app.use('/api/intelligence',workerLimits.aiLimiter,workerLimits.enforceAiDailyQuota);
+else app.use('/api/intelligence', aiLimiter, enforceAiDailyQuota);
 app.use('/api/intelligence', createEllieRouter(supabase));
 app.use('/api/intelligence/ellie', createEllieTranscriptionRouter(supabase));
 app.use('/api/onboarding', createOnboardingRouter(supabase));
-app.use('/api/integrations', createIntegrationIngressRouter(supabase));
-app.use('/api/integrations', createPawapayIngressRouter(supabase));
+if(workerMode) app.use('/api/integrations', createIntegrationIngressRouter(supabase,namespace));
+else app.use('/api/integrations', createIntegrationIngressRouter(supabase));
+if(workerMode) app.use('/api/integrations', createPawapayIngressRouter(supabase,{},namespace));
+else app.use('/api/integrations', createPawapayIngressRouter(supabase));
 // Market sourcing: supplier replies via Resend. Returns 404 until MARKET_SOURCING_INBOUND_ENABLED=true (see routes/marketSourcingIngress.ts).
-app.use('/api/integrations', createMarketSourcingIngressRouter(supabase, { log: (event, detail) => logger.info({ event, ...detail }, 'Market sourcing webhook') }));
+app.use('/api/integrations', createMarketSourcingIngressRouter(supabase, { log: (event, detail) => logger.info({ event, ...detail }, 'Market sourcing webhook') },namespace));
 // Market demand finder: installer and buyer replies via Resend. Returns 404 until MARKET_DEMAND_INBOUND_ENABLED=true (see routes/marketDemandIngress.ts).
-app.use('/api/integrations', createMarketDemandIngressRouter(supabase, { log: (event, detail) => logger.info({ event, ...detail }, 'Market demand webhook') }));
+app.use('/api/integrations', createMarketDemandIngressRouter(supabase, { log: (event, detail) => logger.info({ event, ...detail }, 'Market demand webhook') },namespace));
 // Its worker runs only with MARKET_DEMAND_WORKER_ENABLED=true; watching and sending each have their own switch.
-startMarketDemandWorker(async () => {
+if (!workerMode) startMarketDemandWorker(async () => {
   const config = demandConfig(process.env);
   // Official portal tenders (ZPPA e-GP) are read with watching; they are listed, never emailed.
   if (config.watch) {
@@ -529,8 +547,10 @@ app.use('/api/customer-messages', createCustomerSmsRouter(supabase, supabase));
 app.use('/api/customer-messages', createCustomerMessagesRouter(supabase, supabase));
 app.use('/api/stock', createStockRouter(supabase));
 app.use('/api/paygo', createPaygoRouter(supabase));
-app.use('/api/public/quote-review', createPublicQuoteReviewRouter(supabase));
-app.use('/api/public/customer-status', createPublicCustomerStatusRouter(supabase));
+if(workerMode) app.use('/api/public/quote-review', createPublicQuoteReviewRouter(supabase,namespace));
+else app.use('/api/public/quote-review', createPublicQuoteReviewRouter(supabase));
+if(workerMode) app.use('/api/public/customer-status', createPublicCustomerStatusRouter(supabase,namespace));
+else app.use('/api/public/customer-status', createPublicCustomerStatusRouter(supabase));
 app.use('/api/sales/quotes/:quoteId/funding-evidence',createProjectFundingRouter(supabase));
 app.use('/api/sales', createSalesRouter(supabase));
 app.use('/api/capability-operations', createAgreementRelationshipsRouter(supabase, supabase));
@@ -546,7 +566,7 @@ const ellieActionAdapters = process.env.DISABLE_ELLIE_FOLLOW_UP_EXECUTION === 't
 
 // The worker registry is deliberately narrow: unknown step types fail closed.
 // Consequential actions still require the governed Actions/approval path.
-const stopAgentWorker = process.env.DISABLE_AGENT_WORKER === 'true'
+const stopAgentWorker = workerMode || process.env.DISABLE_AGENT_WORKER === 'true'
   ? async () => undefined
   : startAgentWorker(supabase, {
       handlers: createAgentStepHandlers(ellieActionAdapters),
@@ -556,7 +576,7 @@ const stopAgentWorker = process.env.DISABLE_AGENT_WORKER === 'true'
       onError: (error) => logger.error({ err: error }, 'Agent worker cycle failed'),
     });
 
-const stopIntegrationEventWorker = process.env.DISABLE_INTEGRATION_EVENT_WORKER === 'true'
+const stopIntegrationEventWorker = workerMode || process.env.DISABLE_INTEGRATION_EVENT_WORKER === 'true'
   ? async () => undefined
   : startIntegrationEventWorker(supabase, {
       pollIntervalMs: 5000,
@@ -567,11 +587,11 @@ const stopIntegrationEventWorker = process.env.DISABLE_INTEGRATION_EVENT_WORKER 
       onError: (error) => logger.error({ err: error }, 'Integration event worker cycle failed'),
     });
 
-const stopGmailSyncWorker = process.env.NODE_ENV === 'test' || process.env.DISABLE_GMAIL_SYNC_WORKER === 'true'
+const stopGmailSyncWorker = workerMode || process.env.NODE_ENV === 'test' || process.env.DISABLE_GMAIL_SYNC_WORKER === 'true'
   ? async () => undefined
   : startGmailSyncWorker(supabase, error => logger.warn({ err: error }, 'Gmail background sync failed'));
 
-const stopIdentityResolutionWorker = process.env.ENABLE_INTEGRATION_IDENTITY_WORKER !== 'true'
+const stopIdentityResolutionWorker = workerMode || process.env.ENABLE_INTEGRATION_IDENTITY_WORKER !== 'true'
   ? undefined
   : setInterval(() => {
       void processPendingIntegrationIdentityJobs(supabase, undefined, 50)
@@ -579,39 +599,39 @@ const stopIdentityResolutionWorker = process.env.ENABLE_INTEGRATION_IDENTITY_WOR
     }, 15_000);
 
 // Ellie's own cycle: learn from each business's records and watch how it is doing.
-const stopEllieOperationalLearning = process.env.NODE_ENV === 'test'
+const stopEllieOperationalLearning = workerMode || process.env.NODE_ENV === 'test'
   ? undefined
   : startEllieOperationalLearning(supabase, {
       onError: (error) => logger.error({ err: error }, 'Ellie operational learning cycle failed'),
     });
 void stopEllieOperationalLearning;
 // Measure candidate models for Ellie from production without changing her live model.
-const stopEllieModelProbe = process.env.NODE_ENV === 'test' ? undefined
+const stopEllieModelProbe = workerMode || process.env.NODE_ENV === 'test' ? undefined
   : startEllieModelProbe(supabase, (error) => logger.error({ err: error }, 'Ellie model probe failed'));
 void stopEllieModelProbe;
 // Enerlectra Market: collect public energy news and let Ellie publish the deals.
-const stopMarketDealFeed = process.env.NODE_ENV === 'test' ? undefined
+const stopMarketDealFeed = workerMode || process.env.NODE_ENV === 'test' ? undefined
   : startMarketDealFeed(supabase, (error) => logger.error({ err: error }, 'Market deal feed cycle failed'));
 void stopMarketDealFeed;
 // Enerlectra Market's weekly email: a Sunday draft for review, sent Monday only once approved.
-const stopMarketFollow = process.env.NODE_ENV === 'test' ? undefined
+const stopMarketFollow = workerMode || process.env.NODE_ENV === 'test' ? undefined
   : startMarketFollow(supabase, (error) => logger.error({ err: error }, 'Market follow cycle failed'));
 void stopMarketFollow;
 // Connected equipment: read each maker's system for devices and faults. Read-only, and off until switched on.
-const stopEquipmentChecker = process.env.NODE_ENV === 'test' || !equipmentCheckerEnabled() ? undefined
+const stopEquipmentChecker = workerMode || process.env.NODE_ENV === 'test' || !equipmentCheckerEnabled() ? undefined
   : startEquipmentChecker(supabase, EQUIPMENT_ADAPTERS, { onError: (error) => logger.error({ err: error }, 'Equipment check failed') });
 void stopEquipmentChecker;
 // PAYGo: a payment with no token after the deadline opens a support case.
-const stopPaygoTokenWatch = process.env.NODE_ENV === 'test' ? undefined
+const stopPaygoTokenWatch = workerMode || process.env.NODE_ENV === 'test' ? undefined
   : startPaygoTokenWatch(supabase, (error) => logger.error({ err: error }, 'PAYGo token watch failed'));
 void stopPaygoTokenWatch;
 // Payments: ask providers about requests whose notification never arrived, and finish recording any answer.
-const stopPaymentWatch = process.env.NODE_ENV === 'test' ? undefined
+const stopPaymentWatch = workerMode || process.env.NODE_ENV === 'test' ? undefined
   : startPaymentWatch(supabase, (error) => logger.error({ err: error }, 'Payment watch failed'));
 void stopPaymentWatch;
 // Webhook relay: notifications kept at Cloudflare while this server was unavailable are run
 // through this server's own notification routes (see services/webhookRelayDrain.ts).
-const webhookRelayDrain = process.env.NODE_ENV === 'test' ? { nudge: () => undefined, stop: async () => undefined }
+const webhookRelayDrain = workerMode || process.env.NODE_ENV === 'test' ? { nudge: () => undefined, stop: async () => undefined }
   : startWebhookRelayDrain(supabase, 'http://127.0.0.1:' + PORT, (error) => logger.error({ err: error }, 'Webhook relay drain failed'));
 
 // WhatsApp Cloud API webhook is handled by the tenant-scoped integration ingress route.
@@ -657,7 +677,7 @@ app.get('*', (_req, res) => {
 
 setupExpressErrorHandler(posthog, app);
 
-process.once('SIGTERM', async () => {
+if(!workerMode) process.once('SIGTERM', async () => {
   logger.info('Finishing active requests before shutdown');
   if (stopIdentityResolutionWorker) clearInterval(stopIdentityResolutionWorker);
   const stopped = await Promise.allSettled([drainHttpServer(httpServer), stopAgentWorker(), stopIntegrationEventWorker(), stopGmailSyncWorker(), webhookRelayDrain.stop()]);
@@ -667,6 +687,7 @@ process.once('SIGTERM', async () => {
 });
 
 const httpServer = app.listen(PORT, '0.0.0.0', () => {
+  if(workerMode)return;
   void runCloudflareProductionProbe();
   logger.info('═'.repeat(70));
   logger.info('⚡ ENERLECTRA BACKEND – OPERATIONAL KERNEL');
@@ -676,3 +697,8 @@ const httpServer = app.listen(PORT, '0.0.0.0', () => {
   logger.info('📊 SERVICES: Canonical Supabase, Prometheus, PostHog');
   logger.info('═'.repeat(70));
 });
+
+return httpServer;
+}
+// The Node entry point starts the same application and original timers. A Worker imports explicitly.
+if(process.argv[1] && path.resolve(process.argv[1])===__filename) startServer();

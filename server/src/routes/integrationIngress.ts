@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import express, { type Request, type Response } from 'express';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
@@ -46,15 +48,16 @@ export function applyFieldMappings(payload: Record<string, unknown>, mappings: R
   }
   return Object.keys(mapped).length ? { ...payload, ...mapped } : payload;
 }
-export function createIntegrationIngressRouter(serviceDb: SupabaseClient) {
+export function createIntegrationIngressRouter(serviceDb: SupabaseClient, rateNamespace?:CounterNamespace) {
   const router = express.Router();
-  const limiter = rateLimit({
+  const ingressRateOptions = {
     windowMs: 60_000,
     limit: 120,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: 'INTEGRATION_RATE_LIMITED' },
-  });
+  } as const;
+  const limiter = rateNamespace ? routeLimiter(rateNamespace,'integration-ingress',ingressRateOptions) : rateLimit(ingressRateOptions);
 
 
   router.post('/mobile-money/lenco', limiter, async (req: Request, res: Response) => {

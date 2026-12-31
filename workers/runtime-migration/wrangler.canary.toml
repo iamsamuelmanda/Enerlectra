@@ -1,0 +1,21 @@
+# Local/manual QA candidate only: no routes, no public workers.dev URL,
+# no Cron/Queue consumers, no production DB configuration. Nothing deployed.
+name = "enerlectra-api-qa-canary"
+main = "dist/api.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat", "fetch_redirect_error"]
+workers_dev = false
+preview_urls = false
+no_bundle = true
+[vars]
+NODE_ENV = "production"
+PORT = "4000"
+LOG_LEVEL = "info"
+# Set isolated QA Supabase credentials via approved secret mechanism ONLY.
+# SUPABASE_URL must be your dedicated QA instance (never production or shared Peekaboo).
+# SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are private deployment secrets.
+[durable_objects]
+bindings = [{ name = "RATE_LIMITS", class_name = "RateCounter" }]
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RateCounter"]

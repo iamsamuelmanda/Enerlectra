@@ -1,13 +1,15 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import {createHash} from 'node:crypto';
 import {Router,type Response} from 'express';
 import {rateLimit} from 'express-rate-limit';
 import type {SupabaseClient} from '@supabase/supabase-js';
 
-export function createPublicCustomerStatusRouter(db:SupabaseClient):Router{
+export function createPublicCustomerStatusRouter(db:SupabaseClient, rateNamespace?:CounterNamespace):Router{
  const router=Router();
  const unavailable=(res:Response)=>res.status(404).json({error:'This update link has expired or is unavailable. Ask the business for a new one.'});
  router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store').set('Referrer-Policy','no-referrer').set('X-Robots-Tag','noindex, nofollow, noarchive');next();});
- router.use(rateLimit({windowMs:60_000,limit:30,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Too many attempts. Wait a minute, then try again.'}}));
+ router.use(routeLimiter(rateNamespace,'customer-status',{windowMs:60_000,limit:30,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Too many attempts. Wait a minute, then try again.'}}));
  router.post('/resolve',async(req,res)=>{
    const b=req.body;
    if(!req.is('application/json')||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).length!==1

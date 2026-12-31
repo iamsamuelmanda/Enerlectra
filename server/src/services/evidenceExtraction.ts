@@ -1,7 +1,5 @@
 import { resolve } from 'node:path';
 import { inflateRawSync, inflateSync } from 'node:zlib';
-import { createWorker } from 'tesseract.js';
-import sharp from 'sharp';
 
 export type EvidenceCandidate = {
   candidateKey: string;
@@ -406,14 +404,14 @@ export function parseEvidencePdfText(bytes: Buffer): { text: string; pageCount: 
   return { text: boundedText(texts.join('\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ').trim()), pageCount };
 }
 
-type OcrWorker = Awaited<ReturnType<typeof createWorker>>;
+type OcrWorker = Awaited<ReturnType<typeof import('tesseract.js').createWorker>>;
 type OcrWorkerFactory = (language: string) => Promise<OcrWorker>;
 
 async function ocrImages(images: Buffer[], workerFactory?: OcrWorkerFactory): Promise<{ text: string; confidence: number | null; language: string }[]> {
   const language = (process.env.EVIDENCE_OCR_LANGUAGE || 'eng').trim().slice(0, 30);
   const worker = workerFactory
     ? await workerFactory(language)
-    : await createWorker(language, undefined, { langPath: resolve(process.cwd(), 'node_modules/@tesseract.js-data', language, '4.0.0_best_int') });
+    : await (await import('tesseract.js')).createWorker(language, undefined, { langPath: resolve(process.cwd(), 'node_modules/@tesseract.js-data', language, '4.0.0_best_int') });
   try {
     const results: { text: string; confidence: number | null; language: string }[] = [];
     for (const bytes of images) {
@@ -548,6 +546,7 @@ export async function extractPdfImages(bytes: Buffer): Promise<Buffer[]> {
           const compressed = bytes.subarray(dataStart, dataEnd);
           const decoded = inflateSync(compressed, { maxOutputLength: 100 * 1024 * 1024 });
           const pixels = pdfPredictorPixels(decoded, width, height, channels, predictor);
+          const { default: sharp } = await import('sharp');
           const png = await sharp(pixels, { raw: { width, height, channels: channels as 1 | 3 } })
             .png({ compressionLevel: 6 }).toBuffer();
           images.push(png);

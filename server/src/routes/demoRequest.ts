@@ -3,8 +3,9 @@ import rateLimit from 'express-rate-limit';
 import { createHash } from 'node:crypto';
 import { resendClient } from '../services/marketFollow.js';
 
-export const demoRequest = Router();
-const limit = rateLimit({ windowMs: 3600000, limit: 8, legacyHeaders: false, standardHeaders: true,
+export function createDemoRequestRouter(overrideLimit?:import('express').RequestHandler) {
+const demoRequest = Router();
+const limit = overrideLimit ?? rateLimit({ windowMs: 3600000, limit: 8, legacyHeaders: false, standardHeaders: true,
   keyGenerator: req => String(req.header('x-vercel-forwarded-for') || req.ip || 'unknown').split(',')[0].trim().slice(0,64) });
 
 demoRequest.post('/', limit, async (req, res) => {
@@ -34,3 +35,6 @@ demoRequest.post('/', limit, async (req, res) => {
   } catch { /* Never log prospect details. */ }
   return res.sendStatus(503);
 });
+
+return demoRequest;
+}

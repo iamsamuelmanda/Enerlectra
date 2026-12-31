@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import { Router, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -21,7 +23,7 @@ export type PublicSourcingOptions = {
   fetchText?: FetchText; fetchJson?: FlowDeps['fetchJson'];
 };
 
-export function createPublicMarketSourcingRouter(db: SupabaseClient | null, options: PublicSourcingOptions = {}): Router {
+export function createPublicMarketSourcingRouter(db: SupabaseClient | null, options: PublicSourcingOptions = {}, rateNamespace?:CounterNamespace): Router {
   const router = Router();
   const env = options.env ?? process.env;
   const deps = (): FlowDeps | null => {
@@ -41,8 +43,8 @@ export function createPublicMarketSourcingRouter(db: SupabaseClient | null, opti
     if (error instanceof FlowError) return res.status(error.status).json({ code: error.code });
     return res.status(503).json({ code: 'MARKET_SOURCING_UNAVAILABLE' });
   };
-  const submitLimit = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false, validate: false, keyGenerator: visitor, message: { code: 'TOO_MANY_REQUESTS' } });
-  const keyLimit = rateLimit({ windowMs: 15 * 60_000, limit: 60, standardHeaders: true, legacyHeaders: false, validate: false, keyGenerator: visitor, message: { code: 'TOO_MANY_REQUESTS' } });
+  const submitLimit = routeLimiter(rateNamespace,'market-source-submit',{ windowMs: 60 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false, validate: false, keyGenerator: visitor, message: { code: 'TOO_MANY_REQUESTS' } });
+  const keyLimit = routeLimiter(rateNamespace,'market-source-key',{ windowMs: 15 * 60_000, limit: 60, standardHeaders: true, legacyHeaders: false, validate: false, keyGenerator: visitor, message: { code: 'TOO_MANY_REQUESTS' } });
 
   // open: the request form accepts requests. ready: a request can also be carried through to a usable answer
   // (worker, sending, replies and at least one permitted supplier source), which is when Market offers "Find equipment".

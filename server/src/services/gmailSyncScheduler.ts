@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { startAdaptivePoller } from './adaptivePoller.js';
 import { googleWorkspaceAdapter } from './googleWorkspaceAdapter.js';
 import { syncIntegrationConnection } from './integrationSyncWorker.js';
+import { claimGmailSync,gmailDurableScheduleEnabled } from './gmailDurableSchedule.js';
 import { GOOGLE_SIGN_IN_AGAIN_CODES } from './googleSignIn.js';
 
 const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
@@ -48,6 +49,16 @@ export function createGmailSyncCycle(db: SupabaseClient, onError: (error: unknow
   };
 }
 
+// One bounded pass; persistent lease/due state replaces process-local cursor/cooldown.
+// Workers use one account and an 8-message page to leave room for history, backfill and DB requests.
+export function createDurableGmailSyncCycle(db:SupabaseClient,onError:(error:unknown)=>void=()=>undefined,sync=syncIntegrationConnection,{limit=5,pageSize=25}:{limit?:number;pageSize?:number}={}) {
+  return async()=>{
+    const leases=await claimGmailSync(db,{limit});
+    for(const lease of leases){try{await sync(db,lease.connection_id,{GOOGLE_WORKSPACE:googleWorkspaceAdapter},{resourceKey:'gmail_messages',pageSize,maxPagesPerResource:1,automatic:true,gmailLease:lease});}catch(error){const code=error instanceof Error&&/^[A-Z0-9_]{3,80}$/.test(error.message)?error.message:'GMAIL_DURABLE_SYNC_FAILED';onError(new Error(code));}}
+    return leases.length;
+  };
+}
+
 export function startGmailSyncWorker(db: SupabaseClient, onError: (error: unknown) => void = () => undefined) {
-  return startAdaptivePoller({activeMs:POLL_MS,idleMaxMs:POLL_MS,runAtStart:false,onError,run:createGmailSyncCycle(db,onError)}).stop;
+  return startAdaptivePoller({activeMs:POLL_MS,idleMaxMs:POLL_MS,runAtStart:false,onError,run:gmailDurableScheduleEnabled()?createDurableGmailSyncCycle(db,onError):createGmailSyncCycle(db,onError)}).stop;
 }

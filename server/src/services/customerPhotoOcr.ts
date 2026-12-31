@@ -1,6 +1,4 @@
 import { resolve } from 'node:path';
-import sharp from 'sharp';
-import { createWorker } from 'tesseract.js';
 
 export const CUSTOMER_OCR_MAX_BYTES = 6 * 1024 * 1024;
 export const CUSTOMER_OCR_ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
@@ -46,6 +44,7 @@ async function readPhoto(bytes: Buffer): Promise<CustomerPhotoOcrResult> {
     );
   }
 
+  const { default: sharp } = await import('sharp');
   let prepared: Buffer;
   try {
     const probe = sharp(bytes, { failOn: 'truncated', limitInputPixels: 36_000_000 });
@@ -75,6 +74,7 @@ async function readPhoto(bytes: Buffer): Promise<CustomerPhotoOcrResult> {
 
   const language = (process.env.EVIDENCE_OCR_LANGUAGE || 'eng').trim().slice(0, 30) || 'eng';
   const langPath = resolve(process.cwd(), 'node_modules/@tesseract.js-data', language, '4.0.0_best_int');
+  const { createWorker } = await import('tesseract.js');
   const worker = await createWorker(language, undefined, { langPath });
   try {
     const result = await worker.recognize(prepared);

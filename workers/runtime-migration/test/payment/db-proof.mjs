@@ -1,0 +1,64 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const db=new PGlite();const q=(s,p=[])=>db.query(s,p);let passed=0;
+const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const migration=async name=>readFile(new URL('../../../../supabase/v2/migrations/'+name,import.meta.url),'utf8');
+const check=(name,ok)=>{assert.ok(ok,name);passed++;console.log('PASS',name)};
+try{
+ await db.exec(`create role service_role;create role anon;create role authenticated;
+ create table public.organizations(id uuid primary key);
+ create table public.customers(id uuid primary key,organization_id uuid not null,unique(organization_id,id));
+ create table public.integration_connections(id uuid primary key,organization_id uuid not null,provider_key text not null,status text not null,credential_ciphertext text,configuration jsonb,access_scopes jsonb,auth_method text,unique(organization_id,id));
+ create table public.memberships(id uuid,organization_id uuid,actor_id uuid,status text,created_at timestamptz);
+ create table public.roles(id uuid,key text); create table public.membership_roles(membership_id uuid,role_id uuid);
+ `);
+ await db.exec(await migration('126_lenco_mobile_money_collections.sql'));
+ await db.exec(await migration('174_collection_obligations_attempts_and_allocations.sql'));
+ const native=await migration('175_native_capability_domain_records.sql');
+ await db.exec(native.match(/create table if not exists public\.payment_reconciliation_cases\s*\([\s\S]*?\n\);/)[0]);
+ await db.exec('alter table public.payment_reconciliation_cases add column customer_id uuid, add column collection_obligation_id uuid, add column collection_allocation_id uuid, add column last_actor_id uuid;grant all on public.payment_reconciliation_cases to service_role;grant all on public.integration_connections to service_role;');
+ await db.exec(await migration('270_apply_verified_payment_reversal.sql'));
+ await db.exec(await readFile(new URL('../../../../supabase/v2/migrations/293_provider_payments_on_payment_checks.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../../sql/payment_watch_lease.sql',import.meta.url),'utf8'));
+ // exact canonical public.reserve_payment_request, post_provider_collection and allocation RPC definitions unchanged
+ const org=id(1),org2=id(2),ca=id(3),cb=id(4),actor=id(5),cu=id(6),cv=id(7);
+ await q('insert into public.organizations values($1),($2)',[org,org2]);await q('insert into public.customers values($1,$2),($3,$4)',[cu,org,cv,org2]);
+ for(const [c,o] of [[ca,org],[cb,org2]])await q("insert into public.integration_connections values($1,$2,'PAWAPAY_MOBILE_MONEY','ACTIVE','test-only-encrypted', '{\"environment\":\"sandbox\"}','{\"read\":true}','API_KEY')",[c,o]);
+ const reserve=async(n,o=org,c=ca,customer=cu)=>{const rec=id(100+n);await q("insert into public.collection_obligations(id,organization_id,customer_id,description,amount_due,created_by) values($1,$2,$3,'test',100,$4)",[rec,o,customer,actor]);await q("select public.reserve_payment_request($1,$2,$3,$4,$5,10,'260971234567','airtel','sandbox')",[o,rec,actor,c,'ref-'+n]);await q("update public.integration_mobile_money_collections set initiated_at=now()-interval '10 minutes' where organization_id=$1 and reference=$2",[o,'ref-'+n]);return rec;};
+ const a=await reserve(1),b=await reserve(2,org2,cb,cv);
+ const claim=async(n=1)=>(await q('select * from public.claim_payment_watch($1,120)',[n])).rows;
+ const finish=async(l,result=null,test=true,orgOverride=l.organization_id)=>(await q('select public.finish_payment_watch($1,$2,$3,$4,$5,$6) as r',[orgOverride,l.connection_id,l.reference,l.lease_token,result===null?null:JSON.stringify(result),test])).rows[0].r;
+ const success=(n,extra={})=>({status:'successful',environment:'sandbox',amount:10,currency:'ZMW',operator:'airtel',providerReference:'provider-'+n,payload:{test:true},...extra});
+ const balance=async(o)=>(await q('select amount_allocated from public.collection_obligations where id=$1',[o])).rows[0].amount_allocated;
+ await db.exec('set role service_role');
+ const leases=await Promise.all([claim(),claim()]);const [l1,l2]=leases.map(x=>x[0]);check('concurrent wakes claim distinct due tenants',l1.organization_id!==l2.organization_id);
+ check('no duplicate claims while leased',(await claim(5)).length===0);
+ const la=l1.organization_id===org?l1:l2,lb=l1.organization_id===org2?l1:l2;
+ check('cross-tenant lease cannot finish',!(await finish(la,success(1),true,org2)).accepted);
+ // Simulate worker termination and expiration, using test-only SQL clock override.
+ await q("update public.integration_mobile_money_collections set payment_watch_expires_at=now()-interval '1 second' where reference=$1",[la.reference]);
+ const again=(await claim())[0];check('expired lease reclaimed with new token',again.reference===la.reference&&again.lease_token!==la.lease_token);
+ check('old lease cannot mutate provider result',!(await finish(la,success(1))).accepted);
+ const accepted=await finish(again,success(1));check('fresh fenced result posted using canonical RPC',accepted.accepted&&accepted.posted.outcome==='POSTED'&&Number(await balance(a))===10);
+ check('repeated delivery cannot post again',!(await finish(again,success(1))).accepted);
+ const repeated=(await q("select public.post_provider_collection($1,$2,$3,'sandbox',true) as r",[org,ca,again.reference])).rows[0].r;
+ check('duplicate callback canonical RPC idempotent',repeated.idempotent===true&&Number(await balance(a))===10);
+ // Webhook delivers terminal evidence while watcher still holds a lease.
+ await q("update public.integration_mobile_money_collections set status='successful',provider_reference='callback-winner',completed_at=now(),provider_payload='{\"providerCallback\":true}' where organization_id=$1 and reference=$2",[org2,lb.reference]);
+ await q("select public.post_provider_collection($1,$2,$3,'sandbox',true)",[org2,cb,lb.reference]);
+ const won=await finish(lb,success(2,{status:'failed',failureReason:'stale'}));
+ check('callback terminal status and balance preserved when stale polling answer arrives',won.accepted&&won.status==='successful'&&won.posted.idempotent&&Number(await balance(b))===10);
+ const row=(await q("select provider_reference,provider_payload from public.integration_mobile_money_collections where organization_id=$1 and reference=$2",[org2,lb.reference])).rows[0];
+ check('callback evidence never overwritten',row.provider_reference==='callback-winner'&&row.provider_payload.providerCallback);
+ await db.exec('reset role');
+ const c=await reserve(3);await db.exec('set role service_role');const lc=(await claim())[0];
+ check('amount mismatch does not post', (await finish(lc,success(3,{amount:11}))).status==='pending'&&Number(await balance(c))===0);
+ check('failure/backoff persists, no immediate retry',(await claim()).length===0);
+ await q("update public.integration_mobile_money_collections set last_reconciled_at=now()-interval '6 minutes' where reference='ref-3'");
+ const retry=(await claim())[0];check('due again after backoff',retry.reference==='ref-3');
+ await q("update public.integration_connections set credential_ciphertext='new-encrypted' where id=$1",[ca]);
+ check('credential rotation invalidates watcher lease',!(await finish(retry,success(3))).accepted&&Number(await balance(c))===0);
+ await db.exec('reset role;set role authenticated');let denied=false;try{await claim()}catch(e){denied=e.code==='42501'}check('authenticated cannot claim service-only RPC',denied);
+ console.log('PASS',passed,'/15');
+}finally{await db.close()}

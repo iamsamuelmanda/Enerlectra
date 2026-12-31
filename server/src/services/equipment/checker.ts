@@ -17,9 +17,10 @@ const OVERLAP_MS = 6 * 60 * 60_000;
 const MONTH_MS = 31 * 24 * 60 * 60_000;
 const MAX_BACKOFF_MS = 6 * 60 * 60_000;
 
-export async function saveDevices(db: SupabaseClient, organizationId: string, connectionId: string, devices: readonly EquipmentDevice[]) {
+export async function saveDevices(db: SupabaseClient, organizationId: string, connectionId: string, devices: readonly EquipmentDevice[], fence?:{leaseToken:string,credential:string}) {
   for (let i = 0; i < devices.length; i += 500) {
-    const { error } = await db.rpc('save_equipment_devices', { p_organization_id: organizationId, p_connection_id: connectionId,
+    const { error } = await db.rpc(fence?'save_equipment_devices_fenced':'save_equipment_devices', { p_organization_id: organizationId, p_connection_id: connectionId,
+      ...(fence?{p_lease_token:fence.leaseToken,p_credential_used:fence.credential}:{}),
       p_devices: devices.slice(i, i + 500).map(d => ({ external_device_id: d.externalId, external_site_id: d.siteId, site_name: d.siteName,
         manufacturer: d.manufacturer, model: d.model, serial_number: d.serialNumber, device_kind: d.kind, online: d.online, last_reported_at: d.lastReportedAt })) });
     if (error) throw new Error('EQUIPMENT_DEVICES_NOT_SAVED');
@@ -46,9 +47,10 @@ const errorCode = (error: unknown) => {
 
 /** Check one account: its devices when the list is old, then its faults, then close the turn whatever happened. */
 export async function checkConnection(db: SupabaseClient, row: ClaimedConnection, adapter: EquipmentAdapter, options: {
-  reader?: EquipmentReader; now?: () => number;
+  reader?: EquipmentReader; now?: () => number; fenced?:boolean;
 } = {}) {
   const now = options.now ?? Date.now;
+  const fenced=options.fenced??process.env.EQUIPMENT_CHECK_FENCED_ENABLED==='true';
   const startedAt = now();
   const source = options.reader ?? equipmentReader(adapter, { queue: requestQueue(adapter) });
   let requests = 0;
@@ -60,7 +62,8 @@ export async function checkConnection(db: SupabaseClient, row: ClaimedConnection
     if (renewed) {
       const next = encryptConnectorCredentials(renewed);
       // Someone may have signed in again meanwhile; never put an older sign-in back over a newer one.
-      const { data, error } = await db.from('integration_connections').update({ credential_ciphertext: next })
+      const { data, error } = fenced ? await db.rpc('refresh_equipment_credential_fenced',{p_organization_id:row.organization_id,p_connection_id:row.connection_id,p_lease_token:row.lease_token,p_credential_used:ciphertext,p_credential_new:next})
+        : await db.from('integration_connections').update({ credential_ciphertext: next })
         .eq('organization_id', row.organization_id).eq('id', row.connection_id).eq('credential_ciphertext', ciphertext).select('id').maybeSingle();
       if (error || !data) throw new Error('EQUIPMENT_SIGN_IN_CHANGED');
       ciphertext = next; credentials = renewed;
@@ -68,7 +71,7 @@ export async function checkConnection(db: SupabaseClient, row: ClaimedConnection
     let devices: EquipmentDevice[];
     if (!row.devices_checked_at || startedAt - Date.parse(row.devices_checked_at) >= DEVICES_EVERY_MS) {
       devices = checkedDevices(await adapter.listDevices(credentials, reader));
-      await saveDevices(db, row.organization_id, row.connection_id, devices);
+      await saveDevices(db,row.organization_id,row.connection_id,devices,fenced?{leaseToken:row.lease_token,credential:ciphertext}:undefined);
       devicesChecked = true;
     } else devices = await savedDevices(db, row);
 
@@ -78,7 +81,8 @@ export async function checkConnection(db: SupabaseClient, row: ClaimedConnection
     for (const fault of faults) {
       // A newly connected account brings in what is wrong now, not a month of faults already over.
       if (first && fault.clearedAt) continue;
-      const { data, error } = await db.rpc('record_connected_fault', { p_organization_id: row.organization_id, p_connection_id: row.connection_id,
+      const { data, error } = await db.rpc(fenced?'record_connected_fault_fenced':'record_connected_fault', { p_organization_id: row.organization_id, p_connection_id: row.connection_id,
+        ...(fenced?{p_lease_token:row.lease_token,p_credential_used:ciphertext}:{}),
         p_external_device_id: fault.deviceExternalId, p_source_event_id: fault.externalId, p_code: fault.code, p_title: fault.title, p_severity: fault.severity,
         p_observed_at: fault.startedAt, p_cleared_at: fault.clearedAt, p_details: fault.details ?? {} });
       if (error) throw new Error('EQUIPMENT_FAULT_NOT_SAVED');
@@ -101,14 +105,16 @@ export async function checkConnection(db: SupabaseClient, row: ClaimedConnection
   return { code, created, changed, closed: closed === true };
 }
 
-export async function checkDueConnections(db: SupabaseClient, adapters: EquipmentAdapters, options: { limit?: number; onError?: (error: unknown) => void } = {}) {
-  const { data, error } = await db.rpc('claim_equipment_connections', { p_provider_keys: Object.keys(adapters), p_limit: options.limit ?? 3, p_lease_seconds: 900 });
+export async function checkDueConnections(db: SupabaseClient, adapters: EquipmentAdapters, options: { limit?: number; onError?: (error: unknown) => void; fenced?:boolean; organizationId?:string } = {}) {
+  const fenced=options.fenced??process.env.EQUIPMENT_CHECK_FENCED_ENABLED==='true';
+  const organizationId=options.organizationId??(fenced&&process.env.EQUIPMENT_CONNECTIONS_ENABLED!=='true'?process.env.EQUIPMENT_CONNECTIONS_PREVIEW_ORGANIZATION_ID?.trim():undefined);
+  const { data, error } = await db.rpc(fenced?'claim_equipment_connections_fenced':'claim_equipment_connections', { p_provider_keys: Object.keys(adapters), p_limit: options.limit ?? 3, p_lease_seconds: 900,...(fenced?{p_organization_id:organizationId??null}:{}) });
   if (error) throw new Error('EQUIPMENT_CHECKS_NOT_CLAIMED');
   const rows = (data ?? []) as ClaimedConnection[];
   // Different accounts have their own limits, so they can run side by side; one failing does not touch the others.
   await Promise.all(rows.map(async row => {
     try {
-      const result = await checkConnection(db, row, adapters[row.provider_key]);
+      const result = await checkConnection(db,row,adapters[row.provider_key],{fenced});
       if (result.code) console.warn('[equipment] account check did not finish', { provider: row.provider_key, code: result.code });
     } catch (failure) { options.onError?.(failure); }
   }));

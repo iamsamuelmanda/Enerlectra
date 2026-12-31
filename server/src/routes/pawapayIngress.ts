@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import express, { type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -27,11 +29,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * pawaPay with that operator's own token before anything is recorded, so a
  * forged callback cannot mark a payment as paid.
  */
-export function createPawapayIngressRouter(serviceDb: SupabaseClient, options: PawapayIngressOptions = {}) {
+export function createPawapayIngressRouter(serviceDb: SupabaseClient, options: PawapayIngressOptions = {}, rateNamespace?:CounterNamespace) {
   const router = express.Router();
   const env = options.env ?? process.env;
   const receiveEvent = options.receiveEvent ?? receiveIntegrationEvent;
-  const limiter = rateLimit({
+  const limiter = routeLimiter(rateNamespace,'pawapay-ingress',{
     windowMs: 60_000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false,
     message: { error: 'INTEGRATION_RATE_LIMITED' },
   });

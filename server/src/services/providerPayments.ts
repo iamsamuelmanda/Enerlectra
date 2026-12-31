@@ -240,11 +240,15 @@ export async function runPaymentWatch(db: SupabaseClient, options: PaymentProvid
   return { checked, failed };
 }
 export function startPaymentWatch(db: SupabaseClient, onError: (error: unknown) => void) {
+  if (process.env.PAYMENT_WATCH_DISABLE_POLLING === 'true') return () => undefined;
   let running = false;
   const tick = () => {
     if (running) return;
     running = true;
-    void runPaymentWatch(db).catch(onError).finally(() => { running = false; });
+    const run = process.env.PAYMENT_WATCH_DURABLE_ENABLED === 'true'
+      ? import('./paymentWatch.js').then(({runDurablePaymentWatch}) => runDurablePaymentWatch(db, { onError }))
+      : runPaymentWatch(db);
+    void run.catch(onError).finally(() => { running = false; });
   };
   const first = setTimeout(tick, 60_000), every = setInterval(tick, 3 * 60_000);
   first.unref?.(); every.unref?.();

@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import rateLimit from 'express-rate-limit';
@@ -10,7 +12,7 @@ const TYPES = new Set(['FINANCING','INVESTMENT','ACQUISITION','PPA','TENDER','GR
 const word = /^[A-Za-z][A-Za-z .'-]{1,59}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function createPublicMarketRouter(db: SupabaseClient): Router {
+export function createPublicMarketRouter(db: SupabaseClient, rateNamespace?:CounterNamespace): Router {
   const router = Router();
   router.get('/deals', async (req, res) => {
     const q = req.query;
@@ -87,7 +89,7 @@ export function createPublicMarketRouter(db: SupabaseClient): Router {
   // notice, a company's own post) and what it says. Nothing goes live until the source page is read
   // and shows the deal. No account, no personal details kept.
   // The website reaches this through Vercel's rewrite, so count per visitor, not per edge.
-  const shareLimit = rateLimit({ windowMs: 60 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false,
+  const shareLimit = routeLimiter(rateNamespace,'market-share',{ windowMs: 60 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false,
     message: { code: 'MARKET_POST_LIMIT' }, validate: false,
     keyGenerator: (req) => String(req.header('x-vercel-forwarded-for') ?? req.ip ?? 'unknown').split(',')[0].trim().slice(0, 64) });
   router.post('/posts', shareLimit, async (req, res) => {

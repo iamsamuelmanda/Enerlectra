@@ -1,0 +1,36 @@
+name: Cloudflare runtime local proof (non-deploying)
+
+# Independent test-only workflow. Does not alter candidate/protected release
+# checks, consume hosted QA credentials, or deploy anything.
+on:
+  push:
+    branches:
+      - migration/gitlab-cloudflare-runtime-candidate
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact requested commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify checkout
+        run: test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install exact locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Execute isolated in-memory proofs (no shared services)
+        env:
+          npm_config_offline: 'true'
+          npm_config_audit: 'false'
+        run: npm run verify:cloudflare-local

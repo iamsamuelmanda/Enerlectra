@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import express, { type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -21,11 +23,11 @@ export type MarketDemandIngressOptions = {
  * full path is POST /api/integrations/resend/market-demand. Closed (404) unless
  * MARKET_DEMAND_INBOUND_ENABLED=true with its own Resend key, webhook secret and reply domain.
  */
-export function createMarketDemandIngressRouter(serviceDb: SupabaseClient | null, options: MarketDemandIngressOptions = {}) {
+export function createMarketDemandIngressRouter(serviceDb: SupabaseClient | null, options: MarketDemandIngressOptions = {}, rateNamespace?:CounterNamespace) {
   const router = express.Router();
   const env = options.env ?? process.env;
   const log = options.log ?? (() => undefined);
-  const limiter = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'INTEGRATION_RATE_LIMITED' } });
+  const limiter = routeLimiter(rateNamespace,'market-demand-ingress',{ windowMs: 60_000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'INTEGRATION_RATE_LIMITED' } });
 
   router.post(MARKET_DEMAND_WEBHOOK_PATH, limiter, async (req: Request, res: Response) => {
     const config = demandConfig(env);

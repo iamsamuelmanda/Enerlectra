@@ -1,6 +1,7 @@
 import {googleSheetsEnabled,sheetsSelection} from './googleSheetsRange.js';
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { claimGmailSync, finishGmailSync, gmailDurableScheduleEnabled, type GmailSyncLease } from './gmailDurableSchedule.js';
 import { GOOGLE_SIGN_IN_AGAIN_CODES } from './googleSignIn.js';
 import { decryptConnectorCredentials, encryptConnectorCredentials } from './integrationCredentialVault.js';
 import { processPendingIntegrationIdentityJobs } from './integrationIdentityResolutionWorker.js';
@@ -20,7 +21,7 @@ function safeCode(error: unknown): string {
 function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
-function asIso(value?: string): string | null {
+function asIso(value?: string | null): string | null {
   return value && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : null;
 }
 function delay(ms: number): Promise<void> {
@@ -46,7 +47,7 @@ async function readPageWithRetry(adapter: ConnectorAdapter, input: {
 async function persistPage(db: SupabaseClient, input: {
   organizationId: string; connectionId: string; runId: string; resource: ConnectorResource;
   records: NormalizedConnectorRecord[]; rawRecords: Record<string, unknown>[];
-  adapterKey: string; adapterVersion: string; nextCursor: string | null; watermark: string | null;
+  adapterKey: string; adapterVersion: string; nextCursor: string | null; watermark: string | null; gmailLease?: GmailSyncLease; credentialCiphertext?: string | null;
 }) {
   const payload = input.records.map((record, index) => ({
     externalRecordId: record.externalRecordId,
@@ -62,6 +63,12 @@ async function persistPage(db: SupabaseClient, input: {
     adapterVersion: input.adapterVersion,
     transformationVersion: record.transformationVersion,
   }));
+  if(input.gmailLease) {
+    if(input.resource.key!=='gmail_messages'||!input.credentialCiphertext) throw new Error('GMAIL_SYNC_LEASE_INVALID');
+    const {error}=await db.rpc('persist_gmail_sync_page_fenced',{p_organization_id:input.organizationId,p_connection_id:input.connectionId,p_lease_token:input.gmailLease.lease_token,p_sync_run_id:input.runId,p_credential_hash:createHash('sha256').update(input.credentialCiphertext).digest('hex'),p_records:payload,p_next_cursor:input.nextCursor,p_watermark_at:asIso(input.watermark)});
+    if(error)throw new Error('GMAIL_SYNC_PAGE_FENCE_FAILED');
+    return;
+  }
   const { error } = await db.rpc('persist_integration_sync_page', {
     p_organization_id: input.organizationId,
     p_connection_id: input.connectionId,
@@ -74,7 +81,7 @@ async function persistPage(db: SupabaseClient, input: {
   if (error) throw new Error('INTEGRATION_SYNC_PAGE_PERSIST_FAILED');
 }
 
-type SyncOptions = { pageSize?: number; maxPagesPerResource?: number; resourceKey?: 'google_sheets' | 'gmail_messages'; automatic?: boolean };
+type SyncOptions = { pageSize?: number; maxPagesPerResource?: number; resourceKey?: 'google_sheets' | 'gmail_messages'; automatic?: boolean; gmailLease?: GmailSyncLease };
 
 // Initial and manually triggered Gmail batches use the same cursor. Do not let
 // double-clicks or concurrent requests compete over it within this server process.
@@ -82,6 +89,25 @@ const activeGmailBatches = new WeakMap<SupabaseClient, Set<string>>();
 export async function syncIntegrationConnection(db: SupabaseClient, connectionId: string,
   adapters: SyncAdapterRegistry, options: SyncOptions = {}) {
   if (options.resourceKey !== 'gmail_messages') return syncConnectionOnce(db, connectionId, adapters, options);
+  if (options.gmailLease || gmailDurableScheduleEnabled()) {
+    let lease=options.gmailLease;
+    if(!lease) {
+      const {data,error}=await db.from('integration_connections').select('id,organization_id').eq('id',connectionId).maybeSingle();
+      if(error||!data)throw new Error('INTEGRATION_CONNECTION_NOT_FOUND');
+      lease=(await claimGmailSync(db,{limit:1,connectionId,organizationId:data.organization_id}))[0];
+      if(!lease)throw new Error('GMAIL_SYNC_IN_PROGRESS');
+    }
+    if(lease.connection_id!==connectionId)throw new Error('GMAIL_SYNC_LEASE_INVALID');
+    let active=false;let failed=false;
+    try {
+      const result=await syncConnectionOnce(db,connectionId,adapters,{...options,gmailLease:lease});
+      active=Boolean(result.recordsSeen||result.moreAvailable);return result;
+    } catch(error){failed=true;throw error;}
+    finally {
+      try{await finishGmailSync(db,lease,active);}
+      catch(error){if(!failed)throw error;console.warn('[integrations] durable Gmail lease finish failed');}
+    }
+  }
   const active = activeGmailBatches.get(db) ?? new Set<string>();
   activeGmailBatches.set(db, active);
   if (active.has(connectionId)) throw new Error('GMAIL_SYNC_IN_PROGRESS');
@@ -100,8 +126,10 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
     .eq('id', connectionId).maybeSingle();
   if (connectionError || !connection) throw new Error('INTEGRATION_CONNECTION_NOT_FOUND');
   const row = connection as ConnectionRow;
+  if(options.gmailLease && options.gmailLease.organization_id!==row.organization_id)throw new Error('GMAIL_SYNC_LEASE_INVALID');
+  let expectedCiphertext=row.credential_ciphertext;
   if (row.status !== 'ACTIVE') throw new Error('INTEGRATION_CONNECTION_NOT_ACTIVE');
-  if (options.automatic && (row.provider_key !== 'GOOGLE_WORKSPACE' || row.access_scopes?.read !== true ||
+  if ((options.automatic||options.gmailLease) && (row.provider_key !== 'GOOGLE_WORKSPACE' || row.access_scopes?.read !== true ||
     !Array.isArray(row.configuration?.granted_provider_scopes) || !row.configuration.granted_provider_scopes.includes('https://www.googleapis.com/auth/gmail.readonly')))
     throw new Error('CONNECTOR_READ_SCOPE_NOT_GRANTED');
   if (options.resourceKey === 'google_sheets' && (row.provider_key !== 'GOOGLE_WORKSPACE' || !googleSheetsEnabled(row.organization_id))) throw new Error('GOOGLE_SHEETS_NOT_ENABLED');
@@ -117,10 +145,9 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
   const refuse = async (code: string): Promise<never> => {
     console.warn('[integrations] account could not be opened', { provider: row.provider_key, code });
     if (GOOGLE_SIGN_IN_AGAIN_CODES.has(code)) {
-      const { error } = await db.from('integration_connections')
-        .update({ sync_status: 'ERROR', last_error_code: code, updated_at: new Date().toISOString() })
-        // Someone may have just signed in again; never mark their new permission as ended.
-        .eq('id', row.id).eq('organization_id', row.organization_id).eq('credential_ciphertext', row.credential_ciphertext);
+      let mark=db.from('integration_connections').update({sync_status:'ERROR',last_error_code:code,updated_at:new Date().toISOString()}).eq('id',row.id).eq('organization_id',row.organization_id).eq('credential_ciphertext',options.gmailLease?expectedCiphertext:row.credential_ciphertext);
+      if(options.gmailLease) mark=mark.eq('gmail_sync_lease_token',options.gmailLease.lease_token).gt('gmail_sync_lease_expires_at',new Date().toISOString()).eq('status','ACTIVE');
+      const {error}=await mark;
       if (error) console.warn('[integrations] account status was not saved', { provider: row.provider_key });
     }
     throw new Error(code);
@@ -130,10 +157,12 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
     const refreshed = await adapter.refreshCredentials(credentialRef);
     if (refreshed.status !== 'CONNECTED') return refuse(refreshed.reasonCode || 'CREDENTIAL_REFRESH_FAILED');
     credentialRef = refreshed.credentialRef;
-    const { error: credentialUpdateError } = await db.from('integration_connections')
-      .update({ credential_ciphertext: encryptConnectorCredentials(JSON.parse(credentialRef)), updated_at: new Date().toISOString() })
-      .eq('id', row.id).eq('organization_id', row.organization_id).eq('credential_ciphertext', row.credential_ciphertext);
-    if (credentialUpdateError) throw new Error('CREDENTIAL_REFERENCE_UPDATE_FAILED');
+    const refreshedCiphertext=encryptConnectorCredentials(JSON.parse(credentialRef));
+    let update=db.from('integration_connections').update({credential_ciphertext:refreshedCiphertext,updated_at:new Date().toISOString()}).eq('id',row.id).eq('organization_id',row.organization_id).eq('credential_ciphertext',row.credential_ciphertext);
+    if(options.gmailLease){update=update.eq('gmail_sync_lease_token',options.gmailLease.lease_token).gt('gmail_sync_lease_expires_at',new Date().toISOString()).eq('status','ACTIVE');
+      const {data:changed,error:credentialUpdateError}=await update.select('id').maybeSingle();if(credentialUpdateError||!changed)throw new Error('CREDENTIAL_REFERENCE_UPDATE_FAILED');}
+    else {const {error:credentialUpdateError}=await update;if(credentialUpdateError)throw new Error('CREDENTIAL_REFERENCE_UPDATE_FAILED');}
+    expectedCiphertext=refreshedCiphertext;
     health = await adapter.healthCheck(credentialRef);
   }
   if (health.status === 'ERROR' || health.status === 'DEGRADED') return refuse(health.code);
@@ -176,7 +205,7 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
           resource, records: normalized,
           rawRecords: page.records as Array<Record<string, unknown>>,
           adapterKey: adapter.key, adapterVersion: adapter.version,
-          nextCursor: page.nextCursor, watermark: page.watermark,
+          nextCursor: page.nextCursor, watermark: page.watermark, gmailLease:options.gmailLease,credentialCiphertext:expectedCiphertext,
         });
         seen += page.records.length; pages += 1; resourcePages += 1;
         if (!page.hasMore) break;
@@ -214,9 +243,11 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
         .eq('status','ACTIVE').select('id').maybeSingle();
       if (mark.error || !mark.data) throw new Error('GOOGLE_SHEETS_RANGE_CHANGED');
     }
-    if (!sheetsOnly) await db.from('integration_connections').update({
-      sync_status: identityResolution.failed > 0 ? 'DEGRADED' : 'HEALTHY', last_sync_at: new Date().toISOString(), last_error_code: identityResolution.failed > 0 ? 'IDENTITY_RESOLUTION_PENDING' : null, updated_at: new Date().toISOString(),
-    }).eq('id', row.id).eq('organization_id', row.organization_id);
+    if (!sheetsOnly) {
+      let mark=db.from('integration_connections').update({sync_status:identityResolution.failed>0?'DEGRADED':'HEALTHY',last_sync_at:new Date().toISOString(),last_error_code:identityResolution.failed>0?'IDENTITY_RESOLUTION_PENDING':null,updated_at:new Date().toISOString()}).eq('id',row.id).eq('organization_id',row.organization_id);
+      if(options.gmailLease)mark=mark.eq('gmail_sync_lease_token',options.gmailLease.lease_token).gt('gmail_sync_lease_expires_at',new Date().toISOString()).eq('status','ACTIVE').eq('credential_ciphertext',expectedCiphertext);
+      await mark;
+    }
     return { runId: run.id, recordsSeen: seen, pages, status: syncStatus as 'SUCCEEDED' | 'PARTIAL', ...(moreAvailable ? { moreAvailable: true as const } : {}), ...('disabled' in identityResolution && identityResolution.disabled ? {} : { identityResolution }) };
   } catch (error) {
     const code = safeCode(error);
@@ -224,10 +255,10 @@ async function syncConnectionOnce(db: SupabaseClient, connectionId: string,
       status: 'FAILED', error_code: code, retry_at: new Date(Date.now() + 60_000).toISOString(),
       completed_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     }).eq('id', run.id).eq('organization_id', row.organization_id);
-    if (!sheetsOnly) await db.from('integration_connections').update({
-      sync_status: code.includes('CREDENTIAL') || code.includes('SCOPE') ? 'ERROR' : 'DEGRADED',
-      last_error_code: code, updated_at: new Date().toISOString(),
-    }).eq('id', row.id).eq('organization_id', row.organization_id);
+    if(!sheetsOnly){let mark=db.from('integration_connections').update({sync_status:code.includes('CREDENTIAL')||code.includes('SCOPE')?'ERROR':'DEGRADED',last_error_code:code,updated_at:new Date().toISOString()}).eq('id',row.id).eq('organization_id',row.organization_id);
+      if(options.gmailLease)mark=mark.eq('gmail_sync_lease_token',options.gmailLease.lease_token).gt('gmail_sync_lease_expires_at',new Date().toISOString()).eq('status','ACTIVE').eq('credential_ciphertext',expectedCiphertext);
+      await mark;
+    }
     throw error;
   }
 }

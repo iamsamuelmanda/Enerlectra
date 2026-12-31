@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import {createHash} from 'node:crypto';
 import {Router,type Response} from 'express';
 import {rateLimit} from 'express-rate-limit';
@@ -5,11 +7,11 @@ import type {SupabaseClient} from '@supabase/supabase-js';
 
 // A token is taken only in a JSON body, never the path or query string.
 // Return a generic response for expired, unknown, revoked and changed links.
-export function createPublicQuoteReviewRouter(db:SupabaseClient):Router{
+export function createPublicQuoteReviewRouter(db:SupabaseClient, rateNamespace?:CounterNamespace):Router{
  const router=Router();
  const unavailable=(res:Response)=>res.status(404).json({error:'This quote link is no longer available. Ask the business for a new link.'});
  router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store').set('Referrer-Policy','no-referrer').set('X-Robots-Tag','noindex, nofollow, noarchive');next();});
- router.use(rateLimit({windowMs:60_000,limit:30,standardHeaders:'draft-7',legacyHeaders:false,
+ router.use(routeLimiter(rateNamespace,'quote-review',{windowMs:60_000,limit:30,standardHeaders:'draft-7',legacyHeaders:false,
   message:{error:'Too many attempts. Wait a minute, then try again.'}}));
  for(const route of ['resolve','decide'] as const){
   router.post('/'+route,async(req,res)=>{

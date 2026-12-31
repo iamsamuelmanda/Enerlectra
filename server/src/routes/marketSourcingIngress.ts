@@ -1,3 +1,5 @@
+import {routeLimiter} from '../services/ratePolicies.js';
+import type {CounterNamespace} from '../services/durableRateStore.js';
 import express, { type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -21,11 +23,11 @@ export type MarketSourcingIngressOptions = {
  * Closed (404) unless MARKET_SOURCING_INBOUND_ENABLED=true and the sourcing Resend settings exist,
  * so it does nothing until someone points a Resend webhook at it and switches it on.
  */
-export function createMarketSourcingIngressRouter(serviceDb: SupabaseClient | null, options: MarketSourcingIngressOptions = {}) {
+export function createMarketSourcingIngressRouter(serviceDb: SupabaseClient | null, options: MarketSourcingIngressOptions = {}, rateNamespace?:CounterNamespace) {
   const router = express.Router();
   const env = options.env ?? process.env;
   const log = options.log ?? (() => undefined);
-  const limiter = rateLimit({
+  const limiter = routeLimiter(rateNamespace,'market-source-ingress',{
     windowMs: 60_000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false,
     message: { error: 'INTEGRATION_RATE_LIMITED' },
   });
