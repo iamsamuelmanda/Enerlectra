@@ -18,6 +18,20 @@ DigiTax is the certified system. Enerlectra sends it the invoice a business alre
 - **Stock.** ZRA's count follows our stock: received goods go up, losses go down, a sale counts once whether or not it was handed over. An invoice for more than is held is not sent.
 - **Credit notes are off.** ZRA's test system refused all 14 we tried. On one and the same sale it accepted a debit note and refused a credit note with the same item, amount and VAT, so the sale and the item are not the cause. Until one is accepted, an invoice registered for real cannot be voided or credited in Enerlectra. Test registrations lock nothing.
 
+## Supplier bills and imports
+
+A supplier's tax invoice reaches ZRA with our TPIN on it, and so does an import entry. They appear in Stock, under **Buying from suppliers**, and on Home for people who can buy.
+
+- **A person answers each one.** Accept it for the goods that arrived, or refuse it with a reason. Nothing is accepted automatically. Suggested orders and products are only suggestions.
+- **Only what arrived counts.** An accepted quantity cannot be more than was received on that order and is not on another bill. Being billed for more than arrived is said plainly.
+- **Stock is never counted twice.** DigiTax adds accepted goods to its own count and skips a line it already linked. After that, its count is matched to our shelf. If the hourly count already reported the goods as an adjustment, that adjustment is taken back.
+- **Done means read back.** An answer shows as accepted or refused only after DigiTax's own record says so. A lost reply is checked before anything is repeated.
+- Bills more than 30 days older than the connection, and ones already answered on DigiTax's site, are left alone.
+
+**Not proven:** DigiTax's test business has no supplier bills or imports, and selling to our own TPIN did not make one appear. Reading its real purchase list works. Accepting, refusing and linking follow its documentation and were tested only against a copy of it. Ask DigiTax for a test bill and a test import before using this for real.
+
+**Not built:** reporting purchases from suppliers who are not on Smart Invoice. The test system accepts them, but it also accepted the same supplier invoice number twice, so sending them safely needs its own duplicate check.
+
 ## VAT by date
 
 - **The invoice's day in Zambia decides its rate.** Rates live in `vat_changes` (migration 299), not in code or on a screen.
@@ -41,7 +55,7 @@ The first two list invoices already issued under the old rule since the start da
 
 ## Switches
 
-All off by default. Apply migrations 298 and 299 first.
+All off by default. Apply migrations 298, 299 and 300 first.
 
 | Setting | Effect |
 |---|---|

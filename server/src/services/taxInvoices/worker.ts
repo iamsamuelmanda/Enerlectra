@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { startAdaptivePoller } from '../adaptivePoller.js';
 import { decryptConnectorCredentials } from '../integrationCredentialVault.js';
 import { onWorkSignal } from '../workSignal.js';
+import { readNewBills, settleBills } from './bills.js';
 import { digitax, TaxError, type NewItem, type NewSale, type ProviderSale, type TaxProvider } from './digitax.js';
 import { liveTaxInvoicesAllowed, taxInvoicesEnabled, TAX_WAKE } from './index.js';
 import { inclusiveLine, saleFor, type PlannedGroup, type TaxDetails } from './plan.js';
@@ -227,6 +228,13 @@ async function runConnection(db: SupabaseClient, claim: Claim, options: TaxWorke
     // While one invoice's fate is unknown its goods may or may not be counted, so nothing else is counted or sent.
     const unknown = must(await db.from('tax_invoices').select('id').eq('organization_id', org).eq('connection_id', connection).eq('status', 'SENDING').is('provider_sale_id', null).limit(1))!.length > 0;
     if (!unknown) {
+      await settleBills({ db, org, connection, api, now }, { allowedToWrite, more: () => Date.now() - started <= RUN_MS,
+        item: async (details, name, price) => { const made = await providerItem({ details, name, quantity: 1, cents: Math.max(1, Math.round(price * 100)) }); return { providerId: made.row.provider_item_id!, pending: made.pending }; },
+        match: async products => {
+          const counts = await targets(null);
+          const items = must(await db.from('tax_provider_items').select(ITEM + ',details:tax_item_details!inner(product_id)').eq('organization_id', org).eq('connection_id', connection).is('retired_at', null).in('details.product_id', products)) as unknown as Array<ProviderItemRow & { details: { product_id: string } }>;
+          for (const item of items) await matchStock(item, counts.get(item.details.product_id)!);
+        } });
       for (const row of open.filter(entry => entry.status === 'WAITING')) { 
         if (Date.now() - started > RUN_MS) break;
         try { await send(row); }
@@ -234,10 +242,13 @@ async function runConnection(db: SupabaseClient, claim: Claim, options: TaxWorke
       }
       if (!claim.stock_checked_at || now().getTime() - Date.parse(claim.stock_checked_at) >= STOCK_EVERY_MS) stockDone = await matchAllStock();
     }
+    await readNewBills({ db, org, connection, api, now });
   } catch (error) {
     if (!(error instanceof TaxError)) { options.onError?.(error); problem = new TaxError('TAX_UNAVAILABLE'); } else problem = error;
   }
   const next = must(await db.from('tax_invoices').select('next_check_at').eq('organization_id', org).eq('connection_id', connection).in('status', ['WAITING', 'SENDING']).order('next_check_at').limit(1)) as Array<{ next_check_at: string }>;
+  const bills = must(await db.from('tax_supplier_bills').select('next_check_at').eq('organization_id', org).eq('connection_id', connection).in('status', ['ACCEPTING', 'REJECTING']).order('next_check_at').limit(1)) as Array<{ next_check_at: string }>;
+  next.push(...bills); next.sort((a, b) => Date.parse(a.next_check_at) - Date.parse(b.next_check_at));
   const wait = problem ? problem.retryAfterMs ?? Math.min(30_000 * 2 ** Math.min(claim.failure_count, 6), 30 * 60_000)
     : next.length ? Math.max(1_000, Date.parse(next[0].next_check_at) - now().getTime()) : STOCK_EVERY_MS;
   const ended = problem?.code === 'TAX_KEY_REFUSED' || problem?.code === 'TAX_LIVE_OFF';

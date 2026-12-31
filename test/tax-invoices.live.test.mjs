@@ -66,7 +66,18 @@ async function shop(name, box = digitaxSandbox()) {
     return (await provider(key).item(item.provider_item_id)).stock;
   };
   const deliver = (invoiceId, lineNumber, quantity) => call(owner, '/sales/invoices/' + invoiceId + '/deliveries', 'POST', { id: id(), locationId: store.id, lines: [{ lineNumber, quantity }] });
-  return { ...j, db, box, faults, tax, turn, until, status, product, receive, customer, invoice, goods, work, send, row, theirCount, deliver, key, errors, provider, store,
+  // Bills are read once an hour. This asks for them now.
+  const look = async (turns = 1) => { for (let n = 0; n < turns; n++) { await ok(admin.from('tax_connection_runs').update({ bills_checked_at: null }).eq('organization_id', org)); await ok(admin.from('tax_supplier_bills').update({ next_check_at: new Date(0).toISOString() }).eq('organization_id', org)); await turn(); } };
+  const bills = async who => (await tax('/bills', 'GET', undefined, 200, who)).bills, billOf = async theirs => (await bills()).find(bill => bill.number === String(theirs.supplier_invoice_number ?? theirs.declaration_number + ' / 1'));
+  const productDetails = (made, extra = {}) => tax('/products/' + made.id, 'PUT', { classCode: '32111701', vat: 'A', unit: 'U', origin: 'CN', ...extra });
+  const order = async (lines, received = lines.map(line => line[1])) => {
+    const supplier = (await call(owner, '/resources/parties', 'POST', { partyKind: 'ORGANIZATION', displayName: 'Sun Traders Ltd' })).party;
+    const po = id(); await call(owner, '/stock/purchase-orders', 'POST', { id: po, supplierId: supplier.id, currency: 'ZMW', lines: lines.map(([made, quantity]) => ({ productId: made.id, quantity, unitCost: 100 })) }); await call(owner, '/stock/purchase-orders/' + po + '/status', 'POST', { status: 'ORDERED' });
+    const take = async quantities => call(owner, '/stock/purchase-orders/' + po + '/receipts', 'POST', { id: id(), locationId: store.id, lines: quantities.map((quantity, at) => ({ lineNumber: at + 1, quantity })).filter(line => line.quantity) });
+    if (received.some(Boolean)) await take(received); return { id: po, receive: take };
+  };
+  const answer = (bill, matches, orderId, expected = 202, who) => tax('/bills/' + bill.id + '/accept', 'POST', { ...(orderId ? { orderId } : {}), matches: matches.map(([line, made, quantity]) => ({ lineId: bill.lines[line].id, productId: made.id, quantity })) }, expected, who);
+  return { ...j, look, bills, billOf, productDetails, order, answer, db, box, faults, tax, turn, until, status, product, receive, customer, invoice, goods, work, send, row, theirCount, deliver, key, errors, provider, store,
     number, connect: async (body = { apiKey: key }, expected = 200) => { const done = await tax('/connection', 'POST', body, expected); connected = done.connectionId ?? connected; return done; },
     async finish() { await new Promise(resolve => server.close(resolve)); await ok(admin.from('integration_connections').update({ status: 'REVOKED' }).eq('organization_id', org)); await j.finish(); } };
 }
@@ -247,4 +258,62 @@ if (!real) test('changed details, VAT types, permissions and other businesses', 
     assert.equal((await s.row(stopped.id)).connection_id, connection);
     assert.deepEqual([...s.errors, ...other.errors], []);
   } finally { await Promise.all([s.finish(), other.finish()]); }
+});
+
+if (!real) test('supplier bills and imports are checked against what arrived, answered once, and stock stays right', { skip }, async () => {
+  const s = await shop('Supplier bills'), other = await shop('Bills neighbour'), { box } = s;
+  try {
+    const old = box.bill([['Panel', 1, 116]], { purchase_date: '20200101' }); box.bill([['Panel', 1, 116]], { purchase_status_code: '02' });
+    await s.connect(); await other.connect(); const panel = await s.product('PANEL', 0), lamp = await s.product('LAMP', 0);
+    await s.look(); assert.deepEqual(await s.bills(), [], 'old bills and ones already answered are left alone'); assert.equal(old.purchase_status_code, '01');
+
+    // Ordered ten, eight came, billed for ten plus delivery.
+    const order = await s.order([[panel, 10]], [8]), first = box.bill([['Solar panel 550W', 10, 1160], ['Delivery', 1, 50, 0]]);
+    await s.look(); let bill = await s.billOf(first); assert.equal(bill.status, 'NEW'); assert.equal(bill.supplier, 'Sun Traders Limited'); assert.equal(bill.total, 1210); assert.deepEqual(bill.likelyOrders, [order.id], 'Ltd and Limited are the same supplier');
+    await s.sees('Supplier bill ' + bill.number + ' is waiting for your answer'); assert.equal(first.purchase_status_code, '01', 'nothing is answered by itself');
+    assert.equal((await s.answer(bill, [[0, panel, 8]], order.id, 422)).code, 'SUPPLIER_BILL_DETAILS_NEEDED'); await s.productDetails(panel);
+    assert.equal((await s.answer(bill, [[0, panel, 10]], order.id, 409)).code, 'SUPPLIER_BILL_NOT_RECEIVED');
+    await Promise.all([s.answer(bill, [[0, panel, 8]], order.id), s.answer(bill, [[0, panel, 8]], order.id)]);
+    assert.equal((await s.billOf(first)).status, 'ACCEPTING', 'not done until it is read back'); await s.look(3);
+    bill = await s.billOf(first); assert.equal(bill.status, 'ACCEPTED'); assert.equal(first.purchase_status_code, '02'); assert.equal(first.item_list[0].approved_quantity, 8); assert.equal(first.item_list[1].item_id, ''); assert.equal(await s.theirCount(panel), 8);
+    await s.silent('Supplier bill ' + bill.number);
+
+    // The rest arrives and the hourly count sees it first. Its own bill must not add it again.
+    await order.receive([2]); await s.ok(s.admin.from('tax_connection_runs').update({ stock_checked_at: null }).eq('organization_id', s.org)); const second = box.bill([['Solar panel 550W', 2, 232]]); await s.look(); assert.equal(await s.theirCount(panel), 10);
+    bill = await s.billOf(second); assert.equal(bill.lines[0].before, panel.id, 'the same supplier and wording is remembered');
+    assert.equal((await s.answer(bill, [[0, panel, 3]], order.id, 409)).code, 'SUPPLIER_BILL_NOT_RECEIVED', 'goods on another bill are not counted again'); await s.answer(bill, [[0, panel, 2]], order.id); await s.look(2);
+    assert.equal((await s.billOf(second)).status, 'ACCEPTED'); assert.equal(await s.theirCount(panel), 10);
+    const sale = await s.invoice([{ productId: panel.id, description: 'Panel', quantity: 10, unitPrice: 150, taxRate: 16 }]); await s.send(sale.id); await s.until(sale.id, 'REGISTERED'); assert.equal(await s.theirCount(panel), 0);
+
+    // Replies lost at both steps: answered once, counted once.
+    await s.productDetails(lamp); const lamps = await s.order([[lamp, 5]]), third = box.bill([['Lamp', 5, 580]]); await s.look(); bill = await s.billOf(third); await s.answer(bill, [[0, lamp, 5]], lamps.id);
+    box.faults.push({ method: 'PUT', path: '/purchases/' + third.id + '/review', kind: 'REPLY_LOST' }, { method: 'PUT', path: '/purchases/' + third.id + '/link-items', kind: 'REPLY_LOST' });
+    await s.look(5); assert.equal((await s.billOf(third)).status, 'ACCEPTED'); assert.equal(await s.theirCount(lamp), 5);
+    assert.equal(box.calls.filter(call => call.path === '/purchases/' + third.id + '/link-items').length, 1);
+
+    // Not ours. A reason is needed, and it cannot be turned round afterwards.
+    const wrong = box.bill([['Generator', 1, 9000]], { supplier: 'Nobody We Know' }); await s.look(); bill = await s.billOf(wrong);
+    await s.tax('/bills/' + bill.id + '/refuse', 'POST', { reason: ' ' }, 422); await s.tax('/bills/' + bill.id + '/refuse', 'POST', { reason: 'We never ordered this' }, 202); await s.look(2);
+    assert.equal((await s.billOf(wrong)).status, 'REJECTED'); assert.equal(wrong.purchase_status_code, '04'); assert.equal(wrong.said, 'We never ordered this'); assert.equal((await s.answer(bill, [], undefined, 409)).code, 'SUPPLIER_BILL_DECIDED');
+
+    // Cancelled by the supplier before our answer got there; answered on DigiTax's own site; a credit note that moves no stock.
+    const gone = box.bill([['Lamp', 1, 116]]), there = box.bill([['Lamp', 1, 116]]), credit = box.bill([['Lamp', 1, 116]], { receipt_type_code: 'R' }); await s.look();
+    await s.answer(await s.billOf(gone), [[0, lamp, 1]]); gone.purchase_status_code = '04'; there.purchase_status_code = '02'; bill = await s.billOf(credit); assert.equal(bill.note, 'CREDIT'); await s.answer(bill, [[0, lamp, 1]], undefined, 422); await s.answer(bill, []); await s.look(2);
+    bill = await s.billOf(gone); assert.equal(bill.status, 'NEEDS_ATTENTION'); assert.match(bill.problem, /cancelled this bill/); await s.sees('needs another look'); assert.equal(await s.billOf(there), undefined); assert.equal((await s.billOf(credit)).status, 'ACCEPTED'); assert.equal(await s.theirCount(lamp), 5);
+
+    // One bill the provider keeps failing on never holds up the next one or a tax invoice.
+    const stuck = box.bill([['Lamp', 1, 116]]), fine = box.bill([['Lamp', 1, 116]]); await s.look(); await s.answer(await s.billOf(stuck), [[0, lamp, 1]]); await s.answer(await s.billOf(fine), [[0, lamp, 1]]);
+    box.faults.push({ method: 'GET', path: '/purchases/' + stuck.id, kind: 'STATUS', status: 500 }); await s.look(); assert.equal((await s.billOf(stuck)).status, 'ACCEPTING'); assert.equal((await s.billOf(fine)).status, 'ACCEPTED'); await s.look(); assert.equal((await s.billOf(stuck)).status, 'ACCEPTED'); assert.equal(await s.theirCount(lamp), 5, 'whatever a bill says, the count is the shelf');
+
+    // Goods we brought in ourselves.
+    const entry = box.entry('LED LAMP 10W', 20); await s.receive(lamp, 20); await s.look(); bill = await s.billOf(entry); assert.equal(bill.kind, 'IMPORT'); assert.equal(bill.currency, 'USD'); assert.equal(bill.lines[0].origin, 'CN'); await s.answer(bill, [[0, lamp, 20]]); await s.look(2);
+    assert.equal((await s.billOf(entry)).status, 'ACCEPTED'); assert.equal(entry.import_item_status_code, '3'); assert.equal(entry.approved_quantity, 20); assert.equal(await s.theirCount(lamp), 25);
+
+    // Another business sees none of it and can answer none of it, and neither can someone who may not buy.
+    const last = box.bill([['Lamp', 1, 116]]); await s.look(); bill = await s.billOf(last); assert.equal((await other.bills()).length, 0); await other.tax('/bills/' + bill.id + '/accept', 'POST', { matches: [] }, 404); await other.tax('/products/' + lamp.id, 'PUT', { classCode: '32111701', vat: 'A', unit: 'U', origin: 'CN' }, 404);
+    await s.tax('/bills', 'GET', undefined, 403, other.owner); const denied = await s.admin.rpc('decide_supplier_bill', { p_organization_id: s.org, p_actor_id: other.ownerActor, p_bill_id: bill.id, p_accept: true }); assert.match(denied.error.message, /PURCHASING_AUTHORITY_REQUIRED/);
+    // The key turns into a real one: nothing is answered.
+    await s.answer(bill, [[0, lamp, 1]]); box.test = false; await s.look(2); assert.equal(last.purchase_status_code, '01'); assert.equal((await s.billOf(last)).status, 'ACCEPTING');
+    assert.deepEqual(s.errors, []);
+  } finally { await s.finish(); await other.finish(); }
 });

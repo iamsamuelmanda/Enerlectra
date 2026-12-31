@@ -2,11 +2,12 @@
  * DigiTax's test system in memory. Every rule here was seen on the real one on 31 December 2026:
  * numbers are used once, goods come off its count the moment a sale is accepted, items need a moment to reach ZRA,
  * a class can never be changed, and the same item cannot be on two lines. `faults` makes the network misbehave.
+ * Its test business receives no supplier bills or imports, so those follow its documentation and have not been seen.
  */
 export function digitaxSandbox({ test = true, account = 'zrabranch_ci' } = {}) {
-  const items = new Map(), sales = [], faults = [], calls = [];
+  const items = new Map(), purchases = [], imports = [], suppliers = new Map(), sales = [], faults = [], calls = [];
   let n = 0, clock = () => new Date();
-  const state = { items, sales, faults, calls, key: 'ci-digitax-test-key', test, account, zra: 'COMPLETED', setClock: next => { clock = next; } };
+  const state = { items, purchases, imports, suppliers, sales, faults, calls, key: 'ci-digitax-test-key', test, account, zra: 'COMPLETED', setClock: next => { clock = next; } };
   const vatRate = { A: 16, C3: 0, D: 0 }, round = value => Math.round(value * 10_000) / 10_000;
   const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const no = (code, message, metadata) => reply(code, { message, code: String(code), metadata });
@@ -35,6 +36,21 @@ export function digitaxSandbox({ test = true, account = 'zrabranch_ci' } = {}) {
       const item = items.get(body.item_id); if (!item) return no(404, 'item not found');
       item.stock_quantity = Math.round((item.stock_quantity + (body.action === 'ADD' ? 1 : -1) * body.quantity) * 1000) / 1000;
       return reply(200, { id: item.id, stock_quantity: item.stock_quantity });
+    }
+    const supplier = /^\/suppliers\/(.+)$/.exec(path)?.[1]; if (supplier) return suppliers.has(supplier) ? reply(200, suppliers.get(supplier)) : no(404, 'supplier not found');
+    const [, list, billId, act] = /^\/(purchases|imports)(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(path) ?? [];
+    if (list) {
+      const rows = list === 'purchases' ? purchases : imports; if (!billId) return page(rows, url);
+      const bill = rows.find(row => row.id === billId), key = list === 'purchases' ? 'purchase_status_code' : 'import_item_status_code', codes = list === 'purchases' ? ['01', '02', '04'] : ['2', '3', '4'];
+      if (!bill || (!act && list === 'imports')) return no(404, 'not found'); if (!act) return reply(200, bill);
+      if (act === 'review') { if (bill[key] !== codes[0]) return no(409, list.slice(0, -1) + ' already reviewed'); bill[key] = body.reject ? codes[2] : codes[1]; bill.said = body.comment ?? body.remarks; return reply(200, bill); }
+      if (bill[key] !== codes[1]) return no(412, 'not approved');
+      const links = act === 'link' ? [{ line: bill, ...body }] : body.items.map(link => ({ line: bill.item_list.find(line => line.id === link.purchase_item_id), ...link }));
+      for (const { line, item_id, quantity = 0 } of links) {
+        const item = items.get(item_id); if (item?.status !== 'COMPLETED') return no(412, 'item has not synced to ZRA');
+        if (line.item_id) continue; line.item_id = item_id; line.approved_quantity = quantity; item.stock_quantity = Math.round((item.stock_quantity + quantity) * 1000) / 1000;
+      }
+      return reply(200, bill);
     }
     if (path === '/sales' && method === 'GET') return page(sales, url);
     if (path === '/sales') {
@@ -72,5 +88,13 @@ export function digitaxSandbox({ test = true, account = 'zrabranch_ci' } = {}) {
     if (fault?.kind === 'REPLY_LOST') throw new TypeError('terminated');
     return result;
   };
+  /** A supplier registers a sale to us with ZRA, or customs records goods we brought in. */
+  state.bill = (lines, extra = {}) => {
+    const { supplier = 'Sun Traders Limited', ...rest } = extra; suppliers.set('supplier_' + supplier.length, { id: 'supplier_' + supplier.length, supplier_name: supplier, supplier_tpin: '1000000009' });
+    const bill = { id: 'purchase_' + ++n, receipt_type_code: 'P', purchase_date: clock().toISOString().slice(0, 10).replaceAll('-', ''), supplier_id: 'supplier_' + supplier.length, supplier_invoice_number: n, status: 'COMPLETED', purchase_status_code: '01',
+      item_list: lines.map(([name, quantity, total, tax = Math.round(total * 1600 / 116) / 100]) => ({ id: 'purchaseitem_' + ++n, item_name: name, quantity, unit_price: total / quantity, total_amount: total, vat_tax_amount: tax, item_class_code: '32111701', item_id: '' })), ...rest };
+    purchases.push(bill); return bill;
+  };
+  state.entry = (name, quantity, extra = {}) => { const entry = { id: 'import_' + ++n, declaration_date: clock().toISOString(), declaration_number: 'C' + n, item_sequence: 1, item_name: name, origin_nation_code: 'CN', quantity, quantity_unit_code: 'U', supplier_name: 'Shenzhen Solar Co', invoice_foreign_currency_amount: quantity * 40, invoice_foreign_currency_code: 'USD', import_item_status_code: '2', item_id: '', ...extra }; imports.push(entry); return entry; };
   return state;
 }

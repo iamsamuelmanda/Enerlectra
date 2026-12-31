@@ -37,7 +37,9 @@ export function TaxReceiptBlock({ receipt, sellerTpin, currency }: { receipt: Ta
   </section>;
 }
 
-function LineDetails({ line, view, invoiceId, onSaved }: { line: TaxLine; view: TaxInvoiceView; invoiceId: string; onSaved: (view: TaxInvoiceView) => void }) {
+type LineChoices = Pick<TaxInvoiceView, 'canSend' | 'vatChoices' | 'unitChoices'>;
+/** What ZRA needs to know about one product or kind of work. Asked once, from a sale or from a supplier's bill. */
+export function LineDetails({ line, view, save: send }: { line: TaxLine; view: LineChoices; save: (details: { classCode: string; vat: string; unit?: string; origin?: string }) => Promise<void> }) {
   const [open, setOpen] = useState(false), [query, setQuery] = useState(line.description), [types, setTypes] = useState<Array<{ code: string; name: string }> | null>(null);
   const [kind, setKind] = useState(line.classCode ? { code: line.classCode, name: line.className ?? line.classCode } : null);
   const [vat, setVat] = useState(line.vat ?? ''), [unit, setUnit] = useState(line.unit ?? ''), [origin, setOrigin] = useState(line.origin ?? ''), [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
@@ -50,14 +52,14 @@ function LineDetails({ line, view, invoiceId, onSaved }: { line: TaxLine; view: 
   const save = async (event: FormEvent) => {
     event.preventDefault(); if (!kind) return;
     setBusy(true); setProblem('');
-    try { onSaved(await saveTaxLine(invoiceId, line.lineNumber, { classCode: kind.code, vat, ...(line.goods ? { unit, origin } : {}) })); setOpen(false); }
+    try { await send({ classCode: kind.code, vat, ...(line.goods ? { unit, origin } : {}) }); setOpen(false); }
     catch (error) { setProblem(said(error)); }
     finally { setBusy(false); }
   };
   const unitName = view.unitChoices.find(choice => choice.code === line.unit)?.label, vatName = view.vatChoices.find(choice => choice.code === line.vat)?.label;
   return <li className="tax-line" aria-label={line.description}>
     <b>{line.description}</b>
-    <p className="muted">{line.problem ?? (line.ready ? [line.className, vatName, line.goods ? unitName : null, line.goods && line.origin ? 'Made in ' + countryName(line.origin) : null].filter(Boolean).join(' · ') : 'Needs details for ZRA. You are asked once; the next invoice remembers.')}</p>
+    <p className="muted">{line.problem ?? (line.ready ? [line.className, vatName, line.goods ? unitName : null, line.goods && line.origin ? 'Made in ' + countryName(line.origin) : null].filter(Boolean).join(' · ') : 'Needs details for ZRA. You are asked once, then it is remembered.')}</p>
     {!open && line.fixable && view.canSend && <div className="connection-actions"><button type="button" className={'button ' + (line.ready ? 'button-light' : 'button-dark')} onClick={() => setOpen(true)}>{line.ready ? 'Change' : 'Add details'}</button></div>}
     {open && <form className="form-stack" onSubmit={event => void save(event)}>
       {kind ? <div><span className="field-label">What it is</span><p>{kind.name}</p><button type="button" className="button button-light" onClick={() => { setKind(null); setTypes(null); }}>Choose another</button></div>
@@ -124,7 +126,7 @@ export default function InvoiceTax({ invoiceId, voided, open, onView }: { invoic
     {view.problem && <p role="alert">{view.problem}</p>}
     {connection.needsKey && <><p role="alert">{connection.problem}</p>{view.canConnect && <div className="connection-actions"><Link className="button button-dark" to={settings}>Fix DigiTax</Link></div>}</>}
     {view.blocked ? <p className="muted">{view.blocked}</p> : <>
-      <ul className="tax-lines">{view.lines.map(line => <LineDetails key={line.lineNumber + ':' + line.classCode + line.vat + line.unit + line.origin} line={line} view={view} invoiceId={invoiceId} onSaved={take}/>)}</ul>
+      <ul className="tax-lines">{view.lines.map(line => <LineDetails key={line.lineNumber + ':' + line.classCode + line.vat + line.unit + line.origin} line={line} view={view} save={async details => take(await saveTaxLine(invoiceId, line.lineNumber, details))}/>)}</ul>
       {view.canSend && <form className="form-stack" onSubmit={event => void send(event)}>
         <label className="field-wrap"><span className="field-label">{view.customer.name}’s TPIN (businesses need it to claim VAT)</span><input className="field" inputMode="numeric" pattern="\d{10}" title="A TPIN has 10 digits" value={typedTpin} disabled={!view.customer.canEdit} onChange={event => setTpin(event.target.value.replace(/\D/g, '').slice(0, 10))}/>
           <small className="muted">{view.customer.canEdit ? 'Leave it empty for a customer without one. It is kept with the customer.' : 'Someone who can edit customers can add it.'}</small></label>
