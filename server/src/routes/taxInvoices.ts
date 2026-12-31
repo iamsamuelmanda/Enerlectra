@@ -8,8 +8,9 @@ import { signalWork } from '../services/workSignal.js';
 import { itemClass, searchItemClasses } from '../services/taxInvoices/classes.js';
 import { digitax, TaxError, type TaxProvider } from '../services/taxInvoices/digitax.js';
 import { liveTaxInvoicesAllowed, taxInvoicesEnabled, TAX_PROVIDER, TAX_WAKE } from '../services/taxInvoices/index.js';
-import { descriptionKey, MOST_DAYS_OLD, unitFor, UNIT_CHOICES, VAT_CHOICES } from '../services/taxInvoices/plan.js';
+import { descriptionKey, MOST_DAYS_OLD, unitFor, UNIT_CHOICES } from '../services/taxInvoices/plan.js';
 import { readTaxSale } from '../services/taxInvoices/records.js';
+import { vatChoices } from '../services/vatRates.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -19,6 +20,7 @@ const connectionProblem = (code: string | null) => !code ? null
   : code === 'TAX_KEY_REFUSED' ? 'DigiTax stopped accepting the key. No tax invoices are going out until it is entered again.'
   : code === 'TAX_LIVE_OFF' ? 'This DigiTax key is not the one that was connected. Enter it again.'
   : 'DigiTax could not be reached just now. Enerlectra keeps trying by itself.';
+const VAT_NOT_READY = 'The VAT rate has changed and DigiTax has not been confirmed to use the new one. This invoice waits until then, so ZRA never gets the wrong VAT.';
 /** What went wrong and what to do about it, for the person looking at the invoice. */
 function invoiceProblem(code: string | null, details: Record<string, any>): string | null {
   if (!code) return null;
@@ -30,6 +32,7 @@ function invoiceProblem(code: string | null, details: Record<string, any>): stri
   if (code === 'TAX_REFUSED_BY_ZRA') return 'ZRA did not accept this tax invoice and gave no reason. Check the details below, then send again. It goes under a new number, so nothing is counted twice.';
   if (code === 'TAX_DETAILS_REFUSED') return 'DigiTax did not accept the details' + (details.item ? ' for ' + details.item : '') + '.' + (details.said ? ' It said: “' + String(details.said).slice(0, 200) + '”.' : '') + ' Correct them, then send again.';
   if (code === 'TAX_INVOICE_CREDITED') return 'This invoice has a credit note, so it can’t be sent as a new tax invoice.';
+  if (code === 'TAX_VAT_NOT_READY') return VAT_NOT_READY;
   if (code === 'TAX_NUMBER_USED') return 'DigiTax already has other invoices with this number. Contact support.';
   return 'Something changed since this was sent. Check the details below, then send again.';
 }
@@ -38,7 +41,9 @@ const planProblem: Record<string, string> = {
   TOO_OLD: 'This invoice is more than ' + MOST_DAYS_OLD + ' days old. ZRA no longer takes it.',
   TOTAL_DIFFERENT: 'The lines do not add up to the invoice total, so it can’t be sent.',
   NO_PRICE: 'This line has no price. ZRA needs a price on every line.',
-  VAT_RATE: 'ZRA only takes 16% or 0% VAT. This line has another rate.',
+  VAT_RATE: 'ZRA only takes the standard VAT rate for the day of the invoice, or 0%. This line has another rate.',
+  VAT_MIXED: 'The same item is on this invoice with two different VAT types. ZRA only takes one.',
+  VAT_NOT_READY: VAT_NOT_READY,
   VAT_DIFFERENT: 'The VAT on this line does not match the VAT type chosen for it.',
 };
 
@@ -127,7 +132,7 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
       : await db.from('tax_invoices').select('status,problem_code,problem_details,reference,exchange_rate,mode,sent_payload,receipt_number,receipt_signature,internal_data,receipt_url,taxable_amount,tax_amount,registered_at,created_at')
         .eq('organization_id', t.organizationId).eq('invoice_id', invoiceId).eq('status', 'REGISTERED').order('registered_at', { ascending: false }).limit(1).maybeSingle();
     if (error) throw error;
-    const row = data as any, sale = await readTaxSale(db, t.organizationId, invoiceId, row?.exchange_rate ? Number(row.exchange_rate) : null, now());
+    const row = data as any, sale = await readTaxSale(db, t.organizationId, invoiceId, row?.exchange_rate ? Number(row.exchange_rate) : null, now(), connection?.configuration?.mode !== 'LIVE');
     if (!sale) return null;
     const { data: products, error: productError } = await db.from('stock_products').select('id,unit').eq('organization_id', t.organizationId).in('id', sale.lines.flatMap(line => line.product_id ? [line.product_id] : []));
     if (productError) throw productError;
@@ -145,12 +150,12 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
       blocked: sale.credited ? invoiceProblem('TAX_INVOICE_CREDITED', {}) : sale.plan.problems.map(problem => 'lineNumber' in problem ? null : planProblem[problem.code]).find(Boolean) ?? null,
       needsExchangeRate: sale.invoice.currency !== 'ZMW' ? sale.invoice.currency : null, exchangeRate: row?.exchange_rate ? Number(row.exchange_rate) : null,
       customer: { name: sale.customer.name, tpin: sale.customer.tpin, canEdit: t.permissions.includes('customer.write') },
-      vatChoices: VAT_CHOICES, unitChoices: UNIT_CHOICES,
+      vatChoices: vatChoices(sale.standardRate), unitChoices: UNIT_CHOICES,
       lines: sale.lines.map(line => {
         const saved = sale.details.find(entry => line.product_id ? entry.product_id === line.product_id : entry.description_key === descriptionKey(line.description)), problem = problems.get(line.line_number) ?? null;
         return { lineNumber: line.line_number, description: line.description, goods: Boolean(line.product_id), ready: !problem, problem: problem && problem !== 'DETAILS_NEEDED' ? planProblem[problem] : null,
           fixable: !problem || problem === 'DETAILS_NEEDED' || problem === 'VAT_DIFFERENT', classCode: saved?.class_code ?? null, className: saved?.class_name ?? null,
-          vat: saved?.vat_category ?? (Number(line.tax_rate) === 16 ? 'A' : null), unit: saved?.unit_code ?? unitFor((products as any[] ?? []).find(product => product.id === line.product_id)?.unit), origin: saved?.origin_code ?? null };
+          vat: line.vat_category ?? (Number(line.tax_rate) === sale.standardRate ? 'A' : saved && saved.vat_category !== 'A' ? saved.vat_category : null), vatKnown: Boolean(line.vat_category), unit: saved?.unit_code ?? unitFor((products as any[] ?? []).find(product => product.id === line.product_id)?.unit), origin: saved?.origin_code ?? null };
       }),
     };
   }
@@ -164,15 +169,14 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
   router.put('/invoices/:invoiceId/lines/:lineNumber', run('sales.write', async (t, req, res) => {
     const body = req.body, lineNumber = Number(req.params.lineNumber);
     if (!UUID.test(req.params.invoiceId) || !Number.isInteger(lineNumber) || lineNumber < 1 || lineNumber > 200) return res.status(404).json({ error: 'Line not found', code: 'TAX_LINE_NOT_FOUND' });
-    const { data: line, error } = await db.from('sales_document_lines').select('product_id,description,tax_rate').eq('organization_id', t.organizationId).eq('document_kind', 'INVOICE').eq('document_id', req.params.invoiceId).eq('line_number', lineNumber).maybeSingle();
-    if (error) throw error;
-    if (!line) return res.status(404).json({ error: 'Line not found', code: 'TAX_LINE_NOT_FOUND' });
+    const sale = await readTaxSale(db, t.organizationId, req.params.invoiceId, null, now()), line = sale?.lines.find(entry => entry.line_number === lineNumber);
+    if (!sale || !line) return res.status(404).json({ error: 'Line not found', code: 'TAX_LINE_NOT_FOUND' });
     const goods = Boolean(line.product_id);
     if (!object(body) || !only(body, ['classCode', 'vat', 'unit', 'origin'])) return res.status(422).json({ error: 'Check the details', code: 'TAX_DETAILS_INVALID' });
-    const kind = typeof body.classCode === 'string' ? await itemClass(body.classCode) : null, vat = VAT_CHOICES.find(choice => choice.code === body.vat);
+    const kind = typeof body.classCode === 'string' ? await itemClass(body.classCode) : null, vat = vatChoices(sale.standardRate).find(choice => choice.code === body.vat);
     if (!kind) return res.status(422).json({ error: 'Choose what kind of ' + (goods ? 'product' : 'work') + ' this is.', code: 'TAX_CLASS_NEEDED' });
     if (!vat) return res.status(422).json({ error: 'Choose the VAT type.', code: 'TAX_VAT_NEEDED' });
-    if (vat.rate !== Number(line.tax_rate)) return res.status(422).json({ error: 'This line was invoiced with ' + Number(line.tax_rate) + '% VAT. Choose the VAT type that matches, or make a new invoice with the right VAT.', code: 'TAX_VAT_DIFFERENT' });
+    if (vat.rate !== Number(line.tax_rate) || (line.vat_category && line.vat_category !== vat.code)) return res.status(422).json({ error: 'This line was invoiced as ' + (line.vat_category ? vatChoices(sale.standardRate).find(choice => choice.code === line.vat_category)!.label.toLowerCase().replace('vat', 'VAT') : Number(line.tax_rate) + '% VAT') + '. Choose the VAT type that matches, or make a new invoice with the right VAT.', code: 'TAX_VAT_DIFFERENT' });
     const unit = UNIT_CHOICES.find(choice => choice.code === body.unit), origin = typeof body.origin === 'string' && /^[A-Z]{2}$/.test(body.origin) ? body.origin : null;
     if (goods && !unit) return res.status(422).json({ error: 'Choose how it is sold.', code: 'TAX_UNIT_NEEDED' });
     if (goods && !origin) return res.status(422).json({ error: 'Choose the country it was made in.', code: 'TAX_ORIGIN_NEEDED' });
@@ -197,7 +201,7 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
     if (beforeError) throw beforeError;
     // Pressing send twice, or from two phones, is one tax invoice.
     if (!before || !['WAITING', 'SENDING', 'REGISTERED'].includes(before.status)) {
-      const sale = await readTaxSale(db, t.organizationId, invoiceId, rate, now());
+      const sale = await readTaxSale(db, t.organizationId, invoiceId, rate, now(), connection.configuration?.mode !== 'LIVE');
       if (!sale) return res.status(404).json({ error: 'Invoice not found', code: 'SALES_INVOICE_NOT_FOUND' });
       if (body.tpin !== undefined && (body.tpin || null) !== sale.customer.tpin) {
         if (!t.permissions.includes('customer.write')) return res.status(403).json({ error: 'Your role cannot change customer details', code: 'MISSING_PERMISSION', permission: 'customer.write' });

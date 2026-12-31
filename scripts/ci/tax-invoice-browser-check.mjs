@@ -30,6 +30,7 @@ try {
       registered: status === 'REGISTERED' ? { receiptNumber: '15257', signature: 'SIGNATURE1', internalData: 'INTERNAL1', receiptUrl: 'https://sandboxportal.zra.org.zm/indexInvoiceData?Data=1', reference: 'INV-0001-AB12', registeredAt: '2026-12-31T08:00:00Z', taxable: 100, tax: 16, test: !live, customerTpin: tpin, taxDiffers: false } : null,
       customer: { name: 'Chisomo Farms', tpin, canEdit: true }, vatChoices, unitChoices,
       lines: [{ lineNumber: 1, description: line.description, goods: false, ready: Boolean(details), problem: null, fixable: true, classCode: details?.classCode ?? null, className: details ? 'Electric power system construction service' : null, vat: details?.vat ?? 'A', unit: null, origin: null }] };
+    const made = []; let standard = 16;
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url()), p = url.pathname, json = (body, code = 200) => route.fulfill({ status: code, json: body });
       if (url.origin === authOrigin && p.startsWith('/auth/v1/')) return json(user);
@@ -53,7 +54,8 @@ try {
       if (p === '/api/tax-invoices/invoices/inv-1/lines/1') { details = req.postDataJSON(); return json(view()); }
       if (p === '/api/tax-invoices/invoices/inv-1/send') { sent.push(req.postDataJSON()); tpin = req.postDataJSON().tpin ?? tpin; status = 'WAITING'; reads = 0; return json(view(), 202); }
       if (p === '/api/tax-invoices/invoices/inv-1') { if (['WAITING', 'SENDING'].includes(status) && ++reads > 1) status = end; return json(view()); }
-      if (p === '/api/sales/summary') return json({ organizationId: org, quotes: [], invoices: [invoice], outstanding: 116, canWrite: true, refundsDue: [] });
+      if (p === '/api/sales/summary') return json({ organizationId: org, quotes: [], invoices: [invoice], outstanding: 116, canWrite: true, refundsDue: [], vat: { standard, products: {}, choices: [{ code: 'A', label: 'Standard VAT, ' + standard + '%', rate: standard }, { code: 'C3', label: 'Zero-rated, 0%', rate: 0 }, { code: 'D', label: 'Exempt, no VAT', rate: 0 }] } });
+      if (p === '/api/sales/invoices' && req.method() === 'POST') { made.push(req.postDataJSON()); if (made.length === 1) { standard = 16.5; return json({ error: 'The standard VAT rate has changed. The new rate is filled in now: check the total, then save again.', code: 'SALES_VAT_RATE_CHANGED' }, 409); } return json({ invoice }, 201); }
       if (p === '/api/sales/invoices/inv-1') return json({ invoice, lines: [line], creditNotes: [], organizationId: org });
       if (p === '/api/resources/customers') return json({ customers: [{ id: 'cust-1', organization_id: org, name: 'Chisomo Farms', status: 'ACTIVE' }], organizationId: org, canWrite: true, page: 1, pageSize: 25, total: 1, totalPages: 1 });
       return json({});
@@ -89,6 +91,19 @@ try {
     await page.getByRole('button', { name: /Preview or share/ }).last().click();
     const receipt = page.getByRole('region', { name: 'ZRA tax invoice' }); for (const text of ['15257', 'SIGNATURE1', 'INTERNAL1', 'INV-0001-AB12', '1000000001', '2002720806']) await receipt.getByText(text, { exact: true }).waitFor();
     await receipt.getByRole('img', { name: 'Code to check this tax invoice with ZRA' }).waitFor(); await page.getByText('TAX INVOICE PREVIEW').waitFor(); assert.equal(await receipt.getByText('Practice only').count(), 0); await fits();
+
+    // VAT comes from the records, never from the screen. Midnight on the day it changes falls while this is open.
+    await page.goto(origin + '/workspace/capabilities/SALES', { waitUntil: 'domcontentloaded' }); await page.getByRole('button', { name: 'New invoice' }).click();
+    const editor = page.locator('form').filter({ has: page.getByRole('button', { name: 'Raise invoice' }) }), vat = editor.getByLabel('VAT', { exact: true }), total = editor.locator('p').filter({ hasText: /^Total/ });
+    await editor.getByRole('combobox').first().selectOption('cust-1');
+    const fill = async (at, name, price) => { await editor.getByLabel('Description *').nth(at).fill(name); await editor.getByLabel('Unit price *').nth(at).fill(price); };
+    await fill(0, 'Inverter', '1000'); assert.equal(await vat.first().inputValue(), 'A'); assert.match(await total.innerText(), /1,160\.00/);
+    for (const [at, name, type] of [[1, 'Panel', 'C3'], [2, 'Training', 'D']]) { await editor.getByRole('button', { name: 'Add a line' }).click(); await fill(at, name, '100'); await vat.nth(at).selectOption(type); }
+    assert.match(await total.innerText(), /1,360\.00/); await fits();
+    await editor.getByRole('button', { name: 'Raise invoice' }).click(); await page.getByText('The standard VAT rate has changed.').first().waitFor();
+    await total.filter({ hasText: '1,365.00' }).waitFor(); assert.equal(made.length, 1, 'the new total is shown before anything is saved');
+    await editor.getByRole('button', { name: 'Raise invoice' }).click(); await page.getByText('INVOICE INV-0001 ·').waitFor();
+    assert.deepEqual(made[1].lines.map(entry => [entry.vatCategory, entry.taxRate]), [['A', 16.5], ['C3', 0], ['D', 0]], 'zero-rated and exempt are told apart');
 
     // Switched off: the invoice page is as it always was.
     off = true; await open(); await page.getByText('Void this invoice').waitFor(); await page.getByText('Customer return or credit').waitFor(); assert.equal(await tax.count(), 0);

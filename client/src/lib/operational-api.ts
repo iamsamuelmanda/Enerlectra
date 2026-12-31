@@ -423,7 +423,7 @@ export async function setIntegrationConnectionStatus(id: string, status: 'ACTIVE
 }
 export type TaxConnection = { id: string; taxPin: string | null; test: boolean; needsKey: boolean; problem: string | null };
 export type TaxLine = { lineNumber: number; description: string; goods: boolean; ready: boolean; problem: string | null; fixable: boolean;
-  classCode: string | null; className: string | null; vat: string | null; unit: string | null; origin: string | null };
+  classCode: string | null; className: string | null; vat: string | null; vatKnown?: boolean; unit: string | null; origin: string | null };
 export type TaxReceipt = { receiptNumber: string; signature: string | null; internalData: string | null; receiptUrl: string | null; reference: string; registeredAt: string;
   taxable: number; tax: number; test: boolean; customerTpin: string | null; taxDiffers: boolean };
 export type TaxInvoiceView = { organizationId: string; available: true; locked: boolean; connection: TaxConnection | null; canConnect: boolean; canSend: boolean;
@@ -794,9 +794,12 @@ export async function closePaygoAccount(accountId: string, body: { status:'REPOS
 // Quotes and invoices (migration 240).
 export type Quote = { customerReply?:'APPROVED'|'DECLINED'|null; id:string; quote_number:string; customer_id:string|null; prospect_party_id?:string|null; prospectName?:string|null; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
 export type Invoice = { id:string; invoice_number:string; customer_id:string; site_id:string|null; quote_id:string|null; status:'ISSUED'|'VOID'; issue_date:string; due_date:string; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; collection_obligation_id:string; void_reason:string|null; created_at:string; updated_at:string; paid:number; credited?:number; outstanding:number; paymentStatus:'UNPAID'|'PART_PAID'|'PAID'|'CREDITED'|'OVERDUE'|'VOID'; collectionStatus:string|null; customerName?:string|null };
-export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
-export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number };
-export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean }>('/sales/summary'); }
+export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; vat_category?:VatCategory|null; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
+export type VatCategory = 'A'|'C3'|'D';
+/** VAT today, from the server. Never written into the screen, because the rate changes by law on a given day. */
+export type VatToday = { standard:number; choices:Array<{ code:VatCategory; label:string; rate:number }>; products:Record<string,VatCategory> };
+export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number; vatCategory?:VatCategory };
+export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean; vat?: VatToday }>('/sales/summary'); }
 export type QuoteEnquiry = {id:string;channel:string;text:string|null;at:string;connectionId?:string|null;contactId?:string|null};
 export async function getQuoteEnquiry(messageId:string,recipient:{customerId?:string;prospectId?:string}) { return apiGet<{enquiry:QuoteEnquiry;organizationId:string}>('/sales/quote-enquiry/'+encodeURIComponent(messageId)+'?'+new URLSearchParams(recipient as Record<string,string>).toString()); }
 export async function getQuote(quoteId: string) { return apiGet<{ quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null }>('/sales/quotes/' + encodeURIComponent(quoteId)); }

@@ -17,15 +17,24 @@ import InvoiceAfterSales from './InvoiceAfterSales';
 import InvoiceTax, { TaxReceiptBlock } from './InvoiceTax';
 import {
   acceptQuote, createInvoice, getInvoice, getParty, getQuote, getQuoteEnquiry, getSalesSummary, getStockSummary, listSites, saveQuote, setQuoteStatus, voidInvoice,
-  type TaxInvoiceView, type TaxReceipt, type CreditNote, type Customer, type Invoice, type Quote, type QuoteEnquiry, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
+  type TaxInvoiceView, type TaxReceipt, type CreditNote, type Customer, type Invoice, type Quote, type QuoteEnquiry, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct, type VatCategory, type VatToday,
 } from '@/lib/operational-api';
 
 // Quotes and invoices (migration 240). Totals are worked out by the server from the lines.
 const quoteStatus: Record<string, string> = { DRAFT: 'Draft', SENT: 'Sent', ACCEPTED: 'Accepted', DECLINED: 'Declined', EXPIRED: 'Expired', CANCELLED: 'Cancelled' };
 const paymentStatus: Record<string, string> = { UNPAID: 'Not paid yet', PART_PAID: 'Part paid', PAID: 'Paid', OVERDUE: 'Overdue', CREDITED: 'Credited', VOID: 'Void' };
 const money = (value: number | string, currency = 'ZMW') => currency + ' ' + Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-type DraftLine = { productId: string; description: string; quantity: string; unitPrice: string; taxRate: string };
-const emptyLine = (): DraftLine => ({ productId: '', description: '', quantity: '1', unitPrice: '', taxRate: '16' });
+type DraftLine = { productId: string; description: string; quantity: string; unitPrice: string; taxRate: string; vat: VatChoice };
+/** ZRA's three VAT types, a business that charges none because it is not registered, or a rate typed in by hand. */
+type VatChoice = VatCategory | 'NONE' | 'OTHER';
+const emptyLine = (vat: VatToday | null, choice: VatChoice = 'A'): DraftLine => ({ productId: '', description: '', quantity: '1', unitPrice: '', ...(vat ? { vat: choice, taxRate: choice === 'A' ? String(vat.standard) : '0' } : { vat: 'OTHER' as const, taxRate: '' }) });
+/** A saved line keeps its VAT type, at the rate of today. */
+const savedVat = (line: SalesLine, vat: VatToday | null): Pick<DraftLine, 'vat' | 'taxRate'> => {
+  const rate = Number(line.tax_rate);
+  if (vat && line.vat_category) return { vat: line.vat_category, taxRate: line.vat_category === 'A' ? String(vat.standard) : '0' };
+  return rate === 0 ? { vat: 'NONE', taxRate: '0' } : { vat: 'OTHER', taxRate: String(rate) };
+};
+const vatName = (line: SalesLine) => line.vat_category === 'C3' ? 'Zero-rated' : line.vat_category === 'D' ? 'Exempt' : Number(line.tax_rate) + '%';
 export function draftTotals(lines: DraftLine[]) {
   let subtotal = 0, tax = 0;
   for (const line of lines) { const sub = Math.round(Number(line.quantity || 0) * Number(line.unitPrice || 0) * 100) / 100; subtotal += sub; tax += Math.round(sub * Number(line.taxRate || 0)) / 100; }
@@ -51,7 +60,7 @@ function formatPreviewSummary(doc: PreviewDoc) {
     `For: ${doc.customer}`,
     ...doc.details,
     '',
-    ...doc.rows.map(row => `${row.description}: ${Number(row.quantity)} × ${money(row.unit_price, doc.currency)} (+${Number(row.tax_rate)}% VAT) = ${money(Number(row.line_subtotal) + Number(row.line_tax), doc.currency)}`),
+    ...doc.rows.map(row => `${row.description}: ${Number(row.quantity)} × ${money(row.unit_price, doc.currency)} (${Number(row.tax_rate) > 0 ? '+' + vatName(row) + ' VAT' : row.vat_category ? vatName(row) : 'no VAT'}) = ${money(Number(row.line_subtotal) + Number(row.line_tax), doc.currency)}`),
     '',
     `Subtotal: ${money(doc.totals.subtotal, doc.currency)}`,
     `VAT: ${money(doc.totals.tax, doc.currency)}`,
@@ -86,7 +95,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [customerId, setCustomerId] = useState(''); const [siteId, setSiteId] = useState('');
   const [exactSite,setExactSite]=useState<Site|null>(null);
   const [focusInstallation,setFocusInstallation]=useState(false); const [dateValue, setDateValue] = useState(''); const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
+  const [vat, setVat] = useState<VatToday | null>(null);
+  const [lines, setLines] = useState<DraftLine[]>([emptyLine(null)]);
   // Open document
   const [customerReply,setCustomerReply]=useState<'APPROVED'|'DECLINED'|null>(null);
   const [openQuote, setOpenQuote] = useState<{ quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null } | null>(null);
@@ -97,7 +107,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
 
   const load = useCallback(async () => {
     setBusy(true); setError('');
-    try { const summary = await getSalesSummary(); setQuotes(summary.quotes); setInvoices(summary.invoices); setOutstanding(summary.outstanding); setRefundsDue(summary.refundsDue || []); setCanWrite(summary.canWrite && permissions.includes('sales.write')); }
+    try { const summary = await getSalesSummary(); setQuotes(summary.quotes); setInvoices(summary.invoices); setOutstanding(summary.outstanding); setRefundsDue(summary.refundsDue || []); setVat(summary.vat ?? null); setCanWrite(summary.canWrite && permissions.includes('sales.write')); }
     catch (loadError) { setError(loadError instanceof Error ? loadError.message : 'We couldn’t load quotes and invoices. Try again.'); }
     finally { setBusy(false); }
   }, [permissions]);
@@ -129,8 +139,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     setDateValue(from?.quote.valid_until ?? '');
     setNotes(from?.quote.notes ?? '');
     setEnquiry(kind==='quote'?(from?.enquiry??prefill?.enquiry??null):null);
-    setLines(from ? from.lines.map(line => ({ productId: line.product_id ?? '', description: line.description, quantity: String(Number(line.quantity)), unitPrice: String(Number(line.unit_price)), taxRate: String(Number(line.tax_rate)) })) : [emptyLine()]);
-  }, []);
+    setLines(from ? from.lines.map(line => ({ productId: line.product_id ?? '', description: line.description, quantity: String(Number(line.quantity)), unitPrice: String(Number(line.unit_price)), ...savedVat(line, vat) })) : [emptyLine(vat)]);
+  }, [vat]);
   // Home and messages link straight to one quote.
   const linkedInvoice = routeParams.get('invoiceId');
   const [handOver, setHandOver] = useState('');
@@ -173,7 +183,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const setLine = (index: number, change: Partial<DraftLine>) => setLines(current => current.map((line, i) => {
     if (i !== index) return line;
     const next = { ...line, ...change };
-    if (change.productId !== undefined) { const product = products.find(item => item.id === change.productId); if (product) { next.description = product.name; if (product.sale_price !== null) next.unitPrice = String(Number(product.sale_price)); } }
+    if (change.productId !== undefined) { const product = products.find(item => item.id === change.productId); if (product) { next.description = product.name; if (product.sale_price !== null) next.unitPrice = String(Number(product.sale_price)); if (vat && next.vat !== 'NONE' && next.vat !== 'OTHER') { next.vat = vat.products[product.id] ?? 'A'; next.taxRate = next.vat === 'A' ? String(vat.standard) : '0'; } } }
     return next;
   }));
   useEffect(()=>{
@@ -183,7 +193,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     return()=>{active=false;};
   },[editing,siteId,sites,permissions]);
   const siteChoices=[...sites,...(exactSite?.id===siteId&&!sites.some(site=>site.id===siteId)?[exactSite]:[])].filter(site=>!customerId||!site.customer_id||site.customer_id===customerId);
-  const lineInputs = (): SalesLineInput[] => lines.map(line => ({ ...(line.productId ? { productId: line.productId } : {}), description: line.description.trim(), quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), taxRate: Number(line.taxRate || 0) }));
+  const lineInputs = (): SalesLineInput[] => lines.map(line => ({ ...(line.productId ? { productId: line.productId } : {}), description: line.description.trim(), quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), taxRate: Number(line.taxRate || 0), ...(line.vat === 'NONE' || line.vat === 'OTHER' ? {} : { vatCategory: line.vat }) }));
   const submitEditor = async (event: FormEvent) => {
     event.preventDefault(); if (!editing) return; if(siteId&&!siteChoices.some(site=>site.id===siteId)){toast.error('Choose an available site for this customer.');return;} setSaving(true);
     try {
@@ -194,7 +204,14 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         const result = await createInvoice({ id: editing.id, customerId, ...(siteId ? { siteId } : {}), ...(dateValue ? { dueDate: dateValue } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}), lines: lineInputs() });
         toast.success('Invoice ' + result.invoice.invoice_number + ' raised. It is now in Payment follow-ups.'); setEditing(null); await load(); await openInvoiceDetail(result.invoice.id);
       }
-    } catch (saveError) { toast.error(saveError instanceof Error ? saveError.message : 'Could not save'); }
+    } catch (saveError) {
+      toast.error(saveError instanceof Error ? saveError.message : 'Could not save');
+      // Midnight passed on the day VAT changed while this was open. Show the new total before anything is saved.
+      if ((saveError as { code?: string })?.code === 'SALES_VAT_RATE_CHANGED') {
+        const next = (await getSalesSummary().catch(() => null))?.vat;
+        if (next) { setLines(current => current.map(line => line.vat === 'A' || (line.vat === 'OTHER' && Number(line.taxRate) === vat?.standard) ? { ...line, vat: 'A', taxRate: String(next.standard) } : line)); setVat(next); }
+      }
+    }
     finally { setSaving(false); }
   };
   const openQuoteDetail = async (id: string, installation=false) => { try { setCustomerReply(null);setFocusInstallation(installation);setOpenQuote(await getQuote(id)); setOpenInvoice(null); setEditing(null); setAcceptedBy(''); setAcceptanceReference(''); setDueDate(''); setReason(''); setAcceptRequest(crypto.randomUUID()); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not open this quote'); } };
@@ -264,7 +281,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
                 <td className="py-2 pr-3">{row.description}</td>
                 <td className="py-2 pr-3 text-right">{Number(row.quantity)}</td>
                 <td className="py-2 pr-3 text-right">{money(row.unit_price, previewDoc.currency)}</td>
-                <td className="py-2 pr-3 text-right">{Number(row.tax_rate)}%</td>
+                <td className="py-2 pr-3 text-right">{vatName(row)}</td>
                 <td className="py-2 text-right font-medium">{money(Number(row.line_subtotal) + Number(row.line_tax), previewDoc.currency)}</td>
               </tr>
             ))}
@@ -326,10 +343,13 @@ export default function SalesWorkspace({ permissions, organizationName, customer
               <label className="field-wrap"><span className="field-label">Quantity *</span><input className="field" type="number" min="0" step="any" required value={line.quantity} onChange={event => setLine(index, { quantity: event.target.value })}/></label>
               <label className="field-wrap"><span className="field-label">Unit price *</span><input className="field" type="number" min="0" step="0.01" required value={line.unitPrice} onChange={event => setLine(index, { unitPrice: event.target.value })}/></label>
             </div>
-            <div className="flex flex-wrap items-end justify-between gap-2"><label className="field-wrap flex-1 min-w-[120px]"><span className="field-label">VAT %</span><input className="field" type="number" min="0" max="100" step="any" value={line.taxRate} onChange={event => setLine(index, { taxRate: event.target.value })}/></label>
+            <div className="flex flex-wrap items-end justify-between gap-2"><div className="flex flex-1 flex-wrap items-end gap-2">
+              {vat && <label className="field-wrap flex-1 min-w-[160px]"><span className="field-label">VAT</span><select className="field" aria-label="VAT" value={line.vat} onChange={event => { const choice = event.target.value as VatChoice; setLine(index, { vat: choice, taxRate: choice === 'A' ? String(vat.standard) : choice === 'OTHER' ? '' : '0' }); }}>
+                {vat.choices.map(choice => <option key={choice.code} value={choice.code}>{choice.label}</option>)}<option value="NONE">No VAT, not registered</option><option value="OTHER">Another rate</option></select></label>}
+              {line.vat === 'OTHER' && <label className="field-wrap flex-1 min-w-[100px]"><span className="field-label">VAT %</span><input className="field" type="number" min="0" max="100" step="any" required value={line.taxRate} onChange={event => setLine(index, { taxRate: event.target.value })}/></label>}</div>
               {lines.length > 1 && <button className="button button-light" type="button" aria-label={'Remove line ' + (index + 1)} onClick={() => setLines(current => current.filter((_, i) => i !== index))}><Trash2 size={15}/> Remove</button>}</div>
           </div>;})}
-          <button className="button button-light" type="button" onClick={() => setLines(current => [...current, emptyLine()])}>Add a line</button>
+          <button className="button button-light" type="button" onClick={() => setLines(current => [...current, emptyLine(vat, current.at(-1)?.vat === 'NONE' ? 'NONE' : 'A')])}>Add a line</button>
         </div>
         <label className="field-wrap"><span className="field-label">Notes for the customer</span><textarea className="field" rows={2} value={notes} onChange={event => setNotes(event.target.value)}/></label>
         <p><strong>Total {money(totals.total)}</strong> <span className="muted">({money(totals.subtotal)} + VAT {money(totals.tax)})</span></p>
@@ -337,7 +357,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       </form></section>}
 
     {openQuote && <section className="native-capability-section" aria-live="polite"><header><div><div className="eyebrow">QUOTE {openQuote.quote.quote_number} · {quoteStatus[openQuote.quote.status]}</div><h2>{quoteRecipientName(openQuote.quote)}</h2>{!openQuote.quote.customer_id&&<small className="muted">Prospect — not a customer yet</small>}</div><button className="button button-light" type="button" onClick={() => setOpenQuote(null)}>Close</button></header>
-      <div className="native-record-list">{openQuote.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openQuote.quote.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openQuote.quote.currency)}</small></div></article>)}</div>
+      <div className="native-record-list">{openQuote.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openQuote.quote.currency)} · VAT {vatName(line)} · {money(Number(line.line_subtotal) + Number(line.line_tax), openQuote.quote.currency)}</small></div></article>)}</div>
       <p><strong>Total {money(openQuote.quote.total, openQuote.quote.currency)}</strong> <span className="muted">({money(openQuote.quote.subtotal, openQuote.quote.currency)} + VAT {money(openQuote.quote.tax_total, openQuote.quote.currency)}){openQuote.quote.valid_until ? ' · valid until ' + new Date(openQuote.quote.valid_until).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : ''}</span></p>
       {openQuote.quote.accepted_by_name && <p className="muted">Accepted by {openQuote.quote.accepted_by_name}{openQuote.quote.acceptance_reference ? ' · ' + openQuote.quote.acceptance_reference : ''}</p>}
       {openQuote.enquiry&&<><EnquiryContext enquiry={openQuote.enquiry}/><QuoteConversation key={openQuote.quote.id+':messages'} enquiry={openQuote.enquiry} permissions={permissions} quoteText={quoteMessage(openQuote)}/></>}
@@ -385,7 +405,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     )}
 
     {openInvoice && <section className="native-capability-section" aria-live="polite"><header><div><div className="eyebrow">INVOICE {openInvoice.invoice.invoice_number} · {paymentStatus[openInvoice.invoice.paymentStatus]}</div><h2>{customerName(openInvoice.invoice.customer_id)}</h2></div><button className="button button-light" type="button" onClick={() => setOpenInvoice(null)}>Close</button></header>
-      <div className="native-record-list">{openInvoice.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openInvoice.invoice.currency)} · VAT {Number(line.tax_rate)}% · {money(Number(line.line_subtotal) + Number(line.line_tax), openInvoice.invoice.currency)}</small></div></article>)}</div>
+      <div className="native-record-list">{openInvoice.lines.map(line => <article key={line.line_number}><div className="native-record-copy"><b>{line.description}</b><small>{Number(line.quantity)} × {money(line.unit_price, openInvoice.invoice.currency)} · VAT {vatName(line)} · {money(Number(line.line_subtotal) + Number(line.line_tax), openInvoice.invoice.currency)}</small></div></article>)}</div>
       <p><strong>Total {money(openInvoice.invoice.total, openInvoice.invoice.currency)}</strong> · paid {money(openInvoice.invoice.paid, openInvoice.invoice.currency)}{Number(openInvoice.invoice.credited) > 0 ? ' · credited ' + money(Number(openInvoice.invoice.credited), openInvoice.invoice.currency) : ''} · {money(openInvoice.invoice.outstanding, openInvoice.invoice.currency)} to collect · due {new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</p>
       {openInvoice.invoice.void_reason && <p className="muted">Voided: {openInvoice.invoice.void_reason}</p>}
       {openInvoice.invoice.status !== 'VOID' && Number(openInvoice.invoice.outstanding) > 0 && (

@@ -163,9 +163,10 @@ async function runConnection(db: SupabaseClient, claim: Claim, options: TaxWorke
 
   async function send(row: TaxInvoiceRow): Promise<void> {
     const rate = row.exchange_rate === null ? null : Number(row.exchange_rate);
-    const sale = await readTaxSale(db, org, row.invoice_id, rate, now());
+    const sale = await readTaxSale(db, org, row.invoice_id, rate, now(), claim.mode === 'TEST');
     if (!sale || sale.credited) { await attention(row, 'TAX_INVOICE_CREDITED'); return; }
     const { plan } = sale;
+    if (plan.problems.some(problem => problem.code === 'VAT_NOT_READY')) { await attention(row, 'TAX_VAT_NOT_READY'); return; }
     if (plan.problems.length || !plan.groups.length) { await attention(row, 'TAX_DETAILS_NEEDED', { problems: plan.problems.map(problem => problem.code) }); return; }
     await allowedToWrite();
     const items = new Map<string, ProviderItemRow>();
