@@ -98,7 +98,7 @@ if [[ "${SUPABASE_TEST_MODE:-hosted}" == hosted ]]; then
     node scripts/ci/database-surface.mjs compare "${DATABASE_SURFACE_FILE:?Missing the list of what this release needs}"
 fi
 
-SUPABASE_URL="$test_url" SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" ELLIE_NOTIFICATIONS_ENABLED=true PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED=true AGREEMENT_OPERATING_RELATIONSHIPS_ENABLED=true EQUIPMENT_CONNECTIONS_ENABLED=true DISABLE_AGENT_WORKER=true DISABLE_INTEGRATION_EVENT_WORKER=true DISABLE_GMAIL_SYNC_WORKER=true \
+SUPABASE_URL="$test_url" SUPABASE_ANON_KEY="$test_anon" SUPABASE_SERVICE_ROLE_KEY="$test_service" ELLIE_NOTIFICATIONS_ENABLED=true PLATFORM_REVIEWED_NATIVE_OPERATIONS_ENABLED=true AGREEMENT_OPERATING_RELATIONSHIPS_ENABLED=true EQUIPMENT_CONNECTIONS_ENABLED=true TAX_INVOICES_ENABLED=true DISABLE_TAX_INVOICE_WORKER=true DISABLE_AGENT_WORKER=true DISABLE_INTEGRATION_EVENT_WORKER=true DISABLE_GMAIL_SYNC_WORKER=true \
   node --import tsx -r tsconfig-paths/register ./server/src/index.ts > /tmp/enerlectra-live-test-server.log 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
@@ -209,6 +209,10 @@ if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
   env "${party_test_env[@]}" REQUIRE_LIVE_INTEGRATION=true \
     node --import tsx --test-reporter=tap --test test/business-journeys.live.test.mjs | tee /tmp/business-journeys.tap
   node scripts/ci/assert-complete-tap.mjs /tmp/business-journeys.tap
+  # Invoice to ZRA receipt, with lost replies, refusals and two servers. The provider is a copy; nothing leaves this machine.
+  env "${party_test_env[@]}" REQUIRE_LIVE_INTEGRATION=true \
+    node --import tsx --test-reporter=tap --test test/tax-invoices.live.test.mjs | tee /tmp/tax-invoices.tap
+  node scripts/ci/assert-complete-tap.mjs /tmp/tax-invoices.tap
 fi
 
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { productStem } from './productWords.js';
+import { taxInvoicesDue } from './taxInvoices/due.js';
 import { heldQuantities, quantityToOrder, roundStock, soldQuantities } from './soldGoods.js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 
@@ -10,7 +11,7 @@ import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 type Caller = { organizationId: string; actorId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 export type FormRequest =
   | { job: 'ADD_CUSTOMER'; name: string; phone: string }
-  | { job: 'REMIND' | 'ORDER' | 'RECEIVE' | 'HAND_OVER'; about: string }
+  | { job: 'REMIND' | 'ORDER' | 'RECEIVE' | 'HAND_OVER' | 'TAX_INVOICE'; about: string }
   | { job: 'QUOTE' | 'INVOICE'; about: string };
 export type RestockProposal = { supplierId: string; supplierName: string; productId: string; productName: string; quantity: number; unitCost: number; currency: string };
 export type FormReply = { inference: EllieInference; openTools: Array<{ label: string; to: string }>; restock?: RestockProposal };
@@ -34,6 +35,9 @@ export function formRequest(message: string): FormRequest | null {
   if (receive) return { job: 'RECEIVE', about: receive[1].toUpperCase() };
   const handOver = /^(?:deliver|hand over)(?: the)?(?: goods)?(?: (?:for|on))?(?: invoice)? (INV-\d{1,10})$/i.exec(clean);
   if (handOver) return { job: 'HAND_OVER', about: handOver[1].toUpperCase() };
+  const taxInvoice = /^(?:send|submit|register)(?: the)?(?: tax)?(?: invoice)? (INV-\d{1,10}) (?:to|with) (?:the )?(?:zra|digitax)$/i.exec(clean)
+    ?? /^(?:send|submit|make|create|prepare)(?: a| the)? (?:tax|smart) invoice for(?: invoice)? (INV-\d{1,10})$/i.exec(clean);
+  if (taxInvoice) return { job: 'TAX_INVOICE', about: taxInvoice[1].toUpperCase() };
   const sell = /^(?:prepare|make|create|write|draft|raise|start) (?:a|an)(?: new)? (quote|quotation|invoice)(?: for (.{2,80}))?$/i.exec(clean);
   return sell ? { job: sell[1].toLowerCase() === 'invoice' ? 'INVOICE' : 'QUOTE', about: (sell[2] ?? '').trim() } : null;
 }
@@ -82,6 +86,18 @@ export async function formReply(db: SupabaseClient, tenant: Caller, request: For
       if (!owed.length) return only(found[0].name + ' has nothing left to pay.');
       return { inference: say('The reminder for ' + found[0].name + ' is written.', 'Read it, choose how to send it, then press send. Nothing goes out until you do.', ['attention:LATE_PAYMENT:' + owed[0].id]),
         openTools: [{ label: 'Open the reminder', to: area('COLLECTIONS') + '?recordId=' + owed[0].id + '&remind=1' }] };
+    }
+    if (request.job === 'TAX_INVOICE') {
+      if (!may('sales.read', 'sales.write')) return denied;
+      if (!on('SALES')) return off('Quotes and invoices');
+      const [invoice] = await rows<{ id: string }>(db.from('invoices').select('id').eq('organization_id', tenant.organizationId).eq('invoice_number', request.about).eq('status', 'ISSUED').limit(1));
+      if (!invoice) return only('I didn’t find an open invoice ' + request.about + '.');
+      const due = await taxInvoicesDue(db, tenant.organizationId, now);
+      if (!due) return only('Tax invoices can’t be sent from here yet.', 'The owner can connect DigiTax in Settings.');
+      const mine = due.find(row => row.id === invoice.id), open = [{ label: 'Open the tax invoice', to: area('SALES') + '?invoiceId=' + invoice.id + '&tax=1' }], used = ['attention:SALES_TAX:' + invoice.id];
+      if (mine?.state === 'WAITING') return { inference: say(request.about + ' was already sent. ZRA has not confirmed it yet.', 'It updates by itself. There is no need to send it again.', used), openTools: open };
+      if (!mine) return { inference: say('Open ' + request.about + ' to see where its tax invoice stands.', '', used), openTools: open };
+      return { inference: say('The tax invoice for ' + request.about + ' is ready to check.', 'Look over the details, then press send. Nothing goes to ZRA until you do.', used), openTools: open };
     }
     if (request.job === 'HAND_OVER') {
       if (!may('sales.read', 'stock.write')) return denied;

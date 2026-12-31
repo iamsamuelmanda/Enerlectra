@@ -1,3 +1,4 @@
+import { taxInvoicesDue } from './taxInvoices/due.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readIn, visitPartsStillInStock } from './repairHandoffs.js';
 import { heldQuantities, roundStock, soldGoods } from './soldGoods.js';
@@ -17,6 +18,7 @@ export const TEAM_RECORDS = {
   SALES: { capability: 'SALES', table: 'quotes', read: 'sales.read', column: 'quote_number', param: 'quoteId', title: (value: string) => 'Quote ' + value },
   SALES_INVOICE: { capability: 'SALES', table: 'invoices', read: 'sales.read', column: 'invoice_number', param: 'invoiceId', title: (value: string) => 'Invoice ' + value },
   SALES_HANDOVER: { capability: 'SALES', table: 'invoices', read: 'sales.read', column: 'invoice_number', param: 'invoiceId', opens: 'deliver', title: (value: string) => 'Invoice ' + value },
+  SALES_TAX: { capability: 'SALES', table: 'invoices', read: 'sales.read', column: 'invoice_number', param: 'invoiceId', opens: 'tax', title: (value: string) => 'Tax invoice for ' + value },
   COLLECTIONS: { capability: 'COLLECTIONS', table: 'collection_obligations', read: 'payments.manage', column: null, param: 'recordId', title: () => 'Customer payment' },
   LATE_PAYMENT: { capability: 'COLLECTIONS', table: 'collection_obligations', read: 'payments.manage', column: null, param: 'recordId', opens: 'remind', title: () => 'Customer payment' },
   STOCK_PRODUCT: { capability: 'STOCK', table: 'stock_products', read: 'stock.read', column: 'name', param: 'orderProduct', title: (value: string) => value },
@@ -96,6 +98,13 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
       const invoice = invoices.find(entry => entry.id === row.invoice_id);
       return invoice ? [item('SALES_INVOICE', invoice.id, 'A refund is due on invoice ' + invoice.invoice_number, 'Pay the customer back, then record the reference.', row.created_at, 0)] : [];
     });
+  }
+
+  // Only for a business that sends its tax invoices from here.
+  async function taxInvoices() {
+    return (await taxInvoicesDue(db, org, now) ?? []).filter(row => row.state !== 'WAITING').slice(0, PER_KIND).map(row => row.state === 'NEEDS_ATTENTION'
+      ? item('SALES_TAX', row.id, 'The tax invoice for ' + row.number + ' did not go through', 'See what to correct, then send it again.', row.updatedAt, 0)
+      : item('SALES_TAX', row.id, 'Invoice ' + row.number + ' has not been sent to ZRA', 'Check the details, then send it.', row.updatedAt, 1));
   }
 
   async function latePayments() {
@@ -205,7 +214,7 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     ({ key, label: labels[key], href: key === 'MESSAGES' ? '/workspace/messages' : '/workspace/capabilities/' + key, items: (await Promise.all(wanted)).flat() });
   return Promise.all([
     group('SALES', [
-      ...(on('SALES', 'sales.read', 'sales.write') ? [expiringQuotes(), refundsToPay()] : []),
+      ...(on('SALES', 'sales.read', 'sales.write') ? [expiringQuotes(), refundsToPay(), taxInvoices()] : []),
       ...(on('SALES', 'sales.read') && on('STOCK', 'stock.read', 'stock.write') ? [goodsToHandOver()] : []),
     ]),
     group('COLLECTIONS', on('COLLECTIONS', 'payments.manage') ? [latePayments()] : []),

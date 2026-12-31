@@ -6,8 +6,8 @@ import { createCreditNote, deliverInvoice, recordCreditRefund, type CreditNote, 
 const serialsOf = (text: string) => text.split(/[\n,;]/).map(item => item.trim()).filter(Boolean);
 const money = (value: number | string, currency: string) => currency + ' ' + Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function InvoiceAfterSales({ invoice, lines, creditNotes, products, locations, sites, permissions, onChanged, startDelivery = false }: {
-  invoice: Invoice; lines: SalesLine[]; creditNotes: CreditNote[]; products: StockProduct[]; locations: StockLocation[]; sites: Site[]; permissions: string[]; onChanged: () => Promise<void> | void; startDelivery?: boolean;
+export default function InvoiceAfterSales({ invoice, lines, creditNotes, products, locations, sites, permissions, onChanged, startDelivery = false, locked = false }: {
+  invoice: Invoice; lines: SalesLine[]; creditNotes: CreditNote[]; products: StockProduct[]; locations: StockLocation[]; sites: Site[]; permissions: string[]; onChanged: () => Promise<void> | void; startDelivery?: boolean; locked?: boolean;
 }) {
   const canSell = permissions.includes('sales.write'), canStock = permissions.includes('stock.write') && products.length > 0;
   const tracks = (line: SalesLine) => Boolean(products.find(product => product.id === line.product_id)?.tracks_serials);
@@ -60,7 +60,7 @@ export default function InvoiceAfterSales({ invoice, lines, creditNotes, product
       <button className="button button-dark" disabled={busy}>Deliver</button>
     </form></details>}
 
-    {canSell && <details><summary>Customer return or credit</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => createCreditNote(invoice.id, { id: creditRequest, reason,
+    {canSell && !locked && <details><summary>Customer return or credit</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => createCreditNote(invoice.id, { id: creditRequest, reason,
       ...(restock ? { restockLocationId: restock, condition } : {}),
       lines: lines.filter(line => Number(creditQty[line.line_number] || 0) > 0).map(line => ({ lineNumber: line.line_number, quantity: Number(creditQty[line.line_number]),
         ...(restock && tracks(line) ? { serialNumbers: serialsOf(creditSerials[line.line_number] || '') } : {}) })) }),

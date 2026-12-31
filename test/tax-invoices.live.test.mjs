@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { createClient } from '@supabase/supabase-js';
 import { businessJourney } from './support/business-journey.mjs';
@@ -14,13 +15,19 @@ const skip = process.env.REQUIRE_LIVE_INTEGRATION !== 'true', real = process.env
 const AREAS = ['CUSTOMER_MANAGEMENT', 'STOCK', 'SALES', 'COLLECTIONS'];
 
 async function shop(name, box = digitaxSandbox()) {
-  process.env.TAX_INVOICES_ENABLED = 'true';
+  process.env.TAX_INVOICES_ENABLED = 'true'; process.env.BYOC_CREDENTIAL_ENCRYPTION_KEY ||= randomBytes(32).toString('base64');
   const db = createClient(process.env.SUPABASE_TEST_URL, process.env.SUPABASE_TEST_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-  const provider = real ? key => digitax(key) : key => digitax(key, { fetcher: box.fetcher, wait: async () => undefined });
+  // The real test system, with replies lost on the way back or requests that never leave.
+  const faults = [], wire = async (input, init = {}) => {
+    const at = faults.findIndex(fault => fault.method === (init.method ?? 'GET') && new URL(input).pathname.endsWith(fault.path)), fault = at >= 0 ? faults.splice(at, 1)[0] : null;
+    if (fault?.kind === 'UNREACHABLE') throw new TypeError('fetch failed');
+    const reply = await fetch(input, init); if (fault) { await reply.arrayBuffer(); throw new TypeError('terminated'); } return reply;
+  };
+  const provider = real ? key => digitax(key, { fetcher: wire }) : key => digitax(key, { fetcher: box.fetcher, wait: async () => undefined });
   let ahead = 0; const now = () => new Date(Date.now() + ahead);
   const app = express(); app.use(express.json()); app.use('/api/tax-invoices', createTaxInvoicesRouter(db, db, { provider }));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  const j = await businessJourney(name, AREAS), { call, owner, id, ok, admin, org } = j;
+  const j = await businessJourney(name, AREAS, process.env.TAX_TEST_API_URL ?? process.env.ONBOARDING_TEST_API_URL), { call, owner, id, ok, admin, org } = j;
   const tax = async (path, method = 'GET', body, expected, who = owner) => {
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/tax-invoices' + path, { method, headers: { Authorization: 'Bearer ' + who.token, 'X-Organization-ID': org, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const data = await response.json();
@@ -59,7 +66,7 @@ async function shop(name, box = digitaxSandbox()) {
     return (await provider(key).item(item.provider_item_id)).stock;
   };
   const deliver = (invoiceId, lineNumber, quantity) => call(owner, '/sales/invoices/' + invoiceId + '/deliveries', 'POST', { id: id(), locationId: store.id, lines: [{ lineNumber, quantity }] });
-  return { ...j, db, box, tax, turn, until, status, product, receive, customer, invoice, goods, work, send, row, theirCount, deliver, key, errors, provider, store,
+  return { ...j, db, box, faults, tax, turn, until, status, product, receive, customer, invoice, goods, work, send, row, theirCount, deliver, key, errors, provider, store,
     number, connect: async (body = { apiKey: key }, expected = 200) => { const done = await tax('/connection', 'POST', body, expected); connected = done.connectionId ?? connected; return done; },
     async finish() { await new Promise(resolve => server.close(resolve)); await ok(admin.from('integration_connections').update({ status: 'REVOKED' }).eq('organization_id', org)); await j.finish(); } };
 }
@@ -68,15 +75,21 @@ test('a sale becomes a tax invoice with ZRA’s own receipt, once, and stock sta
   const s = await shop('Tax journey'), { call, owner } = s;
   try {
     const run = Date.now().toString(36).toUpperCase();
-    const panel = await s.product('PANEL-' + run, 10), first = await s.invoice([{ productId: panel.id, description: '550 W panel', quantity: 3, unitPrice: 28.74, taxRate: 16 }, { description: 'Installation labour', quantity: 1, unitPrice: 250.5, taxRate: 16 }]);
-    let view = await s.tax('/invoices/' + first.id);
-    assert.equal(view.connection, null); assert.equal(view.canConnect, true); await s.send(first.id, {}, 409);
+    const panel = await s.product('PANEL-' + run, 10), lines = [{ productId: panel.id, description: '550 W panel', quantity: 3, unitPrice: 28.74, taxRate: 16 }, { description: 'Installation labour', quantity: 1, unitPrice: 250.5, taxRate: 16 }], early = await s.invoice(lines);
+    let view = await s.tax('/invoices/' + early.id);
+    assert.equal(view.connection, null); assert.equal(view.canConnect, true); await s.send(early.id, {}, 409);
 
     await s.connect({ apiKey: 'short' }, 400);
     if (!real) await s.connect({ apiKey: 'not-the-right-key' }, 400);
     assert.equal((await s.connect()).test, true);
     const saved = await s.ok(s.admin.from('integration_connections').select('credential_ciphertext,configuration').eq('organization_id', s.org).single());
     assert.ok(!JSON.stringify(saved).includes(s.key), 'the key is never stored in the open');
+
+    // Home and Ellie notice a sale made since. The earlier one may have been filed another way, so nobody is nagged about it. They open the same section of the same invoice.
+    const first = await s.invoice(lines);
+    const noticed = 'Invoice ' + first.invoice_number + ' has not been sent to ZRA';
+    if (!real) { const item = await s.sees(noticed); await s.silent('Invoice ' + early.invoice_number + ' has not been sent'); assert.equal(item.href, '/workspace/capabilities/SALES?invoiceId=' + first.id + '&tax=1');
+      assert.match(JSON.stringify(await s.ask('Which invoices have not been sent to ZRA?')), /1 invoice is not registered with ZRA yet/); assert.ok(JSON.stringify(await s.ask('Send ' + first.invoice_number + ' to ZRA')).includes(item.href)); }
 
     // Nothing leaves until every line is classed.
     await s.send(first.id, {}, 422); assert.deepEqual((await s.tax('/invoices/' + first.id)).lines.map(line => line.ready), [false, false]);
@@ -88,6 +101,8 @@ test('a sale becomes a tax invoice with ZRA’s own receipt, once, and stock sta
     const total = Number(first.total); assert.ok(Math.abs(view.registered.taxable + view.registered.tax - total) < 0.001, 'ZRA has the exact invoice total');
     const row = await s.row(first.id); assert.equal(row.sent_payload.customer_tpin, '1000000001'); assert.equal(row.sent_payload.payment_type_code, '02');
     assert.equal(await s.theirCount(panel), 7, 'three sold: ten on our shelf until they are handed over, seven at ZRA');
+
+    if (!real) { await s.silent(noticed); assert.match(JSON.stringify(await s.ask('Which invoices have not been sent to ZRA?')), /ZRA has registered every invoice/); }
 
     // Sending again changes nothing, and what ZRA registered cannot be rewritten.
     await s.send(first.id); await s.turn(); assert.equal((await s.row(first.id)).receipt_number, row.receipt_number);
@@ -107,14 +122,14 @@ test('a sale becomes a tax invoice with ZRA’s own receipt, once, and stock sta
 
     // More than we have is never sent, says so plainly, and goes through once the goods arrive.
     const third = await s.invoice([{ productId: panel.id, description: '550 W panel', quantity: 15, unitPrice: 100, taxRate: 16 }]);
-    await s.send(third.id); view = await s.until(third.id, 'NEEDS_ATTENTION'); assert.match(view.problem, /9 in stock, 15 on this invoice/);
+    await s.send(third.id); view = await s.until(third.id, 'NEEDS_ATTENTION'); assert.match(view.problem, /9 in stock, 15 on this invoice/); if (!real) await s.sees('The tax invoice for ' + third.invoice_number + ' did not go through');
     await s.receive(panel, 6); await s.send(third.id); await s.until(third.id, 'REGISTERED'); assert.equal((await s.row(third.id)).reference, s.number(third), 'a number that never left us is still ours'); assert.equal(await s.theirCount(panel), 0);
     if (real) console.log('REAL SANDBOX', JSON.stringify((await s.ok(s.admin.from('tax_invoices').select('reference,receipt_number,taxable_amount,tax_amount,receipt_url').eq('organization_id', s.org).order('created_at')))));
     assert.deepEqual(s.errors, []);
   } finally { await s.finish(); }
 });
 
-test('lost replies, outages, refusals and other people’s numbers never make a second tax invoice', { skip: skip || real }, async () => {
+if (!real) test('lost replies, outages, refusals and other people’s numbers never make a second tax invoice', { skip }, async () => {
   const s = await shop('Tax failures'), { box } = s;
   try {
     await s.connect();
@@ -165,7 +180,33 @@ test('lost replies, outages, refusals and other people’s numbers never make a 
   } finally { await s.finish(); }
 });
 
-test('changed details, VAT types, permissions and other businesses', { skip: skip || real }, async () => {
+if (real) test('the real test system: lost replies, a clashing number, two servers and a refusal still end in one receipt each', { skip }, async () => {
+  const s = await shop('Tax real failures'), run = Date.now().toString(36).toUpperCase();
+  try {
+    await s.connect(); const cable = await s.product('CABLE-' + run, 50, 'metre'), make = () => s.invoice([{ productId: cable.id, description: 'Cable', quantity: 1, unitPrice: 10, taxRate: 16 }]);
+    const theirs = async number => { let after, found = 0; for (let page = 0; page < 3; page++) { const list = await (await fetch('https://api.digitax.tech/zm/v1/sales?page_size=20' + (after ? '&after=' + after : ''), { headers: { 'x-api-key': s.key } })).json(); found += list.data.filter(sale => sale.trader_invoice_number.startsWith(number)).length; after = list.pagination?.next; if (!after) break; } return found; };
+    const [lost, down, clash, both, refused] = [await make(), await make(), await make(), await make(), await make()]; await s.goods(lost.id, 1, { unit: 'MTR' });
+    // The item, the stock and the sale each arrive, and each reply is lost.
+    s.faults.push({ method: 'POST', path: '/items', kind: 'REPLY_LOST' }, { method: 'PUT', path: '/stock/adjust', kind: 'REPLY_LOST' }, { method: 'POST', path: '/sales', kind: 'REPLY_LOST' });
+    await s.send(lost.id); await s.until(lost.id, 'REGISTERED'); assert.equal(s.faults.length, 0); assert.equal(await theirs(s.number(lost)), 1); assert.equal(await s.theirCount(cable), 49);
+    // The next one never left.
+    s.faults.push({ method: 'POST', path: '/sales', kind: 'UNREACHABLE' }); await s.send(down.id); await s.until(down.id, 'REGISTERED'); assert.equal(await theirs(s.number(down)), 1);
+    // Someone used our number on DigiTax's own site. (Made through its API here.)
+    const details = await s.ok(s.admin.from('tax_item_details').select('id').eq('organization_id', s.org).single()), item = await s.ok(s.admin.from('tax_provider_items').select('provider_item_id').eq('details_id', details.id).single());
+    await s.provider(s.key).sell({ kind: 'NORMAL', sale_date: new Date().toISOString().slice(0, 10), currency_code: 'ZMW', payment_type_code: '02', trader_invoice_number: s.number(clash), items: [{ item_id: item.provider_item_id, quantity: 2, unit_price: 5, total_amount: 10, package_unit_quantity: 2, discount_rate: 0, discount_amount: 0 }] });
+    await s.send(clash.id); await s.until(clash.id, 'REGISTERED'); assert.equal((await s.row(clash.id)).reference, s.number(clash) + '-2');
+    // Two servers reach for the same work at the same moment.
+    await s.send(both.id); await Promise.all([s.turn(), s.turn(), s.turn()]); await s.until(both.id, 'REGISTERED'); assert.equal(await theirs(s.number(both)), 1);
+    // ZRA turns down a number the shared test taxpayer has had before. It is shown as refused, and a person sends it again.
+    const taken = process.env.DIGITAX_USED_NUMBER ?? 'INV-0005'; await s.send(refused.id); await s.ok(s.admin.from('tax_invoices').update({ reference: taken }).eq('organization_id', s.org).eq('invoice_id', refused.id));
+    for (let n = 0; n < 14 && ['WAITING', 'SENDING'].includes(await s.status(refused.id)); n++) await s.turn();
+    const first = await s.status(refused.id), reason = (await s.row(refused.id)).problem_code;
+    if (first === 'NEEDS_ATTENTION' && reason === 'TAX_REFUSED_BY_ZRA') { await s.send(refused.id); await s.until(refused.id, 'REGISTERED'); }
+    console.log('REAL SANDBOX', JSON.stringify({ taken, first, reason, rows: await s.ok(s.admin.from('tax_invoices').select('reference,attempt,status,receipt_number').eq('organization_id', s.org).order('created_at')) })); assert.deepEqual(s.errors, []);
+  } finally { await s.finish(); }
+});
+
+if (!real) test('changed details, VAT types, permissions and other businesses', { skip }, async () => {
   const s = await shop('Tax details'), other = await shop('Tax neighbour');
   try {
     await s.connect(); const lamp = await s.product('LAMP', 5);

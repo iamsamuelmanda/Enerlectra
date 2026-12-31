@@ -6,6 +6,9 @@ import { descriptionKey, inclusiveLine, paymentCode, planTaxInvoice, saleFor, un
 import { itemClass, searchItemClasses } from '../server/src/services/taxInvoices/classes.ts';
 import { digitax } from '../server/src/services/taxInvoices/digitax.ts';
 import { liveTaxInvoicesAllowed, taxInvoicesEnabled } from '../server/src/services/taxInvoices/index.ts';
+import { businessAnswer, businessQuestion } from '../server/src/services/ellieBusinessAnswers.ts';
+import { formRequest } from '../server/src/services/ellieFormRequests.ts';
+import { buildMorningBriefSummary } from '../client/src/lib/home-role-brief.ts';
 import { digitaxSandbox } from './support/digitax-sandbox.mjs';
 
 const now = new Date('2026-12-31T10:00:00Z');
@@ -95,4 +98,18 @@ test('off by default, and real tax invoices need their own approval', () => {
     process.env.TAX_INVOICES_ENABLED = 'true'; assert.equal(taxInvoicesEnabled(org), true); assert.equal(liveTaxInvoicesAllowed(org), false);
     process.env.TAX_INVOICES_LIVE_ORGANIZATION_IDS = 'someone-else, ' + org; assert.equal(liveTaxInvoicesAllowed(org), true); assert.equal(liveTaxInvoicesAllowed(''), false);
   } finally { process.env = keep; }
+});
+
+test('Ellie understands tax invoice requests and stays out of the way where they are off', async () => {
+  for (const words of ['Send INV-0004 to ZRA', 'please submit invoice inv-0004 to DigiTax', 'Make a tax invoice for INV-0004']) assert.deepEqual(formRequest(words), { job: 'TAX_INVOICE', about: 'INV-0004' }, words);
+  for (const words of ['Which invoices have not been sent to ZRA?', 'Which invoices still need to go to ZRA', 'Are all our invoices registered with ZRA?']) assert.deepEqual(businessQuestion(words), { topic: 'TAX' }, words);
+  assert.equal(formRequest('Send INV-0004 to Mary'), null);
+  const untouched = { from() { throw new Error('nothing is read'); } }, person = { organizationId: 'o', actorId: 'a', permissions: ['sales.read'], operatingContext: { capabilities: ['SALES'] } };
+  assert.match((await businessAnswer(untouched, person, { topic: 'TAX' })).summary, /can’t be sent from here yet/);
+});
+
+test('the greeting never says all is well above a list that says otherwise', () => {
+  const base = { roleMode: 'OWNER_OPERATOR', businessModels: [], outOfCreditCount: 0, awaitingDepositCount: 0, activePaygoCount: 0, openSituationsCount: 0, openWorkCount: 0, customerCount: 3, enabledCapabilityCount: 4, hour: 9 };
+  assert.match(buildMorningBriefSummary({ ...base, needsYouCount: 0 }).headline, /caught up/); assert.match(buildMorningBriefSummary({ ...base, needsYouCount: 2 }).headline, /^2 things need you/);
+  assert.match(buildMorningBriefSummary({ ...base, needsYouCount: 1 }).headline, /^1 thing needs you/); assert.doesNotMatch(buildMorningBriefSummary({ ...base, needsYouCount: null }).headline, /caught up/);
 });
