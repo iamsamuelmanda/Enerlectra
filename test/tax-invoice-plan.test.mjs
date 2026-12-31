@@ -9,7 +9,7 @@ import { liveTaxInvoicesAllowed, taxInvoicesEnabled } from '../server/src/servic
 import { businessAnswer, businessQuestion } from '../server/src/services/ellieBusinessAnswers.ts';
 import { formRequest } from '../server/src/services/ellieFormRequests.ts';
 import { buildMorningBriefSummary } from '../client/src/lib/home-role-brief.ts';
-import { standardVat, vatChoices, zambiaDay, zeroRatingReviewedAfter } from '../server/src/services/vatRates.ts';
+import { standardVat, standardVatSafeToSend, vatChoices, zambiaDay, zeroRatingReviewedAfter } from '../server/src/services/vatRates.ts';
 import { digitaxSandbox } from './support/digitax-sandbox.mjs';
 
 const now = new Date('2026-12-31T10:00:00Z');
@@ -65,6 +65,14 @@ test('the date on the invoice decides its VAT, and zero-rated is not exempt', ()
   const law = [...changes, { ...prepared, confirmed_at: '2027-01-04T08:00:00Z' }];
   assert.deepEqual([standardVat(law, '2026-12-31'), standardVat(law, '2027-01-01')], [{ rate: 16, providerReady: true }, { rate: 16.5, providerReady: false }]);
   assert.throws(() => standardVat([], '2027-01-01'), /VAT_RATE_UNKNOWN/);
+  // Real invoices: DigiTax may switch before the law is confirmed here, or after.
+  const pending = [...changes, prepared], seen = law.map(row => ({ ...row, provider_ready_at: '2027-01-02T00:00:00Z' }));
+  assert.equal(standardVatSafeToSend(pending, '2026-12-31', '2026-12-31'), true, 'nothing waits before the day');
+  assert.equal(standardVatSafeToSend(pending, '2027-01-01', '2027-01-01'), false, 'due but not confirmed: nobody knows which rate they charge');
+  assert.equal(standardVatSafeToSend(pending, '2026-12-31', '2027-01-01'), false, 'a December invoice sent in January waits too');
+  assert.equal(standardVatSafeToSend(law, '2027-01-01', '2027-01-01'), false, 'confirmed, but DigiTax was not seen charging it');
+  assert.equal(standardVatSafeToSend(seen, '2027-01-02', '2027-01-02'), true);
+  assert.equal(standardVatSafeToSend(seen, '2026-12-31', '2027-01-02'), false, 'an old rate after the change is not proven');
   assert.equal(zambiaDay(new Date('2026-12-31T22:30:00Z')), '2027-01-01', 'the day in Zambia, not in London');
   const review = { kind: 'ZERO_RATING_REVIEW', effective_from: '2027-01-01', rate: null, confirmed_at: null, provider_ready_at: null };
   assert.equal(zeroRatingReviewedAfter([review], '2027-02-01'), null);
@@ -125,9 +133,12 @@ test('off by default, and real tax invoices need their own approval', () => {
 test('Ellie understands tax invoice requests and stays out of the way where they are off', async () => {
   for (const words of ['Send INV-0004 to ZRA', 'please submit invoice inv-0004 to DigiTax', 'Make a tax invoice for INV-0004']) assert.deepEqual(formRequest(words), { job: 'TAX_INVOICE', about: 'INV-0004' }, words);
   for (const words of ['Which invoices have not been sent to ZRA?', 'Which invoices still need to go to ZRA', 'Are all our invoices registered with ZRA?']) assert.deepEqual(businessQuestion(words), { topic: 'TAX' }, words);
+  for (const words of ['Which supplier bills are waiting?', 'what supplier invoices need an answer', 'Show me the supplier bills', 'Which bills have our suppliers sent us?']) assert.deepEqual(businessQuestion(words), { topic: 'SUPPLIER_BILLS' }, words);
+  assert.deepEqual(businessQuestion('Which bills are unpaid?'), { topic: 'UNPAID' });
   assert.equal(formRequest('Send INV-0004 to Mary'), null);
   const untouched = { from() { throw new Error('nothing is read'); } }, person = { organizationId: 'o', actorId: 'a', permissions: ['sales.read'], operatingContext: { capabilities: ['SALES'] } };
   assert.match((await businessAnswer(untouched, person, { topic: 'TAX' })).summary, /can’t be sent from here yet/);
+  assert.match((await businessAnswer(untouched, person, { topic: 'SUPPLIER_BILLS' })).summary, /Your role doesn’t include supplier bills/);
 });
 
 test('the greeting never says all is well above a list that says otherwise', () => {

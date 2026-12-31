@@ -48,7 +48,7 @@ export function planTaxInvoice(invoice: PlanInvoice, lines: InvoiceLine[], detai
   const age = (Date.parse(lusakaDay(options.now)) - Date.parse(invoice.issue_date)) / 86_400_000;
   if (!(age <= MOST_DAYS_OLD)) problems.push({ code: 'TOO_OLD' });
   if (invoice.currency !== 'ZMW' && !(options.exchangeRate && options.exchangeRate > 0)) problems.push({ code: 'EXCHANGE_RATE' });
-  // The provider works VAT out itself. A real invoice at a rate it has not been seen charging could not be taken back.
+  // The provider works VAT out itself, and a real invoice at the wrong rate could not be taken back. See standardVatSafeToSend.
   if (!options.providerReady && lines.some(line => Number(line.tax_rate) > 0)) problems.push({ code: 'VAT_NOT_READY' });
   const groups = new Map<string, PlannedGroup>();
   let sum = 0;

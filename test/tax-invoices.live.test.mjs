@@ -271,12 +271,13 @@ if (!real) test('supplier bills and imports are checked against what arrived, an
     const order = await s.order([[panel, 10]], [8]), first = box.bill([['Solar panel 550W', 10, 1160], ['Delivery', 1, 50, 0]]);
     await s.look(); let bill = await s.billOf(first); assert.equal(bill.status, 'NEW'); assert.equal(bill.supplier, 'Sun Traders Limited'); assert.equal(bill.total, 1210); assert.deepEqual(bill.likelyOrders, [order.id], 'Ltd and Limited are the same supplier');
     await s.sees('Supplier bill ' + bill.number + ' is waiting for your answer'); assert.equal(first.purchase_status_code, '01', 'nothing is answered by itself');
+    assert.match(JSON.stringify(await s.ask('Which supplier bills are waiting?')), new RegExp('1 supplier bill needs an answer for ZRA.*' + bill.number + ', Sun Traders Limited: check it against what arrived'));
     assert.equal((await s.answer(bill, [[0, panel, 8]], order.id, 422)).code, 'SUPPLIER_BILL_DETAILS_NEEDED'); await s.productDetails(panel);
     assert.equal((await s.answer(bill, [[0, panel, 10]], order.id, 409)).code, 'SUPPLIER_BILL_NOT_RECEIVED');
     await Promise.all([s.answer(bill, [[0, panel, 8]], order.id), s.answer(bill, [[0, panel, 8]], order.id)]);
     assert.equal((await s.billOf(first)).status, 'ACCEPTING', 'not done until it is read back'); await s.look(3);
     bill = await s.billOf(first); assert.equal(bill.status, 'ACCEPTED'); assert.equal(first.purchase_status_code, '02'); assert.equal(first.item_list[0].approved_quantity, 8); assert.equal(first.item_list[1].item_id, ''); assert.equal(await s.theirCount(panel), 8);
-    await s.silent('Supplier bill ' + bill.number);
+    await s.silent('Supplier bill ' + bill.number); assert.match(JSON.stringify(await s.ask('Which supplier bills are waiting?')), /No supplier bills are waiting for an answer/);
 
     // The rest arrives and the hourly count sees it first. Its own bill must not add it again.
     await order.receive([2]); await s.ok(s.admin.from('tax_connection_runs').update({ stock_checked_at: null }).eq('organization_id', s.org)); const second = box.bill([['Solar panel 550W', 2, 232]]); await s.look(); assert.equal(await s.theirCount(panel), 10);

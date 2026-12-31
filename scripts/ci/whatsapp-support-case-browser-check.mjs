@@ -66,7 +66,7 @@ try {
         capabilityActivation: keys.map((key) => ({ key, state: 'AVAILABLE', supportedWorkflows: [], missingWorkflows: [], explanation: 'Fixture' })),
         operatingContext: { profileName: 'Service', capabilities: keys, capabilityConfiguration: {}, capabilityStatuses: Object.fromEntries(keys.map((key) => [key, 'ENABLED'])), policies: {} } } });
       if (p === '/api/workspace/capabilities') return route.fulfill({ json: { organizationId: org, capabilities: [], registry: { entries: keys.map((key) => ({ key, label: key, kind: 'NATIVE', enabled: true, authorized: true, readiness: 'AVAILABLE' })), connectionsVisible: true, connections: [] } } });
-      if(p==='/api/sales/summary')return route.fulfill({json:{quotes:[quote],invoices:[],outstanding:0,canWrite:true}});
+      if(p==='/api/sales/summary')return route.fulfill({json:{quotes:[quote],invoices:[],outstanding:0,canWrite:true, vat: { standard: 16, products: {}, choices: [{ code: 'A', label: 'Standard VAT, 16%', rate: 16 }, { code: 'C3', label: 'Zero-rated, 0%', rate: 0 }, { code: 'D', label: 'Exempt, no VAT', rate: 0 }] }}});
       if(p==='/api/sales/quotes/'+quoteId)return route.fulfill({json:{quote,lines}});
       if(p==='/api/sales/quotes/'+quoteId+'/funding-evidence')return route.fulfill({json:fundingPack});
       if(p==='/api/sales/quotes/'+quoteId+'/funding-evidence/links'){
