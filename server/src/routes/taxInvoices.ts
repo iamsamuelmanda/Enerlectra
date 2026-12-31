@@ -20,7 +20,7 @@ const connectionProblem = (code: string | null) => !code ? null
   : code === 'TAX_KEY_REFUSED' ? 'DigiTax stopped accepting the key. No tax invoices are going out until it is entered again.'
   : code === 'TAX_LIVE_OFF' ? 'This DigiTax key is not the one that was connected. Enter it again.'
   : 'DigiTax could not be reached just now. Enerlectra keeps trying by itself.';
-const VAT_NOT_READY = 'The VAT rate has changed and DigiTax has not been confirmed to use the new one. This invoice waits until then, so ZRA never gets the wrong VAT.';
+const VAT_NOT_READY = 'VAT is changing, and it isn’t confirmed yet which rate DigiTax will charge on this invoice. It waits until then, so ZRA never gets the wrong VAT.';
 /** What went wrong and what to do about it, for the person looking at the invoice. */
 function invoiceProblem(code: string | null, details: Record<string, any>): string | null {
   if (!code) return null;

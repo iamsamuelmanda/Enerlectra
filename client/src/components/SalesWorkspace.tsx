@@ -96,6 +96,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [exactSite,setExactSite]=useState<Site|null>(null);
   const [focusInstallation,setFocusInstallation]=useState(false); const [dateValue, setDateValue] = useState(''); const [notes, setNotes] = useState('');
   const [vat, setVat] = useState<VatToday | null>(null);
+  // Read when a form opens. A refreshed rate must not restart, and so cancel, a quote being opened from an enquiry.
+  const vatNow = useRef(vat); vatNow.current = vat;
   const [lines, setLines] = useState<DraftLine[]>([emptyLine(null)]);
   // Open document
   const [customerReply,setCustomerReply]=useState<'APPROVED'|'DECLINED'|null>(null);
@@ -139,8 +141,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     setDateValue(from?.quote.valid_until ?? '');
     setNotes(from?.quote.notes ?? '');
     setEnquiry(kind==='quote'?(from?.enquiry??prefill?.enquiry??null):null);
-    setLines(from ? from.lines.map(line => ({ productId: line.product_id ?? '', description: line.description, quantity: String(Number(line.quantity)), unitPrice: String(Number(line.unit_price)), ...savedVat(line, vat) })) : [emptyLine(vat)]);
-  }, [vat]);
+    setLines(from ? from.lines.map(line => ({ productId: line.product_id ?? '', description: line.description, quantity: String(Number(line.quantity)), unitPrice: String(Number(line.unit_price)), ...savedVat(line, vatNow.current) })) : [emptyLine(vatNow.current)]);
+  }, []);
   // Home and messages link straight to one quote.
   const linkedInvoice = routeParams.get('invoiceId');
   const [handOver, setHandOver] = useState('');

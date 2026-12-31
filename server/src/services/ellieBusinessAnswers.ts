@@ -1,3 +1,4 @@
+import { supplierBillsDue } from './taxInvoices/bills.js';
 import { taxInvoicesDue } from './taxInvoices/due.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
@@ -11,7 +12,7 @@ import { productStem } from './productWords.js';
  */
 type Caller = { organizationId: string; actorId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 export type BusinessQuestion =
-  | { topic: 'UNPAID' | 'HANDOVER' | 'TAX' | 'RESTOCK' | 'ON_ORDER' | 'OUT_OF_CREDIT'; product?: undefined }
+  | { topic: 'UNPAID' | 'HANDOVER' | 'TAX' | 'RESTOCK' | 'ON_ORDER' | 'SUPPLIER_BILLS' | 'OUT_OF_CREDIT'; product?: undefined }
   | { topic: 'STOCK'; product: string | null }
   | { topic: 'SOLD'; period: 'today' | 'yesterday' | 'this week' | 'this month' };
 
@@ -28,6 +29,7 @@ const NEEDS: Record<BusinessQuestion['topic'], { area: string; read: string[]; n
   STOCK: { area: 'STOCK', read: ['stock.read'], name: 'stock' },
   RESTOCK: { area: 'STOCK', read: ['stock.read'], name: 'stock' },
   ON_ORDER: { area: 'STOCK', read: ['purchasing.read'], name: 'purchase orders' },
+  SUPPLIER_BILLS: { area: 'STOCK', read: ['purchasing.read'], name: 'supplier bills' },
   OUT_OF_CREDIT: { area: 'PAYGO', read: ['paygo.read'], name: 'PAYGo accounts' },
 };
 
@@ -47,6 +49,8 @@ export function businessQuestion(message: string): BusinessQuestion | null {
   if (is('(?:which|what) (?:paygo |pay as you go )?(?:accounts|customers) (?:are|have run) out(?: of)? ?(?:credit)?', 'who (?:is|has run) out of credit', '(?:the )?paygo accounts out of credit')) return { topic: 'OUT_OF_CREDIT' };
   if (is('(?:which|what) (?:tax )?invoices (?:have not|havent|are not|arent|still have to|still need to)(?: been| be| go)?(?: sent)?(?: to| with)?(?: registered with)? (?:the )?zra(?: yet)?', '(?:which|what) invoices (?:still )?need to (?:be sent|go) to (?:the )?zra',
     '(?:are|have) (?:all )?(?:our|my|the) invoices (?:been )?(?:sent to|registered with|with) (?:the )?zra', '(?:the |our )?(?:unsent |missing )?tax invoices')) return { topic: 'TAX' };
+  if (is('(?:which|what) (?:supplier|suppliers) (?:bills|invoices) (?:are|still)? ?(?:waiting|need checking|need an answer|need answering)(?: for (?:us|me|an answer|our answer|my answer))?',
+    '(?:the |our )?suppliers? (?:bills|invoices)(?: from zra)?', '(?:which|what) bills (?:have|did) (?:our )?suppliers sen[dt](?: us)?')) return { topic: 'SUPPLIER_BILLS' };
   const sold = /^(?:what|how much|how many|what sales) (?:did we|have we|did i|have i) (?:sell|sold|make|made|invoice|invoiced)(?: (today|yesterday|this week|this month))?$/.exec(clean)
     ?? /^(?:whats |what are |what were )?(?:the |our |my )?sales (today|yesterday|this week|this month)$/.exec(clean) ?? /^(today|yesterday|this week|this month)s sales$/.exec(clean);
   if (sold) return { topic: 'SOLD', period: (sold[1] ?? 'today') as 'today' };
@@ -171,6 +175,14 @@ async function read(db: SupabaseClient, tenant: Caller, question: BusinessQuesti
     return answer(plural(orders.length, 'purchase order is', 'purchase orders are') + ' open' + (late ? ', ' + late + ' of them late.' : '.'),
       numbered(orders.map(row => row.po_number + (row.status === 'PARTLY_RECEIVED' ? ', partly received' : '') + (row.expected_on ? row.expected_on < today ? ', expected ' + day(row.expected_on) + ' and now late' : ', expected ' + day(row.expected_on) : ', no delivery date'))),
       orders.slice(0, LISTED).map(row => 'attention:STOCK_ORDER:' + row.id));
+  }
+
+  if (question.topic === 'SUPPLIER_BILLS') {
+    if (!await taxInvoicesDue(db, org, now)) return answer('Supplier bills can’t be read from here yet.', 'The owner can connect DigiTax in Settings.');
+    const bills = await supplierBillsDue(db, org, SCAN);
+    if (!bills.length) return answer('No supplier bills are waiting for an answer.');
+    return answer(plural(bills.length, 'supplier bill needs', 'supplier bills need') + ' an answer for ZRA.',
+      numbered(bills.map(row => row.number + (row.supplier ? ', ' + row.supplier : '') + (row.state === 'NEEDS_ATTENTION' ? ': needs another look' : ': check it against what arrived'))), bills.slice(0, LISTED).map(row => 'attention:SUPPLIER_BILL:' + row.id));
   }
 
   const accounts = whole(await rowsOf<{ id: string; account_number: string; customer_id: string; paid_until: string }>(db.from('paygo_accounts').select('id,account_number,customer_id,paid_until')

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readIn } from '../repairHandoffs.js';
-import { readVatChanges, standardVat } from '../vatRates.js';
+import { readVatChanges, standardVat, standardVatSafeToSend, zambiaDay } from '../vatRates.js';
 import { descriptionKey, paymentCode, planTaxInvoice, type InvoiceLine, type Plan, type PlanCustomer, type PlanInvoice, type TaxDetails } from './plan.js';
 
 export const DETAILS = 'id,product_id,description_key,class_code,class_name,unit_code,origin_code,vat_category';
@@ -27,5 +27,5 @@ export async function readTaxSale(db: SupabaseClient, organizationId: string, in
   const details = [...products, ...work], vat = standardVat(changes, invoice.issue_date);
   return { invoice, lines: rows, details, customer: must(customer) as any, credited: must(credits)!.length > 0,
     payment: paymentCode(Number(owed.amount_due), Number(owed.amount_allocated), (must(paid) as any[]).map(entry => entry.provider ?? '')), standardRate: vat.rate,
-    plan: planTaxInvoice(invoice, rows, details, { exchangeRate, now, standardRate: vat.rate, providerReady: test || vat.providerReady }) };
+    plan: planTaxInvoice(invoice, rows, details, { exchangeRate, now, standardRate: vat.rate, providerReady: test || standardVatSafeToSend(changes, invoice.issue_date, zambiaDay(now)) }) };
 }

@@ -91,7 +91,7 @@ async function open(width, permissions, { broken = false, mixed = false, pawapay
       assert.equal(u.searchParams.get(forKnown ? 'customerId' : 'prospectId') ?? u.searchParams.get('customerId'), forKnown ? customer : state.links.length ? customer : party);
       return json({ organizationId: org, enquiry: { id: p.split('/').pop(), channel: 'EMAIL', text: 'Please quote a 5 kVA system for my shop.', at, connectionId: connection, contactId: newContact } });
     }
-    if (p === '/api/sales/summary') return json({ quotes: state.quote ? [state.quote] : [], invoices: [], outstanding: 0, canWrite: true });
+    if (p === '/api/sales/summary') return json({ quotes: state.quote ? [state.quote] : [], invoices: [], outstanding: 0, canWrite: true, vat: { standard: 16, products: {}, choices: [{ code: 'A', label: 'Standard VAT, 16%', rate: 16 }, { code: 'C3', label: 'Zero-rated, 0%', rate: 0 }, { code: 'D', label: 'Exempt, no VAT', rate: 0 }] } });
     if (p === '/api/sales/quotes' && req.method() === 'POST') {
       const b = req.postDataJSON(); state.quotes.push(b);
       state.quote = { id: b.id, quote_number: 'Q-0001', customer_id: null, prospect_party_id: party, prospectName: 'Mwila Phiri', site_id: null, status: 'DRAFT', currency: 'ZMW', total: 40000, subtotal: 40000, tax_total: 0, updated_at: at };
