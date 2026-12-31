@@ -14,9 +14,10 @@ import CasePaymentEvidence from './CasePaymentEvidence';
 import EllieInlineHelper from './EllieInlineHelper';
 import QuoteStockHolds,{getQuoteStockAvailability,type QuoteStockLevel} from './QuoteStockHolds';
 import InvoiceAfterSales from './InvoiceAfterSales';
+import InvoiceTax, { TaxReceiptBlock } from './InvoiceTax';
 import {
   acceptQuote, createInvoice, getInvoice, getParty, getQuote, getQuoteEnquiry, getSalesSummary, getStockSummary, listSites, saveQuote, setQuoteStatus, voidInvoice,
-  type CreditNote, type Customer, type Invoice, type Quote, type QuoteEnquiry, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
+  type TaxInvoiceView, type TaxReceipt, type CreditNote, type Customer, type Invoice, type Quote, type QuoteEnquiry, type StockLocation, type SalesLine, type SalesLineInput, type Site, type StockProduct,
 } from '@/lib/operational-api';
 
 // Quotes and invoices (migration 240). Totals are worked out by the server from the lines.
@@ -40,6 +41,8 @@ type PreviewDoc = {
   totals: { subtotal: number | string; tax: number | string; total: number | string };
   currency: string;
   details: string[];
+  /** What ZRA gave back. Without it the document is an ordinary invoice, never a tax invoice. */
+  tax?: { receipt: TaxReceipt; sellerTpin: string | null } | null;
 };
 
 function formatPreviewSummary(doc: PreviewDoc) {
@@ -63,6 +66,9 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [outstanding, setOutstanding] = useState(0);
   const [canWrite, setCanWrite] = useState(false);
   const [products, setProducts] = useState<StockProduct[]>([]);
+  const [taxOpen, setTaxOpen] = useState('');
+  const [taxView, setTaxView] = useState<{ invoiceId: string; view: TaxInvoiceView } | null>(null);
+  const showTax = useCallback((invoiceId: string, next: TaxInvoiceView) => setTaxView({ invoiceId, view: next }), []);
   const [quoteStock,setQuoteStock]=useState<QuoteStockLevel[]>([]);
   const [stockCheckedAt, setStockCheckedAt] = useState<Date | null>(null);
   const [stockLoading, setStockLoading] = useState(false);
@@ -130,8 +136,8 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const [handOver, setHandOver] = useState('');
   useEffect(() => {
     if (!linkedInvoice || busy) return;
-    setView('invoices'); setHandOver(routeParams.get('deliver') === '1' ? linkedInvoice : ''); void openInvoiceDetail(linkedInvoice);
-    const next = new URLSearchParams(routeParams); next.delete('invoiceId'); next.delete('deliver'); setRouteParams(next, { replace: true });
+    setView('invoices'); setHandOver(routeParams.get('deliver') === '1' ? linkedInvoice : ''); setTaxOpen(routeParams.get('tax') === '1' ? linkedInvoice : ''); void openInvoiceDetail(linkedInvoice);
+    const next = new URLSearchParams(routeParams); next.delete('invoiceId'); next.delete('deliver'); next.delete('tax'); setRouteParams(next, { replace: true });
   }, [linkedInvoice, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   const linkedQuote = routeParams.get('quoteId');
   useEffect(() => {
@@ -205,6 +211,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   const overdueInvoices = invoices.filter(i => i.paymentStatus === 'OVERDUE');
   const overdueValue = overdueInvoices.reduce((sum, i) => sum + Number(i.outstanding || 0), 0);
 
+  const taxHere = openInvoice && taxView?.invoiceId === openInvoice.invoice.id ? taxView.view : null, taxLocked = Boolean(taxHere?.locked);
   return <div className="form-stack" data-sales-workspace>
     {error && <div className="notice" role="alert"><p>{error}</p><button className="button button-light" type="button" onClick={() => void load()}>Try again</button></div>}
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Sales summary">
@@ -234,7 +241,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
     {previewDoc && <section className="panel form-stack sales-document-preview" aria-label="Document preview">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="eyebrow">{previewDoc.kind.toUpperCase()} PREVIEW</div>
+          <div className="eyebrow">{previewDoc.tax && !previewDoc.tax.receipt.test ? 'TAX INVOICE' : previewDoc.kind.toUpperCase()}<span className="sales-print-hidden"> PREVIEW</span></div>
           <h3>{previewDoc.organizationName} — {previewDoc.kind} {previewDoc.number}</h3>
         </div>
         <button className="button button-light sales-print-hidden" type="button" onClick={() => setPreviewDoc(null)}><X size={15}/> Close preview</button>
@@ -269,6 +276,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
         <div className="flex justify-between"><span className="muted">VAT</span><span>{money(previewDoc.totals.tax, previewDoc.currency)}</span></div>
         <div className="flex justify-between border-t border-slate-300 pt-1 text-base font-semibold"><span>Total</span><span>{money(previewDoc.totals.total, previewDoc.currency)}</span></div>
       </div>
+      {previewDoc.tax && <TaxReceiptBlock receipt={previewDoc.tax.receipt} sellerTpin={previewDoc.tax.sellerTpin} currency={previewDoc.currency}/>}
       <div className="button-row flex flex-wrap gap-2 sales-print-hidden">
         <button className="button button-dark" type="button" onClick={() => window.print()}><Printer size={15}/> Print or save as PDF</button>
         <button className="button button-light" type="button" onClick={() => {
@@ -391,13 +399,14 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       <p className="muted">Receipts and payment follow-up for this invoice are in Payment follow-ups.</p>
       {canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && <AskForPayment key={'ask:' + openInvoice.invoice.id} obligationId={openInvoice.invoice.collection_obligation_id} onChanged={() => { void load(); void openInvoiceDetail(openInvoice.invoice.id); }}/>}
       <CasePaymentEvidence key={openInvoice.invoice.id + ':' + openInvoice.invoice.paid} caseId={openInvoice.invoice.id} source="invoice" receivePath={canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && Number(openInvoice.invoice.outstanding) > 0 ? '/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id) + '&pay=1' : undefined}/>
-      <InvoiceAfterSales invoice={openInvoice.invoice} key={'after:' + openInvoice.invoice.id} startDelivery={handOver === openInvoice.invoice.id} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
+      <InvoiceTax key={'tax:' + openInvoice.invoice.id + ':' + openInvoice.invoice.status} invoiceId={openInvoice.invoice.id} voided={openInvoice.invoice.status === 'VOID'} open={taxOpen === openInvoice.invoice.id} onView={showTax}/>
+      <InvoiceAfterSales invoice={openInvoice.invoice} locked={taxLocked} key={'after:' + openInvoice.invoice.id} startDelivery={handOver === openInvoice.invoice.id} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
       <div className="button-row flex flex-wrap gap-2">
-        <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Invoice', number: openInvoice.invoice.invoice_number, organizationName, customer: customerName(openInvoice.invoice.customer_id), rows: openInvoice.lines, totals: { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, currency: openInvoice.invoice.currency, details: ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] })}><Printer size={15}/> Preview or share</button>
+        <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Invoice', tax: taxHere?.registered ? { receipt: taxHere.registered, sellerTpin: taxHere.connection?.taxPin ?? null } : null, number: openInvoice.invoice.invoice_number, organizationName, customer: customerName(openInvoice.invoice.customer_id), rows: openInvoice.lines, totals: { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, currency: openInvoice.invoice.currency, details: ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] })}><Printer size={15}/> Preview or share</button>
         {openInvoice.invoice.collection_obligation_id && <Link className="button button-light" to={'/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id)}>Open payment follow-up</Link>}
         {openInvoice.invoice.quote_id && openInvoice.invoice.status !== 'VOID' && <button className="button button-light" type="button" disabled={saving} onClick={() => { setView('quotes'); void openQuoteDetail(openInvoice.invoice.quote_id!,true); }}>Plan installation</button>}
       </div>
-      {canWrite && openInvoice.invoice.status === 'ISSUED' && Number(openInvoice.invoice.paid) === 0 && <details><summary>Void this invoice</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void act(() => voidInvoice(openInvoice.invoice.id, { reason }), 'Invoice voided.', () => openInvoiceDetail(openInvoice.invoice.id)); }}>
+      {canWrite && openInvoice.invoice.status === 'ISSUED' && !taxLocked && Number(openInvoice.invoice.paid) === 0 && <details><summary>Void this invoice</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void act(() => voidInvoice(openInvoice.invoice.id, { reason }), 'Invoice voided.', () => openInvoiceDetail(openInvoice.invoice.id)); }}>
         <label className="field-wrap"><span className="field-label">Reason *</span><input className="field" required value={reason} onChange={event => setReason(event.target.value)} placeholder="e.g. Raised for the wrong customer"/></label>
         <button className="button button-dark" disabled={saving}>Void invoice</button>
       </form></details>}

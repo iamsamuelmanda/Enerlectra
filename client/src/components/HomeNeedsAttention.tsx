@@ -72,9 +72,9 @@ const validApprovals = (value: Approvals) => Array.isArray(value.approvals);
 const rowIcons = { assignment: UserRoundCheck, monitoring: TriangleAlert, approval: ClipboardCheck };
 const initialLimit = 3;
 
-type Props = { organizationId: string; assignmentCapabilities: readonly string[]; otherAttentionAreas: readonly string[]; canReadMonitoring: boolean; canRouteMonitoring: boolean; canApprove: boolean; heading?: string };
+type Props = { organizationId: string; assignmentCapabilities: readonly string[]; otherAttentionAreas: readonly string[]; canReadMonitoring: boolean; canRouteMonitoring: boolean; canApprove: boolean; heading?: string; onCount?: (count: number | null) => void };
 
-export default function HomeNeedsAttention({ organizationId, assignmentCapabilities, otherAttentionAreas, canReadMonitoring, canRouteMonitoring, canApprove, heading = 'Needs you' }: Props) {
+export default function HomeNeedsAttention({ organizationId, assignmentCapabilities, otherAttentionAreas, canReadMonitoring, canRouteMonitoring, canApprove, heading = 'Needs you', onCount }: Props) {
   const [attempts, setAttempts] = useState({ native: 0, monitor: 0, approval: 0 });
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -121,6 +121,9 @@ export default function HomeNeedsAttention({ organizationId, assignmentCapabilit
   };
   const failed = (Object.keys(feeds) as (keyof typeof feeds)[]).filter(key => feeds[key].state === 'error');
   const enabled = [assignmentCapabilities.length > 0, canReadMonitoring, canApprove].some(Boolean);
+  // The greeting above must never say all is well while this list says otherwise.
+  const known = loading || failed.length ? null : uniqueRows.length;
+  useEffect(() => { onCount?.(known); }, [known, onCount]);
   function retryFailed() {
     setAttempts(current => ({
       native: current.native + Number(failed.includes('native')),

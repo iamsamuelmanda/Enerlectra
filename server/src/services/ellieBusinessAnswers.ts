@@ -1,3 +1,4 @@
+import { taxInvoicesDue } from './taxInvoices/due.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 import { readIn } from './repairHandoffs.js';
@@ -10,7 +11,7 @@ import { productStem } from './productWords.js';
  */
 type Caller = { organizationId: string; actorId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 export type BusinessQuestion =
-  | { topic: 'UNPAID' | 'HANDOVER' | 'RESTOCK' | 'ON_ORDER' | 'OUT_OF_CREDIT'; product?: undefined }
+  | { topic: 'UNPAID' | 'HANDOVER' | 'TAX' | 'RESTOCK' | 'ON_ORDER' | 'OUT_OF_CREDIT'; product?: undefined }
   | { topic: 'STOCK'; product: string | null }
   | { topic: 'SOLD'; period: 'today' | 'yesterday' | 'this week' | 'this month' };
 
@@ -23,6 +24,7 @@ const NEEDS: Record<BusinessQuestion['topic'], { area: string; read: string[]; n
   UNPAID: { area: 'SALES', read: ['sales.read'], name: 'invoices' },
   SOLD: { area: 'SALES', read: ['sales.read'], name: 'invoices' },
   HANDOVER: { area: 'SALES', read: ['sales.read'], name: 'invoices' },
+  TAX: { area: 'SALES', read: ['sales.read'], name: 'invoices' },
   STOCK: { area: 'STOCK', read: ['stock.read'], name: 'stock' },
   RESTOCK: { area: 'STOCK', read: ['stock.read'], name: 'stock' },
   ON_ORDER: { area: 'STOCK', read: ['purchasing.read'], name: 'purchase orders' },
@@ -43,6 +45,8 @@ export function businessQuestion(message: string): BusinessQuestion | null {
   if (is('(?:what|which) (?:goods |orders |invoices |sales )?(?:still )?(?:need|needs|have|are waiting) to be (?:delivered|handed over)', '(?:what|which) (?:goods|sales|invoices)? ?(?:have|has|are)(?:nt| not)(?: been)?(?: delivered| handed over)(?: yet)?')) return { topic: 'HANDOVER' };
   if (is('(?:whats|what is|what do we have) on order', '(?:which|what) (?:purchase )?orders are (?:open|late|coming|on the way)', '(?:the |our )?(?:open )?purchase orders', 'what are we waiting for from suppliers')) return { topic: 'ON_ORDER' };
   if (is('(?:which|what) (?:paygo |pay as you go )?(?:accounts|customers) (?:are|have run) out(?: of)? ?(?:credit)?', 'who (?:is|has run) out of credit', '(?:the )?paygo accounts out of credit')) return { topic: 'OUT_OF_CREDIT' };
+  if (is('(?:which|what) (?:tax )?invoices (?:have not|havent|are not|arent|still have to|still need to)(?: been| be| go)?(?: sent)?(?: to| with)?(?: registered with)? (?:the )?zra(?: yet)?', '(?:which|what) invoices (?:still )?need to (?:be sent|go) to (?:the )?zra',
+    '(?:are|have) (?:all )?(?:our|my|the) invoices (?:been )?(?:sent to|registered with|with) (?:the )?zra', '(?:the |our )?(?:unsent |missing )?tax invoices')) return { topic: 'TAX' };
   const sold = /^(?:what|how much|how many|what sales) (?:did we|have we|did i|have i) (?:sell|sold|make|made|invoice|invoiced)(?: (today|yesterday|this week|this month))?$/.exec(clean)
     ?? /^(?:whats |what are |what were )?(?:the |our |my )?sales (today|yesterday|this week|this month)$/.exec(clean) ?? /^(today|yesterday|this week|this month)s sales$/.exec(clean);
   if (sold) return { topic: 'SOLD', period: (sold[1] ?? 'today') as 'today' };
@@ -111,6 +115,14 @@ async function read(db: SupabaseClient, tenant: Caller, question: BusinessQuesti
     return answer(plural(invoices.length, 'invoice was', 'invoices were') + ' raised ' + question.period + ', ' + totals(invoices.map(row => ({ currency: row.currency, value: Number(row.total) }))) + ' in all.',
       numbered(invoices.map(row => row.invoice_number + (who.get(row.customer_id) ? ', ' + who.get(row.customer_id) : '') + ': ' + amount(Number(row.total), row.currency))) + '\n\nAn invoice is a sale, not proof that the money arrived.',
       invoices.slice(0, LISTED).map(row => 'attention:SALES_INVOICE:' + row.id));
+  }
+
+  if (question.topic === 'TAX') {
+    const due = await taxInvoicesDue(db, org, now);
+    if (!due) return answer('Tax invoices can’t be sent from here yet.', 'The owner can connect DigiTax in Settings.');
+    if (!due.length) return answer('ZRA has registered every invoice raised since DigiTax was connected.');
+    const told = { NEEDS_ATTENTION: 'did not go through', NOT_SENT: 'not sent', WAITING: 'sent, waiting for ZRA' };
+    return answer(plural(due.length, 'invoice is', 'invoices are') + ' not registered with ZRA yet.', numbered(due.map(row => row.number + ': ' + told[row.state])), due.slice(0, LISTED).map(row => 'attention:SALES_TAX:' + row.id));
   }
 
   if (question.topic === 'HANDOVER') {

@@ -13,7 +13,7 @@ const NAMES: Record<string, string> = {
   GOOGLE_WORKSPACE: 'Google', WHATSAPP_BUSINESS: 'WhatsApp Business',
   PAWAPAY_MOBILE_MONEY: 'pawaPay', AFRICAS_TALKING_SMS: 'Africa’s Talking SMS',
   PHONE_SMS_GATEWAY: 'Your business phone (SMS)', MCP_APP: 'Connected apps',
-  VICTRON_VRM: 'Victron', DEYE_CLOUD: 'Deye',
+  VICTRON_VRM: 'Victron', DEYE_CLOUD: 'Deye', DIGITAX: 'DigiTax',
 };
 const day = (iso?: string | null) => iso && Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null;
 const stateText = (tool: ConnectorJobTool) => {
@@ -30,6 +30,7 @@ const CAPABILITY_NAMES: Record<string,string> = {
   'mcp-app':'Manage connected app tools',
   'victron-vrm':'Faults from Victron systems',
   'deye-cloud':'Faults from Deye inverters',
+  'digitax':'Tax invoices for ZRA',
   'gmail':'Gmail · read messages',
   'gmail-send':'Gmail · send and reply',
   'google-calendar':'Google Calendar · visits and events',

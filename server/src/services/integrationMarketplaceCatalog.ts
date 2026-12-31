@@ -1,5 +1,6 @@
 import { microsoft365Enabled, MS_PROVIDER } from './microsoft365.js';
 import { EQUIPMENT_ADAPTERS, equipmentConnectionsEnabled } from './equipment/index.js';
+import { taxInvoicesEnabled, TAX_PROVIDER } from './taxInvoices/index.js';
 import { googleCalendarEnabled } from './googleCalendar.js';
 import {gmailSendingEnabled} from './gmailOutbound.js';
 import {googleSheetsEnabled} from './googleSheetsRange.js';
@@ -26,6 +27,7 @@ const workArea = {
   maintenance: { key: 'MAINTENANCE', label: 'Maintenance' },
   installation: { key: 'INSTALLATION', label: 'Installation' },
   commissioning: { key: 'COMMISSIONING', label: 'Commissioning' },
+  sales: { key: 'SALES', label: 'Quotes & invoices' },
 } as const;
 
 export type MarketplaceAvailability = 'AVAILABLE' | 'SETUP_REQUIRED' | 'COMING_SOON';
@@ -295,6 +297,21 @@ const providerCatalog: readonly MarketplaceProvider[] = [
     productBoundary: "No device commands. A fault that stops in DeyeCloud is evidence, not proof of a repair.",
   },
   {
+    providerKey: 'DIGITAX',
+    name: 'DigiTax',
+    category: 'ACCOUNTING_ERP',
+    workAreas: [workArea.sales],
+    connectionMethod: 'API_KEY',
+    availability: 'AVAILABLE',
+    description: "Send invoices to ZRA through the operator’s own DigiTax account.",
+    existingAccountRequired: true,
+    accountCreationByEnerlectra: false,
+    authorizationModel: 'The operator enters its own key. Nothing is sent until someone with sales access presses send on an invoice.',
+    regions: ['ZM'],
+    capabilities: [{ key: 'tax_invoice', label: 'ZRA tax invoices', availability: 'AVAILABLE', access: 'WRITE' }],
+    productBoundary: 'Enerlectra is not a certified invoicing system; DigiTax is. A tax invoice counts only once ZRA’s receipt has come back. Credit notes are not sent.',
+  },
+  {
     providerKey: 'SOLARMAN',
     name: 'SOLARMAN',
     category: 'ASSET_MONITORING',
@@ -373,7 +390,7 @@ function sheetsCapabilityAvailable(key:string,organizationId?:string) {
 }
 export function listMarketplaceProviders(organizationId?: string): MarketplaceProvider[] {
   const pawapayListed = process.env.PAWAPAY_STOP !== 'true';
-  return providerCatalog.filter(provider => provider.providerKey!==MS_PROVIDER || microsoft365Enabled(organizationId)).filter(provider => !Object.hasOwn(EQUIPMENT_ADAPTERS, provider.providerKey) || equipmentConnectionsEnabled(organizationId)).filter(provider => provider.userFacing !== false || (pawapayListed && provider.providerKey === 'PAWAPAY_MOBILE_MONEY')).map(provider => ({
+  return providerCatalog.filter(provider => provider.providerKey!==MS_PROVIDER || microsoft365Enabled(organizationId)).filter(provider => provider.providerKey !== TAX_PROVIDER || taxInvoicesEnabled(organizationId)).filter(provider => !Object.hasOwn(EQUIPMENT_ADAPTERS, provider.providerKey) || equipmentConnectionsEnabled(organizationId)).filter(provider => provider.userFacing !== false || (pawapayListed && provider.providerKey === 'PAWAPAY_MOBILE_MONEY')).map(provider => ({
     ...provider,
     regions: [...provider.regions],
     workAreas: provider.workAreas.map(area => ({ ...area })),

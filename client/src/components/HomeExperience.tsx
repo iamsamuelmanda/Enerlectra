@@ -99,6 +99,7 @@ export default function HomeExperience({
   onResumeSetup,
   onOpenCapability,
 }: Props) {
+  const [needsYouCount, setNeedsYouCount] = useState<number | null>(null);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [quickPayOpen, setQuickPayOpen] = useState(false);
@@ -247,6 +248,7 @@ export default function HomeExperience({
         businessModels={businessModels}
         enabledCapabilities={enabledCapabilityKeys}
         permissions={permissions}
+        needsYouCount={needsYouCount}
         refreshKey={briefRefreshKey}
         onOpenQuickPay={() => setQuickPayOpen(true)}
       />
@@ -255,6 +257,7 @@ export default function HomeExperience({
     attention: available && organizationId ? (
       <HomeNeedsAttention
         key={`${organizationId}:${assignmentCapabilities.join('|')}:${briefRefreshKey}`}
+        onCount={setNeedsYouCount}
         organizationId={organizationId}
         assignmentCapabilities={assignmentCapabilities}
         otherAttentionAreas={otherAttentionAreas}

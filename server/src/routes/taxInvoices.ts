@@ -56,6 +56,8 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
     res.set('Cache-Control', 'private, no-store');
     try {
       const t = await tenant(req);
+      // An invoice page asks this for every business, so "not here" is an ordinary answer.
+      if (!taxInvoicesEnabled(t.organizationId) && req.method === 'GET' && req.params.invoiceId) return res.json({ organizationId: t.organizationId, available: false });
       if (!taxInvoicesEnabled(t.organizationId)) return res.status(404).json({ error: 'Not available', code: 'TAX_INVOICES_OFF' });
       if (!t.permissions.includes(permission)) return res.status(403).json({ error: 'Your role cannot do this', code: 'MISSING_PERMISSION', permission });
       return await work(t, req, res);
@@ -119,10 +121,10 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
 
   async function view(t: Tenant, invoiceId: string) {
     const connection = await connectionOf(t.organizationId);
-    const { data, error } = connection ? await db.from('tax_invoices').select('status,problem_code,problem_details,reference,exchange_rate,mode,receipt_number,receipt_signature,internal_data,receipt_url,taxable_amount,tax_amount,registered_at,created_at')
+    const { data, error } = connection ? await db.from('tax_invoices').select('status,problem_code,problem_details,reference,exchange_rate,mode,sent_payload,receipt_number,receipt_signature,internal_data,receipt_url,taxable_amount,tax_amount,registered_at,created_at')
       .eq('organization_id', t.organizationId).eq('connection_id', connection.id).eq('invoice_id', invoiceId).maybeSingle()
       // Disconnecting does not take away a receipt ZRA already gave.
-      : await db.from('tax_invoices').select('status,problem_code,problem_details,reference,exchange_rate,mode,receipt_number,receipt_signature,internal_data,receipt_url,taxable_amount,tax_amount,registered_at,created_at')
+      : await db.from('tax_invoices').select('status,problem_code,problem_details,reference,exchange_rate,mode,sent_payload,receipt_number,receipt_signature,internal_data,receipt_url,taxable_amount,tax_amount,registered_at,created_at')
         .eq('organization_id', t.organizationId).eq('invoice_id', invoiceId).eq('status', 'REGISTERED').order('registered_at', { ascending: false }).limit(1).maybeSingle();
     if (error) throw error;
     const row = data as any, sale = await readTaxSale(db, t.organizationId, invoiceId, row?.exchange_rate ? Number(row.exchange_rate) : null, now());
@@ -131,11 +133,14 @@ export function createTaxInvoicesRouter(authDb: SupabaseClient, db: SupabaseClie
     if (productError) throw productError;
     const problems = new Map(sale.plan.problems.flatMap(problem => 'lineNumber' in problem ? [[problem.lineNumber, problem.code] as const] : []));
     const registered = row?.status === 'REGISTERED' ? { receiptNumber: row.receipt_number, signature: row.receipt_signature, internalData: row.internal_data, receiptUrl: row.receipt_url, reference: row.reference, registeredAt: row.registered_at,
-      taxable: Number(row.taxable_amount), tax: Number(row.tax_amount), test: row.mode === 'TEST',
+      taxable: Number(row.taxable_amount), tax: Number(row.tax_amount), test: row.mode === 'TEST', customerTpin: row.sent_payload?.customer_tpin ?? null,
       // ZRA works to four decimals and we work to the ngwee, so a line can differ by less than one ngwee.
       taxDiffers: Math.abs(Number(row.tax_amount) - sale.lines.reduce((sum, line) => sum + Number(line.line_tax), 0)) > 0.01 * sale.lines.length } : null;
     return {
-      organizationId: t.organizationId, connection: connection ? connectionView(connection) : null, canConnect: t.permissions.includes('organization.manage'), canSend: t.permissions.includes('sales.write'),
+      organizationId: t.organizationId, available: true,
+      // ZRA has it, or may have it. Until credit notes can be sent, the invoice stays as it is.
+      locked: row?.mode === 'LIVE' && ['SENDING', 'REGISTERED'].includes(row.status),
+      connection: connection ? connectionView(connection) : null, canConnect: t.permissions.includes('organization.manage'), canSend: t.permissions.includes('sales.write'),
       status: row && row.status !== 'STOPPED' ? row.status : 'NOT_SENT', waitingSince: row?.created_at ?? null, problem: row?.status === 'NEEDS_ATTENTION' ? invoiceProblem(row.problem_code, row.problem_details ?? {}) : null, registered,
       blocked: sale.credited ? invoiceProblem('TAX_INVOICE_CREDITED', {}) : sale.plan.problems.map(problem => 'lineNumber' in problem ? null : planProblem[problem.code]).find(Boolean) ?? null,
       needsExchangeRate: sale.invoice.currency !== 'ZMW' ? sale.invoice.currency : null, exchangeRate: row?.exchange_rate ? Number(row.exchange_rate) : null,

@@ -606,7 +606,7 @@ const stopEquipmentChecker = process.env.NODE_ENV === 'test' || !equipmentChecke
   : startEquipmentChecker(supabase, EQUIPMENT_ADAPTERS, { onError: (error) => logger.error({ err: error }, 'Equipment check failed') });
 void stopEquipmentChecker;
 // Tax invoices: register invoices with ZRA and bring the receipt back. Off until switched on.
-const stopTaxInvoices = process.env.NODE_ENV === 'test' || !taxWorkerEnabled() ? undefined
+const stopTaxInvoices = process.env.NODE_ENV === 'test' || process.env.DISABLE_TAX_INVOICE_WORKER === 'true' || !taxWorkerEnabled() ? undefined
   : startTaxInvoiceWorker(supabase, { onError: (error) => logger.error({ err: error }, 'Tax invoice work failed') });
 void stopTaxInvoices;
 // PAYGo: a payment with no token after the deadline opens a support case.

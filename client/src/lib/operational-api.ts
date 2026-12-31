@@ -421,6 +421,25 @@ export async function createIntegrationConnection(body: { connectorKey: string; 
 export async function setIntegrationConnectionStatus(id: string, status: 'ACTIVE'|'SUSPENDED'|'REVOKED', scope: ApiWriteScope) {
   return apiPut<{ connection: IntegrationConnection; organizationId: string; providerAuthorizationRevoked?: boolean | null }>(`/integrations/connections/${encodeURIComponent(id)}/status`, { status }, scope);
 }
+export type TaxConnection = { id: string; taxPin: string | null; test: boolean; needsKey: boolean; problem: string | null };
+export type TaxLine = { lineNumber: number; description: string; goods: boolean; ready: boolean; problem: string | null; fixable: boolean;
+  classCode: string | null; className: string | null; vat: string | null; unit: string | null; origin: string | null };
+export type TaxReceipt = { receiptNumber: string; signature: string | null; internalData: string | null; receiptUrl: string | null; reference: string; registeredAt: string;
+  taxable: number; tax: number; test: boolean; customerTpin: string | null; taxDiffers: boolean };
+export type TaxInvoiceView = { organizationId: string; available: true; locked: boolean; connection: TaxConnection | null; canConnect: boolean; canSend: boolean;
+  status: 'NOT_SENT' | 'WAITING' | 'SENDING' | 'REGISTERED' | 'NEEDS_ATTENTION'; problem: string | null; registered: TaxReceipt | null; blocked: string | null;
+  needsExchangeRate: string | null; exchangeRate: number | null; customer: { name: string; tpin: string | null; canEdit: boolean };
+  vatChoices: Array<{ code: string; label: string; rate: number }>; unitChoices: Array<{ code: string; label: string }>; lines: TaxLine[] };
+export async function getTaxConnection() { return apiGet<{ organizationId: string; connection: TaxConnection | null }>('/tax-invoices/connection'); }
+export async function connectTaxAccount(apiKey: string, scope: ApiWriteScope) { return apiPost<{ connected: true; test: boolean }>('/tax-invoices/connection', { apiKey }, scope); }
+export async function getTaxInvoice(invoiceId: string) { return apiGet<TaxInvoiceView | { organizationId: string; available: false }>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId)); }
+export async function searchProductTypes(query: string) { return apiGet<{ types: Array<{ code: string; name: string }> }>('/tax-invoices/product-types?q=' + encodeURIComponent(query)); }
+export async function saveTaxLine(invoiceId: string, lineNumber: number, details: { classCode: string; vat: string; unit?: string; origin?: string }) {
+  return apiPut<TaxInvoiceView>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId) + '/lines/' + lineNumber, details);
+}
+export async function sendTaxInvoice(invoiceId: string, details: { tpin?: string; exchangeRate?: number }) {
+  return apiPost<TaxInvoiceView>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId) + '/send', details);
+}
 export type ConnectedDevice = { id: string; siteName: string; manufacturer: string | null; model: string | null; serialNumber: string | null;
   kind: 'INVERTER' | 'BATTERY' | 'SOLAR_CHARGER' | 'METER' | 'GATEWAY' | 'OTHER'; online: boolean | null; lastReportedAt: string | null;
   equipment: { id: string; assetType: string; manufacturer: string | null; model: string | null; serialNumber: string | null } | null };
@@ -468,7 +487,7 @@ export async function updateIntegrationAccessScopes(connectionId: string, access
 
 export type ByocProvider = 'CUSTOM_WEBHOOK'|'EXCEL_INVENTORY'|'GOOGLE_WORKSPACE'|'WHATSAPP_BUSINESS'|'AFRICAS_TALKING_SMS'|'PHONE_SMS_GATEWAY'|'LENCO_MOBILE_MONEY'|'PAWAPAY_MOBILE_MONEY'|'MICROSOFT_365'|'AIRTEL_MONEY_DIRECT'|'MTN_MOMO_DIRECT';
 export type ByocCatalogueCategory = { key: string; label: string; description: string };
-export type ByocCatalogueItem = { providerKey: ByocProvider | 'PAYGOPS' | 'FLUTTERWAVE' | 'ODOO' | 'SOLARMAN' | 'OPENSOLAR' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD'; name: string; category: string; workAreas?: Array<{ key: string; label: string }>; connectionMethod: string; capabilities: Array<string | { key: string; label: string; availability: 'AVAILABLE'|'PLANNED'; access: 'READ'|'WRITE'|'INBOUND'|'IMPORT' }>; availability: 'AVAILABLE'|'SETUP_REQUIRED'|'COMING_SOON'; description: string; existingAccountRequired?: boolean; accountCreationByEnerlectra?: false; authorizationModel?: string; regions?: string[]; productBoundary?: string };
+export type ByocCatalogueItem = { providerKey: ByocProvider | 'PAYGOPS' | 'FLUTTERWAVE' | 'ODOO' | 'SOLARMAN' | 'OPENSOLAR' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD' | 'DIGITAX'; name: string; category: string; workAreas?: Array<{ key: string; label: string }>; connectionMethod: string; capabilities: Array<string | { key: string; label: string; availability: 'AVAILABLE'|'PLANNED'; access: 'READ'|'WRITE'|'INBOUND'|'IMPORT' }>; availability: 'AVAILABLE'|'SETUP_REQUIRED'|'COMING_SOON'; description: string; existingAccountRequired?: boolean; accountCreationByEnerlectra?: false; authorizationModel?: string; regions?: string[]; productBoundary?: string };
 export type ConnectorToolState = 'NOT_CONNECTED'|'SETTING_UP'|'TESTING'|'CONNECTED'|'WORKING'|'NEEDS_ATTENTION';
 export type ConnectorJobTool = { key: string; providerKey: string|null; name: string; adds: string; setup: 'ONE_TAP'|'WITH_HELP'|'TECHNICAL'; steps: string[]; whoPays: string; status: 'AVAILABLE'|'COMING_SOON'; state: ConnectorToolState; connectionId: string|null; alsoFor?: string[]; lastWorkedAt?: string|null };
 export type ConnectorJob = { key: string; title: string; example: string; workAreas: string[]; freeWay: { title: string; how: string; status: 'AVAILABLE'|'COMING_SOON' }; tools: ConnectorJobTool[] };
