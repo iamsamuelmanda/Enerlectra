@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { TenantContext } from '../platform/tenant/context.js';
+import { roundStock, soldQuantities } from './soldGoods.js';
 
 export type OperationOutcome = { state: 'WAITING' | 'RESOLVED' | 'CHANGED' | 'UNAVAILABLE'; summary: string; href: string | null };
 const href = (id: string) => '/workspace/capabilities/STOCK?purchaseOrderId=' + id;
@@ -35,6 +36,9 @@ export async function readOperationOutcome(db: SupabaseClient, tenant: TenantCon
   if (product.error || !product.data || levels.error) return unavailable;
   const held = Number((levels.data ?? []).reduce((sum: number, row: any) => sum + Number(row.quantity), 0).toFixed(3)), level = Number(product.data.reorder_level);
   if (po.status === 'PARTLY_RECEIVED') return { state: 'WAITING', summary: 'Part of ' + po.po_number + ' has arrived. ' + held + ' in stock now.', href: link };
+  let owed = 0;
+  try { owed = (await soldQuantities(db, tenant)).get(productId) ?? 0; } catch { return unavailable; }
+  if (owed > held) return { state: 'CHANGED', summary: po.po_number + ' has arrived, but ' + product.data.name + ' is still ' + roundStock(owed - held) + ' short of what is sold.', href: link };
   return held > level
     ? { state: 'RESOLVED', summary: po.po_number + ' has arrived and ' + product.data.name + ' is no longer low: ' + held + ' in stock.', href: link }
     : { state: 'CHANGED', summary: po.po_number + ' is closed but ' + product.data.name + ' is still low: ' + held + ' in stock.', href: link };
