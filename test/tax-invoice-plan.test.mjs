@@ -9,6 +9,7 @@ import { liveTaxInvoicesAllowed, taxInvoicesEnabled } from '../server/src/servic
 import { businessAnswer, businessQuestion } from '../server/src/services/ellieBusinessAnswers.ts';
 import { formRequest } from '../server/src/services/ellieFormRequests.ts';
 import { buildMorningBriefSummary } from '../client/src/lib/home-role-brief.ts';
+import { standardVat, vatChoices, zambiaDay, zeroRatingReviewedAfter } from '../server/src/services/vatRates.ts';
 import { digitaxSandbox } from './support/digitax-sandbox.mjs';
 
 const now = new Date('2026-12-31T10:00:00Z');
@@ -19,7 +20,7 @@ const line = (lineNumber, product, description, quantity, unitPrice, rate = 16) 
 const invoice = (lines, extra = {}) => ({ invoice_number: 'INV-0001', status: 'ISSUED', issue_date: '2026-12-30', currency: 'ZMW', total: Math.round(lines.reduce((sum, row) => sum + row.line_subtotal + row.line_tax, 0) * 100) / 100, ...extra });
 const panel = { id: 'd1', product_id: 'p1', description_key: null, class_code: '32111701', class_name: 'Photovoltaic cells', unit_code: 'U', origin_code: 'CN', vat_category: 'A' };
 const labour = { id: 'd2', product_id: null, description_key: descriptionKey('Installation labour'), class_code: '72151203', class_name: 'x', unit_code: null, origin_code: null, vat_category: 'A' };
-const plan = (lines, details = [panel, labour], extra = {}, exchangeRate = null) => planTaxInvoice(invoice(lines, extra), lines, details, { exchangeRate, now });
+const plan = (lines, details = [panel, labour], extra = {}, exchangeRate = null, vat = {}) => planTaxInvoice(invoice(lines, extra), lines, details, { exchangeRate, now, standardRate: 16, providerReady: true, ...vat });
 
 test('a price including VAT always multiplies back to the exact invoice amount', () => {
   assert.deepEqual(inclusiveLine(3, 10000), { quantity: 3, unit_price: 33.3334, total_amount: 100, discount_amount: 0.0002 }, 'the exact figures ZRA accepted');
@@ -55,6 +56,27 @@ test('an invoice goes out whole or not at all', () => {
   assert.deepEqual(codes(plan(lines, undefined, { status: 'VOID' })), ['INVOICE_VOID']);
   assert.deepEqual(codes(plan(lines, undefined, { issue_date: '2026-12-01' })), ['TOO_OLD']); assert.deepEqual(codes(plan(lines, undefined, { issue_date: '2026-12-02' })), []);
   assert.deepEqual(codes(plan(lines, undefined, { currency: 'USD' })), ['EXCHANGE_RATE']); assert.deepEqual(codes(plan(lines, undefined, { currency: 'USD' }, 25.5)), []);
+});
+
+test('the date on the invoice decides its VAT, and zero-rated is not exempt', () => {
+  const changes = [{ kind: 'STANDARD_RATE', effective_from: '2000-01-01', rate: '16.00', confirmed_at: '2026-12-31T00:00:00Z', provider_ready_at: '2026-12-31T00:00:00Z' }];
+  const prepared = { kind: 'STANDARD_RATE', effective_from: '2027-01-01', rate: '16.50', confirmed_at: null, provider_ready_at: null };
+  assert.equal(standardVat([...changes, prepared], '2027-03-01').rate, 16, 'a prepared change does nothing until it is law');
+  const law = [...changes, { ...prepared, confirmed_at: '2027-01-04T08:00:00Z' }];
+  assert.deepEqual([standardVat(law, '2026-12-31'), standardVat(law, '2027-01-01')], [{ rate: 16, providerReady: true }, { rate: 16.5, providerReady: false }]);
+  assert.throws(() => standardVat([], '2027-01-01'), /VAT_RATE_UNKNOWN/);
+  assert.equal(zambiaDay(new Date('2026-12-31T22:30:00Z')), '2027-01-01', 'the day in Zambia, not in London');
+  const review = { kind: 'ZERO_RATING_REVIEW', effective_from: '2027-01-01', rate: null, confirmed_at: null, provider_ready_at: null };
+  assert.equal(zeroRatingReviewedAfter([review], '2027-02-01'), null);
+  assert.equal(zeroRatingReviewedAfter([{ ...review, confirmed_at: '2027-01-04T08:00:00Z' }], '2027-02-01'), Date.parse('2027-01-04T08:00:00Z'));
+  assert.deepEqual(vatChoices(16.5).map(choice => choice.label), ['Standard VAT, 16.5%', 'Zero-rated, 0%', 'Exempt, no VAT']);
+  const codes = result => result.problems.map(problem => problem.code), at = (rate, vat, days) => plan([{ ...line(1, 'p1', 'Panel', 1, 100, rate), vat_category: vat }], undefined, { issue_date: days }, null, { standardRate: standardVat(law, days).rate });
+  assert.deepEqual([codes(at(16, 'A', '2026-12-31')), codes(at(16, 'A', '2027-01-02')), codes(at(16.5, 'A', '2027-01-02'))], [[], ['VAT_RATE'], []]);
+  // The product was reclassed since; the invoice keeps what it said.
+  const old = plan([{ ...line(1, 'p1', 'Panel', 1, 100, 0), vat_category: 'C3' }]); assert.deepEqual(codes(old), []); assert.equal(old.groups[0].details.vat_category, 'C3');
+  assert.deepEqual(codes(plan([{ ...line(1, 'p1', 'Panel', 1, 100, 0), vat_category: 'D' }, { ...line(2, 'p1', 'Panel', 1, 100), vat_category: 'A' }])), ['VAT_MIXED']);
+  assert.deepEqual(codes(plan([line(1, 'p1', 'Panel', 1, 100)], undefined, {}, null, { providerReady: false })), ['VAT_NOT_READY']);
+  assert.deepEqual(codes(plan([{ ...line(1, 'p1', 'Panel', 1, 100, 0), vat_category: 'C3' }], undefined, {}, null, { providerReady: false })), [], 'a rate that did not change is not held up');
 });
 
 test('how it was paid is taken from the records', () => {

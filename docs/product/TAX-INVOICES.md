@@ -16,11 +16,32 @@ DigiTax is the certified system. Enerlectra sends it the invoice a business alre
 - **Numbers.** We send `INV-0004-9A15`: our number and four characters of the connection. On 31 December 2026 ZRA's test system refused `INV-0001` to `INV-0005` and `INV-1`, with no reason, although DigiTax had accepted them; unusual numbers passed with the same contents. The likely cause is that the shared test taxpayer had used them before. A retry after a refusal takes a new number.
 - **Exact amounts.** ZRA wants prices including VAT. The unit price is rounded up to four decimals and a discount smaller than one ngwee per unit brings the line to exactly the invoiced amount.
 - **Stock.** ZRA's count follows our stock: received goods go up, losses go down, a sale counts once whether or not it was handed over. An invoice for more than is held is not sent.
-- **Credit notes are off.** ZRA's test system refused all eight we tried. Until one is accepted, an invoice registered for real cannot be voided or credited in Enerlectra. Test registrations lock nothing.
+- **Credit notes are off.** ZRA's test system refused all 14 we tried. On one and the same sale it accepted a debit note and refused a credit note with the same item, amount and VAT, so the sale and the item are not the cause. Until one is accepted, an invoice registered for real cannot be voided or credited in Enerlectra. Test registrations lock nothing.
+
+## VAT by date
+
+- **The invoice's day in Zambia decides its rate.** Rates live in `vat_changes` (migration 299), not in code or on a screen.
+- **Prepared is not in force.** 16.5% and the end of zero-rating, both from 1 January 2027, are stored as two separate prepared changes. Nothing uses them until the law's reference is recorded, and the app has no permission to do that.
+- **What was issued stays.** Old lines are not rewritten. A credit note uses its invoice's rate, and crediting a line in parts gives back exactly what it charged. DigiTax's test system does the same, even after the product has been reclassified.
+- **Zero-rated and exempt are kept apart** on every new line. Lines from before the change with 0% stay "not known" and are asked about when sent to ZRA.
+- **No silent new totals.** A screen left open at the old rate is refused and shows the new total. A quote at an old rate has to be saved and sent again before it becomes an invoice.
+- **DigiTax must be seen using the new rate first.** It works VAT out itself, so real invoices with standard VAT wait until `provider_ready_at` is set. Test invoices do not wait.
+
+To switch a change on, with approval, once the Act or Order is published (run as the database owner; use the start date the law gives):
+
+```sql
+select * from private.confirm_vat_change('STANDARD_RATE', '2027-01-01', '2027-01-01', 'Value Added Tax (Amendment) Act No. … of 2026');
+select * from private.confirm_vat_change('ZERO_RATING_REVIEW', '2027-01-01', '2027-01-01', 'Statutory Instrument No. … of …');
+update public.vat_changes set provider_ready_at = now() where kind = 'STANDARD_RATE' and effective_from = '2027-01-01'; -- only after DigiTax is seen charging it
+```
+
+The first two list invoices already issued under the old rule since the start date. Those need correcting with an accountant. After the second, products marked zero-rated are not filled in as zero-rated until someone chooses again.
+
+**Ask an accountant:** which rate applies to goods handed over in December and invoiced in January. Enerlectra uses the invoice date.
 
 ## Switches
 
-All off by default. Apply migration 298 first.
+All off by default. Apply migrations 298 and 299 first.
 
 | Setting | Effect |
 |---|---|
