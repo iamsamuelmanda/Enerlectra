@@ -102,16 +102,14 @@ export default function StockOperations({ permissions, products, locations, faul
     await load();
     setSupplierId(party.id); setNewSupplier('');
   }, 'Supplier added.');
-  // A product running low opens the order form with the last supplier and price, and enough to deliver what is sold and be clear of the reorder level.
+  // A product running low opens the order form with the last supplier and price, and enough to be clear of the reorder level.
   const orderProduct = params.get('orderProduct');
   useEffect(() => {
     if (!orderProduct || !loaded || !products.length) return;
     const product = products.find(item => item.id === orderProduct && item.status === 'ACTIVE');
     if (product && canOrder) {
       const last = orders.find(order => order.status !== 'CANCELLED' && order.lines.some(line => line.product_id === product.id));
-      const coming = orders.filter(order => ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED'].includes(order.status)).flatMap(order => order.lines).filter(line => line.product_id === product.id)
-        .reduce((sum, line) => sum + Math.max(0, Number(line.quantity_ordered) - Number(line.quantity_received || 0)), 0);
-      const quantity = Math.max(1, Math.ceil(Number((2 * Number(product.reorder_level || 0) + Number(product.sold || 0) - Number(product.onHand) - coming).toFixed(3))));
+      const quantity = Math.max(1, Math.ceil(2 * Number(product.reorder_level || 0) - Number(product.onHand)));
       setSupplierId(last?.supplier_party_id ?? ''); setSourceQuote(null);
       setPoLines([{ productId: product.id, quantity: String(quantity), unitCost: String(last?.lines.find(line => line.product_id === product.id)?.unit_cost ?? product.unit_cost ?? '') }]);
       if (orderDetails.current) { orderDetails.current.open = true; orderDetails.current.scrollIntoView({ block: 'center' }); }
@@ -405,9 +403,9 @@ export default function StockOperations({ permissions, products, locations, faul
         <label className="field-wrap"><span className="field-label">{outcome === 'SCRAPPED' ? 'Reason *' : 'Note (RMA or repair reference)'}</span><input className="field" required={outcome === 'SCRAPPED'} value={faultyNote} onChange={event => setFaultyNote(event.target.value)}/></label>
         <button className="button button-dark" disabled={busy}>Record outcome</button>
       </form>}
-      {canStock && products.some(product => product.tracks_serials) && <details ref={swapDetails}><summary>Swap a faulty unit</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => swapStockUnit({ id: swapRequest, ...swap, ...(fromVisit?.warrantyClaimId ? { warrantyClaimId: fromVisit.warrantyClaimId } : fromVisit?.supportCaseId ? { supportCaseId: fromVisit.supportCaseId } : {}) }), 'Swapped. The replacement is registered at the site and the faulty unit is back in store.', () => { setSwapRequest(crypto.randomUUID()); setSwap(current => ({ ...current, faultySerial: '', replacementSerial: '' })); }); }}>
+      {canStock && products.some(product => product.tracks_serials) && <details ref={swapDetails}><summary>Swap a unit at a customer site</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => swapStockUnit({ id: swapRequest, ...swap, ...(fromVisit?.warrantyClaimId ? { warrantyClaimId: fromVisit.warrantyClaimId } : fromVisit?.supportCaseId ? { supportCaseId: fromVisit.supportCaseId } : {}) }), 'Swapped. The replacement is registered at the site and the faulty unit is back in store.', () => { setSwapRequest(crypto.randomUUID()); setSwap(current => ({ ...current, faultySerial: '', replacementSerial: '' })); }); }}>
         {fromVisit && <p className="notice" role="status">Filled in from the visit report for {fromVisit.title}. Check the serial numbers, then save.</p>}
-        <p className="muted">For a warranty or support replacement: the faulty unit comes back as faulty stock and the replacement goes to the same customer or site.</p>
+        <p className="muted">For a warranty or support replacement: the faulty unit comes back as faulty stock and the replacement is installed at the same site.</p>
         <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={swap.productId} onChange={event => setSwap(current => ({ ...current, productId: event.target.value }))}><option value="">Choose</option>{products.filter(product => product.tracks_serials).map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
         <div className="two-fields"><label className="field-wrap"><span className="field-label">Faulty serial number *</span><input className="field" required value={swap.faultySerial} onChange={event => setSwap(current => ({ ...current, faultySerial: event.target.value }))}/></label>
           <label className="field-wrap"><span className="field-label">Replacement serial number *</span><input className="field" required value={swap.replacementSerial} onChange={event => setSwap(current => ({ ...current, replacementSerial: event.target.value }))}/></label></div>

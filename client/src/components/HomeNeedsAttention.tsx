@@ -11,10 +11,9 @@ const monitoringPath = '/workspace/capabilities/MONITORING';
 
 /** The access that lets someone finish the next step. Any one of the listed permissions is enough. */
 export const responsibilityWritePermissions: Readonly<Record<string, string | readonly string[]>> = {
-  CUSTOMER_MANAGEMENT: 'customer.write', CUSTOMER_SUPPORT: 'work.execute', FIELD_SERVICE: 'work.execute',
+  CUSTOMER_SUPPORT: 'work.execute', FIELD_SERVICE: 'work.execute',
   PAYMENT_RECONCILIATION: 'payments.manage', WARRANTY: 'work.execute', SALES: ['sales.write', 'stock.write'],
   COLLECTIONS: 'payments.manage', STOCK: ['stock.write', 'purchasing.write'], PAYGO: 'paygo.write',
-  INSTALLATION: 'work.execute', COMMISSIONING: ['work.execute', 'organization.manage'], MAINTENANCE: 'work.execute',
 };
 export const canFinishResponsibility = (area: string, permissions: readonly string[]) =>
   [responsibilityWritePermissions[area] ?? []].flat().some(permission => permissions.includes(permission));

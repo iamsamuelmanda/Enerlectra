@@ -726,7 +726,7 @@ export async function recordCustomerMessageOptOut(body: { customerId: string; ch
 }
 // Stock (migration 238): products, locations, levels, serial-numbered units and movements.
 export type StockMovementType = 'RECEIVE'|'TRANSFER'|'ISSUE'|'RETURN'|'ADJUST_IN'|'ADJUST_OUT'|'WRITE_OFF';
-export type StockProduct = { id:string; sku:string; name:string; category:string|null; unit:string; tracks_serials:boolean; reorder_level:number|string; unit_cost:number|string|null; sale_price:number|string|null; currency:string; status:'ACTIVE'|'ARCHIVED'; onHand:number; sold?:number; hasStockLedger?:boolean; levels:{locationId:string;quantity:number}[]; low:boolean };
+export type StockProduct = { id:string; sku:string; name:string; category:string|null; unit:string; tracks_serials:boolean; reorder_level:number|string; unit_cost:number|string|null; sale_price:number|string|null; currency:string; status:'ACTIVE'|'ARCHIVED'; onHand:number; hasStockLedger?:boolean; levels:{locationId:string;quantity:number}[]; low:boolean };
 export type StockLocation = { id:string; name:string; location_type:string; site_id:string|null; status:'ACTIVE'|'ARCHIVED' };
 export type StockMovement = { id:string; product_id:string; movement_type:StockMovementType; quantity:number|string; from_location_id:string|null; to_location_id:string|null; serial_numbers:string[]; unit_condition:'GOOD'|'FAULTY'|null; reference_type:string|null; reference_id:string|null; reference_text:string|null; customer_id:string|null; site_id:string|null; note:string|null; recorded_by_actor_id:string; created_at:string };
 export type StockUnit = { id:string; product_id:string; serial_number:string; status:string; location_id:string|null; asset_id:string|null; last_movement_id:string; updated_at:string };
