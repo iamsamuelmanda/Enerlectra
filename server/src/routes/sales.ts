@@ -45,6 +45,8 @@ const ERRORS_LIST: [string, number, string][] = [
   ['SALES_TOTAL_INVALID', 422, 'An invoice must be for more than zero'],
   ['SALES_INVOICE_NOT_FOUND', 404, 'Invoice not found'],
   ['SALES_INVOICE_HAS_PAYMENTS', 409, 'Payments are recorded against this invoice, so it cannot be voided'],
+  ['SALES_TAX_REGISTERED', 409, 'ZRA has this tax invoice, or is about to, so it can’t be voided. It needs a ZRA credit note, which isn’t available here yet.'],
+  ['SALES_TAX_CREDIT_UNAVAILABLE', 409, 'ZRA has this tax invoice, or is about to. Its credit note must be registered with ZRA too, which isn’t available here yet.'],
   ['SALES_REASON_REQUIRED', 422, 'Give a reason of at least 3 characters'],
   ['SALES_QUOTE_INVALID', 422, 'Check the quote details'],
   ['SALES_INVOICE_INVALID', 422, 'Check the invoice details'],
