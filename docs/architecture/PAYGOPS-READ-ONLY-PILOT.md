@@ -14,3 +14,15 @@ The connector is implemented behind the authenticated native Payment Reconciliat
 Provider wire requests: `GET /api/v1/payments` with explicit UTC from/to, wallet_operator, include_objects=true and bounded pagination; `GET /api/v1/contract_repayments` scoped to the reviewed contract reference. The individual payment lookup is deliberately not used, because Community requires `AddPayments` for it. A contract destination can indicate a pending payment, so the reader requires a current, positive, unreversed posted repayment tied to that exact destination. Neither record is proof of settlement or unlock.
 
 Run the synthetic test set with `node --import tsx --test test/paygops-evidence-reader.test.mjs test/paygops-pilot-case-reader.test.mjs`. Tests use an in-memory mock API and do not represent real provider auth.
+
+## Tried against PaygOps Community itself, 31 December 2026
+
+Run locally from its public source (`28516512`) with its own practice data, on a network with no internet. This is the real software, but not a real business, a real mobile-money payment or a real device.
+
+- **Worked:** a new customer, a deposit, installation, a repayment, and our reader signed in with PaygOps' own view-only role. That role was refused when it tried to add a payment.
+- **Fixed:** a deposit that also buys time is stored as two repayments. The reader called that "not verified". Now it is credited when every part is.
+- **The same payment sent twice** (same `transaction_id` and operator) is recorded and credited once. The second answer is 200, not 201.
+- **A reversal waits for a person.** When the network takes money back, PaygOps notes it, but the payment and credit look unchanged until someone confirms it there, unless automatic reversal is switched on. Its API cannot list waiting reversals. Posted credit is therefore never proof the money was kept, and the screen says so. Once confirmed, the reader stops calling it credit.
+- **API keys last one hour by default,** and making one takes a username and password. A lasting connection needs an agreed way to renew the key. That is not built.
+- **Not tried:** unlock tokens. The practice product has no lock, and tokens come from a separate device service.
+- Our reader insists on a secure address, which the local copy does not have, so only the address was swapped in the test.

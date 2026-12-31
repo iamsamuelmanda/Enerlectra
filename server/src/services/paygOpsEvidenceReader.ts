@@ -35,7 +35,7 @@ type Evidence = {
   amount?: string;
   currency?: string;
   contractReference?: string;
-  repaymentId?: number;
+  repaymentIds?: number[];
 };
 type Row = Record<string, unknown>;
 const PAGE_SIZE = 50;
@@ -150,14 +150,17 @@ export function createPaygOpsEvidenceReader(deps: {
       || typeof p.currency !== 'string' || !/^[A-Z]{3}$/.test(p.currency)) return result;
     Object.assign(result, { payment: 'RECORDED', receivedAt: date, amount, currency: p.currency });
     if (!Array.isArray(p.destinations)) return result;
-    const destinations = p.destinations.filter((d): d is Row => isRow(d) && d.destination_type === 'contract_repayment'
-        && d.contract_reference === query.contractReference && d.reversed === false && isRecordId(d.repayment_id));
-    if (destinations.length !== 1 || !await deps.canReadLinkedContract(tenant.organizationId, binding.connectionId, query.contractReference)) return result;
+    // One payment can be split: a deposit that also buys time becomes a down payment and a contract payment.
+    // Every part still standing must belong to this contract, or the payment is not fully credited here.
+    const standing = p.destinations.filter(d => !isRow(d) || d.reversed !== true);
+    const ids = new Set(standing.map(d => isRow(d) && d.destination_type === 'contract_repayment' && d.reversed === false
+      && d.contract_reference === query.contractReference && isRecordId(d.repayment_id) ? d.repayment_id : null));
+    if (!ids.size || ids.has(null) || !await deps.canReadLinkedContract(tenant.organizationId, binding.connectionId, query.contractReference)) return result;
     const repayments = await getPages('contract_repayments', { contract_reference: query.contractReference },
-      row => row.id === destinations[0].repayment_id && row.contract_reference === query.contractReference).catch(() => null);
-    if (repayments?.length !== 1 || repayments[0].reversed !== false || !decimal(repayments[0].amount_paid)
-      || !Array.isArray(repayments[0].reconciled_payments) || !repayments[0].reconciled_payments.some(isRecordId)) return result;
+      row => ids.has(row.id as number) && row.contract_reference === query.contractReference).catch(() => null);
+    if (repayments?.length !== ids.size || new Set(repayments.map(row => row.id)).size !== ids.size || !repayments.every(row => row.reversed === false && decimal(row.amount_paid)
+      && Array.isArray(row.reconciled_payments) && row.reconciled_payments.some(isRecordId))) return result;
     return { ...result, credit: 'POSTED_LINKED_REPAYMENT', contractReference: query.contractReference,
-      repaymentId: destinations[0].repayment_id as number };
+      repaymentIds: ([...ids] as number[]).sort((a, b) => a - b) };
   };
 }

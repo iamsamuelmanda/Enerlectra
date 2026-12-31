@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPaygOpsEvidenceReader } from '../server/src/services/paygOpsEvidenceReader.ts';
 
-// Contract fixtures model the published Community handlers, not an observed merchant.
+// Shapes checked against PaygOps Community running locally with practice data, not against a real business.
 const tenant = { organizationId:'org-1', permissions:['payment.read'] };
 const query = { connectionId:'connection-1', transactionId:'TX-1', walletOperator:'Airtel',
   contractReference:'CON-1', receptionFrom:'2026-12-10T00:00:00Z', receptionTo:'2026-12-11T00:00:00Z' };
@@ -48,7 +48,7 @@ test('read lists with a tenant-bound token and return independently verified pos
   assert.equal(evidence.credit,'POSTED_LINKED_REPAYMENT');
   assert.equal(evidence.settlement,'UNVERIFIED');
   assert.equal(evidence.deviceUnlock,'UNVERIFIED');
-  assert.equal(evidence.repaymentId,50);
+  assert.deepEqual(evidence.repaymentIds,[50]);
   assert.equal(h.calls.length,2);
   assert.equal(h.calls[0].url.pathname,'/api/v1/payments');
   assert.equal(h.calls[0].url.searchParams.get('wallet_operator'),'Airtel');
@@ -112,4 +112,27 @@ test('repayment service denied does not erase payment received, but credit remai
   assert.equal(proof.payment,'RECORDED');
   assert.equal(proof.credit,'UNVERIFIED');
   assert.equal(proof.settlement,'UNVERIFIED');
+});
+// Copied from PaygOps Community itself (practice data): every part carries all the fields, amounts are numbers.
+const part = (repayment_id, more = {}) => ({ repayment_id, lead_id:null, user_id:null, client_id:null, add_on_reference:null, contract_reference:'CON-1', reversed:false, destination_type:'contract_repayment', destination:'CON-1', ...more });
+const posted = (id, more = {}) => ({ ...repayment, id, type:id === 1 ? 'Downpayment' : 'Contract Payment', amount_paid:id === 1 ? 50000.0 : 2000.0, reconciled_payments:[id], reversed_by:null, ...more });
+const credit = async (destinations, repayments) => (await make({ payments:()=>[{...payment,amount:52000.0,destinations}], contract_repayments:()=>repayments }).inspect(tenant,query));
+
+test('a deposit split into a down payment and time bought is credited only when every part is', async () => {
+  const both = await credit([part(1),part(2)],[posted(1),posted(2),posted(3)]);
+  assert.equal(both.credit,'POSTED_LINKED_REPAYMENT'); assert.deepEqual(both.repaymentIds,[1,2]);
+  for (const [destinations, repayments] of [
+    [[part(1),part(2)],[posted(1)]],
+    [[part(1),part(2)],[posted(1),posted(2,{reversed:true})]],
+    [[part(1),part(2)],[posted(1),posted(1)]],
+    [[part(1),part(null)],[posted(1)]],
+    [[part(1),part(9,{contract_reference:'CON-2',destination:'CON-2'})],[posted(1)]],
+    [[part(null,{lead_id:1,contract_reference:null,destination_type:'lead'})],[]],
+    [[],[posted(1)]],
+  ]) assert.equal((await credit(destinations,repayments)).credit,'UNVERIFIED');
+});
+test('a finished reversal is no longer credit, and credit given again afterwards is', async () => {
+  const undone = [part(5,{reversed:true}),part(4,{reversed:true})];
+  assert.equal((await credit(undone,[posted(1),posted(2)])).credit,'UNVERIFIED');
+  assert.deepEqual((await credit([...undone,part(6)],[posted(6)])).repaymentIds,[6]);
 });
