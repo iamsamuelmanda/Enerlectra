@@ -20,13 +20,18 @@ const makers = {
     { key: 'password', label: 'DeyeCloud password', secret: true, help: 'Used once to sign in. Enerlectra does not keep it.' }, { key: 'company', label: 'Company name in DeyeCloud', secret: false, optional: true }],
     fill: { 'App ID': '201911067156002', 'App secret': 'made-up-secret', 'DeyeCloud email or username': 'office@example.test', 'DeyeCloud password': 'made-up-password' },
     sent: { region: 'eu1', appId: '201911067156002', appSecret: 'made-up-secret', account: 'office@example.test', password: 'made-up-password' } },
+  SOLARMAN: { name: 'SOLARMAN', maker: 'SOLARMAN', key: 'solarman', fields: [
+    { key: 'appId', label: 'App ID', secret: false }, { key: 'appSecret', label: 'App secret', secret: true }, { key: 'account', label: 'SOLARMAN email or username', secret: false },
+    { key: 'password', label: 'SOLARMAN password', secret: true }, { key: 'company', label: 'Company name in SOLARMAN', secret: false, optional: true }],
+    fill: { 'App ID': '201911067156002', 'App secret': 'made-up-secret', 'SOLARMAN email or username': 'office@example.test', 'SOLARMAN password': 'made-up-password' },
+    sent: { appId: '201911067156002', appSecret: 'made-up-secret', account: 'office@example.test', password: 'made-up-password' } },
 };
 const asset = { id: 'asset-1', organization_id: org, site_id: 'site-1', customer_id: null, asset_type: 'Inverter', manufacturer: 'Victron Energy', model: 'MultiPlus-II', serial_number: 'HQ1', status: 'ACTIVE', installed_at: null, metadata: {} };
 const site = { id: 'site-1', organization_id: org, name: 'Chilenje clinic', address: 'Lusaka', status: 'ACTIVE', customer_id: null };
 
 const browser = await chromium.launch({ ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}), args: ['--no-sandbox'] });
 try {
-  await Promise.all([[360, 'VICTRON_VRM'], [1280, 'DEYE_CLOUD']].map(async ([width, providerKey]) => {
+  await Promise.all([[360, 'VICTRON_VRM'], [1280, 'DEYE_CLOUD'], [390, 'SOLARMAN']].map(async ([width, providerKey]) => {
     const maker = makers[providerKey];
     const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
     await context.addInitScript(({ key, session, org }) => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { victronAdapter } from '../server/src/services/equipment/victron.ts';
 import { deyeAdapter } from '../server/src/services/equipment/deye.ts';
+import { solarmanAdapter } from '../server/src/services/equipment/solarman.ts';
 import { equipmentReader } from '../server/src/services/equipment/http.ts';
 import { checkedDevices, checkedFaults, EquipmentConnectionError } from '../server/src/services/equipment/contract.ts';
 import { EQUIPMENT_ADAPTERS, equipmentConnectionsEnabled } from '../server/src/services/equipment/index.ts';
@@ -54,8 +55,32 @@ const makers = {
         alert('2', { status: 0, alertStartTime: seconds(STARTED), alertEndTime: seconds(ENDED) }), alert('3', { status: 0, alertStartTime: seconds(LONG_AGO), alertEndTime: seconds(LONG_AGO) + 60 }) ] });
     }; },
   },
+  solarman: {
+    adapter: solarmanAdapter, entered: { appId: '201911067156002', appSecret: 'made-up-secret', account: 'installer@example.invalid', password: 'made-up-password' },
+    device: 'SN-INV-1', model: null, made: null, site: 'Chilenje clinic', secrets: ['made-up-secret', 'made-up-password'], noEndTimes: true,
+    fetcher(calls, state = 2) { return async (url, init) => {
+      const u = new URL(url), body = JSON.parse(init.body); calls.push({ method: init.method, path: u.pathname, headers: init.headers, body: init.body });
+      const ok = extra => json({ code: null, msg: null, success: true, requestId: 'r', ...extra });
+      if (u.pathname.endsWith('/token')) return body.password?.length === 64 && body.appSecret === 'made-up-secret'
+        ? ok({ access_token: (body.orgId ? 'company-' : 'person-') + TOKEN, token_type: 'bearer', expires_in: '5183999', uid: 3 }) : json({ code: '2101025', msg: 'auth failed', success: false });
+      if (!/^Bearer (company|person)-/.test(init.headers.authorization)) return json({ code: '2101019', msg: 'auth invalid token', success: false });
+      if (u.pathname.endsWith('/info')) return ok({ orgInfoList: [{ companyId: 12, companyName: 'Sun Installers', roleName: 'admin' }] });
+      if (u.pathname.endsWith('/station/v1.0/list')) return ok({ total: 1, stationList: [{ id: 101, name: 'Chilenje clinic', networkStatus: 'NORMAL' }] });
+      // Seen from real accounts: this answer can leave "success" out.
+      if (u.pathname.endsWith('/station/v1.0/device')) return json({ total: 3, deviceListItems: [
+        { deviceSn: 'SN-INV-1', deviceId: 5, deviceType: 'INVERTER', connectStatus: 1, collectionTime: seconds(ENDED) },
+        { deviceSn: 'SN-LOG-1', deviceId: 6, deviceType: 'COLLECTOR', connectStatus: 1, collectionTime: seconds(ENDED) },
+        { deviceSn: 'SN-BAT-1', deviceId: 7, deviceType: 'BATTERY', connectStatus: 0 } ] });
+      if (body.deviceSn !== 'SN-INV-1') return ok({ deviceSn: body.deviceSn, total: 0, alertList: [] });
+      if (u.pathname.endsWith('/currentData')) return ok({ deviceSn: 'SN-INV-1', deviceState: state, dataList: [] });
+      const alert = alertTime => ({ alertId: 2, alertName: 'Overload', addr: 'ERR1', code: '18', level: 2, influence: 1, alertTime });
+      return ok({ deviceSn: 'SN-INV-1', deviceType: 'INVERTER', total: 2, alertList: [alert(seconds(STARTED)), alert(seconds(LONG_AGO))] });
+    }; },
+  },
 };
 const readerFor = (maker, calls = []) => equipmentReader(maker.adapter, { fetcher: maker.fetcher(calls), wait: async () => {} });
+
+const infoPath = name => name === 'solarman' ? '/account/v1.0/info' : '/v1.0/account/info';
 
 for (const [name, maker] of Object.entries(makers)) {
   test(name + ': the same story gives the same devices and faults as every other maker', async () => {
@@ -67,15 +92,18 @@ for (const [name, maker] of Object.entries(makers)) {
     assert.equal(devices.length, 3);
     const inverter = devices.find(d => d.externalId === maker.device);
     assert.deepEqual({ site: inverter.siteName, kind: inverter.kind, maker: inverter.manufacturer, model: inverter.model, at: inverter.lastReportedAt },
-      { site: maker.site, kind: 'INVERTER', maker: maker.adapter.manufacturer, model: maker.model, at: ENDED });
+      { site: maker.site, kind: 'INVERTER', maker: maker.made === undefined ? maker.adapter.manufacturer : maker.made, model: maker.model, at: ENDED });
     assert.equal(devices.find(d => d.kind === 'BATTERY').manufacturer, null, 'another maker’s battery is not called this maker’s');
     assert.equal(devices.filter(d => d.kind === 'GATEWAY').length, 1);
     const faults = checkedFaults(await maker.adapter.listFaults(account.credentials, devices, SINCE, reader), new Set(devices.map(d => d.externalId)), Date.now());
-    assert.deepEqual(faults.map(f => ({ id: f.externalId, title: f.title, severity: f.severity, startedAt: f.startedAt, clearedAt: f.clearedAt, device: f.deviceExternalId })), [
+    if (maker.noEndTimes) {
+      assert.deepEqual(faults.map(f => ({ title: f.title, severity: f.severity, startedAt: f.startedAt, clearedAt: f.clearedAt, device: f.deviceExternalId })),
+        [{ title: 'Overload', severity: 'HIGH', startedAt: STARTED, clearedAt: null, device: maker.device }], 'the latest fault may be on; the one weeks ago is not claimed to be');
+    } else assert.deepEqual(faults.map(f => ({ id: f.externalId, title: f.title, severity: f.severity, startedAt: f.startedAt, clearedAt: f.clearedAt, device: f.deviceExternalId })), [
       { id: '1', title: 'Overload', severity: 'HIGH', startedAt: LONG_AGO, clearedAt: null, device: maker.device },
       { id: '2', title: 'Overload', severity: 'HIGH', startedAt: STARTED, clearedAt: ENDED, device: maker.device },
     ], 'still active however old, or ended since the last look; long over is left out');
-    assert.equal(faults[0].code, faults[1].code, 'the same fault has the same code each time');
+    if (!maker.noEndTimes) assert.equal(faults[0].code, faults[1].code, 'the same fault has the same code each time');
     assert.ok(!JSON.stringify([devices, faults]).includes(TOKEN));
     // What is stored can read systems and nothing more: no password, no app secret.
     for (const secret of maker.secrets) assert.ok(!JSON.stringify(account).includes(secret));
@@ -94,7 +122,7 @@ for (const [name, maker] of Object.entries(makers)) {
     const reader = equipmentReader(maker.adapter, { fetcher: async () => { sent += 1; return json({}); }, wait: async () => {} });
     const origin = maker.adapter.origins[0];
     for (const [method, path] of [['POST', '/v2/installations/101/clear-alarm'], ['POST', '/v2/installations/101/settings'], ['DELETE', '/v2/users/7/accesstokens/1'], ['GET', '/v2/installations/101/../../users/me'],
-      ['POST', '/v1.0/order/sys/workMode/update'], ['POST', '/v1.0/strategy/dynamicControl'], ['POST', '/v1.0/station/create'], ['POST', '/v1.0/device/deleteLogger'], ['PUT', '/v1.0/station/listWithDevice']]) {
+      ['POST', '/v1.0/order/sys/workMode/update'], ['POST', '/v1.0/strategy/dynamicControl'], ['POST', '/v1.0/station/create'], ['POST', '/v1.0/device/deleteLogger'], ['POST', '/device/v1.0/remoteControl'], ['POST', '/station/v1.0/delete'], ['POST', '/account/v1.0/password-update'], ['POST', '/device/v1.0/register'], ['PUT', '/v1.0/station/listWithDevice']]) {
       await assert.rejects(reader.read({ method, origin, path }), { message: 'EQUIPMENT_READ_NOT_ALLOWED' }, method + ' ' + path);
     }
     for (const other of ['https://example.invalid', 'http://' + new URL(origin).host]) await assert.rejects(reader.read({ method: 'GET', origin: other, path: '/v2/users/me' }), { message: 'EQUIPMENT_READ_NOT_ALLOWED' });
@@ -102,7 +130,7 @@ for (const [name, maker] of Object.entries(makers)) {
   });
 
   test(name + ': slowing down, outages and unreadable answers each say what happened', async () => {
-    const origin = maker.adapter.origins[0], call = name === 'victron' ? { method: 'GET', origin, path: '/v2/users/me' } : { method: 'POST', origin, path: '/v1.0/account/info', body: {} };
+    const origin = maker.adapter.origins[0], call = name === 'victron' ? { method: 'GET', origin, path: '/v2/users/me' } : { method: 'POST', origin, path: infoPath(name), body: {} };
     const once = response => equipmentReader(maker.adapter, { fetcher: async () => response(), wait: async () => {} }).read(call);
     await assert.rejects(once(() => json({}, 429, { 'retry-after': '90' })), { message: 'EQUIPMENT_RATE_LIMITED', retryAfterMs: 90_000 });
     await assert.rejects(once(() => json({}, 503)), { message: 'EQUIPMENT_UNAVAILABLE' });
@@ -115,7 +143,7 @@ for (const [name, maker] of Object.entries(makers)) {
     let clock = 0; const waits = [];
     const reader = equipmentReader(maker.adapter, { fetcher: maker.fetcher([]), now: () => clock, wait: async ms => { waits.push(ms); clock += ms; } });
     const call = name === 'victron' ? { method: 'GET', origin: maker.adapter.origins[0], path: '/v2/users/me', headers: { 'x-authorization': 'Token ' + TOKEN } }
-      : { method: 'POST', origin: maker.adapter.origins[0], path: '/v1.0/account/info', body: {}, headers: { authorization: 'Bearer person-x' } };
+      : { method: 'POST', origin: maker.adapter.origins[0], path: infoPath(name), body: {}, headers: { authorization: 'Bearer person-x' } };
     await Promise.all([reader.read(call), reader.read(call), reader.read(call)]);
     assert.deepEqual(waits, [maker.adapter.minRequestGapMs, maker.adapter.minRequestGapMs]);
   });
@@ -133,6 +161,25 @@ test('Deye: an account in several companies must say which one, and gets that co
   assert.equal(account.accountId, 'eu1:company-2');
   assert.equal(bodies.at(-1).companyId, 2);
   assert.ok(Date.parse(account.signInEndsAt) > Date.now() + 59 * 86400_000);
+});
+
+test('SOLARMAN: a fault ends only when the unit itself reports nothing wrong, and the same alarm twice is two occurrences', async () => {
+  const devices = [{ externalId: 'SN-INV-1', siteId: '101' }];
+  const look = state => solarmanAdapter.listFaults({ token: 'company-x' }, devices, SINCE, equipmentReader(solarmanAdapter, { fetcher: makers.solarman.fetcher([], state), wait: async () => {} }));
+  const working = await look(1);
+  assert.equal(working.length, 2); assert.ok(working.every(f => f.clearedAt && f.endTimeUnknown && f.details.endTimeNotGiven));
+  assert.notEqual(working[0].externalId, working[1].externalId, 'SOLARMAN’s alert number is the kind of alarm, not the occurrence');
+  assert.equal(working[0].code, working[1].code);
+  for (const state of [2, 3, undefined]) assert.deepEqual((await look(state ?? null)).map(f => f.clearedAt), [null], 'offline or unknown is never called fixed');
+});
+
+test('SOLARMAN: using up the allowance waits, a missing permission says so, and an unknown answer is not taken as empty', async () => {
+  const answer = body => solarmanAdapter.listDevices({ token: 't' }, equipmentReader(solarmanAdapter, { fetcher: async () => json(body), wait: async () => {} }));
+  await assert.rejects(answer({ success: false, code: '2101010' }), { message: 'EQUIPMENT_RATE_LIMITED', retryAfterMs: 12 * 3600_000 });
+  await assert.rejects(answer({ success: false, code: '2101023' }), { message: 'EQUIPMENT_ACCESS_DENIED' });
+  await assert.rejects(answer({ success: false, code: '3201001' }), { message: 'EQUIPMENT_UNAVAILABLE' });
+  await assert.rejects(answer({ success: true }), { message: 'EQUIPMENT_ANSWER_UNREADABLE' });
+  assert.deepEqual(await answer({ success: true, total: 0, stationList: null }), [], 'an account with nothing in it still works');
 });
 
 test('Victron: one system this person may not open does not hide the others', async () => {
@@ -154,7 +201,7 @@ test('the layer is off unless switched on, for everyone or for one preview works
     assert.equal(equipmentConnectionsEnabled('a'), true); assert.equal(equipmentConnectionsEnabled('b'), false); assert.equal(equipmentConnectionsEnabled(), false);
     process.env.EQUIPMENT_CONNECTIONS_ENABLED = 'true'; assert.equal(equipmentConnectionsEnabled('b'), true);
   } finally { process.env = before; }
-  assert.deepEqual(Object.keys(EQUIPMENT_ADAPTERS), ['VICTRON_VRM', 'DEYE_CLOUD']);
+  assert.deepEqual(Object.keys(EQUIPMENT_ADAPTERS), ['VICTRON_VRM', 'DEYE_CLOUD', 'SOLARMAN']);
 });
 
 test('a fault that comes back after a visit needs a new visit, and a stopped alarm is evidence, not a verdict', () => {

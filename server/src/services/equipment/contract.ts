@@ -35,6 +35,8 @@ export type EquipmentFault = {
   startedAt: string;
   /** When the maker's system says it stopped. Null while it is still happening. */
   clearedAt: string | null;
+  /** The maker never says when a fault ended, so `clearedAt` is only when it was seen to be over. The shared layer keeps the first such time. */
+  endTimeUnknown?: boolean;
   /** Short facts worth showing a technician. Never credentials or a raw copy of the maker's answer. */
   details?: Record<string, string | number | boolean | null>;
 };
