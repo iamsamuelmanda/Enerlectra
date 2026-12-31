@@ -358,7 +358,7 @@ test('stock screen keeps buying, receiving, counting and faulty stock as separat
   assert.match(stock, /<StockOperations permissions=\{permissions\}/);
   assert.match(ops, /canOrder = permissions\.includes\('purchasing\.write'\), canStock = permissions\.includes\('stock\.write'\)/);
   assert.match(ops, /canStock && \['ORDERED', 'PARTLY_RECEIVED'\]\.includes\(order\.status\) && <button[\s\S]{0,300}?>Receive goods<\/button>/);
-  for (const words of ['Count what is on the shelf without seeing the system figure','Someone other than the counter approves','Repaired, back into stock','Returned to the supplier','Swap a unit at a customer site','Close short']) assert.ok(ops.includes(words), words);
+  for (const words of ['Count what is on the shelf without seeing the system figure','Someone other than the counter approves','Repaired, back into stock','Returned to the supplier','Swap a faulty unit','Close short']) assert.ok(ops.includes(words), words);
   assert.doesNotMatch(ops.slice(ops.indexOf("openCount.status === 'OPEN'"), ops.indexOf("openCount.status === 'SUBMITTED'")), /system_quantity|variance/, 'no system figure while counting');
 });
 

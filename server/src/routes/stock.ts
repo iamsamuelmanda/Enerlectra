@@ -1,4 +1,5 @@
 import { visitPartsStillInStock } from '../services/repairHandoffs.js';
+import { soldQuantities } from '../services/soldGoods.js';
 import { marketPurchaseOutcome } from '../services/marketPurchaseOutcome.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
@@ -77,7 +78,7 @@ const MOVEMENT_ERRORS_LIST: [string, number, string][] = [
   ['STOCK_COUNT_INVALID', 422, 'Check the count details'],
   ['STOCK_NOT_ENOUGH_FAULTY', 409, 'There are not that many faulty units at this location'],
   ['STOCK_SERIAL_NOT_FAULTY_HERE', 409, 'That serial number is not a faulty unit at this location'],
-  ['STOCK_SWAP_FAULTY_NOT_INSTALLED', 409, 'The faulty serial number is not installed at a site'],
+  ['STOCK_SWAP_FAULTY_NOT_INSTALLED', 409, 'That serial number is not with a customer. Check it, or record the return in Stock'],
   ['STOCK_SWAP_INVALID', 422, 'Choose a serial-tracked product, the faulty and replacement serial numbers and the locations'],
 ];
 // Longest code first, so STOCK_NOT_ENOUGH_FAULTY is not read as STOCK_NOT_ENOUGH.
@@ -141,6 +142,7 @@ export function createStockRouter(db: SupabaseClient): Router {
       const ids = (productResult.data ?? []).map((p: any) => p.id);
       const levels = ids.length ? await db.from('stock_levels').select('product_id,location_id,quantity,faulty_quantity').eq('organization_id', t.organizationId).in('product_id', ids) : { data: [], error: null };
       if (levels.error) throw levels.error;
+      const sold = await soldQuantities(db, t);
       const byProduct = new Map<string, { locationId: string; quantity: number }[]>();
       for (const level of (levels.data ?? []) as any[]) {
         const list = byProduct.get(level.product_id) ?? [];
@@ -150,7 +152,7 @@ export function createStockRouter(db: SupabaseClient): Router {
       const rows = (productResult.data ?? []).map((p: any) => {
         const atLocations = byProduct.get(p.id) ?? [];
         const onHand = atLocations.reduce((sum, item) => sum + item.quantity, 0);
-        return { ...p, onHand, hasStockLedger: byProduct.has(p.id), levels: atLocations, low: p.status === 'ACTIVE' && Number(p.reorder_level) > 0 && onHand <= Number(p.reorder_level) };
+        return { ...p, onHand, sold: sold.get(p.id) ?? 0, hasStockLedger: byProduct.has(p.id), levels: atLocations, low: p.status === 'ACTIVE' && Number(p.reorder_level) > 0 && onHand <= Number(p.reorder_level) };
       });
       return res.json({ products: rows, locations: locationResult.data ?? [], faulty: (levels.data ?? []).filter((l: any) => Number(l.faulty_quantity) > 0).map((l: any) => ({ productId: l.product_id, locationId: l.location_id, quantity: Number(l.faulty_quantity) })), lowStock: rows.filter((p: any) => p.low).length,
         canWrite: t.permissions.includes('stock.write'), organizationId: t.organizationId });

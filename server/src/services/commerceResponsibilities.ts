@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readIn, visitPartsStillInStock } from './repairHandoffs.js';
+import { heldQuantities, roundStock, soldGoods } from './soldGoods.js';
 
 /**
  * Selling, buying, stock and PAYGo are run by the team, not assigned to one person. Everyone whose role
@@ -61,16 +62,18 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
       : item('SALES', quote.id, 'Quote ' + quote.quote_number + ' is waiting for an answer', 'Follow up before it expires.', quote.updated_at, 1, quote.valid_until + 'T23:59:59Z'));
   }
 
+  const sold = on('SALES', 'sales.read') && on('STOCK', 'stock.read') ? soldGoods(db, org) : Promise.resolve(null);
+  sold.catch(() => undefined);
+  const onShelf = async (ids: string[]) => heldQuantities(db, org, ids);
+
   // Sold goods stay on the shelf in the records until someone hands them over.
   async function goodsToHandOver() {
-    const invoices = await rowsOf<{ id: string; invoice_number: string; quote_id: string | null; updated_at: string }>(db.from('invoices')
-      .select('id,invoice_number,quote_id,updated_at').eq('organization_id', org).eq('status', 'ISSUED').order('updated_at', { ascending: false }).order('id').limit(SCAN));
-    if (!invoices.length) return [];
-    const lines = await readIn<{ document_id: string; product_id: string | null; quantity: number; quantity_delivered: number; quantity_credited: number }>(invoices.map(invoice => invoice.id),
-      part => db.from('sales_document_lines').select('document_id,product_id,quantity,quantity_delivered,quantity_credited')
-        .eq('organization_id', org).eq('document_kind', 'INVOICE').in('document_id', part).limit(1000));
-    const waiting = new Set(lines.filter(line => line.product_id && Number(line.quantity) - Number(line.quantity_delivered ?? 0) - Number(line.quantity_credited ?? 0) > 0).map(line => line.document_id));
-    const due = invoices.filter(invoice => waiting.has(invoice.id));
+    const goods = await sold;
+    if (!goods?.lines.length) return [];
+    // Goods that have not arrived cannot be handed over: the shortage or the order says what to do instead.
+    const held = await onShelf(goods.lines.map(line => line.productId));
+    const ready = new Set(goods.lines.filter(line => (held.get(line.productId) ?? 0) > 0).map(line => line.invoiceId));
+    const due = goods.invoices.filter(invoice => ready.has(invoice.id));
     if (!due.length) return [];
     // Goods that an installation is still going to fit leave stock from the installation, not from here.
     const planned = await readIn<{ quote_id: string; installation_id: string }>(due.flatMap(invoice => invoice.quote_id ? [invoice.quote_id] : []),
@@ -81,6 +84,18 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     return due.filter(invoice => !invoice.quote_id || !fitting.has(invoice.quote_id)).slice(0, PER_KIND)
       .map(invoice => item('SALES_HANDOVER', invoice.id, 'Invoice ' + invoice.invoice_number + ' has goods to hand over',
         invoice.quote_id ? 'Hand the goods over, or plan the installation.' : 'Hand the goods over so stock is right.', invoice.updated_at, 1));
+  }
+
+  // A return the customer had already paid for: the money is still theirs until someone records it as paid back.
+  async function refundsToPay() {
+    const due = await rowsOf<{ invoice_id: string; created_at: string }>(db.from('credit_notes').select('invoice_id,created_at')
+      .eq('organization_id', org).eq('refund_status', 'DUE').order('created_at').order('id').limit(PER_KIND));
+    if (!due.length) return [];
+    const invoices = await rowsOf<{ id: string; invoice_number: string }>(db.from('invoices').select('id,invoice_number').eq('organization_id', org).in('id', due.map(row => row.invoice_id)));
+    return due.flatMap(row => {
+      const invoice = invoices.find(entry => entry.id === row.invoice_id);
+      return invoice ? [item('SALES_INVOICE', invoice.id, 'A refund is due on invoice ' + invoice.invoice_number, 'Pay the customer back, then record the reference.', row.created_at, 0)] : [];
+    });
   }
 
   async function latePayments() {
@@ -100,21 +115,39 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     ? rowsOf<Order>(db.from('purchase_orders').select('id,po_number,status,expected_on,updated_at').eq('organization_id', org)
       .in('status', ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED']).order('updated_at', { ascending: false }).order('id').limit(SCAN)) : Promise.resolve([] as Order[]);
 
-  async function lowStock() {
-    const products = await rowsOf<{ id: string; name: string; reorder_level: number; updated_at: string }>(db.from('stock_products')
-      .select('id,name,reorder_level,updated_at').eq('organization_id', org).eq('status', 'ACTIVE').gt('reorder_level', 0).order('name').order('id').limit(500));
-    if (!products.length) return [];
-    const levels = await readIn<{ product_id: string; quantity: number }>(products.map(product => product.id),
-      part => db.from('stock_levels').select('product_id,quantity').eq('organization_id', org).in('product_id', part).limit(1000));
-    const orders = await openOrders;
+  // What is still to arrive, by product.
+  const arriving = openOrders.then(async orders => {
     const lines = orders.length ? await readIn<{ product_id: string; quantity_ordered: number; quantity_received: number }>(orders.map(order => order.id),
       part => db.from('purchase_order_lines').select('product_id,quantity_ordered,quantity_received').eq('organization_id', org).in('purchase_order_id', part).limit(1000)) : [];
-    const coming = new Set(lines.filter(line => Number(line.quantity_ordered) > Number(line.quantity_received)).map(line => line.product_id));
-    return products.flatMap(product => {
-      const left = levels.filter(level => level.product_id === product.id).reduce((sum, level) => sum + Number(level.quantity), 0);
-      if (left > Number(product.reorder_level) || coming.has(product.id)) return [];
+    const coming = new Map<string, number>();
+    for (const line of lines) if (Number(line.quantity_ordered) > Number(line.quantity_received)) coming.set(line.product_id, roundStock((coming.get(line.product_id) ?? 0) + Number(line.quantity_ordered) - Number(line.quantity_received)));
+    return coming;
+  });
+  arriving.catch(() => undefined);
+
+  type Product = { id: string; name: string; reorder_level: number; updated_at: string };
+  // More was sold than is on the shelf or on its way. This matters whether or not a reorder level was ever set.
+  async function soldButShort() {
+    const goods = await sold;
+    if (!goods?.owed.size) return [];
+    const ids = [...goods.owed.keys()], [held, coming] = await Promise.all([onShelf(ids), arriving]);
+    const short = new Map(ids.map(id => [id, roundStock(goods.owed.get(id)! - (held.get(id) ?? 0) - (coming.get(id) ?? 0))] as const).filter(([, missing]) => missing > 0));
+    if (!short.size) return [];
+    const products = await readIn<Product>([...short.keys()], part => db.from('stock_products').select('id,name,reorder_level,updated_at').eq('organization_id', org).eq('status', 'ACTIVE').in('id', part));
+    return products.sort((a, b) => a.name.localeCompare(b.name)).map(product => item('STOCK_PRODUCT', product.id, 'Not enough ' + product.name + ' for what is sold',
+      short.get(product.id) + ' short. Order more from a supplier.', product.updated_at, 0));
+  }
+
+  async function lowStock() {
+    const products = await rowsOf<Product>(db.from('stock_products')
+      .select('id,name,reorder_level,updated_at').eq('organization_id', org).eq('status', 'ACTIVE').gt('reorder_level', 0).order('name').order('id').limit(500));
+    const [short, held, coming] = await Promise.all([soldButShort(), onShelf(products.map(product => product.id)), arriving]);
+    const said = new Set(short.map(entry => entry.id));
+    return [...short, ...products.flatMap(product => {
+      const left = held.get(product.id) ?? 0;
+      if (left > Number(product.reorder_level) || coming.has(product.id) || said.has(product.id)) return [];
       return [item('STOCK_PRODUCT', product.id, product.name + (left > 0 ? ' is running low' : ' is out of stock'), (left > 0 ? left + ' left. ' : '') + 'Order more from a supplier.', product.updated_at, left > 0 ? 1 : 0)];
-    }).sort((a, b) => a.rank - b.rank).slice(0, PER_KIND);
+    }).sort((a, b) => a.rank - b.rank)].slice(0, PER_KIND);
   }
 
   async function ordersToMove() {
@@ -172,7 +205,7 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     ({ key, label: labels[key], href: key === 'MESSAGES' ? '/workspace/messages' : '/workspace/capabilities/' + key, items: (await Promise.all(wanted)).flat() });
   return Promise.all([
     group('SALES', [
-      ...(on('SALES', 'sales.read', 'sales.write') ? [expiringQuotes()] : []),
+      ...(on('SALES', 'sales.read', 'sales.write') ? [expiringQuotes(), refundsToPay()] : []),
       ...(on('SALES', 'sales.read') && on('STOCK', 'stock.read', 'stock.write') ? [goodsToHandOver()] : []),
     ]),
     group('COLLECTIONS', on('COLLECTIONS', 'payments.manage') ? [latePayments()] : []),
