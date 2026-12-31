@@ -8,6 +8,7 @@ import { createEquipmentConnectionsRouter } from '../server/src/routes/equipment
 import { checkConnection, checkDueConnections } from '../server/src/services/equipment/checker.ts';
 import { victronAdapter } from '../server/src/services/equipment/victron.ts';
 import { deyeAdapter } from '../server/src/services/equipment/deye.ts';
+import { solarmanAdapter } from '../server/src/services/equipment/solarman.ts';
 import { equipmentReader } from '../server/src/services/equipment/http.ts';
 import { canRunProtectedPaymentCandidate } from './helpers/protected-payment-ci.mjs';
 import { assertTestDatabase } from './support/test-database.mjs';
@@ -44,7 +45,23 @@ function deye(state) {
   };
 }
 
-test('signed-in Peekaboo: two makers’ systems feed one equipment record from sign-in to a checked repair', { skip: !protectedCandidate, timeout: 900_000 }, async () => {
+function solarman(state) {
+  return async (url, init) => {
+    const path = new URL(url).pathname, body = JSON.parse(init.body); state.requests += 1;
+    if (state.refuse) return json({}, state.refuse);
+    const ok = extra => json({ code: null, success: true, ...extra });
+    if (path.endsWith('/token')) return ok({ access_token: state.secret, expires_in: '5183999', uid: state.account });
+    if (state.ended || init.headers.authorization !== 'Bearer ' + state.secret) return json({ code: '2101019', success: false });
+    if (path.endsWith('/info')) return ok({ orgInfoList: [] });
+    if (path.endsWith('/station/v1.0/list')) return state.empty ? ok({ total: 0, stationList: [] }) : ok({ total: 1, stationList: [{ id: 101, name: 'Synthetic shop' }] });
+    if (path.endsWith('/station/v1.0/device')) return ok({ total: 2, deviceListItems: [{ deviceSn: state.serial, deviceType: 'INVERTER', collectionTime: sec(Date.now()) }, { deviceSn: 'LOG-' + state.serial, deviceType: 'COLLECTOR' }] });
+    if (path.endsWith('/currentData')) return ok({ deviceState: state.faults.some(f => !f.end) ? 2 : 1 });
+    const mine = body.deviceSn === state.serial ? state.faults : [];
+    return ok({ total: mine.length, alertList: mine.map(f => ({ alertId: 2, alertName: 'Overload', addr: 'ERR1', code: '18', level: 2, influence: 1, alertTime: sec(f.start) })) });
+  };
+}
+
+test('signed-in Peekaboo: three makers’ systems feed one equipment record from sign-in to a checked repair', { skip: !protectedCandidate, timeout: 900_000 }, async () => {
   const local = process.env.ONBOARDING_TEST_API_URL, url = process.env.SUPABASE_TEST_URL;
   assertTestDatabase(url); assert.equal(local, 'http://127.0.0.1:4173');
   const plain = { auth: { persistSession: false, autoRefreshToken: false } };
@@ -59,6 +76,8 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
       adapter: { ...victronAdapter, providerKey: 'CI_VICTRON_' + short, minRequestGapMs: 0 } },
     deye: { state: { requests: 0, ended: false, faults: [], account: 8, secret: 'ci-deye-' + run, serial: 'DY-' + short }, make: deye, maker: 'Deye', entered: () => ({ region: 'eu1', appId: '201911067156002', appSecret: 'ci-app-secret', account: 'ci@example.invalid', password: 'ci-password' }),
       adapter: { ...deyeAdapter, providerKey: 'CI_DEYE_' + short, minRequestGapMs: 0 } },
+    solarman: { state: { requests: 0, ended: false, faults: [], account: 9, secret: 'ci-solarman-' + run, serial: 'SM-' + short }, make: solarman, maker: 'SOLARMAN', entered: () => ({ appId: '201911067156002', appSecret: 'ci-app-secret', account: 'ci@example.invalid', password: 'ci-password' }),
+      adapter: { ...solarmanAdapter, providerKey: 'CI_SOLARMAN_' + short, minRequestGapMs: 0 } },
   };
   const readers = new Map(Object.values(systems).map(s => [s.adapter.providerKey, equipmentReader(s.adapter, { fetcher: s.make(s.state) })]));
   const adapters = Object.fromEntries(Object.values(systems).map(s => [s.adapter.providerKey, s.adapter]));
@@ -104,7 +123,7 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
 
     for (const [name, system] of Object.entries(systems)) {
       const { state, adapter } = system, form = '/' + adapter.providerKey;
-      const unit = (await as('/resources/assets', 'POST', { assetType: 'Inverter', manufacturer: name === 'victron' ? 'Victron' : 'Deye', model: 'CI-' + name, serialNumber: state.serial, customerId: customer.id, siteId: site.id, installedAt: '2026-03-01T08:00:00Z' }, [201])).asset;
+      const unit = (await as('/resources/assets', 'POST', { assetType: 'Inverter', manufacturer: name === 'victron' ? 'Victron' : name === 'deye' ? 'Deye' : 'Sunsynk', model: 'CI-' + name, serialNumber: state.serial, customerId: customer.id, siteId: site.id, installedAt: '2026-03-01T08:00:00Z' }, [201])).asset;
       await as('/capability-operations/warranty/coverages', 'POST', { assetId: unit.id, policyReference: name + '-' + short, coverageType: 'Manufacturer', startsOn: '2026-01-01', endsOn: '2031-01-01', evidenceReference: 'CI synthetic certificate' }, [201]);
       const life = () => as('/resources/assets/' + unit.id + '/lifecycle');
       const alerts = () => ok(admin.from('monitoring_alerts').select('*').eq('organization_id', org).eq('source_connection_id', connectionId).order('created_at'));
@@ -124,7 +143,7 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
       let view = await maker(form, 'GET');
       assert.equal(view.connection.problem, null); assert.ok(view.connection.lastCheckedAt); assert.equal(view.deviceCount, 2);
       const device = view.devices.find(d => d.kind === 'INVERTER');
-      if (name === 'deye') assert.equal(device.equipment.id, unit.id, 'the same maker and serial number match by themselves');
+      if (name !== 'victron') assert.equal(device.equipment.id, unit.id, 'the same serial number matches by itself');
       else {
         assert.equal(device.equipment, null, 'Victron gives no serial number here, so a person says which unit it is');
         assert.equal((await life()).reports.length, 0);
@@ -262,9 +281,9 @@ test('signed-in Peekaboo: two makers’ systems feed one equipment record from s
       state.empty = false;
     }
     const shapes = await ok(admin.from('monitoring_alerts').select('source_channel,evidence_class,identity_status,title,severity,status,source_occurrences,details').eq('organization_id', org).eq('source_channel', 'ADAPTER').order('created_at'));
-    assert.equal(shapes.length, 2);
+    assert.equal(shapes.length, 3);
     const comparable = ({ details, ...rest }) => ({ ...rest, identity_status: undefined, keys: ['deviceId', 'deviceName', 'siteName'].every(key => key in details) });
-    assert.deepEqual(comparable(shapes[0]), comparable(shapes[1]), 'both makers produced the same equipment event');
+    for (const other of shapes.slice(1)) assert.deepEqual(comparable(shapes[0]), comparable(other), 'every maker produced the same equipment event');
   } finally {
     await new Promise(resolve => listening.close(resolve));
     for (const [name, value] of [['BYOC_CREDENTIAL_ENCRYPTION_KEY', saved.key], ['EQUIPMENT_CONNECTIONS_ENABLED', saved.on]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
