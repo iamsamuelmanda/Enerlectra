@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NATIVE_RECORD_DOMAINS } from './nativeRecordDomains.js';
 import { listTeamResponsibilities } from './commerceResponsibilities.js';
-import { listProjectResponsibilities } from './projectResponsibilities.js';
 import { quoteCustomerReplies } from './quoteCustomerReplies.js';
 
 // Project only responsibilities that already exist on native records. Keep
@@ -154,8 +153,7 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
           updatedAt: reply.decidedAt, dueAt: null, href: '/workspace/capabilities/SALES?quoteId=' + encodeURIComponent(quote.id) };
       }) });
   }
-  const [team, projects] = await Promise.all([listTeamResponsibilities(db, context), listProjectResponsibilities(db, context)]);
-  groups.push(...team, ...projects);
+  groups.push(...await listTeamResponsibilities(db, context));
   // Separate jobs assigned to this person (for example one created from a follow-up). They
   // open on their own page.
   if (context.permissions.includes('work.read')) {

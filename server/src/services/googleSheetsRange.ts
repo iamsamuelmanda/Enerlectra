@@ -1,13 +1,11 @@
+import { previewOrganizationAllowed } from './googlePreviewOrganizations.js';
 import { createHash } from 'node:crypto';
 
 export const GOOGLE_SHEETS_READ_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
-// Preview is fail-closed: one full organization UUID; never match a display name, prefix or arbitrary list.
-const organizationUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function googleSheetsEnabled(organizationId?: string): boolean {
-  if (process.env.PLATFORM_GOOGLE_SHEETS_ENABLED === 'true') return true;
-  const preview = process.env.PLATFORM_GOOGLE_SHEETS_PREVIEW_ORGANIZATION_ID?.trim();
-  return Boolean(preview && organizationId && organizationUuid.test(preview) &&
-    organizationId.toLowerCase() === preview.toLowerCase());
+  return process.env.PLATFORM_GOOGLE_SHEETS_ENABLED === 'true' ||
+    previewOrganizationAllowed(organizationId, process.env.PLATFORM_GOOGLE_SHEETS_PREVIEW_ORGANIZATION_ID,
+      process.env.PLATFORM_GOOGLE_SHEETS_PREVIEW_ORGANIZATION_IDS);
 }
 type GoogleSheetsRange = { spreadsheetId: string; sheetTitle: string; range: string };
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
