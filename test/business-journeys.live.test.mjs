@@ -193,6 +193,7 @@ test('distributor: oversold stock, part delivery, supplier order, part payment, 
 
     // Money: part paid, a repeated reference, more than is owed, then settled.
     await t.pay(invoice.id, 100000, 'BANK-1'); await t.pay(invoice.id, 100, 'BANK-1', 409);
+    for (const typed of ['bank-1', ' Bank-1 ', 'BANK -1']) assert.equal((await t.pay(invoice.id, 100, typed, 409)).code, 'COLLECTION_PAYMENT_REFERENCE_CONFLICT', 'the same reference typed another way is the same money');
     await assert.rejects(t.pay(invoice.id, 60000, 'BANK-2'), /EXCEEDS_BALANCE/);
     await t.pay(invoice.id, 50000, 'BANK-3'); assert.equal((await t.invoice(invoice.id)).paymentStatus, 'PAID');
 
@@ -212,6 +213,19 @@ test('distributor: oversold stock, part delivery, supplier order, part payment, 
     const status = Object.fromEntries((await ok(admin.from('stock_units').select('serial_number,status').eq('organization_id', org))).map(unit => [unit.serial_number, unit.status]));
     assert.deepEqual([status.B1, status.B5, status.B6, status.B7], ['FAULTY', 'FAULTY', 'ISSUED', 'IN_STOCK']); assert.equal(await t.held(battery), 3);
     assert.equal((await ok(admin.from('assets').select('id').eq('organization_id', org))).length, 0);
+  } finally { await j.finish(); }
+});
+
+test('a supplier is found however many contacts the business has', { skip }, async () => {
+  const j = await businessJourney('Many contacts', DISTRIBUTOR, server.origin), { call, owner, ok, admin, org } = j;
+  try {
+    const { party } = await call(owner, '/resources/parties', 'POST', { partyKind: 'ORGANIZATION', displayName: 'Zambezi Solar Wholesale' });
+    await call(owner, '/resources/parties/' + party.id + '/relationships', 'POST', { relationshipType: 'SUPPLIER' });
+    await ok(admin.from('parties').insert(Array.from({ length: 101 }, (_, n) => ({ organization_id: org, party_kind: 'PERSON', display_name: 'Contact ' + String(n).padStart(3, '0') }))));
+    assert.ok(!(await call(owner, '/resources/parties')).parties.some(row => row.id === party.id), 'the plain list stops at 100 names');
+    const { parties } = await call(owner, '/resources/parties?role=SUPPLIER');
+    assert.deepEqual(parties.map(row => row.id), [party.id]); assert.equal(parties[0].relationships[0].type.key, 'SUPPLIER');
+    await call(owner, '/resources/parties?role=SUPPLIER&group=Priority', 'GET', undefined, 400);
   } finally { await j.finish(); }
 });
 
@@ -241,7 +255,7 @@ test('six models in one business: one customer, one unit, one shelf and one paym
     await call(owner, '/sales/invoices/' + sale + '/deliveries', 'POST', { id: id(), locationId: store.id, lines: [{ lineNumber: 1, quantity: 2, serialNumbers: ['K2', 'K3'] }] });
     await call(owner, '/sales/invoices/' + sale + '/deliveries', 'POST', { id: id(), locationId: store.id, lines: [{ lineNumber: 1, quantity: 1, serialNumbers: ['K1'] }] }, 409); // already on the pay-as-you-go account
     await t.pay(sale, 1500, 'BANK-1');
-    await top('BANK-1', 10, 409); // money received once cannot also top up the pay-as-you-go account
+    await top('BANK-1', 10, 409); await top('bank -1', 10, 409); // money received once cannot also top up the pay-as-you-go account
     await t.pay(sale, 100, 'MM-1', 409);
 
     // One settled payment check: used for pay-as-you-go, it cannot also be applied to the sale, even with no reference typed.

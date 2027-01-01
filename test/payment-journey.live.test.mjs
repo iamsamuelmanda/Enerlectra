@@ -191,6 +191,23 @@ test('payments: asked, confirmed, settled, reconciled and receipted once, whiche
       assert.deepEqual(await owed(early), { amount_allocated: 60, status: 'PAID' });
     });
 
+    await t.test('mobile money typed in small letters or with spaces is still the one payment', async () => {
+      const typed = network => network.toUpperCase().replace('-', ' - ');
+      const id = await owe(300), { request: sent } = await ask(id, 110); await live();
+      const ref = await reference(sent.attemptId), network = 'ptx-' + ref.slice(0, 8);
+      await request(mine, owner, org, 'POST', '/capability-operations/customers/' + customer.id + '/payments', { requestId: randomUUID(), obligationId: id, amount: 110, currency: 'ZMW', paidAt: new Date(Date.now() - 60_000).toISOString(), method: 'MOBILE_MONEY', providerKey: 'airtel', merchantReference: 'CI-MERCHANT-2', paymentReference: typed(network) }, [200, 201]);
+      await callback(ref); await callback(ref);
+      const made = await checks({ collection_obligation_id: id });
+      assert.equal(made.length, 1); assert.ok(made[0].details.staffRecording && made[0].details.providerConfirmation);
+      assert.equal((await owed(id)).amount_allocated, 110);
+      const other = await owe(45), { request: second } = await ask(other, 45); await live();
+      const otherRef = await reference(second.attemptId), otherNetwork = 'ptx-' + otherRef.slice(0, 8);
+      const line = await statement([{ providerTransactionReference: typed(otherNetwork), transactionAmount: 45, currency: 'ZMW' }]); assert.equal(line.imported, 1, JSON.stringify(line));
+      await callback(otherRef); await callback(otherRef);
+      assert.equal((await checks({ collection_obligation_id: other })).length, 1); assert.deepEqual(await owed(other), { amount_allocated: 45, status: 'PAID' });
+      assert.equal((await statement([{ providerTransactionReference: otherNetwork, transactionAmount: 45, currency: 'ZMW' }])).imported, 0, 'the same line typed another way adds nothing');
+    });
+
     await t.test('paid another way first: the money is kept for a person to resolve', async () => {
       const id = await owe(70), { request: sent } = await ask(id, 70); await live();
       const { attempt } = await as('POST', '/collections/obligations/' + id + '/attempts', { amountRequested: 70, currency: 'ZMW', channel: 'CASH', idempotencyKey: randomUUID() }, [200, 201]);
