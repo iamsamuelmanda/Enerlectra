@@ -7,7 +7,7 @@ type View={enabled:boolean;canWrite?:boolean;installed?:{locationId:string;asset
 
 // The equipment handed over from an accepted quote. Product, quantity, customer, site and invoice line come
 // from the quote; the installer picks where it came from and which serial-numbered units went in.
-export default function QuoteInstallEquipment({installationId}:{installationId:string}){
+export default function QuoteInstallEquipment({installationId,commissionTo='/workspace/capabilities/COMMISSIONING',onInstalled}:{installationId:string;commissionTo?:string;onInstalled?:()=>unknown}){
  const path='/stock/installations/'+encodeURIComponent(installationId)+'/quote-equipment';
  const [view,setView]=useState<View|null>(null),[reload,setReload]=useState(0);
  const [locationId,setLocationId]=useState(''),[serials,setSerials]=useState<Record<number,string[]>>({});
@@ -34,6 +34,8 @@ export default function QuoteInstallEquipment({installationId}:{installationId:s
    const result=await apiPost<{assetIds:string[]}>(path,{locationId,...(Object.keys(picked).length?{serials:picked}:{})});
    setNotice(result.assetIds.length?'Installed. '+result.assetIds.length+' piece'+(result.assetIds.length===1?' is':'s are')+' now site equipment and can be commissioned.':'Installed. The stock has left '+place(locationId)+'.');
    setReload(value=>value+1);
+   // This also updates the installation itself. Without a fresh copy, the next edit here is refused as someone else’s change.
+   void onInstalled?.();
   }catch(e){setError(e instanceof Error?e.message:'Could not record the installed equipment.');}
   finally{setBusy(false);}
  };
@@ -42,7 +44,7 @@ export default function QuoteInstallEquipment({installationId}:{installationId:s
   <ul>{lines.map(line=><li key={line.lineNumber}>{line.quantity} × {line.description}</li>)}</ul>
   {view.installed?<>
    <p role="status">Installed from {place(view.installed.locationId)} on {new Date(view.installed.at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}. {view.installed.assetIds.length} piece{view.installed.assetIds.length===1?'':'s'} of site equipment recorded.</p>
-   <Link className="button button-light" to="/workspace/capabilities/COMMISSIONING">Commission this equipment</Link>
+   <Link className="button button-light" to={commissionTo}>Commission this equipment</Link>
   </>:!view.canWrite?<p className="muted">Someone with stock access records what was installed.</p>:
   <form className="form-stack" onSubmit={event=>void save(event)}>
    <label>Taken from<select className="field" aria-label="Taken from" value={locationId} onChange={event=>{setLocationId(event.target.value);setSerials({});}} required>
@@ -52,7 +54,7 @@ export default function QuoteInstallEquipment({installationId}:{installationId:s
    {locationId&&lines.filter(line=>line.tracksSerials).map(line=>{
     const here=line.serialsInStock.filter(unit=>unit.locationId===locationId),chosen=serials[line.lineNumber]??[];
     return <fieldset key={line.lineNumber}><legend>{line.description}: choose {line.quantity} serial number{line.quantity===1?'':'s'}</legend>
-     {here.length?here.map(unit=><label key={unit.serialNumber} className="field-wrap"><input type="checkbox" checked={chosen.includes(unit.serialNumber)}
+     {here.length?here.map(unit=><label key={unit.serialNumber}><input type="checkbox" checked={chosen.includes(unit.serialNumber)}
       disabled={!chosen.includes(unit.serialNumber)&&chosen.length>=line.quantity} onChange={event=>toggle(line,unit.serialNumber,event.target.checked)}/> {unit.serialNumber}</label>)
       :<p className="muted">No units of this item are in stock at {place(locationId)}.</p>}
     </fieldset>;

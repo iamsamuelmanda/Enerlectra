@@ -196,6 +196,8 @@ test('payments: asked, confirmed, settled, reconciled and receipted once, whiche
       const id = await owe(300), { request: sent } = await ask(id, 110); await live();
       const ref = await reference(sent.attemptId), network = 'ptx-' + ref.slice(0, 8);
       await request(mine, owner, org, 'POST', '/capability-operations/customers/' + customer.id + '/payments', { requestId: randomUUID(), obligationId: id, amount: 110, currency: 'ZMW', paidAt: new Date(Date.now() - 60_000).toISOString(), method: 'MOBILE_MONEY', providerKey: 'airtel', merchantReference: 'CI-MERCHANT-2', paymentReference: typed(network) }, [200, 201]);
+      const again = await request(mine, owner, org, 'POST', '/capability-operations/customers/' + customer.id + '/payments', { requestId: randomUUID(), obligationId: id, amount: 110, currency: 'ZMW', paidAt: new Date(Date.now() - 60_000).toISOString(), method: 'MOBILE_MONEY', providerKey: 'airtel', merchantReference: 'CI-MERCHANT-2', paymentReference: network }, 409);
+      assert.equal(again.code, 'STAFF_PAYMENT_REFERENCE_CONFLICT', 'noting it again is refused, however it is typed');
       await callback(ref); await callback(ref);
       const made = await checks({ collection_obligation_id: id });
       assert.equal(made.length, 1); assert.ok(made[0].details.staffRecording && made[0].details.providerConfirmation);
