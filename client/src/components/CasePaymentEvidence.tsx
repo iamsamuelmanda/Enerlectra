@@ -60,7 +60,7 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
     pending.current={key,payload};setBusy(true);setError('');setNotice('');
     try {
       await apiPost(path,{requestId:key,...body});
-      pending.current=null;setOpen(false);setNotice('Payment noted. The balance changes once finance confirms it.');await load();
+      pending.current=null;setOpen(false);setNotice(receivePath?'Payment noted. Match it to your statement in Payment reconciliation, then apply it to the balance.':'Payment noted. The balance changes once finance confirms it.');await load();
     } catch(e) {setError(e instanceof Error?e.message:'Could not record payment.');}
     finally {setBusy(false);}
   };
@@ -135,9 +135,10 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
         : <p className="muted">No single WhatsApp chat is linked to this customer, so the receipt can’t go from your business number. Link their chat in Messages first.</p>}
       <button type="button" className="button button-light" onClick={()=>void share()}>Share from this phone instead (not tracked)</button>
     </div>}
-    {/* Finance records money against the balance itself. Everyone else leaves a note for finance to check. */}
+    {/* Finance records cash, bank and card money against the balance itself. Mobile money that reached the business’s own number
+        or till is noted first, then checked against the statement. Everyone else leaves a note for finance to check. */}
     {receivePath && !open && <Link className="button button-light" to={receivePath}>Record a payment</Link>}
-    {evidence.canRecord && !receivePath && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>Tell finance about a payment</button>}
+    {evidence.canRecord && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>{receivePath?'Record mobile money received':'Tell finance about a payment'}</button>}
     {open && <form className="form-stack" onSubmit={event=>void submit(event)}>
       {evidence.obligations.length>0 && <label>Pays towards<select className="field" name="obligation">
         <option value="">Leave for Finance to link</option>{evidence.obligations.map(row=><option key={row.id} value={row.id}>{row.title} · {row.currency} {plainMoney(row.remaining)} still owed</option>)}
