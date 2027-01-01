@@ -72,7 +72,7 @@ No stand-in was built for any of these.
 - One payment could be counted in two work areas (migration 297).
 - Starting-point wording promised tariff rules and power billing that do not exist.
 
-Migrations 295 to 297 are on no hosted database. Each needs the owner's approval.
+Migrations 295 to 297 are on the shared test database, not on production. Production needs the owner's approval.
 
 ## Still open
 
@@ -80,5 +80,7 @@ Migrations 295 to 297 are on no hosted database. Each needs the owner's approval
 - One real payment from customer to settlement.
 - Izwe Pay has no connection. Lenco reports no way to add merchants by API. pawaPay's Zambia terms for several merchants are pending.
 - No real provider statement has been imported.
+- PAYGo: when a token system's reply is lost, a customer has paid and has no unlock code. Nobody is told.
+- PAYGo: reversing a payment does not cancel a code already given. Both were found with the real PaygOps and OpenPAYGO software on a test machine, not with a live business.
 - A visit moved in Google Calendar does not move in Enerlectra.
 - Ordinary sales cannot be paid in planned instalments.
