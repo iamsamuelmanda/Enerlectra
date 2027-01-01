@@ -921,7 +921,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   if(!t.permissions.includes('asset.read'))return err(res,403,'Equipment access is required to view warranty coverage','MISSING_PERMISSION');
   const coverageId=req.query.coverageId;
   if(coverageId!==undefined&&(typeof coverageId!=='string'||!UUID.test(coverageId)))return err(res,400,'Choose a valid coverage record','WARRANTY_COVERAGE_ID_INVALID');
-  let query=serviceDb.from('asset_warranty_coverages').select('*,asset:assets(id,site_id,customer_id,asset_type,manufacturer,model,serial_number,status)').eq('organization_id',t.organizationId);
+  let query=serviceDb.from('asset_warranty_coverages').select('*,asset:assets(id,site_id,customer_id,asset_type,manufacturer,model,serial_number,status,replaced_by:metadata->>replacedByAssetId)').eq('organization_id',t.organizationId);
   if(typeof coverageId==='string')query=query.eq('id',coverageId);
   const {data,error}=await query.order('ends_on',{ascending:true});
   if(error)throw error;return res.json({coverages:data??[]});
