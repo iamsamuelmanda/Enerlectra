@@ -54,8 +54,8 @@ export default function QuoteInstallEquipment({installationId,commissionTo='/wor
    {locationId&&lines.filter(line=>line.tracksSerials).map(line=>{
     const here=line.serialsInStock.filter(unit=>unit.locationId===locationId),chosen=serials[line.lineNumber]??[];
     return <fieldset key={line.lineNumber}><legend>{line.description}: choose {line.quantity} serial number{line.quantity===1?'':'s'}</legend>
-     {here.length?here.map(unit=><label key={unit.serialNumber}><input type="checkbox" checked={chosen.includes(unit.serialNumber)}
-      disabled={!chosen.includes(unit.serialNumber)&&chosen.length>=line.quantity} onChange={event=>toggle(line,unit.serialNumber,event.target.checked)}/> {unit.serialNumber}</label>)
+     {here.length?here.map(unit=><label key={unit.serialNumber} style={{display:'flex',alignItems:'center',gap:8,minHeight:44}}><input type="checkbox" checked={chosen.includes(unit.serialNumber)}
+      disabled={!chosen.includes(unit.serialNumber)&&chosen.length>=line.quantity} onChange={event=>toggle(line,unit.serialNumber,event.target.checked)}/>{unit.serialNumber}</label>)
       :<p className="muted">No units of this item are in stock at {place(locationId)}.</p>}
     </fieldset>;
    })}
