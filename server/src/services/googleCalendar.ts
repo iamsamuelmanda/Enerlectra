@@ -1,3 +1,4 @@
+import { previewOrganizationAllowed } from './googlePreviewOrganizations.js';
 import { GOOGLE_SIGN_IN_AGAIN_CODES } from './googleSignIn.js';
 import { decryptConnectorCredentials } from './integrationCredentialVault.js';
 import { googleWorkspaceAdapter } from './googleWorkspaceAdapter.js';
@@ -8,9 +9,9 @@ const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const MAX_PAGES = 5;
 
 export function googleCalendarEnabled(org?: string): boolean {
-  const preview = process.env.PLATFORM_GOOGLE_CALENDAR_PREVIEW_ORGANIZATION_ID?.trim();
   return process.env.PLATFORM_GOOGLE_CALENDAR_ENABLED === 'true' ||
-    Boolean(preview && org && /^[0-9a-f-]{36}$/i.test(preview) && preview.toLowerCase() === org.toLowerCase());
+    previewOrganizationAllowed(org, process.env.PLATFORM_GOOGLE_CALENDAR_PREVIEW_ORGANIZATION_ID,
+      process.env.PLATFORM_GOOGLE_CALENDAR_PREVIEW_ORGANIZATION_IDS);
 }
 export function calendarAllowed(configuration: any, org?: string): boolean {
   return googleCalendarEnabled(org) && typeof configuration?.provider_identity?.subject === 'string' &&
