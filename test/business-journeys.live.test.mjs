@@ -210,6 +210,11 @@ test('distributor: oversold stock, part delivery, supplier order, part payment, 
     await t.receive(order, store, ['B4']); assert.match((await outcome()).outcome.summary, /Part of .* has arrived/); await sees('goods to hand over');
     await call(owner, '/stock/purchase-orders/' + order + '/receipts', 'POST', { id: id(), locationId: store.id, lines: [{ lineNumber: 1, quantity: 5, serialNumbers: ['B5', 'B6', 'B7', 'B8', 'B9'] }] });
     assert.equal((await outcome()).outcome.state, 'RESOLVED');
+    // She learns how long this supplier takes. The person who asked for the order also recorded the delivery, so the result waits for someone else's record.
+    const learned = async key => { await ok(admin.rpc('ellie_learn_organization', { p_organization_id: org })); return (await ok(admin.from('intelligence_memories').select('statement').eq('organization_id', org).eq('status', 'ACTIVE').eq('scope_key', key)))[0]?.statement; };
+    assert.equal(await learned('supplier-delivery:' + supplier.id), 'Battery Imports usually delivers within a day (2 orders in the last year).');
+    assert.equal(await learned('action-result:' + prepared.actionProposals[0].actionId), undefined);
+    assert.match((await ask('Order more batteries')).inference.rationale, /Battery Imports supplied it last time\. Battery Imports usually delivers within a day/);
     await deliver({ id: id(), locationId: store.id, lines: [{ lineNumber: 1, quantity: 2, serialNumbers: ['B4', 'B5'] }] });
     await silent('goods to hand over'); await silent('10 kWh battery');
 

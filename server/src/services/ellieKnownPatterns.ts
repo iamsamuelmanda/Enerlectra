@@ -20,7 +20,7 @@ export async function whatIsKnown(db: SupabaseClient, tenant: Caller, customers:
     // The count covers alerts, cases and claims together, so it is said only to someone who may see all three.
     const faults = may('asset.read') && may('situation.read') && ['MONITORING', 'CUSTOMER_SUPPORT', 'WARRANTY'].some(on), visits = may('site.read') && on('FIELD_SERVICE');
     const [units, sites] = await Promise.all([faults ? owned<Unit>('assets', 'id,manufacturer,model,asset_type,serial_number') : [], visits ? owned<{ id: string }>('sites', 'id') : []]);
-    const keys = [...(may('payments.manage') && on('COLLECTIONS') ? ids.map(id => 'pays-late:' + id) : []), ...units.map(row => 'asset-faults:' + row.id), ...sites.map(row => 'failed-visits:' + row.id)];
+    const keys = [...(may('payments.manage') && on('COLLECTIONS') ? ids.map(id => 'pays-late:' + id) : []), ...units.flatMap(row => ['asset-faults:' + row.id, 'repair-returned:' + row.id]), ...sites.map(row => 'failed-visits:' + row.id)];
     const found = (await readIn<Pattern>(keys, part => db.from('intelligence_memories').select('scope_key,statement,occurrence_count,human_verdict,valid_until,evidence_refs').eq('organization_id', org)
       .eq('source', 'OPERATIONAL_LEARNING').eq('status', 'ACTIVE').in('scope_key', part).limit(1000)))
       .filter(row => row.human_verdict !== 'REJECTED' && (!row.valid_until || Date.parse(row.valid_until) > now.getTime()));
@@ -31,6 +31,8 @@ export async function whatIsKnown(db: SupabaseClient, tenant: Caller, customers:
     const came = new Map((await Promise.all([source('customer_support_cases', of('support_case')), source('warranty_claims', of('warranty_claim'))])).flat().map((row): [string, Source] => [row.id, row]));
     return found.flatMap(row => {
       const [kind, id] = row.scope_key.split(':');
+      // Said once: a unit that keeps failing already carries its own advice.
+      if (kind === 'repair-returned') return [{ row, count: row.occurrence_count + 1, text: row.statement.trim() + ' Find the cause before closing the next one.' }];
       if (kind !== 'asset-faults') return [{ row, count: row.occurrence_count, text: row.statement.trim() + (kind === 'failed-visits' ? ' Confirm access, parts and the technician before the next one.' : '') }];
       const evidence = (row.evidence_refs ?? []).filter(item => item.type !== 'asset'), held = new Set(evidence.map(item => item.id)), unit = units.find(item => item.id === id)!;
       const count = evidence.filter(item => { const from = came.get(item.id); return !(from?.alert && held.has(from.alert)) && !(from?.kase && held.has(from.kase)); }).length;
@@ -38,4 +40,31 @@ export async function whatIsKnown(db: SupabaseClient, tenant: Caller, customers:
       return count < 2 ? [] : [{ row, count, text: name + ' has had ' + count + ' separate faults in the last 90 days.' + (count > 2 ? ' Find the cause before repairing it again.' : '') }];
     }).sort((a, b) => Number(b.row.human_verdict === 'CONFIRMED') - Number(a.row.human_verdict === 'CONFIRMED') || b.count - a.count).slice(0, limit).map(item => item.text);
   } catch { return []; }
+}
+
+const standing = (db: SupabaseClient, org: string, fields: string, now: Date) => db.from('intelligence_memories').select(fields).eq('organization_id', org).eq('source', 'OPERATIONAL_LEARNING').eq('status', 'ACTIVE')
+  .gt('valid_until', now.toISOString()).or('human_verdict.is.null,human_verdict.neq.REJECTED');
+
+/** What the last repair taught her about this job and this unit, so the next visit is not the same visit again. */
+export async function learnedBeforeVisit(db: SupabaseClient, tenant: Caller, job: { id: string; asset_id: string | null }, now = new Date()): Promise<string> {
+  const may = (permission: string) => tenant.permissions.includes(permission);
+  if (!may('recommendation.read') || !may('customer.read') || !may('site.read')) return '';
+  try {
+    const earlier = standing(db, tenant.organizationId, 'statement', now).like('scope_key', 'action-result:%').contains('evidence_refs', JSON.stringify([{ type: 'job', id: job.id, result: 'NOT_FINISHED' }])).order('first_observed_at', { ascending: false }).limit(1);
+    // A new problem can be an equipment alert, so it is said only to someone who may see those.
+    const unit = job.asset_id && may('asset.read') && may('situation.read') ? standing(db, tenant.organizationId, 'statement', now).eq('scope_key', 'repair-returned:' + job.asset_id).limit(1) : null;
+    const [failed, returned] = await Promise.all([earlier, unit]);
+    const first = (found: { data: unknown } | null) => (found?.data as Array<{ statement: string }> | null)?.[0]?.statement.trim();
+    const stopped = first(failed), back = first(returned);
+    return [stopped ? stopped + ' Make sure that is sorted out first.' : '', back ? back + ' Ask the technician to find the cause this time.' : ''].filter(Boolean).join(' ');
+  } catch { return ''; }
+}
+
+/** How long this supplier really takes, from the orders that have already arrived. */
+export async function learnedDelivery(db: SupabaseClient, tenant: Caller, supplierId: string, now = new Date()): Promise<string> {
+  if (!tenant.permissions.includes('recommendation.read') || !tenant.permissions.includes('purchasing.read')) return '';
+  try {
+    const { data } = await standing(db, tenant.organizationId, 'statement', now).eq('scope_key', 'supplier-delivery:' + supplierId).limit(1);
+    return (data as unknown as Array<{ statement: string }> | null)?.[0]?.statement.trim() ?? '';
+  } catch { return ''; }
 }

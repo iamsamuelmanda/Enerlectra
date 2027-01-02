@@ -9,6 +9,7 @@ declare org uuid:=gen_random_uuid();other uuid:=gen_random_uuid();owner uuid:=ge
  owner_member uuid:=gen_random_uuid();tech_member uuid:=gen_random_uuid();outsider_member uuid:=gen_random_uuid();owner_role uuid;tech_role uuid;
  customer uuid:=gen_random_uuid();late_payer uuid:=gen_random_uuid();site uuid:=gen_random_uuid();inverter uuid:=gen_random_uuid();
  b1 uuid:=gen_random_uuid();b2 uuid:=gen_random_uuid();b3 uuid:=gen_random_uuid();panel uuid:=gen_random_uuid();store uuid:=gen_random_uuid();
+ seller uuid:=gen_random_uuid();battery_case uuid;po uuid;
  r jsonb;m public.intelligence_memories%rowtype;n int;i int;mem_id uuid;
 begin
  select id into strict owner_role from public.roles where key='OWNER';
@@ -53,6 +54,23 @@ begin
  insert into public.field_service_orders(organization_id,customer_id,site_id,assigned_to,scheduled_start,title,status,resolved_at,created_by)
   select org,customer,site,tech,now()-make_interval(days=>g)-interval '4 hours','Visit '||g,'COMPLETED',now()-make_interval(days=>g),owner from generate_series(1,3) g;
 
+ -- One supplier, two finished orders: 7 and 11 days from ordering to the last delivery.
+ reset role;
+ insert into public.parties(id,organization_id,party_kind,display_name) values(seller,org,'ORGANIZATION','Battery Imports');
+ for i in 1..2 loop
+  po:=gen_random_uuid();
+  insert into public.purchase_orders(id,organization_id,po_number,supplier_party_id,status,currency,ordered_at,created_by_actor_id) values(po,org,'PO-CI-'||i,seller,'RECEIVED','ZMW',now()-make_interval(days=>20+4*i),owner);
+  insert into public.purchase_receipts(id,organization_id,purchase_order_id,location_id,request_payload,received_by_actor_id,created_at)
+   values(gen_random_uuid(),org,po,store,'{}',owner,now()-make_interval(days=>20+4*i)+interval '2 days'),(gen_random_uuid(),org,po,store,'{}',owner,now()-make_interval(days=>20+4*i)+make_interval(days=>3+4*i));
+ end loop;
+ set local role service_role;
+ -- One battery fault recorded three times: the alert, the case opened from it and the claim made from that case.
+ insert into public.monitoring_alerts(organization_id,site_id,asset_id,source_key,severity,alert_code,observed_at,title,status,created_by)
+  values(org,site,b1,'ci','HIGH','CELL',now(),'Cell fault','OPEN',owner) returning id into po;
+ insert into public.customer_support_cases(organization_id,customer_id,site_id,asset_id,category,title,status,created_by,details)
+  values(org,customer,site,b1,'TECHNICAL','Cell fault','OPEN',owner,jsonb_build_object('monitoringAlertId',po)) returning id into battery_case;
+ update public.warranty_claims set details=jsonb_build_object('caseId',battery_case) where organization_id=org and asset_id=b1;
+
  -- Other businesses' data must never leak in.
  insert into public.customers(organization_id,name) values(other,'Other customer');
 
@@ -70,6 +88,8 @@ begin
  assert exists(select 1 from public.intelligence_memories where organization_id=org and scope_key='low-stock:'||panel and statement like 'Stock of 450 W panel (PV-450) is down to 3 %reorder level is 10.'),'Low stock fact';
  assert exists(select 1 from public.intelligence_memories where organization_id=org and scope_key='visit-pace:'||tech and statement like 'Mwila Banda usually finishes a field visit in about 4.0 hours (3 visits%'),'Technician pace';
  assert exists(select 1 from public.intelligence_memories where organization_id=org and scope_key like 'site-alert:%' and statement like 'Kabwe pump house raised "GRID_LOSS" 5 times%'),'Repeated site alert';
+ assert exists(select 1 from public.intelligence_memories where organization_id=org and scope_key='supplier-delivery:'||seller and statement='Battery Imports usually delivers about 9 days after ordering (2 orders in the last year).'),'Supplier delivery time';
+ assert not exists(select 1 from public.intelligence_memories where organization_id=org and scope_key='asset-faults:'||b1),'One fault is not a pattern';
  assert (select count(*) from public.intelligence_memories where organization_id=other)=0,'Nothing learned into another business';
  select count(*) into n from public.ellie_initiatives where organization_id=org and dedupe_key like 'learned:%' and initiative_type='OPERATIONAL_IMPROVEMENT' and status='OPEN';
  assert n>=4,'Proposals in the initiative register';
