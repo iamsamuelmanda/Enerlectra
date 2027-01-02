@@ -57,6 +57,24 @@ test('Ellie names the real items, overdue first, with the next step', async () =
   assert.deepEqual(forged.sources, [], 'an ordinary answer cannot create these links');
 });
 
+test('work turns overdue only once its exact deadline has passed, by the time Ellie was given', async () => {
+  // One deadline long past and one far ahead: the computer's own clock would get one of them wrong.
+  for (const deadline of ['2020-03-05T10:00:00.000Z', '2099-03-05T10:00:00.000Z']) {
+    const at = Date.parse(deadline), owed = crypto.randomUUID(), job = supportCase('Inverter beeping', deadline);
+    const earlier = new Date(at - 5 * 86_400_000).toISOString();
+    const db = database({ customer_support_cases: [job],
+      collection_obligations: [{ id: owed, organization_id: org, status: 'OPEN', customer_id: null, currency: 'ZMW', amount_due: 500, amount_allocated: 300, updated_at: earlier, due_at: earlier }] });
+    const work = 'attention:CUSTOMER_SUPPORT:' + job.id, payment = 'attention:LATE_PAYMENT:' + owed;
+    for (const [offset, overdue] of [[-1, false], [0, false], [1, true]]) {
+      const reply = await attentionReply(db, tenant(), new Date(at + offset)), when = deadline + ' ' + offset + ' ms';
+      assert.equal(reply.summary, overdue ? '2 things need you, all overdue.' : '2 things need you, 1 of them overdue.', when);
+      assert.match(reply.rationale, overdue ? /Inverter beeping \(Customer support, overdue since 5 Mar\)/ : /Inverter beeping \(Customer support, due 5 Mar\)/, when);
+      // The person's own overdue case leads; while it is only upcoming, the late payment does.
+      assert.deepEqual(reply.evidenceUsed, overdue ? [work, payment] : [payment, work], when);
+    }
+  }
+});
+
 test('an unread area is said out loud, never reported as nothing waiting', async () => {
   const failed = await attentionReply(database({}, ['customer_support_cases']), tenant(), NOW);
   assert.equal(failed.summary, 'I couldn’t check everything just now.');
