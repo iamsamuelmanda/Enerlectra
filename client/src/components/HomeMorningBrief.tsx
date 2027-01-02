@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Banknote, Headset, MapPin, UserPlus, Wrench } from 'lucide-react';
+import { History, AlertCircle, ArrowRight, Banknote, Headset, MapPin, UserPlus, Wrench } from 'lucide-react';
 import EllieFlowmark from '@/components/EllieFlowmark';
 import { apiGet } from '@/lib/api';
+import { lastLooked, rememberLooking } from '@/lib/last-looked';
 import { normalizeBusinessModelKeys } from '@/lib/operating-model-blueprints';
 import {
   buildMorningBriefSummary,
@@ -31,6 +32,8 @@ type BriefApiResponse = {
     customerCount?: number;
     enabledCapabilityCount?: number;
   };
+  /** What is different since this person last opened Home. Counts only; Ellie has the details. */
+  changes?: { since: string; counts: string[]; question: string };
   situational?: {
     operatingModelLabels?: string[];
     teamStructure?: string;
@@ -42,6 +45,7 @@ type BriefApiResponse = {
 
 type Props = {
   organizationId: string;
+  userId?: string;
   userName?: string;
   roleMode: HomeRoleMode;
   businessModels: readonly string[];
@@ -53,6 +57,7 @@ type Props = {
 
 export default function HomeMorningBrief({
   organizationId,
+  userId,
   userName,
   roleMode,
   businessModels,
@@ -67,6 +72,10 @@ export default function HomeMorningBrief({
   const [attempt, setAttempt] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const [changes, setChanges] = useState<BriefApiResponse['changes']>();
+  // Set once as Home opens: the time of the visit before this one.
+  const since = useRef<string | null | undefined>(undefined);
+
   const pending = useRef<AbortController | null>(null);
   const load = useCallback(async (quiet = false) => {
     if (quiet && pending.current) return;
@@ -76,10 +85,14 @@ export default function HomeMorningBrief({
     if (!quiet) setLoading(true);
     setError(false);
     try {
-      const response = await apiGet<BriefApiResponse>('/intelligence/ellie/brief', undefined, controller.signal);
+      if (since.current === undefined) since.current = userId ? lastLooked(organizationId, userId) : null;
+      // Asked once as Home opens. The quiet updates each minute do not read the whole history again.
+      const response = await apiGet<BriefApiResponse>('/intelligence/ellie/brief' + (!quiet && since.current ? '?since=' + encodeURIComponent(since.current) : ''), undefined, controller.signal);
       if (controller.signal.aborted) return;
       if (response.organizationId !== organizationId) throw new Error('Workspace changed');
       setData(response);
+      if (!quiet) setChanges(response.changes);
+      if (userId) rememberLooking(organizationId, userId);
       setNowMs(Date.now());
     } catch {
       if (!controller.signal.aborted && !quiet) setError(true);
@@ -89,7 +102,7 @@ export default function HomeMorningBrief({
         if (!controller.signal.aborted) setLoading(false);
       }
     }
-  }, [organizationId]);
+  }, [organizationId, userId]);
 
   useEffect(() => {
     void load(false);
@@ -230,6 +243,14 @@ export default function HomeMorningBrief({
             );
           })}
         </div>
+      )}
+
+      {!loading && !error && changes && (
+        <Link className="home-brief-cue-link home-brief-changes" to={'/workspace/ellie?prompt=' + encodeURIComponent(changes.question)} state={{ ask: changes.question }}>
+          <History size={15} aria-hidden="true" />
+          <span className="home-brief-cue-copy"><strong>Since {changes.since}:</strong> {changes.counts.join(', ')}</span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </Link>
       )}
 
       {!loading && !error && distinctCues.length > 0 && (

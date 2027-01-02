@@ -10,6 +10,7 @@ import { googleSignInNeeded } from './googleSignIn.js';
 import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
 import { areaReply } from './ellieWorkAreas.js';
 import { whoseItems } from './commerceResponsibilities.js';
+import { whatIsKnown } from './ellieKnownPatterns.js';
 import { areaQuestion, stepOf, type StepArea, type StepRow } from './workAreaSteps.js';
 import { businessQuestion } from './ellieBusinessAnswers.js';
 
@@ -115,7 +116,7 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
     read('Warranty', on('WARRANTY', 'asset.read'), () => readIn<{ asset_id: string; ends_on: string | null; status: string }>(assetIds, part => db.from('asset_warranty_coverages').select('asset_id,ends_on,status').eq('organization_id', org).in('asset_id', part).limit(1000))),
     read('Warranty', on('WARRANTY', 'customer.read'), () => jobs('warranty_claims', ['customer', 'site', 'asset'])),
     read('Monitoring', on('MONITORING', 'situation.read'), () => jobs('monitoring_alerts', ['site', 'asset'], ',created_at,source_cleared_at')),
-    read('Customer support', on('CUSTOMER_SUPPORT', 'customer.read'), () => jobs('customer_support_cases', ['customer', 'site', 'asset'])),
+    read('Customer support', on('CUSTOMER_SUPPORT', 'customer.read'), () => jobs('customer_support_cases', ['customer', 'site', 'asset'], ',from_alert:details->>monitoringAlertId')),
     // A technician hears only about the visits given to them, as everywhere else.
     read('Service & repair jobs', on('FIELD_SERVICE', 'site.read'), async () => (await jobs('field_service_orders', ['customer', 'site', 'asset'], ',assigned_to,scheduled_start,scheduled_end')).filter(row => !visitScope || row.assigned_to === visitScope)),
     read('Maintenance', on('MAINTENANCE', 'site.read'), () => jobs('maintenance_plans', ['site', 'asset'])),
@@ -194,6 +195,11 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
     else if (late && Date.parse(row.scheduled_end ?? start) < now.getTime() - 86_400_000) next.push({ text: '“' + row.title + '” started but has no finished report' + (start ? ', and it was booked' + at : '') + '.', label: 'Open the visit', to });
   }
   const same = (list: Array<Job & Record<string, any>>, row: Job) => list.find(item => item.asset_id ? item.asset_id === row.asset_id : item.site_id && !row.asset_id && item.site_id === row.site_id);
+  // A second alert on a unit whose open case came from a different one may be a new fault. It is not assumed to be covered.
+  for (const row of open(alerts)) {
+    const kase = same(open(cases), row);
+    if (row.status === 'OPEN' && kase?.from_alert && kase.from_alert !== row.id && !open(cases).some(item => item.from_alert === row.id)) next.push({ text: '“' + row.title + '” is also open' + (unit(row.asset_id) ? ' on ' + unit(row.asset_id) : '') + '. “' + kase.title + '” came from a different alert, so check whether this is the same fault or needs its own case.', label: 'Open the alert', to: '/workspace/capabilities/MONITORING?record=' + row.id });
+  }
   for (const row of open(alerts)) if (!same(open(cases), row) && !same(open(claims), row) && !same(open(visits), row)) {
     const repaired = same([...(cases ?? []), ...(claims ?? []), ...(visits ?? []).filter(item => item.status === 'COMPLETED')].filter(item => finished(item) && item.updated_at >= (row.created_at ?? '9')), row);
     next.push({ text: '“' + row.title + '” is ' + (repaired ? 'still open although the repair was recorded as finished. Check the equipment is working, then close the alert.' : (row.status === 'INVESTIGATING' ? 'being looked into' : row.status === 'ESCALATED' ? 'passed up because it could not be solved' : row.status === 'ACKNOWLEDGED' ? 'seen' : 'open') + (unit(row.asset_id) ? ' on ' + unit(row.asset_id) : '') + (row.status === 'OPEN' ? ' and nobody is working on it.' : ', with no case or visit for it yet.') + (row.source_cleared_at ? ' The equipment has since reported that it cleared.' : '') + (until(row.asset_id) ? ' The unit is still under warranty.' : '')), label: 'Open the alert', to: area('MONITORING', { recordId: row.id }) });
@@ -291,12 +297,13 @@ export async function wholeReply(db: SupabaseClient, tenant: Caller, request: Wh
     // A full name nobody has saved is said plainly. Other words are not a customer, and get her usual answer.
     if (!customer) return may(tenant, 'customer.read') && (['DONE', 'COVER'].includes(request.job) || /^\p{Lu}[\p{L}'-]+(?: \p{Lu}[\p{L}'-]+)+$/u.test(request.about)) ? only('I didn’t find “' + request.about + '”.', 'Check the spelling, or give me an invoice, site or serial number.') : null;
     if ('many' in customer) return whichCustomer(request.about, customer.many);
-    const story = await customerStory(db, tenant, customer, now);
+    const [story, known] = await Promise.all([customerStory(db, tenant, customer, now), request.job === 'STORY' ? whatIsKnown(db, tenant, [customer], now) : []]);
     if (request.job === 'COVER') return coverReply(story, customer.id);
     if (request.job === 'DONE') return doneReply(story, request.asked, customer.id);
     return { inference: say(story.customer + ': ' + (story.next.length ? story.next.length + (story.next.length === 1 ? ' thing needs' : ' things need') + ' doing.' : story.notChecked.length ? 'nothing is waiting in the areas I could check.' : story.underWay ? 'work is open, with nothing late on their records.' : story.stands.length ? 'nothing is waiting.' : 'only their name is saved so far.'), [
       story.next.length ? 'What to do next\n' + listed(story.next) : '',
       story.stands.length ? 'Where things stand\n' + story.stands.map(row => '- ' + row.area + ': ' + row.text).join('\n') : '',
+      known.length ? 'Worth knowing\n' + known.map(text => '- ' + text).join('\n') : '',
       story.notChecked.length ? 'I couldn’t check ' + story.notChecked.join(', ') + ' just now, so there may be more.' : ''].filter(Boolean).join('\n\n')),
       openTools: [...story.next.slice(0, 3).map(({ label, to }) => ({ label, to })), { label: 'Open the customer', to: '/workspace/customers/' + customer.id }] };
   } catch { return only('I couldn’t check the records just now.', 'Nothing has changed. Ask me again in a moment.'); }

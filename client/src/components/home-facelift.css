@@ -188,6 +188,7 @@
   font-size: 0.82rem;
   text-decoration: none;
 }
+.home-brief-changes svg { flex: none; }
 a.home-brief-cue-link:hover {
   border-color: #9bb298;
   background: #f5f9f3;
