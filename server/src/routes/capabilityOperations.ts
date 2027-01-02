@@ -1157,12 +1157,14 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
   }
   return res.json({organizationId:t.organizationId,rows});
  }catch(e){if(e instanceof TenantContextError)return err(res,e.code==='UNAUTHENTICATED'?401:403,e.message,e.code);return err(res,500,'Could not load payment work','PAYMENT_ATTENTION_FAILED');}});
+ // The same rule as the reference_key column: capitals and spaces do not make a different payment.
+ const referenceKey=(reference:string)=>reference.replace(/\s/g,'').toUpperCase();
  const STATEMENT_MATCH_COLUMNS='id,status,details,transaction_amount,currency,updated_at,merchant_account_reference';
  type StatementRow={providerTransactionReference:string;transactionAmount:number;currency:string;settlementReference?:string;settlementAmount?:number;feeAmount?:number;transactionStatus?:string};
  const providerConfirmedPayment=async(organizationId:string,reference:string)=>{
-  const read=(column:string)=>serviceDb.from('payment_reconciliation_cases').select(STATEMENT_MATCH_COLUMNS).eq('organization_id',organizationId).eq(column,reference).not('details->providerConfirmation','is',null).limit(2);
+  const read=(column:string,value:string)=>serviceDb.from('payment_reconciliation_cases').select(STATEMENT_MATCH_COLUMNS).eq('organization_id',organizationId).eq(column,value).not('details->providerConfirmation','is',null).limit(2);
   // A statement may show the network's reference or the provider's own number for the request.
-  const [byNetwork,byRequest]=await Promise.all([read('provider_transaction_reference'),read('details->providerConfirmation->>requestReference')]);
+  const [byNetwork,byRequest]=await Promise.all([read('reference_key',referenceKey(reference)),read('details->providerConfirmation->>requestReference',reference)]);
   if(byNetwork.error||byRequest.error)throw byNetwork.error??byRequest.error;
   const found=[...new Map([...(byNetwork.data??[]),...(byRequest.data??[])].map((row:any)=>[row.id,row])).values()] as any[];
   return found.length===1?found[0]:null;
@@ -1239,7 +1241,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    // A plain statement line that says a payment was reversed, with no merchant account beside it.
    if(input.merchantReference===undefined&&input.transactionStatus==='REVERSED'){
     const {data:known,error:knownError}=await serviceDb.from('payment_reconciliation_cases').select(STATEMENT_MATCH_COLUMNS)
-     .eq('organization_id',t.organizationId).eq('provider_transaction_reference',input.providerTransactionReference.trim()).limit(2);
+     .eq('organization_id',t.organizationId).eq('reference_key',referenceKey(input.providerTransactionReference)).limit(2);
     if(knownError)throw knownError;
     const outcome=known?.length===1&&!known[0].merchant_account_reference?await settleConfirmedPayment(t,known[0],input as StatementRow,{batchId:body.batchId,fileName:body.fileName.trim(),rowNumber})
      :{status:'review' as const,message:'The statement reverses a payment that isn’t recorded here once. Check it with your provider.'};
@@ -1254,11 +1256,12 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
      results.push({row:rowNumber,status:'failed',message:'Choose the provider, merchant account and a supported transaction status.'});failed++;continue;
     }
     const reference=input.providerTransactionReference.trim(),status=String(input.transactionStatus);
-    const {data:match,error:readError}=await serviceDb.from('payment_reconciliation_cases')
+    const {data:matches,error:readError}=await serviceDb.from('payment_reconciliation_cases')
      .select('id,status,details,transaction_amount,currency,updated_at,collection_allocation_id')
      .eq('organization_id',t.organizationId).eq('provider_key',provider).eq('merchant_account_reference',account)
-     .eq('provider_transaction_reference',reference).maybeSingle();
+     .eq('reference_key',referenceKey(reference)).limit(2);
     if(readError)throw readError;
+    const match=matches?.length===1?matches[0]:null;
     const details=object(match?.details)?match.details:{};
     const prior=object(details.statementEvidence)?details.statementEvidence:{};
     if(!match||!object(details.staffRecording)||Number(match.transaction_amount)!==input.transactionAmount||match.currency!==input.currency){
@@ -1287,10 +1290,10 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
     continue;
    }
    const providerKey=typeof input.providerKey==='string'&&input.providerKey.trim()?input.providerKey.trim():null;
-   const reference=input.providerTransactionReference.trim(),identity=(providerKey??'')+'\u0000'+reference;
+   const reference=input.providerTransactionReference.trim(),identity=(providerKey??'')+'\u0000'+referenceKey(reference);
    if(seen.has(identity)){results.push({row:rowNumber,status:'duplicate',message:'This transaction appears more than once in the file.'});skipped++;continue;}seen.add(identity);
    let existingQuery=serviceDb.from('payment_reconciliation_cases').select(STATEMENT_MATCH_COLUMNS)
-    .eq('organization_id',t.organizationId).eq('provider_transaction_reference',reference);
+    .eq('organization_id',t.organizationId).eq('reference_key',referenceKey(reference));
    if(providerKey!==null)existingQuery=existingQuery.in('provider_key',[...new Set([providerKey,providerKey.toLowerCase(),providerKey.toUpperCase()])]);
    const {data:existing,error:lookupError}=await existingQuery.limit(2);if(lookupError)throw lookupError;
    if((existing?.length??0)>1||existing?.[0]?.merchant_account_reference){

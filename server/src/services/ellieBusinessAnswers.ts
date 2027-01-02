@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 import { readIn } from './repairHandoffs.js';
+import { roundStock, soldQuantities } from './soldGoods.js';
+import { productStem } from './productWords.js';
 
 /**
  * Everyday questions about sales, money, stock, buying and PAYGo, answered from the records themselves.
@@ -125,21 +127,25 @@ async function read(db: SupabaseClient, tenant: Caller, question: BusinessQuesti
     const levels = await readIn<{ product_id: string; quantity: number }>(products.map(row => row.id), part => db.from('stock_levels').select('product_id,quantity').eq('organization_id', org).in('product_id', part).limit(SCAN));
     const held = new Map<string, number>();
     for (const level of levels) held.set(level.product_id, (held.get(level.product_id) ?? 0) + Number(level.quantity));
-    const counted = products.map(row => ({ ...row, left: Math.round((held.get(row.id) ?? 0) * 1000) / 1000, low: Number(row.reorder_level) > 0 && (held.get(row.id) ?? 0) <= Number(row.reorder_level) }));
-    const line = (row: typeof counted[number]) => row.name + ': ' + row.left + (row.unit && row.unit !== 'unit' ? ' ' + row.unit : '') + (row.low ? ', reorder at ' + Number(row.reorder_level) : '');
+    const owed = await soldQuantities(db, tenant);
+    const counted = products.map(row => {
+      const left = roundStock(held.get(row.id) ?? 0), sold = owed.get(row.id) ?? 0, reorder = Number(row.reorder_level);
+      return { ...row, left, sold, low: sold > left || (reorder > 0 && left <= reorder) };
+    });
+    const line = (row: typeof counted[number]) => row.name + ': ' + row.left + (row.unit && row.unit !== 'unit' ? ' ' + row.unit : '') + (row.sold > row.left ? ', ' + row.sold + ' sold and not handed over' : row.low ? ', reorder at ' + Number(row.reorder_level) : '');
     const refs = (rows: typeof counted) => rows.slice(0, LISTED).map(row => 'attention:STOCK_PRODUCT:' + row.id);
     if (question.topic === 'RESTOCK') {
-      const low = counted.filter(row => row.low).sort((a, b) => a.left / Number(a.reorder_level) - b.left / Number(b.reorder_level));
+      const low = counted.filter(row => row.low).sort((a, b) => Number(b.sold > b.left) - Number(a.sold > a.left) || a.left / (Number(a.reorder_level) || 1) - b.left / (Number(b.reorder_level) || 1));
       if (!low.length) return answer('Nothing needs restocking.', counted.some(row => Number(row.reorder_level) > 0) ? '' : 'No product has a reorder level yet. Set one in Stock and I’ll tell you when it runs low.');
       return answer(plural(low.length, 'product needs', 'products need') + ' restocking.', numbered(low.map(line)), refs(low));
     }
     const asked = question.topic === 'STOCK' ? (question as { product: string | null }).product : null;
     if (asked) {
-      const words = asked.replace(/^(?:the|our|any)\s+/, '').split(/[^a-z0-9.]+/).map(word => word.replace(/(?<=.{3})s$/, '')).filter(Boolean);
+      const words = asked.replace(/^(?:the|our|any)\s+/, '').split(/[^a-z0-9.]+/).map(productStem).filter(Boolean);
       const matches = counted.filter(row => words.length && words.every(word => (row.name + ' ' + row.sku).toLowerCase().includes(word)));
       if (!matches.length) return answer('I didn’t find that product in stock.', 'Try the name it has in Stock.');
       return answer(matches.length === 1 ? 'You have ' + matches[0].left + ' ' + (matches[0].unit && matches[0].unit !== 'unit' ? matches[0].unit + ' of ' : '× ') + matches[0].name + ' in stock.' : matches.length + ' products match.',
-        matches.length === 1 ? matches[0].low ? 'That is at or below your reorder level of ' + Number(matches[0].reorder_level) + '.' : '' : numbered(matches.map(line)), refs(matches));
+        matches.length === 1 ? matches[0].sold > matches[0].left ? matches[0].sold + ' are sold and not handed over, so you are ' + roundStock(matches[0].sold - matches[0].left) + ' short.' : matches[0].low ? 'That is at or below your reorder level of ' + Number(matches[0].reorder_level) + '.' : '' : numbered(matches.map(line)), refs(matches));
     }
     const low = counted.filter(row => row.low).length, ordered = counted.slice().sort((a, b) => Number(b.low) - Number(a.low));
     return answer('You have ' + plural(counted.filter(row => row.left > 0).length, 'product', 'products') + ' in stock.' + (low ? ' ' + low + ' ' + (low === 1 ? 'is' : 'are') + ' running low.' : ''), numbered(ordered.map(line)), refs(ordered));

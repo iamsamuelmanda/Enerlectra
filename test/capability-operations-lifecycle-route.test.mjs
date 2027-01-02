@@ -21,7 +21,8 @@ class Query {
   contains(key,value){const includes=(actual,expected)=>expected&&typeof expected==='object'
     ? !!actual&&Object.entries(expected).every(([name,child])=>includes(actual[name],child)):actual===expected;
     this.filters.push(row=>includes(row?.[key],value));return this;}
-  eq(key,value){this.filters.push(row=>key.split('.').reduce((data,part)=>data?.[part],row)===value);return this;}
+  // The database works this column out from the reference (migration 298).
+  eq(key,value){if(key==='reference_key'){this.filters.push(row=>(row.provider_transaction_reference??'').replace(/\s/g,'').toUpperCase()===value);return this;}this.filters.push(row=>key.split('.').reduce((data,part)=>data?.[part],row)===value);return this;}
   lt(key,value){this.filters.push(row=>row?.[key]<value);return this;}
   gte(key,value){this.filters.push(row=>row?.[key]>=value);return this;}
   in(key,values){this.filters.push(row=>values.includes(key.split('.').reduce((data,part)=>data?.[part],row)));return this;}
