@@ -29,7 +29,7 @@ test('runtime reasoning tools are tenant-snapshot read-only and permission gated
   assert.match(worker, /ELLIE_REASONING_EVIDENCE_INVALID/);
 });
 
-import { withBackgroundInferenceBudget, estimateBackgroundNeurons, BackgroundInferenceUnavailable } from '../server/src/services/ellieBackgroundBudget.ts';
+import { withBackgroundInferenceBudget, buildBoundedBackgroundPacket, estimateBackgroundNeurons, BackgroundInferenceUnavailable } from '../server/src/services/ellieBackgroundBudget.ts';
 
 const model = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const request = { model, messages: [{role:'user',content:'Synthetic operational event only'}], maxTokens:1400 };
@@ -104,4 +104,27 @@ test('Cloudflare background multi-tool response is serialized before it can reac
   assert.deepEqual(first.toolCalls.map(c=>c.id),['a']);
   assert.equal((await guarded.complete({...request,tools,messages:[...messages,{role:'assistant',content:'',toolCalls:first.toolCalls},{role:'tool',toolCallId:'a',content:'{}'}]})).content,'{"summary":"verified"}');
   assert.equal(calls,2);
+});
+
+test('one-pass packet bounds evidence, preserves IDs and labels omitted work', () => {
+  const max=i=>({id:'finding-'+i,severity:'HIGH',reasons:['needs inspection'],evidenceRefs:['ref-'+i],
+    readOnlySnapshot:{status:'SUCCEEDED',output:{summary:'🚀'.repeat(9000)}}});
+  const packet=buildBoundedBackgroundPacket({organizationalIntelligenceOverview:{text:'x'.repeat(10000)},
+    workspaceCapabilityInventory:{text:'y'.repeat(10000)},triggeringEvent:{eventType:'WORK_CHANGED',text:'z'.repeat(10000)},
+    organizationEvidence:{status:'DENIED',errorCode:'permission required'},situationFindings:Array.from({length:20},(_,i)=>max(i)),
+    independentWorkFindings:Array.from({length:20},(_,i)=>max(i+20)),totalSituations:20,totalWork:20});
+  assert.equal(packet.situationFindings.length,3);
+  assert.equal(packet.omittedSituations,17);assert.equal(packet.omittedIndependentWork,17);
+  assert.deepEqual(packet.situationFindings[0].evidenceRefs,['ref-0']);
+  assert.equal(packet.situationFindings[0].readOnlySnapshot.truncated,true);
+  assert.ok(Buffer.byteLength(JSON.stringify(packet),'utf8')<=9500);
+  assert.match(worker,/registry\.invoke\('ellie\.inspect_situation'/);
+  assert.match(worker,/registry: new EllieCapabilityRegistry\(\), context: reasoningContext/);
+  assert.match(worker,/maxToolRounds: 1, maxTokens: 800/);
+});
+
+test('a model cannot introduce a tool call in a one-pass request without tools', async ()=>{
+ const adapter={provider:'cloudflare',complete:async()=>({model,provider:'cloudflare',content:'',toolCalls:[{id:'x',name:'invented',arguments:'{}'}]})};
+ const limited=withBackgroundInferenceBudget(adapter,{env,fetcher:async()=>({ok:true,json:async()=>({result:1})})});
+ await assert.rejects(()=>limited.complete(request),/ELLIE_BACKGROUND_UNEXPECTED_TOOL_CALL/);
 });

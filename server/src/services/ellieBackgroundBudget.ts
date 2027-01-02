@@ -77,8 +77,51 @@ export function withBackgroundInferenceBudget(adapter: InferenceAdapter, options
       } catch { /* uncertainty is a denial, never an unmetered provider call */ }
       if (!reserved) throw new BackgroundInferenceUnavailable();
       const result = await adapter.complete(serialRequest);
+      if (!serialRequest.tools?.length && result.toolCalls?.length) throw new Error('ELLIE_BACKGROUND_UNEXPECTED_TOOL_CALL');
       return serialRequest.tools?.length && (result.toolCalls?.length ?? 0) > 1
         ? {...result, toolCalls: result.toolCalls!.slice(0, 1)} : result;
     },
   };
+}
+
+type BackgroundFinding = {
+  id:string; evidenceRefs:string[]; reasons:string[]; severity?:string; status?:string; priority?:string;
+  readOnlySnapshot:unknown;
+};
+function boundedText(value:string,size:number):string {
+  if(Buffer.byteLength(value,'utf8')<=size)return value;
+  return Buffer.from(value,'utf8').subarray(0,size-4).toString('utf8')+'…';
+}
+function boundedJson(value:unknown,size:number):unknown {
+  const encoded=JSON.stringify(value??null);
+  if(Buffer.byteLength(encoded,'utf8')<=size)return value??null;
+  return {truncated:true,preview:boundedText(encoded,Math.floor(size/3))};
+}
+function boundedFinding(item:BackgroundFinding,index:number) {
+  return {id:item.id,severity:item.severity,status:item.status,priority:item.priority,
+    reasons:item.reasons.slice(0,3).map(reason=>boundedText(reason,90)),
+    evidenceRefs:item.evidenceRefs.slice(0,4),readOnlySnapshot:boundedJson(item.readOnlySnapshot,550),rank:index+1};
+}
+/** Model augmentation is restricted to the selected, bounded packet.
+ * All rule-based findings remain intact; omitted evidence is explicit. */
+export function buildBoundedBackgroundPacket(input:{
+  organizationalIntelligenceOverview:unknown;workspaceCapabilityInventory:unknown;triggeringEvent:unknown;organizationEvidence:unknown;
+  situationFindings:BackgroundFinding[];independentWorkFindings:BackgroundFinding[];totalSituations:number;totalWork:number;
+}) {
+  const situationFindings=input.situationFindings.slice(0,3).map(boundedFinding);
+  const independentWorkFindings=input.independentWorkFindings.slice(0,3).map(boundedFinding);
+  const packet={
+    organizationalIntelligenceOverview:boundedJson(input.organizationalIntelligenceOverview,650),
+    workspaceCapabilityInventory:boundedJson(input.workspaceCapabilityInventory,650),
+    triggeringEvent:boundedJson(input.triggeringEvent,1200),
+    organizationEvidence:boundedJson(input.organizationEvidence,450),
+    situationFindings,independentWorkFindings,
+    omittedSituations:Math.max(0,input.totalSituations-situationFindings.length),
+    omittedIndependentWork:Math.max(0,input.totalWork-independentWorkFindings.length),
+    requestedOutput:{summary:'brief evidence-backed summary',
+      situationAssessments:[{situationId:'supplied id',rationale:'brief',evidenceRefs:['supplied ref'],recommendedNextStep:'brief'}],
+      independentWorkAssessments:[{workItemId:'supplied id',rationale:'brief',evidenceRefs:['supplied ref'],recommendedNextStep:'brief'}]},
+  };
+  if(Buffer.byteLength(JSON.stringify(packet),'utf8')>9500)throw new BackgroundInferenceUnavailable();
+  return packet;
 }
