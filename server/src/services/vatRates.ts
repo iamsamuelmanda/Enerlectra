@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 /**
- * VAT by date (migration 299). The day on the invoice decides its rate. A change counts only once its legal reference
+ * VAT by date (migration 301). The day on the invoice decides its rate. A change counts only once its legal reference
  * is recorded in the database, which nothing in the app can do.
  */
 export type VatChange = { kind: 'STANDARD_RATE' | 'ZERO_RATING_REVIEW'; effective_from: string; rate: number | string | null; confirmed_at: string | null; provider_ready_at: string | null };

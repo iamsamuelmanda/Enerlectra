@@ -1,4 +1,4 @@
--- 300: supplier bills and import entries ZRA holds against this business, checked against what was ordered and received.
+-- 302: supplier bills and import entries ZRA holds against this business, checked against what was ordered and received.
 --
 -- A supplier's tax invoice reaches ZRA with our TPIN on it. Until we accept or refuse it, ZRA does not know whether it
 -- is ours. The order and the goods received stay the one record of buying (migration 241). This adds only the bill,

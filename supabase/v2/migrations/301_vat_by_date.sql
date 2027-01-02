@@ -1,4 +1,4 @@
--- 299: VAT by date, and the VAT type kept on every line.
+-- 301: VAT by date, and the VAT type kept on every line.
 --
 -- The 2027 Budget proposes 16.5% from 1 January 2027 and an end to zero-rating of energy-saving appliances. Neither is
 -- confirmed law here, so both are only PREPARED: nothing reads a change until its legal reference is recorded.

@@ -1,4 +1,4 @@
--- 298: register an invoice with ZRA (Smart Invoice) through the business's own tax invoice account.
+-- 300: register an invoice with ZRA (Smart Invoice) through the business's own tax invoice account.
 --
 -- The invoice stays the one record of the sale (migration 240). This adds only what a tax invoice needs:
 --   * the customer's TPIN,

@@ -28,6 +28,7 @@ export default function StockOperations({ permissions, products, locations, faul
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [counts, setCounts] = useState<StockCount[]>([]);
   const [suppliers, setSuppliers] = useState<Party[]>([]);
+  const [supplierList, setSupplierList] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [newSupplier, setNewSupplier] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,8 +36,18 @@ export default function StockOperations({ permissions, products, locations, faul
   const productName = (id: string) => products.find(product => product.id === id)?.name || 'Product';
   const locationName = (id: string) => locations.find(location => location.id === id)?.name || 'Location';
   const activeLocations = locations.filter(location => location.status === 'ACTIVE');
+  const loadSuppliers = useCallback(async () => {
+    if (!canOrder || !permissions.includes('relationship.read')) { setSupplierList('ready'); return; }
+    setSupplierList(current => current === 'ready' ? current : 'loading');
+    try {
+      const results = await Promise.all([listParties(), listParties('', '', 'SUPPLIER')]);
+      setSuppliers([...new Map(results.flatMap(result => result.parties || []).map(party => [party.id, party])).values()]); setSupplierList('ready');
+    } catch { setSupplierList(current => current === 'ready' ? current : 'failed'); }
+  }, [canOrder, permissions]);
   const load = useCallback(async () => {
     setError('');
+    // Side by side: the order form waits for the supplier list, so it should not also wait for orders and counts.
+    const suppliersLoaded = loadSuppliers();
     try {
       const [orderResult, countResult] = await Promise.all([
         permissions.includes('purchasing.read') || permissions.includes('stock.read') ? listPurchaseOrders() : Promise.resolve({ orders: [] as PurchaseOrder[] }),
@@ -44,13 +55,12 @@ export default function StockOperations({ permissions, products, locations, faul
       ]);
       setOrders(orderResult.orders); setCounts(countResult.counts); setLoaded(true);
     } catch (loadError) { setError(loadError instanceof Error ? loadError.message : 'Could not load buying and counts'); }
-    if (canOrder && permissions.includes('relationship.read')) Promise.all([listParties(), listParties('', 'SUPPLIER')])
-      .then(results => setSuppliers([...new Map(results.flatMap(result => result.parties || []).map(party => [party.id, party])).values()])).catch(() => setSuppliers([]));
-  }, [canOrder, permissions]);
+    await suppliersLoaded;
+  }, [loadSuppliers, permissions]);
   useEffect(() => { void load(); }, [load]);
-  const run = async (work: () => Promise<unknown>, success: string, after?: () => void) => {
+  const run = async <Saved,>(work: () => Promise<Saved>, success: string | ((saved: Saved) => string), after?: () => void) => {
     setBusy(true);
-    try { await work(); toast.success(success); after?.(); await load(); onChanged(); }
+    try { const saved = await work(); toast.success(typeof success === 'string' ? success : success(saved)); after?.(); await load(); onChanged(); }
     catch (runError) { toast.error(runError instanceof Error ? runError.message : 'Could not save'); }
     finally { setBusy(false); }
   };
@@ -342,13 +352,14 @@ export default function StockOperations({ permissions, products, locations, faul
         lines: poLines.map(line => ({ productId: line.productId, quantity: Number(line.quantity), unitCost: Number(line.unitCost || 0) })) }), 'Draft order saved. Mark it as ordered when it is sent.',
         () => { setOrderRequest(crypto.randomUUID()); setPoLines([{ productId: '', quantity: '', unitCost: '' }]); setOrderNotes(''); setSourceQuote(null); setQuoteReviewStatus(''); setParams(current => { const next = new URLSearchParams(current); next.delete('fromQuote'); return next; }, {replace:true}); }); }}>
         <div className="two-fields">
-          <label className="field-wrap"><span className="field-label">Supplier *</span><select className="field" required value={supplierId} onChange={event => setSupplierId(event.target.value)}><option value="">Choose a supplier</option>{supplierChoices.map(party => <option key={party.id} value={party.id}>{party.display_name}</option>)}</select></label>
+          <label className="field-wrap"><span className="field-label">Supplier *</span><select className="field" required value={supplierId} onChange={event => setSupplierId(event.target.value)}><option value="">{supplierList === 'loading' ? 'Loading suppliers…' : 'Choose a supplier'}</option>{supplierId && !supplierChoices.some(party => party.id === supplierId) && <option value={supplierId}>{supplierList === 'loading' ? 'Loading suppliers…' : 'Supplier on the last order'}</option>}{supplierChoices.map(party => <option key={party.id} value={party.id}>{party.display_name}</option>)}</select></label>
           <label className="field-wrap"><span className="field-label">Expected delivery</span><input className="field" type="date" required={Boolean(sourceQuote)} value={expectedOn} onChange={event => setExpectedOn(event.target.value)}/></label>
         </div>
+        {supplierList === 'failed' && <p role="alert">Suppliers could not be loaded. <button className="button button-light" type="button" onClick={() => void loadSuppliers()}>Try again</button></p>}
         {canAddSupplier ? <div className="two-fields">
           <label className="field-wrap"><span className="field-label">New supplier (optional)</span><input className="field" maxLength={160} value={newSupplier} onChange={event => setNewSupplier(event.target.value)} placeholder="Business name"/></label>
           <div className="field-wrap"><button className="button button-light" type="button" disabled={busy || !newSupplier.trim()} onClick={() => void addSupplier()}>Add supplier</button></div>
-        </div> : supplierChoices.length === 0 && <small className="muted">No suppliers yet. Ask a colleague who manages contacts to add one.</small>}
+        </div> : supplierList === 'ready' && supplierChoices.length === 0 && <small className="muted">No suppliers yet. Ask a colleague who manages contacts to add one.</small>}
         {poLines.map((line, index) => <div key={index} className="two-fields">
           <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={line.productId} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, productId: event.target.value, unitCost: item.unitCost || String(products.find(product => product.id === event.target.value)?.unit_cost ?? '') } : item))}><option value="">Choose</option>{products.filter(product => product.status === 'ACTIVE').map(product => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}</select></label>
           <div className="two-fields"><label className="field-wrap"><span className="field-label">Quantity *</span><input className="field" type="number" min="0" step="any" required value={line.quantity} onChange={event => setPoLines(current => current.map((item, i) => i === index ? { ...item, quantity: event.target.value } : item))}/></label>
@@ -407,7 +418,7 @@ export default function StockOperations({ permissions, products, locations, faul
         <label className="field-wrap"><span className="field-label">{outcome === 'SCRAPPED' ? 'Reason *' : 'Note (RMA or repair reference)'}</span><input className="field" required={outcome === 'SCRAPPED'} value={faultyNote} onChange={event => setFaultyNote(event.target.value)}/></label>
         <button className="button button-dark" disabled={busy}>Record outcome</button>
       </form>}
-      {canStock && products.some(product => product.tracks_serials) && <details ref={swapDetails}><summary>Swap a faulty unit</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => swapStockUnit({ id: swapRequest, ...swap, ...(fromVisit?.warrantyClaimId ? { warrantyClaimId: fromVisit.warrantyClaimId } : fromVisit?.supportCaseId ? { supportCaseId: fromVisit.supportCaseId } : {}) }), 'Swapped. The replacement is registered at the site and the faulty unit is back in store.', () => { setSwapRequest(crypto.randomUUID()); setSwap(current => ({ ...current, faultySerial: '', replacementSerial: '' })); }); }}>
+      {canStock && products.some(product => product.tracks_serials) && <details ref={swapDetails}><summary>Swap a faulty unit</summary><form className="panel form-stack" onSubmit={event => { event.preventDefault(); void run(() => swapStockUnit({ id: swapRequest, ...swap, ...(fromVisit?.warrantyClaimId ? { warrantyClaimId: fromVisit.warrantyClaimId } : fromVisit?.supportCaseId ? { supportCaseId: fromVisit.supportCaseId } : {}) }), saved => saved.result.replacementAssetId ? 'Swapped. The replacement is registered at the site and the faulty unit is back in store.' : 'Swapped. The replacement is with the customer and the faulty unit is back in store.', () => { setSwapRequest(crypto.randomUUID()); setSwap(current => ({ ...current, faultySerial: '', replacementSerial: '' })); }); }}>
         {fromVisit && <p className="notice" role="status">Filled in from the visit report for {fromVisit.title}. Check the serial numbers, then save.</p>}
         <p className="muted">For a warranty or support replacement: the faulty unit comes back as faulty stock and the replacement goes to the same customer or site.</p>
         <label className="field-wrap"><span className="field-label">Product *</span><select className="field" required value={swap.productId} onChange={event => setSwap(current => ({ ...current, productId: event.target.value }))}><option value="">Choose</option>{products.filter(product => product.tracks_serials).map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>

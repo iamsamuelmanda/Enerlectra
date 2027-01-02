@@ -177,10 +177,11 @@ export async function createPartyEngagement(partyId:string,input:{engagementType
 }
 
 export async function getParty(partyId:string) { return apiGet<{party:Party;organizationId:string}>('/resources/parties/'+encodeURIComponent(partyId)); }
-export async function listParties(search = '', group = '') {
+export async function listParties(search = '', group = '', role = '') {
   const params = new URLSearchParams();
   if (search.trim()) params.set('search', search.trim());
   if (group) params.set('group', group);
+  if (role) params.set('role', role);
   const query = params.size ? '?' + params : '';
   return apiGet<{ parties: Party[]; groups?: string[]; truncated?: boolean; organizationId: string }>('/resources/parties' + query);
 }
@@ -609,7 +610,7 @@ export async function amendContract(contractId:string,body:{contractReference?:s
 export async function renewContract(contractId:string,body:{effectiveTo:string;reference?:string;note?:string}){return apiPost<{success:boolean;renewal:ContractRenewal;contract:NativeCapabilityRecord}>('/capability-operations/contracts/records/'+encodeURIComponent(contractId)+'/renew',body);}
 export type PaymentReconciliationReview={id:string;decision:'MATCHED'|'PARTIALLY_MATCHED'|'UNMATCHED'|'DISPUTED';transactionReference:string;transactionAmount:number;transactionCurrency:string;settlementReference:string|null;settlementAmount:number|null;settlementCurrency:string|null;note:string;evidenceReference:string;recordedAt:string;recordedBy:string};
 export async function savePaymentReconciliationReview(caseId:string,body:{decision:PaymentReconciliationReview['decision'];settlementReference?:string;settlementAmount?:number;feeAmount?:number;currency?:string;note:string;evidenceReference:string}){return apiPost<{success:boolean;record:NativeCapabilityRecord;review:PaymentReconciliationReview}>('/capability-operations/payment-reconciliation/records/'+encodeURIComponent(caseId)+'/reconcile',body);}
-export type WarrantyCoverage={asset?:Pick<Asset,'id'|'site_id'|'customer_id'|'asset_type'|'manufacturer'|'model'|'serial_number'|'status'>|null;id:string;organization_id:string;asset_id:string;policy_reference:string;coverage_type:string;starts_on:string;ends_on:string;evidence_reference:string;status:'ACTIVE'|'VOID';created_at:string;updated_at:string};
+export type WarrantyCoverage={asset?:(Pick<Asset,'id'|'site_id'|'customer_id'|'asset_type'|'manufacturer'|'model'|'serial_number'|'status'>&{replaced_by?:string|null})|null;id:string;organization_id:string;asset_id:string;policy_reference:string;coverage_type:string;starts_on:string;ends_on:string;evidence_reference:string;status:'ACTIVE'|'VOID';created_at:string;updated_at:string};
 export type WarrantyCoverageReview={decision:'APPROVED'|'REJECTED';coverageId:string|null;policyReference:string;coverageStartsOn:string;coverageEndsOn:string;activeAtClaim:boolean;note:string;evidenceReference:string;recordedAt:string;recordedBy:string};
 export async function listWarrantyCoverages(coverageId?:string){return apiGet<{coverages:WarrantyCoverage[]}>('/capability-operations/warranty/coverages'+(coverageId?'?coverageId='+encodeURIComponent(coverageId):''));}
 export async function createWarrantyCoverage(body:{assetId:string;policyReference:string;coverageType:string;startsOn:string;endsOn:string;evidenceReference:string}){return apiPost<{coverage:WarrantyCoverage}>('/capability-operations/warranty/coverages',body);}
@@ -848,7 +849,7 @@ export async function startStockCount(body: { id:string; locationId:string; note
 export async function recordStockCountLine(countId: string, body: { productId:string; countedQuantity?:number; serialNumbers?:string[] }) { return apiPost<{ result: null }>('/stock/counts/' + encodeURIComponent(countId) + '/lines', body); }
 export async function changeStockCount(countId: string, action: 'submit'|'approve'|'cancel') { return apiPost<{ result: StockCount }>('/stock/counts/' + encodeURIComponent(countId) + '/' + action, {}); }
 export async function recordFaultyOutcome(body: { id:string; productId:string; locationId:string; quantity?:number; serialNumbers?:string[]; outcome:'REPAIRED'|'RETURNED_TO_SUPPLIER'|'SCRAPPED'; supplierId?:string; note?:string }) { return apiPost<{ result: unknown }>('/stock/faulty', body); }
-export async function swapStockUnit(body: { id:string; productId:string; faultySerial:string; replacementSerial:string; fromLocationId:string; returnLocationId:string; warrantyClaimId?:string; supportCaseId?:string }) { return apiPost<{ result: { replacementAssetId:string } }>('/stock/swaps', body); }
+export async function swapStockUnit(body: { id:string; productId:string; faultySerial:string; replacementSerial:string; fromLocationId:string; returnLocationId:string; warrantyClaimId?:string; supportCaseId?:string }) { return apiPost<{ result: { replacementAssetId:string | null } }>('/stock/swaps', body); }
 export async function deliverInvoice(invoiceId: string, body: { id:string; locationId:string; installAtSiteId?:string; lines:{lineNumber:number;quantity:number;serialNumbers?:string[]}[] }) { return apiPost<{ invoice: Invoice }>('/sales/invoices/' + encodeURIComponent(invoiceId) + '/deliveries', body); }
 export async function createCreditNote(invoiceId: string, body: { id:string; reason:string; restockLocationId?:string; condition?:'GOOD'|'FAULTY'; lines:{lineNumber:number;quantity:number;serialNumbers?:string[]}[] }) { return apiPost<{ creditNote: CreditNote }>('/sales/invoices/' + encodeURIComponent(invoiceId) + '/credit-notes', body); }
 export async function recordCreditRefund(creditId: string, body: { reference:string }) { return apiPost<{ creditNote: CreditNote }>('/sales/credit-notes/' + encodeURIComponent(creditId) + '/refund', body); }

@@ -1,4 +1,4 @@
--- VAT by date (migration 299). Everything, including confirming a change, is rolled back.
+-- VAT by date (migration 301). Everything, including confirming a change, is rolled back.
 begin;
 do $test$
 declare org uuid:=gen_random_uuid();owner uuid:=gen_random_uuid();customer uuid:=gen_random_uuid();today date:=(now() at time zone 'Africa/Lusaka')::date;

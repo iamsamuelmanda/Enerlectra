@@ -135,9 +135,17 @@ test('installer: enquiry to quote, short stock, supplier, installation, failed c
     const units = await ok(admin.from('assets').select('id,serial_number').eq('organization_id', org).order('serial_number')); assert.deepEqual(units.map(unit => unit.serial_number), ['S1', 'S2']);
     const from = new Date(Date.now() - 864e5).toISOString().slice(0, 10), to = new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10);
     const { coverage } = await call(owner, '/capability-operations/warranty/coverages', 'POST', { assetId: units[0].id, policyReference: 'W-1', coverageType: 'Parts', startsOn: from, endsOn: to, evidenceReference: 'Certificate' });
+    await call(owner, '/capability-operations/warranty/coverages', 'POST', { assetId: units[0].id, policyReference: 'W-0', coverageType: 'Parts', startsOn: '2020-01-01', endsOn: '2020-12-31', evidenceReference: 'Old certificate' });
     const plan = (await call(owner, '/capability-operations/MAINTENANCE/records', 'POST', { title: 'Yearly service', siteId: site.id, maintenanceType: 'PREVENTIVE', recurrence: { intervalDays: 365 }, dueAt: new Date(Date.now() - 864e5).toISOString() })).record.id;
     await call(owner, '/capability-operations/MAINTENANCE/records/' + plan + '/outcome', 'PATCH', { status: 'ACTIVE', outcome: 'CI', evidence });
     await sees('Servicing is overdue. Schedule the job.');
+    const unitDue = new Date(Date.now() + 90 * 864e5).toISOString();
+    const forUnit = async (title, statuses) => {
+      const planId = (await call(owner, '/capability-operations/MAINTENANCE/records', 'POST', { title, siteId: site.id, assetId: units[0].id, maintenanceType: 'PREVENTIVE', recurrence: { intervalDays: 90 }, dueAt: unitDue })).record.id;
+      for (const status of statuses) await call(owner, '/capability-operations/MAINTENANCE/records/' + planId + '/outcome', 'PATCH', { status, outcome: 'CI', evidence });
+      return planId;
+    };
+    const unitPlan = await forUnit('Inverter service', ['ACTIVE']), endedPlan = await forUnit('First-month check', ['ACTIVE', 'COMPLETED']);
 
     // Paid in parts; the same bank reference counts once.
     await t.pay(invoice.id, 10000, 'BANK-1'); await t.pay(invoice.id, 500, 'BANK-1', 409);
@@ -154,6 +162,20 @@ test('installer: enquiry to quote, short stock, supplier, installation, failed c
     await call(owner, '/stock/swaps', 'POST', swap, 409); // nothing to swap with yet
     await t.receive(await t.buy(supplier, inverter, 1, 7000), store, ['S3']);
     const swapped = await call(owner, '/stock/swaps', 'POST', swap); assert.deepEqual(await call(owner, '/stock/swaps', 'POST', swap), swapped, 'a repeated swap moves nothing more');
+
+    // The replacement takes over what is left of the cover and the servicing; the removed unit keeps its history only.
+    const covers = (await call(owner, '/capability-operations/warranty/coverages')).coverages, coverOf = assetId => covers.filter(row => row.asset_id === assetId);
+    assert.deepEqual(coverOf(swapped.result.replacementAssetId).map(row => [row.policy_reference, row.starts_on, row.ends_on, row.status, row.evidence_reference]), [['W-1', from, to, 'ACTIVE', 'Certificate (carried over from S1)']]);
+    assert.deepEqual(coverOf(units[0].id).map(row => [row.policy_reference, row.status, row.asset.replaced_by]), ['W-0', 'W-1'].map(policy => [policy, 'ACTIVE', swapped.result.replacementAssetId]), 'the old records stay, and a policy that already ended is not carried over');
+    const plans = await ok(admin.from('maintenance_plans').select('id,asset_id,status,due_at').eq('organization_id', org).in('id', [unitPlan, endedPlan]));
+    const planOf = planId => plans.find(row => row.id === planId);
+    assert.deepEqual([planOf(unitPlan).asset_id, planOf(unitPlan).status, new Date(planOf(unitPlan).due_at).toISOString()], [swapped.result.replacementAssetId, 'ACTIVE', unitDue]);
+    assert.equal(planOf(endedPlan).asset_id, units[0].id, 'finished servicing stays with the unit it was done on');
+    // A second claim, on the unit the customer has now, is covered.
+    const again = (await call(owner, '/capability-operations/WARRANTY/records', 'POST', { title: 'Replacement dead', customerId: customer.id, siteId: site.id, assetId: swapped.result.replacementAssetId, defectDescription: 'No output' })).record.id;
+    await call(owner, '/capability-operations/WARRANTY/records/' + again + '/outcome', 'PATCH', { status: 'UNDER_REVIEW', outcome: 'CI', evidence });
+    await call(owner, '/capability-operations/warranty/records/' + again + '/decision', 'POST', { decision: 'APPROVED', coverageId: coverOf(swapped.result.replacementAssetId)[0].id, note: 'Covered', evidenceReference: 'Photo' });
+    for (const status of ['IN_REPAIR', 'RESOLVED', 'CLOSED']) await call(owner, '/capability-operations/WARRANTY/records/' + again + '/outcome', 'PATCH', { status, outcome: 'Reset', evidence });
     await visit(j, 'WARRANTY', claim, site.id, 'Fit the replacement', 'DONE'); await sees('Review the visit report and record the claim outcome.');
     for (const status of ['RESOLVED', 'CLOSED']) await call(owner, '/capability-operations/WARRANTY/records/' + claim + '/outcome', 'PATCH', { status, outcome: 'Replaced', evidence });
     await silent('Inverter dead');
@@ -193,6 +215,7 @@ test('distributor: oversold stock, part delivery, supplier order, part payment, 
 
     // Money: part paid, a repeated reference, more than is owed, then settled.
     await t.pay(invoice.id, 100000, 'BANK-1'); await t.pay(invoice.id, 100, 'BANK-1', 409);
+    for (const typed of ['bank-1', ' Bank-1 ', 'BANK -1']) assert.equal((await t.pay(invoice.id, 100, typed, 409)).code, 'COLLECTION_PAYMENT_REFERENCE_CONFLICT', 'the same reference typed another way is the same money');
     await assert.rejects(t.pay(invoice.id, 60000, 'BANK-2'), /EXCEEDS_BALANCE/);
     await t.pay(invoice.id, 50000, 'BANK-3'); assert.equal((await t.invoice(invoice.id)).paymentStatus, 'PAID');
 
@@ -212,6 +235,19 @@ test('distributor: oversold stock, part delivery, supplier order, part payment, 
     const status = Object.fromEntries((await ok(admin.from('stock_units').select('serial_number,status').eq('organization_id', org))).map(unit => [unit.serial_number, unit.status]));
     assert.deepEqual([status.B1, status.B5, status.B6, status.B7], ['FAULTY', 'FAULTY', 'ISSUED', 'IN_STOCK']); assert.equal(await t.held(battery), 3);
     assert.equal((await ok(admin.from('assets').select('id').eq('organization_id', org))).length, 0);
+  } finally { await j.finish(); }
+});
+
+test('a supplier is found however many contacts the business has', { skip }, async () => {
+  const j = await businessJourney('Many contacts', DISTRIBUTOR, server.origin), { call, owner, ok, admin, org } = j;
+  try {
+    const { party } = await call(owner, '/resources/parties', 'POST', { partyKind: 'ORGANIZATION', displayName: 'Zambezi Solar Wholesale' });
+    await call(owner, '/resources/parties/' + party.id + '/relationships', 'POST', { relationshipType: 'SUPPLIER' });
+    await ok(admin.from('parties').insert(Array.from({ length: 101 }, (_, n) => ({ organization_id: org, party_kind: 'PERSON', display_name: 'Contact ' + String(n).padStart(3, '0') }))));
+    assert.ok(!(await call(owner, '/resources/parties')).parties.some(row => row.id === party.id), 'the plain list stops at 100 names');
+    const { parties } = await call(owner, '/resources/parties?role=SUPPLIER');
+    assert.deepEqual(parties.map(row => row.id), [party.id]); assert.equal(parties[0].relationships[0].type.key, 'SUPPLIER');
+    await call(owner, '/resources/parties?role=SUPPLIER&group=Priority', 'GET', undefined, 400);
   } finally { await j.finish(); }
 });
 
@@ -241,7 +277,7 @@ test('six models in one business: one customer, one unit, one shelf and one paym
     await call(owner, '/sales/invoices/' + sale + '/deliveries', 'POST', { id: id(), locationId: store.id, lines: [{ lineNumber: 1, quantity: 2, serialNumbers: ['K2', 'K3'] }] });
     await call(owner, '/sales/invoices/' + sale + '/deliveries', 'POST', { id: id(), locationId: store.id, lines: [{ lineNumber: 1, quantity: 1, serialNumbers: ['K1'] }] }, 409); // already on the pay-as-you-go account
     await t.pay(sale, 1500, 'BANK-1');
-    await top('BANK-1', 10, 409); // money received once cannot also top up the pay-as-you-go account
+    await top('BANK-1', 10, 409); await top('bank -1', 10, 409); // money received once cannot also top up the pay-as-you-go account
     await t.pay(sale, 100, 'MM-1', 409);
 
     // One settled payment check: used for pay-as-you-go, it cannot also be applied to the sale, even with no reference typed.

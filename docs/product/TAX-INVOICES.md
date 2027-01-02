@@ -34,7 +34,7 @@ A supplier's tax invoice reaches ZRA with our TPIN on it, and so does an import 
 
 ## VAT by date
 
-- **The invoice's day in Zambia decides its rate.** Rates live in `vat_changes` (migration 299), not in code or on a screen.
+- **The invoice's day in Zambia decides its rate.** Rates live in `vat_changes` (migration 301), not in code or on a screen.
 - **Prepared is not in force.** 16.5% and the end of zero-rating, both from 1 January 2027, are stored as two separate prepared changes. Nothing uses them until the law's reference is recorded, and the app has no permission to do that.
 - **What was issued stays.** Old lines are not rewritten. A credit note uses its invoice's rate, and crediting a line in parts gives back exactly what it charged. DigiTax's test system does the same, even after the product has been reclassified.
 - **Zero-rated and exempt are kept apart** on every new line. Lines from before the change with 0% stay "not known" and are asked about when sent to ZRA.
@@ -58,7 +58,7 @@ The first two list invoices already issued under the old rule since the start da
 
 ## Switches
 
-All off by default. Apply migrations 298, 299 and 300 first.
+All off by default. Apply migrations 300, 301 and 302 first.
 
 | Setting | Effect |
 |---|---|
