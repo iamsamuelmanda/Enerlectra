@@ -11,18 +11,30 @@ const RESERVE = [
   "local current = tonumber(redis.call('GET', KEYS[1]) or '0')",
   "local requested = tonumber(ARGV[1])",
   "local ceiling = tonumber(ARGV[2])",
-  "if not current or not requested or not ceiling or current < 0 or requested <= 0 or current + requested > ceiling then return 0 end",
+  "if not current or not requested or not ceiling or current < 0 or requested <= 0 then return -1 end",
+  "if current + requested > ceiling then return 0 end",
   "redis.call('SET', KEYS[1], current + requested, 'EX', 172800)",
   "return 1",
 ].join('\n');
 
+export type BackgroundBudgetDetail =
+  | 'UNSUPPORTED_PROVIDER' | 'UNSUPPORTED_MODEL' | 'INVALID_TOKEN_LIMIT'
+  | 'INVALID_TOOL_TRANSCRIPT' | 'INVALID_DAILY_LIMIT' | 'REQUEST_EXCEEDS_DAILY_LIMIT'
+  | 'REDIS_TOKEN_MISSING' | 'REDIS_URL_INVALID' | 'REDIS_AUTH_REJECTED'
+  | 'REDIS_RATE_LIMITED' | 'REDIS_HTTP_ERROR' | 'REDIS_TIMEOUT'
+  | 'REDIS_TRANSPORT_ERROR' | 'REDIS_INVALID_RESPONSE' | 'REDIS_COMMAND_REJECTED'
+  | 'INVALID_STORED_COUNTER' | 'DAILY_BUDGET_EXHAUSTED' | 'PACKET_TOO_LARGE';
+
 export class BackgroundInferenceUnavailable extends Error {
-  constructor() { super('ELLIE_BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE'); }
+  // Fixed codes only: never put the caught exception, URL, headers, prompts,
+  // request/response bodies or customer identifiers in this diagnostic.
+  constructor(readonly detail: BackgroundBudgetDetail) { super('ELLIE_BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE'); }
 }
 
 export function estimateBackgroundNeurons(request: ChatCompletionRequest): number {
-  if (request.model !== MODEL || !Number.isInteger(request.maxTokens) || request.maxTokens < 1 || request.maxTokens > 1800) {
-    throw new BackgroundInferenceUnavailable();
+  if (request.model !== MODEL) throw new BackgroundInferenceUnavailable('UNSUPPORTED_MODEL');
+  if (!Number.isInteger(request.maxTokens) || request.maxTokens < 1 || request.maxTokens > 1800) {
+    throw new BackgroundInferenceUnavailable('INVALID_TOKEN_LIMIT');
   }
   // UTF-8 bytes are a deliberately pessimistic input-token approximation;
   // reserve extra for provider templates. No refunds or retries of reservations.
@@ -39,7 +51,7 @@ export function withBackgroundInferenceBudget(adapter: InferenceAdapter, options
   return {
     provider: adapter.provider,
     async complete(request) {
-      if (adapter.provider !== 'cloudflare') throw new BackgroundInferenceUnavailable();
+      if (adapter.provider !== 'cloudflare') throw new BackgroundInferenceUnavailable('UNSUPPORTED_PROVIDER');
       // Llama's tool transcript accepts only one tool call per assistant turn.
       // The registered background tools are read-only. Keep only the first
       // requested call and let the next turn choose another if necessary.
@@ -49,33 +61,48 @@ export function withBackgroundInferenceBudget(adapter: InferenceAdapter, options
           ? {...message, content: message.content + '\nRequest at most one tool call per assistant turn. Once evidence is sufficient, return the required JSON without another tool call.'}
           : message),
       } : request;
-      if (serialRequest.messages.some(message => (message.toolCalls?.length ?? 0) > 1)) throw new BackgroundInferenceUnavailable();
+      if (serialRequest.messages.some(message => (message.toolCalls?.length ?? 0) > 1)) throw new BackgroundInferenceUnavailable('INVALID_TOOL_TRANSCRIPT');
       const cost = estimateBackgroundNeurons(serialRequest);
       const limit = Number(env.PLATFORM_ELLIE_BACKGROUND_DAILY_NEURONS ?? MAX_DAILY_NEURONS);
-      if (!Number.isInteger(limit) || limit < 0 || limit > MAX_DAILY_NEURONS || cost > limit) throw new BackgroundInferenceUnavailable();
+      if (!Number.isInteger(limit) || limit < 0 || limit > MAX_DAILY_NEURONS) throw new BackgroundInferenceUnavailable('INVALID_DAILY_LIMIT');
+      if (cost > limit) throw new BackgroundInferenceUnavailable('REQUEST_EXCEEDS_DAILY_LIMIT');
       const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
+      if (!token) throw new BackgroundInferenceUnavailable('REDIS_TOKEN_MISSING');
       let url: URL;
       try { url = new URL(env.UPSTASH_REDIS_REST_URL ?? ''); }
-      catch { throw new BackgroundInferenceUnavailable(); }
-      if (!token || url.protocol !== 'https:' || !url.hostname.endsWith('.upstash.io') ||
+      catch { throw new BackgroundInferenceUnavailable('REDIS_URL_INVALID'); }
+      if (url.protocol !== 'https:' || !url.hostname.endsWith('.upstash.io') ||
           url.username || url.password || url.search || url.hash || url.pathname !== '/') {
-        throw new BackgroundInferenceUnavailable();
+        throw new BackgroundInferenceUnavailable('REDIS_URL_INVALID');
       }
       // One shared UTC-date key across workers and restarts, no organization
       // identifiers, model prompts, or customer information in Redis.
       const day = now().toISOString().slice(0, 10);
-      let reserved = false;
+      let response: Response;
+      const signal = AbortSignal.timeout(3000);
       try {
-        const response = await fetcher(url, {
+        response = await fetcher(url, {
           method: 'POST', redirect: 'error', cache: 'no-store',
           headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
           body: JSON.stringify(['EVAL', RESERVE, '1', 'enerlectra:ellie:background-neurons:' + day, String(cost), String(limit)]),
-          signal: AbortSignal.timeout(3000),
+          signal,
         });
-        const result = response.ok ? await response.json() as { result?: unknown } : null;
-        reserved = result?.result === 1;
-      } catch { /* uncertainty is a denial, never an unmetered provider call */ }
-      if (!reserved) throw new BackgroundInferenceUnavailable();
+      } catch {
+        throw new BackgroundInferenceUnavailable(signal.aborted ? 'REDIS_TIMEOUT' : 'REDIS_TRANSPORT_ERROR');
+      }
+      if (!response.ok) {
+        throw new BackgroundInferenceUnavailable(response.status === 401 || response.status === 403 ? 'REDIS_AUTH_REJECTED'
+          : response.status === 429 ? 'REDIS_RATE_LIMITED' : 'REDIS_HTTP_ERROR');
+      }
+      let reservationResult: unknown;
+      try { reservationResult = await response.json(); }
+      catch { throw new BackgroundInferenceUnavailable(signal.aborted ? 'REDIS_TIMEOUT' : 'REDIS_INVALID_RESPONSE'); }
+      if (!reservationResult || typeof reservationResult !== 'object' || Array.isArray(reservationResult)) throw new BackgroundInferenceUnavailable('REDIS_INVALID_RESPONSE');
+      const reply = reservationResult as Record<string, unknown>;
+      if ('error' in reply) throw new BackgroundInferenceUnavailable('REDIS_COMMAND_REJECTED');
+      if (reply.result === -1) throw new BackgroundInferenceUnavailable('INVALID_STORED_COUNTER');
+      if (reply.result === 0) throw new BackgroundInferenceUnavailable('DAILY_BUDGET_EXHAUSTED');
+      if (reply.result !== 1) throw new BackgroundInferenceUnavailable('REDIS_INVALID_RESPONSE');
       const result = await adapter.complete(serialRequest);
       if (!serialRequest.tools?.length && result.toolCalls?.length) throw new Error('ELLIE_BACKGROUND_UNEXPECTED_TOOL_CALL');
       return serialRequest.tools?.length && (result.toolCalls?.length ?? 0) > 1
@@ -122,6 +149,6 @@ export function buildBoundedBackgroundPacket(input:{
       situationAssessments:[{situationId:'supplied id',rationale:'brief',evidenceRefs:['supplied ref'],recommendedNextStep:'brief'}],
       independentWorkAssessments:[{workItemId:'supplied id',rationale:'brief',evidenceRefs:['supplied ref'],recommendedNextStep:'brief'}]},
   };
-  if(Buffer.byteLength(JSON.stringify(packet),'utf8')>9500)throw new BackgroundInferenceUnavailable();
+  if(Buffer.byteLength(JSON.stringify(packet),'utf8')>9500)throw new BackgroundInferenceUnavailable('PACKET_TOO_LARGE');
   return packet;
 }
