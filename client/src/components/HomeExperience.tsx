@@ -35,6 +35,7 @@ import { homeLayoutForRole, resolveHomeRoleMode } from '@/lib/home-role-brief';
 type Props = {
   organizationId: string;
   organizationName: string;
+  userId?: string;
   userName?: string;
   onRetryCapabilities: () => void;
   connections: WorkspaceConnectionStatus[];
@@ -83,6 +84,7 @@ const AFTER_SALES_AREAS = ['INSTALLATION', 'COMMISSIONING', 'FIELD_SERVICE', 'MA
 export default function HomeExperience({
   organizationId,
   organizationName,
+  userId,
   userName,
   onRetryCapabilities,
   capabilityInventory,
@@ -242,6 +244,7 @@ export default function HomeExperience({
       <HomeMorningBrief
         key={`brief:${organizationId}`}
         organizationId={organizationId}
+        userId={userId}
         userName={userName}
         roleMode={roleMode}
         businessModels={businessModels}
