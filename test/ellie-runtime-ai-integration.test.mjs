@@ -88,3 +88,20 @@ test('both operational and document analysis use the budget wrapper while existi
   assert.match(worker,/reason: 'BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE'/);
   assert.match(worker,/reasoningBlockedReason = 'BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE'/);
 });
+
+test('Cloudflare background multi-tool response is serialized before it can reach history', async () => {
+  let calls=0;
+  const adapter={provider:'cloudflare',complete:async req=>{
+    assert.ok(req.messages.every(m=>(m.toolCalls?.length??0)<=1));
+    assert.match(req.messages[0].content,/at most one tool call/);
+    calls++;
+    return calls===1?{provider:'cloudflare',model,content:'',toolCalls:[{id:'a',name:'read_one',arguments:'{}'},{id:'b',name:'read_two',arguments:'{}'}]}:{provider:'cloudflare',model,content:'{"summary":"verified"}'};
+  }};
+  const guarded=withBackgroundInferenceBudget(adapter,{env,fetcher:async()=>({ok:true,json:async()=>({result:1})})});
+  const tools=[{type:'function',function:{name:'read_one',description:'read only',parameters:{type:'object'}}}];
+  const messages=[{role:'system',content:'Read actual evidence'},{role:'user',content:'Check'}];
+  const first=await guarded.complete({...request,messages,tools});
+  assert.deepEqual(first.toolCalls.map(c=>c.id),['a']);
+  assert.equal((await guarded.complete({...request,tools,messages:[...messages,{role:'assistant',content:'',toolCalls:first.toolCalls},{role:'tool',toolCallId:'a',content:'{}'}]})).content,'{"summary":"verified"}');
+  assert.equal(calls,2);
+});

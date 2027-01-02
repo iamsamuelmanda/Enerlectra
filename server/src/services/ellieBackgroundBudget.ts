@@ -40,7 +40,17 @@ export function withBackgroundInferenceBudget(adapter: InferenceAdapter, options
     provider: adapter.provider,
     async complete(request) {
       if (adapter.provider !== 'cloudflare') throw new BackgroundInferenceUnavailable();
-      const cost = estimateBackgroundNeurons(request);
+      // Llama's tool transcript accepts only one tool call per assistant turn.
+      // The registered background tools are read-only. Keep only the first
+      // requested call and let the next turn choose another if necessary.
+      const serialRequest: ChatCompletionRequest = request.tools?.length ? {
+        ...request,
+        messages: request.messages.map((message, index) => index === 0 && message.role === 'system'
+          ? {...message, content: message.content + '\nRequest at most one tool call per assistant turn. Once evidence is sufficient, return the required JSON without another tool call.'}
+          : message),
+      } : request;
+      if (serialRequest.messages.some(message => (message.toolCalls?.length ?? 0) > 1)) throw new BackgroundInferenceUnavailable();
+      const cost = estimateBackgroundNeurons(serialRequest);
       const limit = Number(env.PLATFORM_ELLIE_BACKGROUND_DAILY_NEURONS ?? MAX_DAILY_NEURONS);
       if (!Number.isInteger(limit) || limit < 0 || limit > MAX_DAILY_NEURONS || cost > limit) throw new BackgroundInferenceUnavailable();
       const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
@@ -66,7 +76,9 @@ export function withBackgroundInferenceBudget(adapter: InferenceAdapter, options
         reserved = result?.result === 1;
       } catch { /* uncertainty is a denial, never an unmetered provider call */ }
       if (!reserved) throw new BackgroundInferenceUnavailable();
-      return adapter.complete(request);
+      const result = await adapter.complete(serialRequest);
+      return serialRequest.tools?.length && (result.toolCalls?.length ?? 0) > 1
+        ? {...result, toolCalls: result.toolCalls!.slice(0, 1)} : result;
     },
   };
 }
