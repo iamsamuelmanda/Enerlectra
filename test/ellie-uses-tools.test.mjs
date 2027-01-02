@@ -119,12 +119,17 @@ test('she says when no reply is needed, possible, clear or allowed', async () =>
 
 test('“who is waiting” and “reply to Mary” are understood and answered from the chats', async () => {
   for (const said of ['Who is waiting for a reply?', 'Any new messages?', 'Do we have any WhatsApp messages?', 'Show me unread messages']) assert.equal(replyRequest(said)?.job, 'WAITING', said);
+  for (const [said, channel] of [['Which emails are waiting for a reply?', 'EMAIL'], ['What emails need a reply?', 'EMAIL'], ['Do we have any emails that need answering?', 'EMAIL'], ['Which messages haven’t been answered?', null], ['What texts do I need to answer?', 'SMS'], ['Which WhatsApp messages are still waiting for a reply?', 'WHATSAPP'], ['How many messages need a response?', null]]) assert.deepEqual(replyRequest(said), { job: 'WAITING', channel }, said);
+  for (const said of ['Which emails did Mary send?', 'Which jobs are waiting?', 'What messages did we send yesterday?', 'Send an email to Mary']) assert.equal(replyRequest(said), null, said);
   for (const said of ['Reply to Mary', 'Write a reply to Mary Phiri', 'Can you draft a reply to Mary on WhatsApp?', 'Answer Mary’s message']) assert.equal(replyRequest(said)?.job, 'REPLY', said);
   for (const said of ['Reply to the customer', 'What is happening with Mary?', 'Is WhatsApp connected?', 'Remind Mary to pay']) assert.equal(replyRequest(said), null, said);
   const db = written('How much do I owe?', {}, { collection_obligations: [debt] });
   const waiting = await replyReply(db, tenant(), { job: 'WAITING', channel: null }, now), reply = await replyReply(db, tenant(), { job: 'REPLY', about: 'Mary' }, now);
   assert.match(textOf(waiting), /1 person is waiting for a reply\.\n1\. Mary Phiri, WhatsApp, 2 hours ago: asks what they owe/);
   assert.match(textOf(reply), /ZMW 200 left to pay/); assert.match(textOf(reply), /Nothing goes out until you do/); assert.equal(reply.openTools[0].to, '/workspace/messages?contact=' + chat + '&reply=1');
+  // An empty count of known customers is not an empty inbox.
+  const email = await replyReply(db, tenant(), { job: 'WAITING', channel: 'EMAIL' }, now);
+  assert.match(textOf(email), /No confirmed customer is waiting for a reply/); assert.match(textOf(email), /Check your inbox for email from anyone else/); assert.doesNotMatch(textOf(email), /Nobody is waiting/);
   const quiet = await replyReply(database({ integration_connections: [connection('WHATSAPP_BUSINESS', { sync_status: 'ERROR', configuration: { phone_number_id: '1', webhook_subscription: 'ACTIVE' } })] }), tenant(), { job: 'WAITING', channel: null }, now);
   assert.match(textOf(quiet), quiet.inference.rationale ? /may be missing messages/ : /Nobody/);
 });
