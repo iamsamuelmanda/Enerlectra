@@ -78,7 +78,8 @@ test('a question about the day reads the calendar and the planned jobs together,
 test('each tool keeps its own access rule, and is left alone when the question isn’t about it', async t => {
   const { db, outside } = setUp(t);
   const technician = await loadEllieToolContext(db, tenant(['site.read', 'work.execute']), 'What is on the calendar, in the payments sheet and in the email from Mrs Banda?', '', NOW);
-  assert.deepEqual(Object.keys(technician.workspaceTools), ['rule', 'today']); assert.deepEqual(technician.openTools, []);
+  assert.deepEqual(Object.keys(technician.workspaceTools), ['rule', 'today', 'customerMoney']);
+  assert.deepEqual(technician.workspaceTools.customerMoney, { status: 'NOT_CHECKED', reason: 'This person cannot open invoices here.' }, 'no figure is shown or guessed'); assert.deepEqual(technician.openTools, []);
   const other = await loadEllieToolContext(db, tenant(), 'Which inverter brand fails most?', '', NOW);
   assert.deepEqual(other.openTools, []); assert.equal(outside.length, 0, 'Google is not contacted');
 });

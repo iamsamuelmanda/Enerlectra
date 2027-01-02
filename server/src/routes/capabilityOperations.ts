@@ -1005,6 +1005,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    ||b.obligationId!=null&&(typeof b.obligationId!=='string'||!UUID.test(b.obligationId))
    ||[b.providerKey,b.merchantReference,b.paymentReference].some(value=>value!=null&&(typeof value!=='string'||value.length>160)))
    return err(res,422,'Check the amount, date, payment method and reference','STAFF_PAYMENT_INVALID');
+  if(Date.parse(b.paidAt)>Date.now())return err(res,422,'The payment date and time are in the future. Enter when the money arrived.','STAFF_PAYMENT_INVALID');
   if(paymentSource==='INVOICE'&&b.obligationId!=null)return err(res,422,'The invoice already determines the amount owed','STAFF_PAYMENT_INVALID');
   if(b.obligationId!=null&&!t.permissions.includes('payments.manage'))return err(res,403,'Ask Finance to link the amount owed','MISSING_PERMISSION');
   if(b.obligationId!=null&&!t.operatingContext.capabilities.includes('COLLECTIONS'))
@@ -1018,7 +1019,7 @@ export function createCapabilityOperationsRouter(authDb:SupabaseClient,serviceDb
    if(m.includes('STAFF_PAYMENT_SUPPORT_NOT_FOUND')||m.includes('STAFF_PAYMENT_SOURCE_NOT_FOUND'))return err(res,404,'The customer, case or issued invoice was not found','STAFF_PAYMENT_SOURCE_NOT_FOUND');
    if(m.includes('STAFF_PAYMENT_OBLIGATION_MISMATCH'))return err(res,422,'Choose an amount owed by this customer in the same currency','STAFF_PAYMENT_OBLIGATION_MISMATCH');
    if(m.includes('STAFF_PAYMENT_REFERENCE_CONFLICT'))return err(res,409,'This payment reference is already in use. Check the existing payment before recording another.','STAFF_PAYMENT_REFERENCE_CONFLICT');
-   if(m.includes('STAFF_PAYMENT_INVALID'))return err(res,422,'Check the payment details','STAFF_PAYMENT_INVALID');
+   if(m.includes('STAFF_PAYMENT_INVALID'))return err(res,422,'Check the amount, date, provider and payment reference','STAFF_PAYMENT_INVALID');
    throw error;
   }
   return res.json({record:data});
