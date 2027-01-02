@@ -1,3 +1,4 @@
+import { previewOrganizationAllowed } from './googlePreviewOrganizations.js';
 import { GOOGLE_SIGN_IN_AGAIN_CODES } from './googleSignIn.js';
 import { createHash } from 'node:crypto';
 import { googleWorkspaceAdapter } from './googleWorkspaceAdapter.js';
@@ -5,8 +6,9 @@ import { googleWorkspaceAdapter } from './googleWorkspaceAdapter.js';
 export const GMAIL_SEND_SCOPE='https://www.googleapis.com/auth/gmail.send';
 export const GMAIL_READ_SCOPE='https://www.googleapis.com/auth/gmail.readonly';
 export function gmailSendingEnabled(org?:string) {
-  const preview=process.env.PLATFORM_GMAIL_SEND_PREVIEW_ORGANIZATION_ID?.trim();
-  return process.env.PLATFORM_GMAIL_SEND_ENABLED==='true' || Boolean(preview && org && /^[0-9a-f-]{36}$/i.test(preview) && preview.toLowerCase()===org.toLowerCase());
+  return process.env.PLATFORM_GMAIL_SEND_ENABLED === 'true' ||
+    previewOrganizationAllowed(org, process.env.PLATFORM_GMAIL_SEND_PREVIEW_ORGANIZATION_ID,
+      process.env.PLATFORM_GMAIL_SEND_PREVIEW_ORGANIZATION_IDS);
 }
 export function gmailSender(configuration:any,org:string) {
   const identity=configuration?.provider_identity;
