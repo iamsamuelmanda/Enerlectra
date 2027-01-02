@@ -10,6 +10,7 @@ import { formReply, formRequest, type FormReply } from '../services/ellieFormReq
 import { moneyReply, moneyRequest } from '../services/ellieMoneyAnswers.js';
 import { loadWholeBusiness, wholeReply, wholeRequest } from '../services/ellieWholeBusiness.js';
 import { businessAnswer, businessQuestion } from '../services/ellieBusinessAnswers.js';
+import { changesReply, changesRequest, homeChanges } from '../services/ellieChanges.js';
 import { attentionReply, isAttentionQuestion } from '../services/ellieAttention.js';
 import { searchWorkspaceRecords } from '../services/workspaceRecordSearch.js';
 import { canReadNativeEventAttention, loadNativeEventAttention } from '../services/ellieNativeEventAttention.js';
@@ -1052,7 +1053,8 @@ export function createEllieRouter(
           || new Date(a.dueAt ?? a.updatedAt ?? 0).getTime() - new Date(b.dueAt ?? b.updatedAt ?? 0).getTime()
         ).slice(0, 20);
       const attentionItems = situations.slice(0, 10);
-      const counts = await loadHomeBriefCounts(db, tenant, { openSituations: snapshot.openSituationCount });
+      const [counts, changes] = await Promise.all([loadHomeBriefCounts(db, tenant, { openSituations: snapshot.openSituationCount }),
+        req.query?.since ? homeChanges(db, tenant, req.query.since) : null]);
       return res.json({
         organizationId: tenant.organizationId,
         summary: {
@@ -1067,6 +1069,7 @@ export function createEllieRouter(
           overdueRoutineWork: routineSummary?.overdue ?? null,
         },
         counts,
+        ...(changes ? { changes } : {}),
         attentionItems,
         routineWork,
         generatedAt: new Date().toISOString(),
@@ -1293,8 +1296,8 @@ export function createEllieRouter(
       // Work with a form of its own opens that form, filled in. The person saves it.
       // What a named customer owes, or whether a payment is recorded, is read from the records in the same way.
       // So is a customer's whole story across the work areas, and what this business has turned on.
-      const money = moneyRequest(message), whole = money ? null : wholeRequest(message);
-      const answered = money ? await moneyReply(db, tenant, money) : whole ? await wholeReply(db, tenant, whole) : null;
+      const changed = changesRequest(message), money = changed ? null : moneyRequest(message), whole = changed || money ? null : wholeRequest(message);
+      const answered = changed ? await changesReply(db, tenant, changed) : money ? await moneyReply(db, tenant, money) : whole ? await wholeReply(db, tenant, whole) : null;
       const wantedForm = answered ? null : formRequest(message);
       if (answered || wantedForm) {
         const { inference, openTools, restock }: FormReply = answered ?? await formReply(db, tenant, wantedForm!);

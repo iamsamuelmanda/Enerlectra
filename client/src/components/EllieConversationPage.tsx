@@ -1,7 +1,7 @@
 import EllieMarketReview from '@/components/EllieMarketReview';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, ChevronDown, ListChecks, Mic, Plus, Send, Volume2 } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { apiGet, apiPost, apiPostAudio } from '@/lib/api';
 import EvidenceIntake from '@/components/EvidenceIntake';
 import EllieFlowmark from '@/components/EllieFlowmark';
@@ -59,7 +59,11 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
   const activeConversationRef = useRef('');
   const restoreEpoch = useRef(0);
   const [conversationLoading, setConversationLoading] = useState(false);
-  // A question carried here from another screen waits in the box; the person still sends it.
+  // A question carried here in a link waits in the box; the person still sends it. Only a tap on Home's own line asks it
+  // straight away: that mark travels inside the app, so no outside link can speak for them.
+  const arrival = useLocation().state as { ask?: unknown } | null;
+  const askOnArrival = useRef(typeof arrival?.ask === 'string' ? arrival.ask : '');
+  const [restored, setRestored] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [message, setMessage] = useState(() => (searchParams.get('prompt') ?? '').slice(0, 2000));
   useEffect(() => {
@@ -135,11 +139,11 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
         if (cancelled || restoreEpoch.current !== restoreToken) return;
         setConversations(result.conversations || []);
         const latest = result.conversations?.[0];
-        if (!latest) { setConversationId(''); activeConversationRef.current = ''; setConversationMessages([]); return; }
+        if (!latest) { setConversationId(''); activeConversationRef.current = ''; setConversationMessages([]); setRestored(true); return; }
         activeConversationRef.current = latest.id;
         setConversationId(latest.id);
         const history = await apiGet<{ messages: EllieMessage[]; canProposeNative?: boolean }>('/intelligence/ellie/conversations/' + latest.id + '/messages?recordLinks=1');
-        if (!cancelled && restoreEpoch.current === restoreToken && activeConversationRef.current === latest.id) { setCanProposeNative(history.canProposeNative === true); setConversationMessages(history.messages || []); }
+        if (!cancelled && restoreEpoch.current === restoreToken && activeConversationRef.current === latest.id) { setCanProposeNative(history.canProposeNative === true); setConversationMessages(history.messages || []); setRestored(true); }
       } catch (cause) {
         if (!cancelled && restoreEpoch.current === restoreToken) {
           setError(cause instanceof Error ? cause.message : 'Could not restore your previous Ellie conversation.');
@@ -339,6 +343,15 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
         : 'Could not start the microphone. Check your browser permissions and try again.');
     }
   };
+  useEffect(() => {
+    const question = askOnArrival.current;
+    if (!restored || !question || !canSend) return;
+    askOnArrival.current = '';
+    // Changed or already sent by hand in the meantime: leave it to them.
+    if (message !== question) return;
+    setMessage(''); void sendToEllie(question);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, canSend]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = message.trim();
