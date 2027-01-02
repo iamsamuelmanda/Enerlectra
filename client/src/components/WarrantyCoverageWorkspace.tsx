@@ -13,15 +13,18 @@ const today=()=>new Date().toISOString().slice(0,10);
 function coverageState(record:WarrantyCoverage){
   const now=today(),days=Math.ceil((Date.parse(record.ends_on+'T00:00:00Z')-Date.parse(now+'T00:00:00Z'))/86400000);
   if(record.status==='VOID')return 'Voided';
+  // The replacement carries the cover, so the removed unit needs no renewal.
+  if(record.asset?.replaced_by)return 'Unit replaced';
   if(record.starts_on>now)return 'Starts '+plainDay(record.starts_on);
   if(record.ends_on<now)return 'Expired '+Math.abs(days)+' days ago';
   if(days<=30)return `Expires in ${days} days`;
   return 'Current';
 }
 
-function coverageBucket(record:WarrantyCoverage):'CURRENT'|'EXPIRING'|'EXPIRED'|'VOID'{
+function coverageBucket(record:WarrantyCoverage):'CURRENT'|'EXPIRING'|'EXPIRED'|'REPLACED'|'VOID'{
   const state=coverageState(record);
   if(record.status==='VOID')return 'VOID';
+  if(record.asset?.replaced_by)return 'REPLACED';
   if(state.startsWith('Expired'))return 'EXPIRED';
   if(state.startsWith('Expires in'))return 'EXPIRING';
   return 'CURRENT';
@@ -31,7 +34,7 @@ export default function WarrantyCoverageWorkspace({canMessage=false,coverageId,a
   const [records,setRecords]=useState<WarrantyCoverage[]>([]),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false);
   const [followupBusy,setFollowupBusy]=useState('');
   const [assetId,setAssetId]=useState(''),[policyReference,setPolicyReference]=useState(''),[coverageType,setCoverageType]=useState(''),[startsOn,setStartsOn]=useState(''),[endsOn,setEndsOn]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
-  const [query,setQuery]=useState(''),[statusFilter,setStatusFilter]=useState<'ALL'|'CURRENT'|'EXPIRING'|'EXPIRED'|'VOID'>('ALL');
+  const [query,setQuery]=useState(''),[statusFilter,setStatusFilter]=useState<'ALL'|'CURRENT'|'EXPIRING'|'EXPIRED'|'REPLACED'|'VOID'>('ALL');
   const [loadedView,setLoadedView]=useState(''),[failedView,setFailedView]=useState('');
   const scope=getActiveOrganizationId();
   const view=JSON.stringify([scope,coverageId,canRead]);
@@ -84,7 +87,7 @@ export default function WarrantyCoverageWorkspace({canMessage=false,coverageId,a
     {canRead&&!canWrite&&<div className="notice">Warranty work permission is required to manage these records.</div>}
     {canRead&&!coverageId&&hasCurrentRecords&&records.length>0&&<div className="native-record-filters" role="search" aria-label="Filter equipment coverage">
       <label className="field-wrap"><span className="field-label">Search coverage</span><input className="field" type="search" maxLength={120} value={query} onChange={event=>setQuery(event.target.value)} placeholder="Equipment, brand, serial, policy ref, or location"/></label>
-      <label className="field-wrap"><span className="field-label">Cover status</span><select className="field" value={statusFilter} onChange={event=>setStatusFilter(event.target.value as typeof statusFilter)}><option value="ALL">Any status</option><option value="CURRENT">Current</option><option value="EXPIRING">Expiring soon</option><option value="EXPIRED">Expired</option><option value="VOID">Voided</option></select></label>
+      <label className="field-wrap"><span className="field-label">Cover status</span><select className="field" value={statusFilter} onChange={event=>setStatusFilter(event.target.value as typeof statusFilter)}><option value="ALL">Any status</option><option value="CURRENT">Current</option><option value="EXPIRING">Expiring soon</option><option value="EXPIRED">Expired</option><option value="REPLACED">Unit replaced</option><option value="VOID">Voided</option></select></label>
       {(query||statusFilter!=='ALL')&&<div className="button-row"><button type="button" className="button button-light" onClick={()=>{setQuery('');setStatusFilter('ALL');}}>Clear filters</button></div>}
     </div>}
     {canRead&&error&&<div className="notice" role="alert"><p>Couldn’t load coverage records.{hasCurrentRecords?' Showing previously loaded coverage.':''}</p><button className="button button-light" type="button" disabled={busy||saving} onClick={()=>void load(hasCurrentRecords)}>Try again</button></div>}
