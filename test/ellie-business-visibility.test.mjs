@@ -8,7 +8,9 @@ import { formReply, formRequest } from '../server/src/services/ellieFormRequests
 import { finishedRepairs, visitPartsStillInStock } from '../server/src/services/repairHandoffs.ts';
 import { monitoringAlertNextStep, MONITORING_REPAIRED_NEXT_STEP } from '../server/src/services/monitoringAlertGuidance.ts';
 
-const NOW = new Date('2026-12-30T09:00:00Z'), org = crypto.randomUUID(), id = () => crypto.randomUUID();
+const NOW = new Date('2026-12-30T09:00:00Z'), org = crypto.randomUUID();
+// The privacy checks below look for the amounts 8500 and 9000 anywhere in Home, so a random id must not contain them by chance.
+const id = () => { let value; do value = crypto.randomUUID(); while (/8500|9000/.test(value)); return value; };
 const everything = ['sales.read', 'sales.write', 'stock.read', 'stock.write', 'purchasing.read', 'purchasing.write', 'paygo.read', 'paygo.write', 'payments.manage', 'communication.read', 'customer.read', 'customer.write'];
 const areas = ['SALES', 'COLLECTIONS', 'STOCK', 'PAYGO', 'FIELD_SERVICE'];
 const person = (permissions = everything, capabilities = areas) => ({ organizationId: org, actorId: id(), permissions, operatingContext: { capabilities } });

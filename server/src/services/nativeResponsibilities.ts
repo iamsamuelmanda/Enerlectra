@@ -118,7 +118,7 @@ async function missedVisits(db: SupabaseClient, organizationId: string, now = ne
     nextStep: 'The visit time has passed and nobody has recorded arriving. Call the technician or move the visit.', updatedAt: row.updated_at, dueAt: row.scheduled_end, href: base + '?recordId=' + encodeURIComponent(row.id) + '&manageVisit=1' })) };
 }
 
-export async function listNativeResponsibilities(db: SupabaseClient, context: CurrentContext) {
+export async function listNativeResponsibilities(db: SupabaseClient, context: CurrentContext, now = new Date()) {
   const groups: ResponsibilityGroup[] = await Promise.all(SOURCES.filter(source => {
     const { read, write } = NATIVE_RECORD_DOMAINS[source.key];
     return context.operatingContext.capabilities.includes(source.key)
@@ -148,7 +148,7 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
   if (context.permissions.includes('work.assign')) groups.push(...await Promise.all((['CUSTOMER_SUPPORT', 'WARRANTY', 'FIELD_SERVICE'] as const).filter(key =>
     context.operatingContext.capabilities.includes(key) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].read) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].write))
     .map(key => unassignedWork(db, context.organizationId, key))), ...(context.operatingContext.capabilities.includes('FIELD_SERVICE')
-    && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.read) && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.write) ? [await missedVisits(db, context.organizationId)] : []));
+    && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.read) && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.write) ? [await missedVisits(db, context.organizationId, now)] : []));
   // A customer answered a quote from their own phone. Everyone who can write quotes sees it until
   // the invoice is raised or the quote is closed; without this nobody would know they had replied.
   if (context.operatingContext.capabilities.includes('SALES') && context.permissions.includes('sales.read') && context.permissions.includes('sales.write')) {
@@ -169,7 +169,7 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
   // The technician's own "accept the visit" gives way to the warning that its time has passed.
   const missed = new Set(groups.flatMap(group => group.items.filter(item => item.ref === 'MISSED_VISIT').map(item => item.id)));
   for (const group of groups) if (group.key === 'FIELD_SERVICE') group.items = group.items.filter(item => item.ref === 'MISSED_VISIT' || !missed.has(item.id));
-  const [team, projects] = await Promise.all([listTeamResponsibilities(db, context), listProjectResponsibilities(db, context)]);
+  const [team, projects] = await Promise.all([listTeamResponsibilities(db, context, now), listProjectResponsibilities(db, context, now)]);
   groups.push(...team, ...projects);
   // Separate jobs assigned to this person (for example one created from a follow-up). They
   // open on their own page.
@@ -187,8 +187,7 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
       })) });
   }
   // Overdue work and customer replies first, then what is due soonest, then the rest by latest change.
-  const now = Date.now();
-  const rank = (item: ResponsibilityItem) => item.rank !== undefined ? item.rank : item.capability === 'SALES' ? 0 : item.dueAt ? (Date.parse(item.dueAt) < now ? 0 : 1) : 2;
+  const rank = (item: ResponsibilityItem) => item.rank !== undefined ? item.rank : item.capability === 'SALES' ? 0 : item.dueAt ? (Date.parse(item.dueAt) < now.getTime() ? 0 : 1) : 2;
   // The first entry for a record wins: a customer's reply says more than the quote's expiry date.
   const keyOf = (item: ResponsibilityItem) => (item.ref ?? item.capability) + ':' + item.id;
   const all = [...new Map(groups.flatMap(group => group.items).reverse().map(item => [keyOf(item), item])).values()].reverse()
