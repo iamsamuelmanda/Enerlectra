@@ -38,8 +38,8 @@ const ask = (b, message, who = person(), broken) => { const request = moneyReque
 
 test('questions about one customer’s money, a reference or a payment are understood however they are put', () => {
   for (const question of ['Does Mary Phiri still owe us anything?', 'How much does Mary Phiri owe?', 'Ellie, what is Mary Phiri’s balance?', 'What\'s the balance for Mary Phiri', 'Has Mary Phiri paid?', 'Is Mary Phiri paid up?'])
-    assert.deepEqual(moneyRequest(question), { job: 'OWES', about: 'Mary Phiri' }, question);
-  assert.deepEqual(moneyRequest('Is INV-0004 paid?'), { job: 'OWES', about: 'INV-0004' });
+    assert.deepEqual(moneyRequest(question), { job: 'OWES', about: 'Mary Phiri', ...(/^(?:Has|Is) /.test(question) ? { paid: true } : {}) }, question);
+  assert.deepEqual(moneyRequest('Is INV-0004 paid?'), { job: 'OWES', about: 'INV-0004', paid: true });
   for (const question of ['Is the payment reference TL-MM-1 recorded twice on any invoice?', 'Is reference TL-MM-1 already used?', 'Have we recorded reference TL-MM-1?', 'Look up payment reference TL-MM-1', 'Has reference TL-MM-1 been used before?'])
     assert.deepEqual(moneyRequest(question), { job: 'REFERENCE', reference: 'TL-MM-1' }, question);
   for (const question of ['Are there any duplicate payments?', 'Has any payment been recorded twice?', 'Find duplicate payments']) assert.deepEqual(moneyRequest(question), { job: 'DUPLICATES' }, question);

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 import { readIn } from './repairHandoffs.js';
-import { customersLike, type FormReply } from './ellieFormRequests.js';
+import { customersLike, whichCustomer, type FormReply } from './ellieFormRequests.js';
 
 /**
  * "Does Mary owe us anything?", "Is TL-1 recorded twice?", "Mary paid 130 to our Airtel till". The figures come from the
@@ -10,7 +10,7 @@ import { customersLike, type FormReply } from './ellieFormRequests.js';
 type Caller = { organizationId: string; actorId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 type Method = 'MOBILE_MONEY' | 'CASH' | 'BANK_TRANSFER' | 'CARD';
 export type MoneyRequest =
-  | { job: 'OWES'; about: string }
+  | { job: 'OWES'; about: string; paid?: true }
   | { job: 'REFERENCE'; reference: string }
   | { job: 'DUPLICATES' }
   | { job: 'RECORD'; about: string; amount: number | null; method: Method | null; provider: string; reference: string };
@@ -35,11 +35,14 @@ export function moneyRequest(message: string): MoneyRequest | null {
     /^(?:find|look up|check|search for)(?: the)?(?: payment)?(?: with)? (?:reference|ref)(?: number)? ([a-z0-9][a-z0-9 ._/-]{1,60})$/i);
   if (asked && /\d/.test(asked[1])) return { job: 'REFERENCE', reference: asked[1].trim() };
 
+  const paidUp = first(/^(?:has|have) .{2,80}? (?:paid|paid us|paid me|been paid|paid up|paid everything|paid in full|finished paying)(?: yet| us yet)?$/i, /^is .{2,80}? (?:paid|fully paid|paid up|paid in full)(?: yet)?$/i);
   const owes = first(/^does (.{2,80}?) (?:still |currently )?owe (?:us|me)(?: anything| any money| money)?(?: now| today| at the moment)?$/i, /^(?:how much|what) does (.{2,80}?) (?:still |currently )?owe(?: us| me)?(?: now| today)?$/i,
     /^(?:what's|what is|whats) (.{2,80}?)(?:'s|s') (?:(?:outstanding|unpaid|current) )?balance$/i, /^(?:what's|what is|whats) the (?:(?:outstanding|unpaid|current) )?balance (?:for|of|on) (.{2,80})$/i,
     /^(?:has|have) (.{2,80}?) (?:paid|paid us|paid me|been paid|paid up|paid everything|paid in full|finished paying)(?: yet| us yet)?$/i, /^is (.{2,80}?) (?:paid|fully paid|paid up|paid in full)(?: yet)?$/i);
-  if (owes) { const about = named(owes[1]); return about ? { job: 'OWES', about } : null; }
+  if (owes) { const about = named(owes[1]); return about ? { job: 'OWES', about, ...(paidUp ? { paid: true as const } : {}) } : null; }
 
+  const mark = first(/^(?:mark|set|make) (?:the |this )?(?:invoice |bill |balance |account |payment )?(?:for |of |from )?(.{2,80}?)(?:'s|s')?(?: invoice| bill| balance| account)? (?:as |to )?(?:fully )?paid$/i);
+  if (mark) { const about = named(mark[1]); return about ? { job: 'RECORD', about, amount: null, method: null, provider: '', reference: '' } : null; }
   // A follow-on "How do I record it?" belongs to the payment just described.
   const told = clean.split(/(?<=[a-z0-9])[.!?] (?=[A-Za-z])/i)[0].replace(/,? (?:how do i|can you|please) record (?:it|this|that).*$/i, '');
   const paid = /^(.{2,80}?) (?:has |have )?(?:just )?(?:paid|sent)(?: us| me)? (?:zmw|k|kwacha)?\s?(\d[\d,]*(?:\.\d{1,2})?)\s?(?:zmw|kwacha|k)?\b(.*)$/i.exec(told);
@@ -166,7 +169,7 @@ export async function moneyReply(db: SupabaseClient, tenant: Caller, request: Mo
       if (!may('customer.read')) return only('Your role doesn’t include customer records.', 'Ask me about an invoice by its number instead.');
       const found = await customersLike(db, tenant, request.about);
       if (!found.length) return only('I didn’t find a customer called “' + request.about + '”.', 'Check the name in Customers, or give me the invoice number.');
-      if (found.length > 1) return only('More than one customer matches “' + request.about + '”.', list(found.map(row => row.name)) + '\n\nWhich one do you mean?');
+      if (found.length > 1) return whichCustomer(request.about, found);
       customer = found[0];
     }
     const money = await customerMoney(db, tenant, customer.id);
@@ -176,9 +179,15 @@ export async function moneyReply(db: SupabaseClient, tenant: Caller, request: Mo
     const lines = list(owed.map(row => row.name + ': ' + amount(row.value, row.currency) + (row.disputed ? ', disputed' : row.due.slice(0, 10) < today ? ', overdue since ' + day(row.due) : ', due ' + day(row.due))));
 
     if (request.job === 'OWES') {
-      if (!owed.length) return only(invoiceId ? number + ' is fully paid.' : money.invoices ? customer.name + ' owes nothing. Every invoice is paid.' : customer.name + ' has no invoices, so nothing is owed.', [waiting, !invoiceId && on('PAYGO') ? 'This doesn’t include PAYGo credit.' : ''].filter(Boolean).join('\n\n'), invoiceId ? [invoiceRef(invoiceId)] : []);
+      // Money also sits outside invoices: a pay-as-you-go account, and refunds we owe them.
+      const [accounts, refunds] = invoiceId ? [[], []] : await Promise.all([
+        on('PAYGO') && may('paygo.read') ? rows<{ account_number: string; status: string; paid_until: string | null }>(db.from('paygo_accounts').select('account_number,status,paid_until').eq('organization_id', tenant.organizationId).eq('customer_id', customer.id).in('status', ['AWAITING_DEPOSIT', 'ACTIVE']).limit(SCAN)) : [],
+        rows<{ refund_due: number }>(db.from('credit_notes').select('refund_due').eq('organization_id', tenant.organizationId).eq('customer_id', customer.id).eq('refund_status', 'DUE').limit(SCAN))]);
+      const behind = accounts.filter(row => row.status === 'AWAITING_DEPOSIT' || !(row.paid_until && Date.parse(row.paid_until) > now.getTime()));
+      const other = [...accounts.map(row => 'PAYGo ' + row.account_number + ': ' + (row.status === 'AWAITING_DEPOSIT' ? 'deposit not paid yet' : behind.includes(row) ? 'out of credit' : 'paid until ' + day(row.paid_until!))), ...(refunds.length ? ['We owe them a refund. Pay it back, then record the reference on the invoice.'] : [])].join('\n');
+      if (!owed.length) return only(invoiceId ? number + ' is fully paid.' : behind.length ? customer.name + ' has no unpaid invoice, but ' + (behind.some(row => row.status === 'AWAITING_DEPOSIT') ? 'the PAYGo deposit is not paid yet.' : 'PAYGo is out of credit.') : money.invoices ? customer.name + ' owes nothing. Every invoice is paid.' : customer.name + ' has no invoices, so nothing is owed' + (other ? ' on one.' : '.'), [waiting, other, !invoiceId && on('PAYGO') && !may('paygo.read') ? 'I can’t see PAYGo credit for you.' : ''].filter(Boolean).join('\n\n'), invoiceId ? [invoiceRef(invoiceId)] : []);
       const remind = owed.find(row => !row.disputed), canRemind = remind && !waiting && may('payments.manage', 'communication.send') && on('COLLECTIONS');
-      return { inference: say((invoiceId ? number + ' is not fully paid. ' : 'Yes, ' + customer.name + ' owes ') + totals(owed) + (invoiceId ? ' is still owed.' : '.'), [lines, waiting].filter(Boolean).join('\n\n'), refs),
+      return { inference: say((invoiceId ? number + ' is not fully paid. ' : request.paid ? (waiting ? 'Not confirmed yet. ' : 'Not yet. ') + customer.name + ' still owes ' : 'Yes, ' + customer.name + ' owes ') + totals(owed) + (invoiceId ? ' is still owed.' : '.'), [lines, waiting, other].filter(Boolean).join('\n\n'), refs),
         openTools: [...(canRemind ? [{ label: 'Open the reminder', to: area('COLLECTIONS') + '?recordId=' + remind.obligationId + '&remind=1' }] : []),
           ...owed.flatMap(row => row.invoiceId ? [{ label: 'Open ' + row.name, to: area('SALES') + '?invoiceId=' + row.invoiceId }] : []).slice(0, 3)] };
     }

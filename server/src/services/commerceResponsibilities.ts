@@ -81,9 +81,11 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     const unfinished = new Set((await readIn<{ id: string }>(planned.map(row => row.installation_id), part => db.from('installation_orders').select('id')
       .eq('organization_id', org).in('id', part).in('status', ['OPEN', 'PLANNED', 'SCHEDULED', 'IN_PROGRESS', 'ON_HOLD']))).map(row => row.id));
     const fitting = new Set(planned.filter(row => unfinished.has(row.installation_id)).map(row => row.quote_id));
+    // One unit on the shelf cannot be handed to two customers.
+    const contested = new Set(goods.lines.filter(line => (goods.owed.get(line.productId) ?? 0) > (held.get(line.productId) ?? 0) && goods.lines.some(other => other.productId === line.productId && other.invoiceId !== line.invoiceId)).map(line => line.invoiceId));
     return due.filter(invoice => !invoice.quote_id || !fitting.has(invoice.quote_id)).slice(0, PER_KIND)
       .map(invoice => item('SALES_HANDOVER', invoice.id, 'Invoice ' + invoice.invoice_number + ' has goods to hand over',
-        invoice.quote_id ? 'Hand the goods over, or plan the installation.' : 'Hand the goods over so stock is right.', invoice.updated_at, 1));
+        contested.has(invoice.id) ? 'Other customers are waiting for the same goods. Decide who gets them first.' : invoice.quote_id ? 'Hand the goods over, or plan the installation.' : 'Hand the goods over so stock is right.', invoice.updated_at, 1));
   }
 
   // A return the customer had already paid for: the money is still theirs until someone records it as paid back.
@@ -201,6 +203,21 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     }).slice(0, PER_KIND);
   }
 
+  // A customer we already know has written and heard nothing for a day. Their last message may be a fault nobody has logged.
+  async function customersWaiting() {
+    const contacts = await rowsOf<{ id: string; channel: string; customer_id: string }>(db.from('communication_contacts').select('id,channel,customer_id')
+      .eq('organization_id', org).not('customer_id', 'is', null).in('channel', Object.keys(channels)).gte('updated_at', new Date(now.getTime() - 14 * DAY).toISOString()).order('updated_at', { ascending: false }).order('id').limit(20));
+    if (!contacts.length) return [];
+    const [messages, people] = await Promise.all([
+      rowsOf<{ contact_id: string; direction: string; occurred_at: string }>(db.from('communication_messages').select('contact_id,direction,occurred_at').eq('organization_id', org).in('contact_id', contacts.map(contact => contact.id)).order('occurred_at', { ascending: false }).limit(SCAN)),
+      rowsOf<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', org).in('id', contacts.map(contact => contact.customer_id)))]);
+    return contacts.flatMap(contact => {
+      const last = messages.find(message => message.contact_id === contact.id), name = people.find(row => row.id === contact.customer_id)?.name;
+      return name && last?.direction === 'INBOUND' && Date.parse(last.occurred_at) < now.getTime() - DAY ? [item('MESSAGES', contact.id, name + ' is waiting for a reply',
+        'They wrote on ' + channels[contact.channel] + ' and nobody has answered.', last.occurred_at, 0)] : [];
+    }).slice(0, PER_KIND);
+  }
+
   const group = async (key: string, wanted: Array<Promise<TeamItem[]>>): Promise<TeamGroup> =>
     ({ key, label: labels[key], href: key === 'MESSAGES' ? '/workspace/messages' : '/workspace/capabilities/' + key, items: (await Promise.all(wanted)).flat() });
   return Promise.all([
@@ -214,7 +231,7 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
       ordersToMove(),
       ...(on('STOCK', 'stock.read', 'stock.write') && context.operatingContext.capabilities.includes('FIELD_SERVICE') ? [partsToTakeOut()] : []),
     ]),
-    group('MESSAGES', ['communication.read', 'customer.write'].every(permission => context.permissions.includes(permission)) ? [newEnquiries()] : []),
+    group('MESSAGES', ['communication.read', 'customer.write'].every(permission => context.permissions.includes(permission)) ? [newEnquiries(), customersWaiting()] : []),
     group('PAYGO', on('PAYGO', 'paygo.read', 'paygo.write') ? [paygoAccounts()] : []),
   ]).then(groups => groups.filter(entry => entry.items.length));
 }
