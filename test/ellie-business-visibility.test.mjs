@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { listTeamResponsibilities } from '../server/src/services/commerceResponsibilities.ts';
+import { whoseItems, listTeamResponsibilities } from '../server/src/services/commerceResponsibilities.ts';
 import { businessAnswer, businessQuestion } from '../server/src/services/ellieBusinessAnswers.ts';
 import { withoutDetails } from '../client/src/lib/analytics-address.ts';
 import { formReply, formRequest } from '../server/src/services/ellieFormRequests.ts';
@@ -55,6 +55,16 @@ test('sales, late payments, stock, buying, PAYGo and a new enquiry are all notic
   });
   assert.ok(items.every(item => item.shared === true));
   assert.doesNotMatch(JSON.stringify(items), /Chanda|9000|8500|Another company/, 'Home never carries names, amounts or another business');
+});
+
+test('Home stays neutral where others can read it, and Ellie names whose it is only for someone who may see customers', async () => {
+  const b = business(), customer = b.tables.customers[0].id; b.tables.invoices = []; b.owed.customer_id = customer; b.out.customer_id = customer;
+  const home = flat(await listTeamResponsibilities(database(b.tables), person(), NOW));
+  assert.doesNotMatch(JSON.stringify(home), /Chanda|8,?500/); assert.ok(home.some(item => item.title === 'A customer payment is late'));
+  const titles = async (who, broken) => (await whoseItems(database(b.tables, broken), who, home)).map(item => item.title);
+  const named = await titles(person());
+  assert.ok(named.includes('Chanda Mulenga owes ZMW 8,500')); assert.ok(named.includes('PAYGo account PG-0001 for Chanda Mulenga is out of credit')); assert.ok(named.includes('5 kW inverter is running low'));
+  for (const plain of [await titles(person(everything.filter(permission => permission !== 'customer.read'))), await titles(person(), ['customers'])]) assert.deepEqual(plain, home.map(item => item.title));
 });
 
 test('each item disappears once its own record says it is done', async () => {

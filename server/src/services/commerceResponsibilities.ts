@@ -101,16 +101,13 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
   }
 
   async function latePayments() {
-    const owed = await rowsOf<{ id: string; due_at: string; updated_at: string; customer_id: string | null; currency: string; amount_due: number; amount_allocated: number }>(db.from('collection_obligations').select('id,due_at,updated_at,customer_id,currency,amount_due,amount_allocated')
+    const owed = await rowsOf<{ id: string; due_at: string; updated_at: string }>(db.from('collection_obligations').select('id,due_at,updated_at')
       .eq('organization_id', org).in('status', ['OPEN', 'PARTIALLY_PAID']).lt('due_at', now.toISOString()).order('due_at').order('id').limit(PER_KIND));
     const numbers = owed.length && on('SALES', 'sales.read') ? await rowsOf<{ invoice_number: string; collection_obligation_id: string }>(db.from('invoices')
       .select('invoice_number,collection_obligation_id').eq('organization_id', org).in('collection_obligation_id', owed.map(row => row.id))) : [];
-    const owing = owed.flatMap(row => row.customer_id ? [row.customer_id] : []);
-    const people = owing.length && context.permissions.includes('customer.read') ? await rowsOf<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', org).in('id', owing)) : [];
     return owed.map(row => {
       const invoice = numbers.find(entry => entry.collection_obligation_id === row.id)?.invoice_number;
-      return item('LATE_PAYMENT', row.id, invoice ? 'Invoice ' + invoice + ' is not paid' : (people.find(entry => entry.id === row.customer_id)?.name ?? 'A customer') + ' owes '
-        + row.currency + ' ' + (Number(row.amount_due) - Number(row.amount_allocated)).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 }),
+      return item('LATE_PAYMENT', row.id, invoice ? 'Invoice ' + invoice + ' is not paid' : 'A customer payment is late',
         'Send the customer a reminder.', row.updated_at, 0, row.due_at);
     });
   }
@@ -237,4 +234,34 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     group('MESSAGES', ['communication.read', 'customer.write'].every(permission => context.permissions.includes(permission)) ? [newEnquiries(), customersWaiting()] : []),
     group('PAYGO', on('PAYGO', 'paygo.read', 'paygo.write') ? [paygoAccounts()] : []),
   ]).then(groups => groups.filter(entry => entry.items.length));
+}
+
+/**
+ * Home says "A customer payment is late", because anyone walking past can read it. Asked by someone who may see customers,
+ * Ellie says whose payment it is and how much. If the names cannot be read, the plain wording stays.
+ */
+export async function whoseItems<T extends { ref?: string; id: string; title: string }>(db: SupabaseClient, context: Context, items: T[]): Promise<T[]> {
+  if (!context.permissions.includes('customer.read')) return items;
+  const org = context.organizationId, ids = (...kinds: string[]) => items.filter(row => row.ref && kinds.includes(row.ref)).map(row => row.id);
+  const read = async <R>(table: string, fields: string, wanted: string[]): Promise<R[]> => {
+    if (!wanted.length) return [];
+    const { data, error } = await db.from(table).select(fields).eq('organization_id', org).in('id', wanted) as unknown as { data: R[] | null; error: unknown };
+    if (error) throw error;
+    return data ?? [];
+  };
+  try {
+    type Owned = { id: string; customer_id: string | null };
+    const [debts, invoices, accounts] = await Promise.all([
+      read<Owned & { currency: string; amount_due: number; amount_allocated: number }>('collection_obligations', 'id,customer_id,currency,amount_due,amount_allocated', ids('LATE_PAYMENT')),
+      read<Owned>('invoices', 'id,customer_id', ids('SALES_INVOICE', 'SALES_HANDOVER')), read<Owned>('paygo_accounts', 'id,customer_id', ids('PAYGO'))]);
+    const owners = new Map([...debts, ...invoices, ...accounts].map(row => [row.id, row.customer_id])), left = new Map(debts.map(row => [row.id, row.currency + ' '
+      + (Number(row.amount_due) - Number(row.amount_allocated)).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 })]));
+    const names = new Map((await read<{ id: string; name: string }>('customers', 'id,name', [...new Set([...owners.values()].filter((id): id is string => Boolean(id)))])).map(row => [row.id, row.name]));
+    return items.map(row => {
+      const name = names.get(owners.get(row.id) ?? ''), owed = row.ref === 'LATE_PAYMENT' ? left.get(row.id) : undefined;
+      if (owed && !/\binvoice\b/i.test(row.title)) return { ...row, title: (name ?? 'A customer') + ' owes ' + owed };
+      const titled = name ? row.title.replace(/\b(Invoice|invoice|PAYGo account|The token for) (\S+)/, (_, kind: string, number: string) => kind + ' ' + number + ' for ' + name) : row.title;
+      return { ...row, title: titled + (owed ? ', ' + owed : '') };
+    });
+  } catch { return items; }
 }

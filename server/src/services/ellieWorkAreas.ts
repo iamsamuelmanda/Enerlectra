@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
 import { NATIVE_RECORD_DOMAINS } from './nativeRecordDomains.js';
-import { listTeamResponsibilities } from './commerceResponsibilities.js';
+import { listTeamResponsibilities, whoseItems } from './commerceResponsibilities.js';
 import { readIn } from './repairHandoffs.js';
 import { ORGANIZATION_CAPABILITY_KEYS } from './organizationCapabilityRegistry.js';
 import { discoverWorkspaceCapabilityRegistry } from './workspaceCapabilityDiscovery.js';
@@ -30,7 +30,7 @@ async function openWork(db: SupabaseClient, tenant: Caller, key: string, now: Da
     // Sales, stock, payments and PAYGo have no single list of jobs: what needs someone is worked out from the records, as on Home.
     const groups = await team();
     const partial = !(ACTS[key] ?? []).every(permission => tenant.permissions.includes(permission));
-    const items = groups.find(group => group.key === key)?.items ?? [];
+    const items = await whoseItems(db, tenant, groups.find(group => group.key === key)?.items ?? []);
     return { open: items.map(item => ({ id: item.id, title: item.title, who: '', customerId: null, move: item.rank === 0 ? 'LATE' : 'DO', text: item.nextStep, to: item.href })), more: items.length >= 4, limits, running: await running(db, tenant, key, now, items.length < 4 && !partial), partial };
   }
   const table = NATIVE_RECORD_DOMAINS[key].table, done = Object.entries(AREA_STEPS[key]).filter(([, [move]]) => move === 'DONE').map(([status]) => status);

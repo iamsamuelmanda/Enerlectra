@@ -9,6 +9,7 @@ import { discoverWorkspaceCapabilityRegistry, providerAuthorizationMissing } fro
 import { googleSignInNeeded } from './googleSignIn.js';
 import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
 import { areaReply } from './ellieWorkAreas.js';
+import { whoseItems } from './commerceResponsibilities.js';
 import { areaQuestion, stepOf, type StepArea, type StepRow } from './workAreaSteps.js';
 import { businessQuestion } from './ellieBusinessAnswers.js';
 
@@ -274,11 +275,11 @@ export async function wholeReply(db: SupabaseClient, tenant: Caller, request: Wh
   try {
     if (request.job === 'SET_UP') {
       const [{ areas, tools }, waiting] = await Promise.all([workspaceSetUp(db, tenant), listNativeResponsibilities(db, tenant).catch(() => null)]);
-      const count = (key: string) => { const found = (waiting?.items ?? []).filter(item => item.capability === key).length; return found + (waiting?.more.some(item => item.key === key) ? ' or more' : ''); };
+      const count = (key: string) => { const found = (waiting?.items ?? []).filter(item => item.capability === key).length; const more = waiting?.more.some(item => item.key === key); return more ? found ? 'at least ' + found + ' waiting for you' : 'some waiting for you' : found ? found + ' waiting for you' : ''; };
       const ready = tools?.filter(tool => tool.connected) ?? [], stuck = tools?.filter(tool => !tool.connected) ?? [];
       const tool = (row: Tool) => '- ' + row.name + (row.testOnly ? ' (test money only)' : '') + (row.worksWith.length ? ': works with ' + row.worksWith.join(', ') : '');
       return only(areas.length + (areas.length === 1 ? ' work area is' : ' work areas are') + ' on' + (tools ? ' and ' + ready.length + (ready.length === 1 ? ' tool is' : ' tools are') + ' connected.' : '.'), [
-        'Work areas\n' + areas.map(row => '- ' + row.name + (!row.canOpen ? ': your role can’t open this' : count(row.key) !== '0' ? ': ' + count(row.key) + ' waiting for you' : '')).join('\n'),
+        'Work areas\n' + areas.map(row => '- ' + row.name + (!row.canOpen ? ': your role can’t open this' : count(row.key) ? ': ' + count(row.key) : '')).join('\n'),
         ready.length ? 'Tools\n' + ready.map(tool).join('\n') : '', stuck.length ? 'Not finished connecting\n' + stuck.map(row => '- ' + row.name + ': finish it in Settings').join('\n') : '',
         'Ask me what is happening with any customer and I’ll follow them through all of these.'].filter(Boolean).join('\n\n'));
     }
@@ -406,7 +407,7 @@ export async function loadWholeBusiness(db: SupabaseClient, tenant: Caller, ques
   const unchecked = { status: 'NOT_CHECKED' as const };
   const [setUp, waiting, record] = await Promise.all([
     workspaceSetUp(db, tenant).catch(() => null),
-    listNativeResponsibilities(db, tenant).then(({ items, more }) => ({ items: items.map(item => ({ workArea: item.capabilityLabel, title: item.title, nextStep: item.nextStep, dueAt: item.dueAt ?? null })), moreIn: more.map(item => item.label) })).catch(() => unchecked),
+    listNativeResponsibilities(db, tenant).then(async ({ items, more }) => ({ items: (await whoseItems(db, tenant, items)).map(item => ({ workArea: item.capabilityLabel, title: item.title, nextStep: item.nextStep, dueAt: item.dueAt ?? null })), moreIn: more.map(item => item.label) })).catch(() => unchecked),
     !tenant.permissions.includes('customer.read') ? null : customersNamed(db, tenant, question, previous).then(async found => found.length === 1
       ? await customerStory(db, tenant, found[0], now).then(story => ({ ...story, next: story.next.map(item => item.text) })) : null).catch(() => unchecked),
   ]);
