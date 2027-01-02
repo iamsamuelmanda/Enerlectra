@@ -11,12 +11,15 @@ export const MONITORING_REPAIRED_NEXT_STEP = 'The repair is finished. Record wha
 
 export const MONITORING_IN_REPAIR_NEXT_STEP = 'The repair is under way in a customer case. Close this alert once the case is resolved.';
 
-/** inRepair: a customer case was opened from this alert, so nobody else needs to be sent to look at it. repaired: the customer case or warranty claim opened from this alert is already finished. */
-export function monitoringAlertNextStep(status: unknown, ownerId: unknown, permissions: readonly string[], actorId?: string, repaired = false, inRepair = false) {
+export const MONITORING_VISIT_FAILED_NEXT_STEP = 'The case was closed, but its last visit did not finish. Check the equipment works before closing this alert, or reopen the case.';
+
+/** visitFailed: the linked case was closed after a visit that did not finish, so nothing says it was repaired. inRepair: a customer case was opened from this alert, so nobody else needs to be sent to look at it. repaired: the customer case or warranty claim opened from this alert is already finished. */
+export function monitoringAlertNextStep(status: unknown, ownerId: unknown, permissions: readonly string[], actorId?: string, repaired = false, inRepair = false, visitFailed = false) {
   if (typeof status !== 'string' || !Object.hasOwn(MONITORING_NEXT_STEPS, status)) return null;
   const mayAssign = permissions.includes('work.assign');
   const mayClose = permissions.includes('work.execute') && (ownerId === null || ownerId === actorId || mayAssign);
   if (repaired && mayClose) return MONITORING_REPAIRED_NEXT_STEP;
+  if (visitFailed && mayClose) return MONITORING_VISIT_FAILED_NEXT_STEP;
   if (inRepair && !repaired && mayClose) return MONITORING_IN_REPAIR_NEXT_STEP;
   if (permissions.includes('work.execute') && mayAssign && ownerId === null) return MONITORING_ASSIGNMENT_NEXT_STEP;
   if (!permissions.includes('work.execute') || (ownerId !== null && ownerId !== actorId && !mayAssign)) {

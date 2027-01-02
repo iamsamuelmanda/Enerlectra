@@ -1,3 +1,4 @@
+import { VISIT_PROBLEMS } from '../services/ellieVisitBooking.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -85,6 +86,12 @@ function handleError(error: unknown, res: Response, fallback: string) {
   ];
   const code = known.find((value) => message.includes(value));
   if (code) return res.status(403).json({ error: 'Forbidden', code });
+  if (message.includes('NATIVE_VISIT_')) {
+    const code = Object.keys(VISIT_PROBLEMS).find(key => message.includes(key)) ?? /NATIVE_VISIT_[A-Z_]+/.exec(message)![0];
+    if (code === 'NATIVE_VISIT_CAPABILITY_NOT_ENABLED') return res.status(409).json({ error: 'Turn on this business operation in Settings before requesting it.', code });
+    // The words in the list are for the person approving. Here the request itself was never accepted.
+    return res.status(409).json({ error: 'That visit does not match the current job, place, person or time. Nothing was saved.', code });
+  }
   return res.status(500).json({ error: fallback, code: 'ACTION_BOUNDARY_FAILED' });
 }
 

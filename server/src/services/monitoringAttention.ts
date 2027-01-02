@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { finishedRepairs } from './repairHandoffs.js';
+import { linkedRepairs } from './repairHandoffs.js';
 import { monitoringAlertNextStep, MONITORING_NEXT_STEPS } from './monitoringAlertGuidance.js';
 
 type Reader = { organizationId: string; actorId: string; permissions: readonly string[] };
@@ -15,10 +15,10 @@ export async function loadMonitoringAttention(db: SupabaseClient, t: Reader) {
     canRoute ? alerts().is('owner_id', null) : Promise.resolve({ data: [], error: null }),
   ]);
   if (mine.error || routing.error) throw mine.error ?? routing.error;
-  const repaired = await finishedRepairs(db, t.organizationId, [...(mine.data ?? []), ...(routing.data ?? [])]);
+  const { finished: repaired, visitFailed } = await linkedRepairs(db, t.organizationId, [...(mine.data ?? []), ...(routing.data ?? [])]);
   const project = (rows: NonNullable<typeof mine.data>, queue: boolean) => rows.slice(0, 5).map(row => ({
     id: row.id, title: row.title, status: row.status, severity: row.severity, observedAt: row.observed_at,
-    nextStep: monitoringAlertNextStep(row.status, queue ? null : t.actorId, t.permissions, t.actorId, repaired.has(row.id), Boolean(row.caseId)),
+    nextStep: monitoringAlertNextStep(row.status, queue ? null : t.actorId, t.permissions, t.actorId, repaired.has(row.id), Boolean(row.caseId), visitFailed.has(row.id)),
     href: '/workspace/capabilities/MONITORING?recordId=' + encodeURIComponent(row.id),
   }));
   return { organizationId: t.organizationId, items: project(mine.data ?? [], false), more: (mine.data ?? []).length > 5,

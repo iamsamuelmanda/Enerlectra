@@ -3,7 +3,7 @@ import { parseRecordLookupReference, recordLookupReference } from './conversatio
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NATIVE_RECORD_DOMAINS } from '../../services/nativeRecordDomains.js';
 import { isTeamRecordKind, TEAM_RECORDS, teamRecordHref, type TeamRecordKind } from '../../services/commerceResponsibilities.js';
-import { finishedRepairs } from '../../services/repairHandoffs.js';
+import { linkedRepairs } from '../../services/repairHandoffs.js';
 import { parseAttentionReference } from '../../services/ellieAttention.js';
 import { monitoringAlertNextStep } from '../../services/monitoringAlertGuidance.js';
 
@@ -140,11 +140,11 @@ export async function attachConversationSources<T extends SavedTurn>(
         .eq('organization_id', tenant.organizationId).in('id', monitoringIds);
       if (error) return [];
       const rows = (data ?? []) as (SourceRow & { organization_id: string; owner_id: string | null; caseId?: string | null; warrantyClaimId?: string | null })[];
-      const repaired = await finishedRepairs(db, tenant.organizationId, rows);
+      const { finished: repaired, visitFailed } = await linkedRepairs(db, tenant.organizationId, rows);
       return rows
         .filter(row => row.organization_id === tenant.organizationId && monitoringIds.includes(row.id))
         .map(row => ({ kind: 'MONITORING', id: row.id, title: row.title, status: row.status,
-          updatedAt: row.updated_at, nextStep: monitoringAlertNextStep(row.status, row.owner_id, tenant.permissions, tenant.actorId, repaired.has(row.id), Boolean(row.caseId)) }));
+          updatedAt: row.updated_at, nextStep: monitoringAlertNextStep(row.status, row.owner_id, tenant.permissions, tenant.actorId, repaired.has(row.id), Boolean(row.caseId), visitFailed.has(row.id)) }));
     } catch {
       return [];
     }

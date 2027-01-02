@@ -1,3 +1,4 @@
+import { VISIT_PROBLEMS } from '../services/ellieVisitBooking.js';
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -24,11 +25,13 @@ function handleError(error: unknown, res: Response) {
   if (message.startsWith('MISSING_PERMISSION:')) {
     return res.status(403).json({ error: 'Forbidden', code: 'MISSING_PERMISSION', permission: 'action.authorize' });
   }
-  if (message.includes('AGENT_APPROVAL_TARGET_CHANGED')) return res.status(409).json({ error: 'The customer details changed. Refresh and review them again.', code: 'AGENT_APPROVAL_TARGET_CHANGED' });
+  if (message.includes('AGENT_APPROVAL_TARGET_CHANGED')) return res.status(409).json({ error: 'The details changed. Refresh and review them again.', code: 'AGENT_APPROVAL_TARGET_CHANGED' });
   if (['AGENT_APPROVAL_TARGET_REVIEW_REQUIRED', 'AGENT_APPROVAL_ACTION_CONTRACT_INVALID', 'AGENT_APPROVAL_INVALID_TARGET', 'AGENT_APPROVAL_INVALID_REASON'].some(code => message.includes(code))) {
     return res.status(422).json({ error: 'Review the current request details before approving.', code: 'AGENT_APPROVAL_REVIEW_REQUIRED' });
   }
-  if (message.includes('AGENT_APPROVAL_CAPABILITY_NOT_ENABLED')) return res.status(409).json({ error: 'Customer management is no longer enabled. Ask an administrator to review the business settings.', code: 'AGENT_APPROVAL_CAPABILITY_NOT_ENABLED' });
+  if (message.includes('AGENT_APPROVAL_CAPABILITY_NOT_ENABLED')) return res.status(409).json({ error: 'That work area is no longer turned on. Ask an administrator to review the business settings.', code: 'AGENT_APPROVAL_CAPABILITY_NOT_ENABLED' });
+  const visitProblem = Object.keys(VISIT_PROBLEMS).find(key => message.includes(key));
+  if (visitProblem) return res.status(409).json({ error: VISIT_PROBLEMS[visitProblem], code: visitProblem });
   if (message === 'AGENT_APPROVAL_BUSY') return res.status(503).json({ error: 'Your decision was not saved because the system is busy. Try again in a moment.', code: 'AGENT_APPROVAL_BUSY' });
   if (message === 'EVIDENCE_REFERENCE_INVALID') return res.status(400).json({ code: message });
   const known = [
@@ -92,7 +95,9 @@ export function createAgentApprovalsRouter(authDb: SupabaseClient, serviceDb: Su
           const definition = action ? getCapabilityInvocationForAction(action.action_type) : null;
           const nativeCustomer = action?.action_type === 'CREATE_CUSTOMER' || action?.metadata?.capabilityInvocation?.capabilityKey === 'enerlectra.customers';
           const draftOrder = action?.action_type === 'CREATE_PURCHASE_ORDER_DRAFT' || action?.metadata?.capabilityInvocation?.capabilityKey === 'enerlectra.purchasing';
+          const siteVisit = action?.action_type === 'BOOK_SITE_VISIT' || action?.metadata?.capabilityInvocation?.capabilityKey === 'enerlectra.field_service';
           let orderDetails: Record<string, unknown> | undefined;
+          let visitDetails: Record<string, unknown> | undefined;
           const ownRequest = [row.requested_by_actor_id, run?.requested_by_actor_id, action?.requested_by_actor_id].includes(tenant.actorId);
           const expired = !!row.expires_at && Date.parse(row.expires_at) <= Date.now();
           const decisionReady = !!run && run.status === 'WAITING_APPROVAL' && !ownRequest && !expired;
@@ -131,6 +136,21 @@ export function createAgentApprovalsRouter(authDb: SupabaseClient, serviceDb: Su
             blockedReason ??= !canRead ? 'Purchasing access is required to review this order.' : !orderDetails ? 'This request needs to be corrected by the requester.' : !stockEnabled ? 'Stock is no longer turned on.' : null;
             canApprove = canApprove && !!orderDetails && stockEnabled;
           }
+          if (siteVisit) {
+            const canRead = !!definition?.approvalReadPermissions?.every(permission => tenant.permissions.includes(permission));
+            const visitsEnabled = tenant.operatingContext.capabilities.includes('FIELD_SERVICE');
+            if (canRead && definition?.approvalTargetRequired && hasCapabilityInvocationBinding(action.metadata, definition) &&
+                action.scope_type === definition.actionScope && action.scope_key === definition.organizationScopeKey &&
+                action.work_item_id === null && action.consequence_class === definition.consequenceClass) {
+              try {
+                visitDetails = validateCapabilityInvocationTarget(definition, action.target);
+                expectedActionTarget = action.target;
+              } catch { /* An invalid visit stays unavailable for approval. */ }
+            }
+            const passed = Boolean(visitDetails) && Date.parse(String(visitDetails!.scheduledStart)) <= Date.now();
+            blockedReason ??= !canRead ? 'Access to customers and sites is required to review this visit.' : !visitDetails ? 'This request needs to be corrected by the requester.' : !visitsEnabled ? 'Service & repair jobs is no longer turned on.' : passed ? VISIT_PROBLEMS.NATIVE_VISIT_TIME_PASSED : null;
+            canApprove = canApprove && !!visitDetails && visitsEnabled && !passed;
+          }
           const supportEvidence = action?.action_type === 'ATTACH_SUPPORT_EVIDENCE';
           if (supportEvidence) {
             const supportEnabled = tenant.operatingContext.capabilities.includes('CUSTOMER_SUPPORT');
@@ -149,12 +169,13 @@ export function createAgentApprovalsRouter(authDb: SupabaseClient, serviceDb: Su
           }
           return {
             id: row.id, consequenceClass: row.consequence_class, status: row.status,
-            reason: nativeCustomer ? 'Review the customer details before allowing Ellie to save this record.' : draftOrder ? 'Check this order before Ellie saves it as a draft. It is not sent to the supplier.' : row.reason,
+            reason: nativeCustomer ? 'Review the customer details before allowing Ellie to save this record.' : draftOrder ? 'Check this order before Ellie saves it as a draft. It is not sent to the supplier.' : siteVisit ? 'Check this visit. If you approve it, Ellie books it and sends it to the technician. The customer is not messaged.' : row.reason,
             expiresAt: row.expires_at, createdAt: row.created_at,
             title: definition?.approvalTitle ?? (supportEvidence ? 'Attach Support evidence' : action?.action_type === 'CREATE_FOLLOW_UP_WORK_ITEM' ? 'Create follow-up work' : 'Ellie request'),
             canApprove, canReject: decisionReady, blockedReason,
             ...(customerDetails ? { customerDetails } : {}),
             ...(orderDetails ? { orderDetails } : {}),
+            ...(visitDetails ? { visitDetails } : {}),
             ...(supportDetails ? { supportDetails } : {}),
             ...(expectedActionTarget ? { expectedActionTarget } : {}),
             run: run ? { id: run.id, objective: nativeCustomer ? 'Save a customer record' : run.objective, agent_key: run.agent_key, status: run.status } : null,

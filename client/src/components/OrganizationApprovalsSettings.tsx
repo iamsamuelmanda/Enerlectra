@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { apiGet, apiPost, getActiveOrganizationId } from '@/lib/api';
 import toast from 'react-hot-toast';
 import { defaultPersonalPreferences, formatUserDateTime, readPersonalPreferences } from '@/lib/personal-preferences';
+import { formatVisitTime } from '@/lib/visit-time';
 import './OrganizationApprovalsSettings.css';
 
 type Approval = {
@@ -10,12 +11,14 @@ type Approval = {
  canApprove: boolean; canReject: boolean; blockedReason: string | null;
  customerDetails?: { name?: unknown; email?: unknown; phone?: unknown; externalRef?: unknown };
  orderDetails?: { supplierName: string; productName: string; quantity: number; unitCost: number; currency: string };
+ visitDetails?: { sourceTitle: string; customerName: string | null; siteName: string; technicianName: string; scheduledStart: string; scheduledEnd: string };
  expectedActionTarget?: Record<string, unknown>;
  supportDetails?: { caseId: string; expectedCustomerId: string; evidence: { kind: string; id: string } };
  run: { objective: string } | null;
 };
 function readableError(error: unknown): string {
  const message = error instanceof Error ? error.message + ' ' + ((error as { code?: string }).code ?? '') : '';
+ if (message.includes('NATIVE_VISIT_') && error instanceof Error) return error.message;
  if (message.includes('TARGET_CHANGED')) return 'The request details changed. Refresh and review them again.';
  if (message.includes('MISSING_PERMISSION') || message.includes('PERMISSION_REQUIRED')) return 'Your access has changed. Ask an administrator to review your permissions.';
  if (message.includes('SEPARATION_OF_DUTIES')) return 'Another authorised colleague must review this request.';
@@ -84,6 +87,13 @@ export default function OrganizationApprovalsSettings({ organizationId }: { orga
     <div><dt>Product</dt><dd>{item.orderDetails.productName}</dd></div>
     <div><dt>Quantity</dt><dd>{item.orderDetails.quantity}</dd></div>
     <div><dt>Cost</dt><dd>{item.orderDetails.currency} {item.orderDetails.unitCost.toLocaleString('en-GB')} each, {item.orderDetails.currency} {(item.orderDetails.unitCost * item.orderDetails.quantity).toLocaleString('en-GB', { maximumFractionDigits: 2 })} in all</dd></div>
+   </dl>}
+   {item.visitDetails && <dl className="approval-customer-details">
+    <div><dt>Job</dt><dd>{item.visitDetails.sourceTitle}</dd></div>
+    {item.visitDetails.customerName && <div><dt>Customer</dt><dd>{item.visitDetails.customerName}</dd></div>}
+    <div><dt>Place</dt><dd>{item.visitDetails.siteName}</dd></div>
+    <div><dt>Technician</dt><dd>{item.visitDetails.technicianName}</dd></div>
+    <div><dt>When</dt><dd>{formatVisitTime(item.visitDetails.scheduledStart, item.visitDetails.scheduledEnd)}</dd></div>
    </dl>}
    {item.supportDetails && <dl className="approval-customer-details">
     <div><dt>Support case</dt><dd><a href={'/workspace/capabilities/CUSTOMER_SUPPORT?recordId=' + encodeURIComponent(item.supportDetails.caseId)}>{item.supportDetails.caseId}</a></dd></div>
