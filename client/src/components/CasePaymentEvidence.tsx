@@ -24,14 +24,16 @@ const paymentState = (payment: Payment) => payment.testMoney && payment.paymentS
 const money = (payment: Payment) => payment.currency + ' ' + plainMoney(Number(payment.amount));
 const when = (iso: string | null) => iso ? plainTime(iso) : '';
 
-export default function CasePaymentEvidence({ caseId, source='support', receivePath }: { caseId: string; source?:'support'|'customer'|'invoice'; receivePath?:string }) {
+export type NotedPayment = { amount:string; reference:string; provider:string };
+
+export default function CasePaymentEvidence({ caseId, source='support', receivePath, start }: { caseId: string; source?:'support'|'customer'|'invoice'; receivePath?:string; start?:NotedPayment }) {
   const paths={support:'customer-support/records',customer:'customers',invoice:'invoices'};
   const path='/capability-operations/'+paths[source]+'/'+encodeURIComponent(caseId)+'/payments';
   const [evidence,setEvidence] = useState<Evidence | null>(null);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
   const [busy,setBusy] = useState(false);
-  const [open,setOpen] = useState(false);
+  const [open,setOpen] = useState(Boolean(start));
   const [ack,setAck] = useState('');
   const [ackPayment,setAckPayment] = useState<Payment | null>(null);
   // An unconfirmed WhatsApp send is retried with the same key, so the receipt can never go out twice.
@@ -44,7 +46,11 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
   },[path]);
   useEffect(() => {void load();},[load]);
   if (!evidence) return error ? <p role="alert">{error}</p> : null;
-  if (!evidence.enabled) return null;
+  if (!evidence.enabled) return receivePath ? <section className="panel form-stack" aria-label="Payments">
+    <h4>Payments</h4>
+    <Link className="button button-light" to={receivePath}>Record a payment</Link>
+    <p className="muted">For mobile money sent to your own number or till, the owner first turns on Payment reconciliation in Settings, under Work areas.</p>
+  </section> : null;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -53,6 +59,7 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
     const entry=(key:string)=>String(form.get(key)??'').trim();
     const date=new Date(entry('date'));
     if(!Number.isFinite(date.getTime())){setError('Enter the date and time of the payment.');return;}
+    if(date.getTime()>Date.now()){setError('That date and time are in the future. Enter when the money arrived.');return;}
     const body={obligationId:entry('obligation')||null,amount:Number(entry('amount')),currency:entry('currency').toUpperCase(),paidAt:date.toISOString(),
       method:entry('method'),providerKey:entry('provider')||null,merchantReference:entry('merchant')||null,paymentReference:entry('reference')||null};
     const payload=JSON.stringify(body);
@@ -139,17 +146,17 @@ export default function CasePaymentEvidence({ caseId, source='support', receiveP
         or till is noted first, then checked against the statement. Everyone else leaves a note for finance to check. */}
     {receivePath && !open && <Link className="button button-light" to={receivePath}>Record a payment</Link>}
     {evidence.canRecord && !open && <button type="button" className="button button-light" onClick={()=>setOpen(true)}>{receivePath?'Record mobile money received':'Tell finance about a payment'}</button>}
-    {open && <form className="form-stack" onSubmit={event=>void submit(event)}>
+    {open && evidence.canRecord && <form className="form-stack" onSubmit={event=>void submit(event)}>
       {evidence.obligations.length>0 && <label>Pays towards<select className="field" name="obligation">
         <option value="">Leave for Finance to link</option>{evidence.obligations.map(row=><option key={row.id} value={row.id}>{row.title} · {row.currency} {plainMoney(row.remaining)} still owed</option>)}
       </select></label>}
-      <label>Amount<input className="field" name="amount" inputMode="decimal" type="number" min="0.01" step="0.01" required/></label>
+      <label>Amount<input className="field" name="amount" inputMode="decimal" type="number" min="0.01" step="0.01" defaultValue={start?.amount} required/></label>
       <label>Currency<input className="field" name="currency" maxLength={3} defaultValue={evidence.currency??"ZMW"} readOnly={Boolean(evidence.currency)} required/></label>
       <label>Date and time paid<input className="field" name="date" type="datetime-local" required/></label>
       <label>Payment method<select className="field" name="method"><option value="MOBILE_MONEY">Mobile money</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="OTHER">Other</option></select></label>
-      <label>Provider<input className="field" name="provider" maxLength={100} placeholder="For example, MTN"/></label>
+      <label>Provider<input className="field" name="provider" maxLength={100} defaultValue={start?.provider} placeholder="For example, MTN"/></label>
       <label>Merchant account reference<input className="field" name="merchant" maxLength={160}/></label>
-      <label>Payment reference<input className="field" name="reference" maxLength={160}/></label>
+      <label>Payment reference<input className="field" name="reference" maxLength={160} defaultValue={start?.reference}/></label>
       <p className="muted">Enter the provider, merchant account and payment reference to match against a statement later. Do not enter a PIN.</p>
       <button className="button button-dark" disabled={busy}>{busy?'Saving…':'Save for finance to check'}</button>
     </form>}

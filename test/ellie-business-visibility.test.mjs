@@ -17,7 +17,7 @@ function database(rows, broken = []) {
   return { read, from(table) {
     read.add(table);
     const filters = []; let bound = Infinity;
-    const q = { select: () => q, order: () => q, limit(n) { bound = n; return q; },
+    const q = { not(k, _is, v) { filters.push(r => (r[k] ?? null) !== v); return q; }, select: () => q, order: () => q, limit(n) { bound = n; return q; },
       eq(k, v) { filters.push(r => r[k] === v); return q; }, is(k, v) { filters.push(r => (r[k] ?? null) === v); return q; }, in(k, v) { filters.push(r => v.includes(r[k])); return q; },
       gt(k, v) { filters.push(r => r[k] > v); return q; }, gte(k, v) { filters.push(r => r[k] >= v); return q; }, lt(k, v) { filters.push(r => r[k] < v); return q; }, lte(k, v) { filters.push(r => r[k] <= v); return q; },
       then(resolve, reject) { return Promise.resolve(broken.includes(table) ? { data: null, error: { message: 'down' } } : { data: (rows[table] ?? []).filter(r => filters.every(f => f(r))).slice(0, bound), error: null }).then(resolve, reject); } };
@@ -180,4 +180,15 @@ test('visit counts never carry a customer or a record', () => {
   assert.deepEqual(withoutDetails({ type: 'pageview', url: 'https://app.example/workspace/capabilities/CUSTOMER_MANAGEMENT?add=1&name=Bupe&phone=0977#x' }),
     { type: 'pageview', url: 'https://app.example/workspace/capabilities/CUSTOMER_MANAGEMENT' });
   assert.equal(withoutDetails({ url: 'https://app.example/workspace/work/7d54e554-1389-4e68-8c72-f022b452332a' }).url, 'https://app.example/workspace/work/record');
+});
+
+test('a known customer left without an answer for a day is on Home, and leaves once someone replies', async () => {
+  const hours = count => new Date(NOW.getTime() - count * 3_600_000).toISOString(), customer = id(), contact = id();
+  const tables = { customers: [{ id: customer, organization_id: org, name: 'Mary Bwalya' }], communication_contacts: [{ id: contact, organization_id: org, customer_id: customer, channel: 'WHATSAPP', verification_status: 'VERIFIED', updated_at: hours(2) }],
+    communication_messages: [{ contact_id: contact, organization_id: org, direction: 'INBOUND', occurred_at: hours(30) }] };
+  const seen = async (who = person()) => (await listTeamResponsibilities(database(tables), who, NOW)).flatMap(group => group.items).map(item => item.title + ' ' + item.href);
+  assert.deepEqual(await seen(), ['Mary Bwalya is waiting for a reply /workspace/messages?contact=' + contact]);
+  assert.deepEqual(await seen(person(everything.filter(key => key !== 'communication.read'))), []);
+  tables.communication_messages[0].occurred_at = hours(3); assert.deepEqual(await seen(), [], 'a message from this morning is not late');
+  tables.communication_messages = [{ contact_id: contact, organization_id: org, direction: 'OUTBOUND', occurred_at: hours(1) }, { contact_id: contact, organization_id: org, direction: 'INBOUND', occurred_at: hours(30) }]; assert.deepEqual(await seen(), []);
 });

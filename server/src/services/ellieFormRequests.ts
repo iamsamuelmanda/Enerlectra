@@ -64,7 +64,7 @@ export async function formReply(db: SupabaseClient, tenant: Caller, request: For
       let customer = '';
       if (request.about) {
         const found = await customersLike(db, tenant, request.about);
-        if (found.length > 1) return only('More than one customer matches “' + request.about + '”.', 'Give me the full name.');
+        if (found.length > 1) return whichCustomer(request.about, found);
         if (!found.length) return only('I didn’t find a customer called “' + request.about + '”.', 'Check the name, or register them first.');
         customer = '&customerId=' + found[0].id;
       }
@@ -75,7 +75,7 @@ export async function formReply(db: SupabaseClient, tenant: Caller, request: For
       if (!may('payments.manage', 'customer.read', 'communication.send')) return denied;
       if (!on('COLLECTIONS')) return off('Payment follow-ups');
       const found = await customersLike(db, tenant, request.about);
-      if (found.length > 1) return only('More than one customer matches “' + request.about + '”.', 'Give me the full name.');
+      if (found.length > 1) return whichCustomer(request.about, found);
       if (!found.length) return only('I didn’t find a customer called “' + request.about + '”.', 'Check the name in Customers.');
       const owed = await rows<{ id: string; due_at: string }>(db.from('collection_obligations').select('id,due_at').eq('organization_id', tenant.organizationId)
         .eq('customer_id', found[0].id).in('status', ['OPEN', 'PARTIALLY_PAID']).order('due_at').limit(1));
@@ -110,13 +110,19 @@ async function rows<T>(query: PromiseLike<unknown>): Promise<T[]> {
   if (error) throw error;
   return data ?? [];
 }
-async function customersLike(db: SupabaseClient, tenant: Caller, about: string) {
+export type Person = { id: string; name: string; phone?: string | null };
+/** Two people can share a name, so she never picks one. Each is shown with what tells them apart and a link to open. */
+export const whichCustomer = (about: string, people: readonly Person[]): FormReply => ({ inference: say('More than one customer matches “' + about + '”.',
+  people.map((row, index) => (index + 1) + '. ' + row.name + (row.phone ? ', ' + row.phone : '')).join('\n') + (new Set(people.map(row => row.name.trim().toLowerCase())).size < people.length ? '\n\nSome have the same name, so open the right one, or give me an invoice, site or serial number.' : '') + '\n\nWhich one do you mean?'),
+  openTools: people.slice(0, 5).map((row, index) => ({ label: 'Open ' + row.name + (people.filter(other => other.name === row.name).length > 1 ? row.phone ? ' ' + row.phone : ' (' + (index + 1) + ')' : ''), to: '/workspace/customers/' + row.id })) });
+
+export async function customersLike(db: SupabaseClient, tenant: Caller, about: string) {
   if (!tenant.permissions.includes('customer.read')) return [];
-  let query = db.from('customers').select('id,name').eq('organization_id', tenant.organizationId);
+  let query = db.from('customers').select('id,name,phone').eq('organization_id', tenant.organizationId);
   const words = likely(about);
   if (!words.length) return [];
   for (const word of words) query = query.ilike('name', '%' + word + '%');
-  const found = await rows<{ id: string; name: string }>(query.order('name').limit(5));
+  const found = await rows<Person>(query.order('name').limit(5));
   const exact = found.filter(row => row.name.trim().toLowerCase() === about.trim().toLowerCase());
   return exact.length === 1 ? exact : found;
 }
