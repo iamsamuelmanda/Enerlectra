@@ -88,6 +88,8 @@
   .chat-list, .chat-thread { max-height: none; }
   .chat-thread { min-height: calc(100vh - 200px); }
   .chat-reply { position: sticky; bottom: 0; background: #fff; padding-bottom: .4rem; }
+  /* A reply somebody has to check is longer. It follows their message instead of covering it. */
+  .chat-reply.has-draft { position: static; }
 }
 .chat-channel { font-weight: 600; }
 .chat-channel.is-whatsapp { color: #1f7a4a; }
@@ -99,6 +101,7 @@
 .chat-reply .chat-suggest { justify-self: start; }
 .customer-message-link { margin-block-end: 1rem; }
 .chat-reply .chat-suggested { flex-basis: 100%; }
+.chat-reply-checks { margin: 4px 0 0; padding-left: 1.1em; overflow-wrap: anywhere; }
 
 /* Google ended the sign-in: one message, one button. */
 .google-sign-in-again { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: .75rem .9rem; margin-block: .75rem; border: 1px solid #ecc9c4; border-radius: 10px; background: #fff5f3; color: #7c2720; }

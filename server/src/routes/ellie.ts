@@ -10,6 +10,8 @@ import { formReply, formRequest, type FormReply } from '../services/ellieFormReq
 import { moneyReply, moneyRequest } from '../services/ellieMoneyAnswers.js';
 import { loadWholeBusiness, wholeReply, wholeRequest } from '../services/ellieWholeBusiness.js';
 import { businessAnswer, businessQuestion } from '../services/ellieBusinessAnswers.js';
+import { toolReply, toolRequest, withGaps } from '../services/ellieTools.js';
+import { replyDraft, replyReply, replyRequest } from '../services/ellieReplies.js';
 import { changesReply, changesRequest, homeChanges } from '../services/ellieChanges.js';
 import { attentionReply, isAttentionQuestion } from '../services/ellieAttention.js';
 import { searchWorkspaceRecords } from '../services/workspaceRecordSearch.js';
@@ -618,6 +620,21 @@ export function createEllieRouter(
         return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
       }
       return res.status(503).json({ error: 'Market review is temporarily unavailable.', code: 'ELLIE_MARKET_UNAVAILABLE' });
+    }
+  });
+
+  // The reply Ellie wrote, read fresh when the reply box opens. Reading it sends nothing and saves nothing.
+  router.get('/ellie/reply-draft', async (req: any, res) => {
+    try {
+      const contactId = String(req.query.contactId ?? '');
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(contactId)) return res.status(400).json({ error: 'Choose a conversation.' });
+      const tenant = await resolver.resolve({ accessToken: bearer(req), organizationId: req.header('x-organization-id') || undefined,
+        correlationId: req.header('x-correlation-id') || crypto.randomUUID(), requestId: req.id || crypto.randomUUID(), source: 'api' });
+      const draft = await replyDraft(db, tenant, contactId);
+      return draft ? res.set('Cache-Control', 'no-store').json(draft) : res.status(404).json({ error: 'This conversation is not available to you.' });
+    } catch (error) {
+      if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
+      return res.status(503).json({ error: 'Ellie could not write a reply just now. Write your own.' });
     }
   });
 
@@ -1296,8 +1313,12 @@ export function createEllieRouter(
       // Work with a form of its own opens that form, filled in. The person saves it.
       // What a named customer owes, or whether a payment is recorded, is read from the records in the same way.
       // So is a customer's whole story across the work areas, and what this business has turned on.
-      const changed = changesRequest(message), money = changed ? null : moneyRequest(message), whole = changed || money ? null : wholeRequest(message);
-      const answered = changed ? await changesReply(db, tenant, changed) : money ? await moneyReply(db, tenant, money) : whole ? await wholeReply(db, tenant, whole) : null;
+      // So is what each connected tool is doing, and who has written and is waiting for a reply.
+      const changed = changesRequest(message), tool = changed ? null : toolRequest(message), reply = changed || tool ? null : replyRequest(message);
+      const money = changed || tool || reply ? null : moneyRequest(message), whole = changed || tool || reply || money ? null : wholeRequest(message);
+      const answered = changed ? await changesReply(db, tenant, changed) : tool ? await toolReply(db, tenant, tool) : reply ? await replyReply(db, tenant, reply)
+        : money ? await withGaps(db, tenant, await moneyReply(db, tenant, money), ['COLLECTIONS'])
+        : whole ? await withGaps(db, tenant, await wholeReply(db, tenant, whole), whole.job === 'AREA' ? [whole.area] : whole.job === 'FAULTS_AND_DEBTS' ? ['MONITORING', 'COLLECTIONS'] : ['STORY', 'DONE'].includes(whole.job) ? 'ALL' : []) : null;
       const wantedForm = answered ? null : formRequest(message);
       if (answered || wantedForm) {
         const { inference, openTools, restock }: FormReply = answered ?? await formReply(db, tenant, wantedForm!);

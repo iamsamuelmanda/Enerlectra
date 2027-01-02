@@ -1,4 +1,6 @@
 import GmailCompose from './GmailCompose';
+import { useSearchParams } from 'react-router-dom';
+import { EllieReplyNotes, useEllieReply } from './InboxConversations';
 import ConnectTool from './ConnectTool';
 import EmailEnquiryQuote from './EmailEnquiryQuote';
 import {GmailOwnerRoutingCues} from './GmailSupportRouting';
@@ -287,6 +289,10 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
   const attachmentNames=(value:unknown)=>Array.isArray(value) ? value.slice(0,100).map(item=>
     item && typeof item==='object' ? displayText((item as {filename?:unknown}).filename,255) : '').filter(Boolean) : [];
   const term=emailQuery.trim().toLowerCase();
+  // Ellie links to one email, and can bring the reply she wrote for it.
+  const [linkParams]=useSearchParams(),linkedId=isEmail?linkParams.get('message'):null;
+  const [replyText,setReplyText]=useState('');
+  const ellieReply=useEllieReply(linkedId&&linkParams.get('reply')==='1'?messages.find(message=>message.id===linkedId)?.contact_id??null:null,scope,setReplyText);
   const visibleMessages=isEmail&&term ? messages.filter(message=>[subject(message),message.text_body,message.content?.from,message.content?.to,message.content?.cc,message.contact?.display_name,message.contact?.external_contact_id]
     .some(text=>typeof text==='string'&&text.toLowerCase().includes(term))) : messages;
   // While searching email, list only the senders that match, so other people's addresses stay out of view.
@@ -311,7 +317,7 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
       <div className="communication-main">
         {!relationshipsOnly && <>{!isEmail&&<div className="evidence-list-heading"><div><h2>Recent activity</h2></div><span>{visibleMessages.length} messages</span></div>}
         {loading&&messages.length===0?<div className="evidence-empty">Loading communication history…</div>:historyError&&messages.length===0?null:messages.length===0?<div className="evidence-empty"><Activity size={24}/><strong>{isEmail?'No imported email to show':'No communication history yet'}</strong><span>{isEmail ? 'New email will appear here automatically.' : inbox ? 'Messages will appear here as they are received from this connection.' : 'Connect WhatsApp or record an interaction against a business relationship to build the timeline.'}</span></div>:visibleMessages.length===0?<p role="status">No email matches that search.</p>:isEmail?<div className="gmail-list" aria-label="Email">
-          {visibleMessages.map(message=>{const body=(message.text_body||'').replace(/\s+/g,' ').trim();const files=attachmentNames(message.content?.attachments);return <details className="gmail-row" key={message.id}>
+          {visibleMessages.map(message=>{const body=(message.text_body||'').replace(/\s+/g,' ').trim();const files=attachmentNames(message.content?.attachments);return <details className="gmail-row" key={message.id} open={message.id===linkedId||undefined}>
             <summary><span className="gmail-row-top"><b>{message.direction==='INBOUND'?senderName(message):'You'}</b><time dateTime={message.occurred_at}>{when(message.occurred_at)}</time></span>
               <span className="gmail-row-subject">{subject(message)||'(No subject)'}{files.length>0&&<Paperclip size={13} aria-label="Has attachments"/>}</span>
               {body&&<span className="gmail-row-snippet">{body.slice(0,140)}</span>}</summary>
@@ -321,7 +327,9 @@ export default function CommunicationHistory({permissions,inbox,scope,relationsh
               {displayText(message.content?.cc)&&<p>Cc: {displayText(message.content?.cc)}</p>}
               <div className="gmail-message-body">{message.text_body||'This email has no readable text.'}</div>
               {files.length>0&&<p>Attachments: {files.join(', ')}</p>}
-              {scope&&connectionId&&inbox?.canReply&&permissions.includes('communication.send')&&message.direction==='INBOUND'&&<GmailCompose scope={scope} connectionId={connectionId} replyToId={message.id} onSent={loadMessages}/>}
+              {scope&&connectionId&&inbox?.canReply&&permissions.includes('communication.send')&&message.direction==='INBOUND'&&<GmailCompose scope={scope} connectionId={connectionId} replyToId={message.id} onSent={loadMessages} {...(message.id===linkedId&&replyText?{startingText:replyText,label:'Open Ellie’s reply'}:{})}/>}
+              {message.id===linkedId&&replyText&&!(inbox?.canReply&&permissions.includes('communication.send'))&&<div><b>Ellie’s reply</b><div className="gmail-message-body">{replyText}</div><p className="muted">Sending isn’t turned on here. Copy this into Gmail.</p></div>}
+              {message.id===linkedId&&<EllieReplyNotes reply={ellieReply}/>}
               {scope&&message.direction==='INBOUND'&&<EmailEnquiryQuote messageId={message.id} contact={message.contact} senderName={senderName(message)} permissions={permissions} scope={scope}/>}
               {message.direction==='OUTBOUND'&&<p role="status">{message.delivery_status==='SENT'?'Sent to Gmail':message.delivery_status==='FAILED'?'Not sent':message.delivery_status==='UNKNOWN'?'Sending could not be confirmed. Check Gmail before sending again.':message.delivery_status}</p>}
               {inbox && message.direction === 'INBOUND' && <ConnectedMessageSupportCases

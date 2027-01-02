@@ -219,5 +219,7 @@ test('a known customer left without an answer for a day is on Home, and leaves o
   assert.deepEqual(await seen(), ['Mary Bwalya is waiting for a reply /workspace/messages?contact=' + contact]);
   assert.deepEqual(await seen(person(everything.filter(key => key !== 'communication.read'))), []);
   tables.communication_messages[0].occurred_at = hours(3); assert.deepEqual(await seen(), [], 'a message from this morning is not late');
+  tables.communication_messages[0].occurred_at = hours(5); assert.equal((await seen()).length, 1, 'WhatsApp is flagged while a reply is still allowed');
+  tables.communication_contacts[0].channel = 'SMS'; assert.deepEqual(await seen(), []); tables.communication_contacts[0].channel = 'WHATSAPP';
   tables.communication_messages = [{ contact_id: contact, organization_id: org, direction: 'OUTBOUND', occurred_at: hours(1) }, { contact_id: contact, organization_id: org, direction: 'INBOUND', occurred_at: hours(30) }]; assert.deepEqual(await seen(), []);
 });

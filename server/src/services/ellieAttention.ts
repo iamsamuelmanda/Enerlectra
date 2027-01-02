@@ -3,6 +3,7 @@ import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 import { whoseItems } from './commerceResponsibilities.js';
 import { listNativeResponsibilities } from './nativeResponsibilities.js';
 import { loadMonitoringAttention } from './monitoringAttention.js';
+import { connectedTools, downLine, fixLine, isDown } from './ellieTools.js';
 import { loadHomeBriefCounts, type HomeBriefCounts } from './homeBriefCounts.js';
 
 type Caller = Parameters<typeof listNativeResponsibilities>[1];
@@ -55,11 +56,12 @@ function businessLine(counts: HomeBriefCounts): string {
 export async function attentionReply(db: SupabaseClient, tenant: Caller, now = new Date()): Promise<EllieInference> {
   const time = now.getTime();
   const readsAlerts = tenant.operatingContext.capabilities.includes('MONITORING') && tenant.permissions.includes('situation.read');
-  const [work, alerts, approvals, counts] = await Promise.allSettled([
+  const [work, alerts, approvals, counts, tools] = await Promise.allSettled([
     listNativeResponsibilities(db, tenant, now),
     readsAlerts ? loadMonitoringAttention(db, tenant) : Promise.resolve(null),
     tenant.permissions.includes('action.authorize') ? pendingApprovals(db, tenant, now) : Promise.resolve(0),
     loadHomeBriefCounts(db, tenant, {}, now),
+    connectedTools(db, tenant, now),
   ]);
   const items: Item[] = [];
   let more = false;
@@ -81,11 +83,13 @@ export async function attentionReply(db: SupabaseClient, tenant: Caller, now = n
   const waiting = approvals.status === 'fulfilled' ? approvals.value : 0;
   const unchecked = [work.status === 'rejected' ? 'the work given to you' : '', alerts.status === 'rejected' ? 'equipment alerts' : '',
     approvals.status === 'rejected' ? 'approvals' : ''].filter(Boolean);
+  const down = tools.status === 'fulfilled' ? tools.value.filter(isDown) : [];
   const overdue = shown.filter(item => item.dueAt && Date.parse(item.dueAt) < time).length;
   const summary = shown.length
     ? (more ? 'Here are the first ' + plural(shown.length, 'thing', 'things') + ' that need you' : plural(shown.length, 'thing needs you', 'things need you'))
       + (!overdue ? '' : overdue < shown.length ? ', ' + overdue + ' of them overdue' : shown.length === 1 ? ', and it’s overdue' : ', all overdue') + '.'
     : waiting ? plural(waiting, 'request is', 'requests are') + ' waiting for a decision.'
+    : down.length ? plural(down.length, 'connected tool needs', 'connected tools need') + ' attention.'
     : unchecked.length ? 'I couldn’t check everything just now.' : 'Nothing is waiting on you right now.';
   const lines = shown.map((item, index) => (index + 1) + '. ' + item.title + ' (' + [item.label, due(item.dueAt, time)].filter(Boolean).join(', ') + ')'
     + (item.nextStep ? '\n   Next: ' + item.nextStep : ''));
@@ -93,6 +97,8 @@ export async function attentionReply(db: SupabaseClient, tenant: Caller, now = n
     lines.join('\n'),
     [waiting && shown.length ? plural(waiting, 'request is', 'requests are') + ' also waiting for a decision.' : '',
       waiting ? 'Open Settings, then Approvals.' : ''].filter(Boolean).join(' '),
+    // While a tool is down, this list may be short of something.
+    down.length ? 'Tools\n' + down.map(tool => '- ' + downLine(tool, now) + ' ' + fixLine(tenant, tool)).join('\n') : '',
     more ? 'There is more waiting. Home shows the full list.' : '',
     counts.status === 'fulfilled' ? businessLine(counts.value) : '',
     unchecked.length ? 'I couldn’t check ' + list(unchecked) + '. Ask me again in a moment.' : '',
