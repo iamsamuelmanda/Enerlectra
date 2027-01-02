@@ -56,7 +56,7 @@ export async function attentionReply(db: SupabaseClient, tenant: Caller, now = n
   const time = now.getTime();
   const readsAlerts = tenant.operatingContext.capabilities.includes('MONITORING') && tenant.permissions.includes('situation.read');
   const [work, alerts, approvals, counts] = await Promise.allSettled([
-    listNativeResponsibilities(db, tenant),
+    listNativeResponsibilities(db, tenant, now),
     readsAlerts ? loadMonitoringAttention(db, tenant) : Promise.resolve(null),
     tenant.permissions.includes('action.authorize') ? pendingApprovals(db, tenant, now) : Promise.resolve(0),
     loadHomeBriefCounts(db, tenant, {}, now),
