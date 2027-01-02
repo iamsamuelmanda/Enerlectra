@@ -64,6 +64,9 @@ import { createIntegrationIngressRouter } from './routes/integrationIngress.js';
 import { createEquipmentConnectionsRouter } from './routes/equipmentConnections.js';
 import { EQUIPMENT_ADAPTERS, equipmentCheckerEnabled } from './services/equipment/index.js';
 import { startEquipmentChecker } from './services/equipment/checker.js';
+import { createTaxInvoicesRouter } from './routes/taxInvoices.js';
+import { taxWorkerEnabled } from './services/taxInvoices/index.js';
+import { startTaxInvoiceWorker } from './services/taxInvoices/worker.js';
 import { createIntegrationConnectionsRouter } from './routes/integrationConnections.js';
 import { createConnectedAppsRouter } from './routes/connectedApps.js';
 import { createPawapayConnectionsRouter } from './routes/pawapayConnections.js';
@@ -521,6 +524,7 @@ startMarketDemandWorker(async () => {
 app.use('/api/integrations/connections', createPawapayConnectionsRouter(supabase, supabase));
 app.use('/api/integrations/connections', createIntegrationConnectionsRouter(supabase, supabase));
 app.use('/api/integrations/equipment', createEquipmentConnectionsRouter(supabase, supabase));
+app.use('/api/tax-invoices', createTaxInvoicesRouter(supabase, supabase));
 app.use('/api/integrations/connected-apps', createConnectedAppsRouter(supabase));
 app.use('/api/workspace/capabilities', createWorkspaceCapabilitiesRouter(supabase));
 app.use('/api/workspace/search', createWorkspaceRecordSearchRouter(supabase));
@@ -601,6 +605,10 @@ void stopMarketFollow;
 const stopEquipmentChecker = process.env.NODE_ENV === 'test' || !equipmentCheckerEnabled() ? undefined
   : startEquipmentChecker(supabase, EQUIPMENT_ADAPTERS, { onError: (error) => logger.error({ err: error }, 'Equipment check failed') });
 void stopEquipmentChecker;
+// Tax invoices: register invoices with ZRA and bring the receipt back. Off until switched on.
+const stopTaxInvoices = process.env.NODE_ENV === 'test' || process.env.DISABLE_TAX_INVOICE_WORKER === 'true' || !taxWorkerEnabled() ? undefined
+  : startTaxInvoiceWorker(supabase, { onError: (error) => logger.error({ err: error }, 'Tax invoice work failed') });
+void stopTaxInvoices;
 // PAYGo: a payment with no token after the deadline opens a support case.
 const stopPaygoTokenWatch = process.env.NODE_ENV === 'test' ? undefined
   : startPaygoTokenWatch(supabase, (error) => logger.error({ err: error }, 'PAYGo token watch failed'));

@@ -167,6 +167,8 @@ export type BriefHeadlineInput = {
   openWorkCount: number;
   customerCount: number;
   enabledCapabilityCount: number;
+  /** What the list under this greeting holds. Null while it is still being read or could not be. */
+  needsYouCount?: number | null;
   hour?: number;
 };
 
@@ -245,6 +247,8 @@ export function buildMorningBriefSummary(input: BriefHeadlineInput): {
   } else {
     headline = urgentParts.length
       ? `${formatList(urgentParts)}.`
+      : input.needsYouCount === null ? 'What needs you is listed below.'
+      : input.needsYouCount ? `${input.needsYouCount} ${input.needsYouCount === 1 ? 'thing needs' : 'things need'} you. See the list below.`
       : `Everything looks caught up this ${period}. Ready for new customers, sales or site work.`;
   }
 

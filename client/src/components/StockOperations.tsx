@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiGet,apiPost,getActiveOrganizationId,type ApiWriteScope } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
+import SupplierBills from './SupplierBills';
 import { getQuoteStockAvailability } from './QuoteStockHolds';
 import toast from 'react-hot-toast';
 import {
@@ -286,6 +287,7 @@ export default function StockOperations({ permissions, products, locations, faul
           {canOrder && order.status === 'PARTLY_RECEIVED' && <button className="button button-light" type="button" disabled={busy || closeReason.trim().length < 3} title="Give a reason below first" onClick={() => void run(() => setPurchaseOrderStatus(order.id, { status: 'CLOSED', reason: closeReason }), 'Order closed short.')}>Close short</button>}
         </div>
       </article>)}</div>}
+      {permissions.includes('purchasing.read') && loaded && <SupplierBills orders={orders} products={products}/>}
       {canOrder && orders.some(order => ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED'].includes(order.status)) && <label className="field-wrap"><span className="field-label">Reason for cancelling or closing short</span><input className="field" value={closeReason} onChange={event => setCloseReason(event.target.value)} placeholder="e.g. Supplier short-shipped 8 panels"/></label>}
 
       {costForm&&costScope&&<form className="panel form-stack" onSubmit={event=>{

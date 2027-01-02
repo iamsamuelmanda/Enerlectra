@@ -53,7 +53,7 @@ export const CONNECTOR_JOB_LIST: readonly ConnectorJob[] = [
     freeWay: { title: 'Enter the token; Enerlectra watches the clock', how: 'Staff enter the token as today. If a paid customer has no token after 15 minutes, a case opens on Home and the customer can be told their payment arrived.', status: 'AVAILABLE' } },
   { key: 'TAX_INVOICES', title: 'Smart Invoices for business customers',
     example: 'A mine buys a K40,000 system and needs a ZRA Smart Invoice to claim its VAT.',
-    workAreas: ['SALES', 'CONTRACT_MANAGEMENT', 'PAYMENT_RECONCILIATION'],
+    workAreas: ['SALES'],
     freeWay: { title: 'Record the Smart Invoice number', how: 'Invoice in ZRA’s free Smart Invoice portal or app and keep the invoice number with the sale in Enerlectra.', status: 'COMING_SOON' } },
   { key: 'EQUIPMENT_ALERTS', title: 'Know when equipment has a problem',
     example: 'A customer’s battery keeps tripping, and a maintenance job opens with the readings attached.',
@@ -103,6 +103,10 @@ export const CONNECTOR_PLUGINS: readonly ConnectorPlugin[] = [
   { key: 'deye-cloud', providerKey: 'DEYE_CLOUD', name: 'Deye', jobs: ['EQUIPMENT_ALERTS'],
     adds: 'Faults on your customers’ Deye inverters arrive on the equipment record by themselves, ready for a warranty check and a visit.',
     setup: 'WITH_HELP', status: 'AVAILABLE', steps: ['On developer.deyecloud.com, sign in with your DeyeCloud account and create an application.', 'Enter its ID and secret here with your DeyeCloud sign-in. Enerlectra only reads; it can’t change your systems.'], whoPays: 'Free within Deye’s monthly allowance.' },
+  { key: 'digitax', providerKey: 'DIGITAX', name: 'DigiTax', jobs: ['TAX_INVOICES'],
+    adds: 'Send an invoice to ZRA from the sale itself. ZRA’s receipt number and code come back onto the invoice you give your customer.',
+    setup: 'WITH_HELP', status: 'AVAILABLE', steps: ['Open a DigiTax account for your business and register it for ZRA Smart Invoice there.', 'Copy your business’s key from DigiTax and paste it here.'],
+    whoPays: 'Your business pays DigiTax according to its own agreement with them.' },
   { key: 'growatt', providerKey: null, name: 'Growatt', jobs: ['EQUIPMENT_ALERTS'],
     adds: 'Faults on your customers’ Growatt inverters arrive on the equipment record by themselves.',
     setup: 'WITH_HELP', status: 'COMING_SOON', steps: [], whoPays: 'Not confirmed yet.' },
@@ -150,7 +154,7 @@ export type ConnectionRow = {
   credential_ciphertext?: string | null; sync_status?: string | null;
   last_sync_at?: string | null; last_event_at?: string | null; last_error_code?: string | null;
   access_scopes?: Record<string, unknown> | null;
-  actionEvidence?: { gmailReadAt?: string; gmailSendAuthorized?: boolean; gmailSentAt?: string; gmailSentSubjectBound?: boolean; calendarWorkedAt?: string; whatsappMessageAt?: string; paymentCompletedAt?: string; sheetsPickerAuthorized?: boolean; sheetsOpenedAt?: string; equipmentReadAt?: string };
+  actionEvidence?: { gmailReadAt?: string; gmailSendAuthorized?: boolean; gmailSentAt?: string; gmailSentSubjectBound?: boolean; calendarWorkedAt?: string; whatsappMessageAt?: string; paymentCompletedAt?: string; sheetsPickerAuthorized?: boolean; sheetsOpenedAt?: string; equipmentReadAt?: string; taxInvoiceAt?: string };
 };
 /**
  * NOT_CONNECTED, SETTING_UP, TESTING: not usable for live work yet.
@@ -166,6 +170,7 @@ import { googleSubjectEvidence } from './googleActionEvidence.js';
 import { gmailSender, mailbox } from './gmailOutbound.js';
 import { GOOGLE_CALENDAR_SCOPE, calendarAllowed } from './googleCalendar.js';
 import { getSheetsPickerPublicConfig, sheetsPickerEnabled } from './googleSheetsPickerProvider.js';
+import { TAX_PROVIDER } from './taxInvoices/index.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 /** Tools that need technical setup. Operators don't see them unless the business already uses one. */
@@ -257,6 +262,11 @@ export async function withConnectorActionEvidence(db: SupabaseClient, organizati
             db.from('equipment_connection_devices').select('id').eq('organization_id', organizationId).eq('connection_id', row.id).limit(1).maybeSingle(),
           ]);
           if (!checked.error && !device.error && device.data && checked.data?.last_success_at) actionEvidence.equipmentReadAt = checked.data.last_success_at;
+        } else if (row.provider_key === TAX_PROVIDER) {
+          // A key that signs in proves nothing: ZRA must have given a real receipt.
+          const { data, error } = await db.from('tax_invoices').select('registered_at').eq('organization_id', organizationId).eq('connection_id', row.id)
+            .eq('status', 'REGISTERED').eq('mode', 'LIVE').order('registered_at', { ascending: false }).limit(1).maybeSingle();
+          if (!error && data?.registered_at) actionEvidence.taxInvoiceAt = data.registered_at;
         } else if (row.provider_key === 'WHATSAPP_BUSINESS') {
           const { data, error } = await db.from('communication_messages').select('occurred_at')
             .eq('organization_id', organizationId).eq('connection_id', row.id).eq('channel', 'WHATSAPP')
@@ -299,6 +309,7 @@ function lastWorked(plugin: ConnectorPlugin, row: ConnectionRow): number | null 
   if (plugin.providerKey === 'WHATSAPP_BUSINESS') return time(row.actionEvidence?.whatsappMessageAt);
   if (plugin.providerKey === 'PAWAPAY_MOBILE_MONEY') return time(row.actionEvidence?.paymentCompletedAt);
   if (plugin.providerKey && Object.hasOwn(EQUIPMENT_ADAPTERS, plugin.providerKey)) return time(row.actionEvidence?.equipmentReadAt);
+  if (plugin.providerKey === TAX_PROVIDER) return time(row.actionEvidence?.taxInvoiceAt);
   const proof = row.configuration?.live_verification as Record<string, unknown> | undefined;
   return smsLiveVerified(row) ? time(proof?.verified_at) : null;
 }
@@ -318,9 +329,11 @@ export function pluginState(plugin: ConnectorPlugin, connections: readonly Conne
   const live = plugin.providerKey === 'PHONE_SMS_GATEWAY' ? smsLiveVerified(ready)
     : plugin.providerKey === 'AFRICAS_TALKING_SMS' ? environment === 'live' && smsLiveVerified(ready)
     : plugin.providerKey === 'PAWAPAY_MOBILE_MONEY' ? environment === 'production' && ready.configuration?.account_verified === true
+    : plugin.providerKey === TAX_PROVIDER ? ready.configuration?.mode === 'LIVE'
     : environment !== 'sandbox';
   if ((plugin.providerKey === 'PAWAPAY_MOBILE_MONEY' && (platformStopped('PAWAPAY_LIVE') || process.env.PAWAPAY_COLLECTION_STOP === 'true')) ||
       (['PHONE_SMS_GATEWAY','AFRICAS_TALKING_SMS'].includes(plugin.providerKey) && platformStopped('SMS'))) return { state: 'NEEDS_ATTENTION', connectionId: ready.id, lastWorkedAt: null };
+  if (plugin.providerKey === TAX_PROVIDER && ready.last_error_code) return { state: 'NEEDS_ATTENTION', connectionId: ready.id, lastWorkedAt: null };
   if (!live) return { state: 'TESTING', connectionId: ready.id, lastWorkedAt: null };
   if (ready.last_error_code && !(['google-sheets','google-calendar'].includes(plugin.key) && ready.last_error_code.startsWith('GMAIL_'))) return { state: 'NEEDS_ATTENTION', connectionId: ready.id, lastWorkedAt: null };
   const observed = lastWorked(plugin, ready);

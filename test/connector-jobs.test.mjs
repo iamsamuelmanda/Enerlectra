@@ -33,8 +33,12 @@ test('tools say who pays and how hard setup is; operators never see planned tool
 
 test('no Smart Invoice claim: Enerlectra does not say it is a certified invoicing system', () => {
   assert.equal(CONNECTOR_PLUGINS.find(p => p.key === 'zra-smart-invoice'), undefined);
-  const jobs = connectorJobsFor({ enabledWorkAreas: ['SALES'], connections: [] });
-  assert.ok(!JSON.stringify(jobs).includes('DigiTax'), 'No third-party invoicing tool a business must pay for');
+  // DigiTax is the certified system. It is offered only where tax invoices are switched on, and never as our own certification.
+  const off = connectorJobsFor({ enabledWorkAreas: ['SALES'], connections: [], listedProviders: ['MCP_APP'] });
+  assert.ok(!JSON.stringify(off).includes('DigiTax'), 'Nothing to connect until it is switched on');
+  const [job] = connectorJobsFor({ enabledWorkAreas: ['SALES'], connections: [], listedProviders: ['DIGITAX'] });
+  assert.deepEqual(job.tools.map(tool => tool.key), ['digitax']); assert.match(job.tools[0].whoPays, /Your business pays DigiTax/);
+  assert.doesNotMatch(JSON.stringify(job), /certified|approved invoicing/i);
 });
 
 test('each company sees its own state: not connected, setting up, testing, connected, working, needs attention', async () => {
@@ -52,6 +56,14 @@ test('each company sees its own state: not connected, setting up, testing, conne
   assert.equal(pluginState(pawapay, [{ id: 'p', provider_key: 'PAWAPAY_MOBILE_MONEY', status: 'ACTIVE', credential_ciphertext: 'x', configuration: { environment: 'production', account_verified: false } }]).state, 'TESTING');
   assert.equal(pluginState(pawapay, [{ id: 'p', provider_key: 'PAWAPAY_MOBILE_MONEY', status: 'ACTIVE', credential_ciphertext: 'x', configuration: { environment: 'production', account_verified: true, verified_at: '2026-12-19T10:00:00Z' } }], 0, now).state, 'CONNECTED', 'Account verification does not prove a payment');
   assert.equal(pluginState(plugin, [{ id: 'c', provider_key: 'AFRICAS_TALKING_SMS', status: 'REVOKED', credential_ciphertext: 'x' }]).state, 'NOT_CONNECTED', 'Disconnected accounts do not count');
+});
+
+test('a DigiTax test business is only testing; a real one works once ZRA has given a receipt', () => {
+  const plugin = CONNECTOR_PLUGINS.find(p => p.key === 'digitax'), now = Date.parse('2026-12-31T12:00:00Z');
+  const row = (mode, extra = {}) => [{ id: 't', provider_key: 'DIGITAX', status: 'ACTIVE', credential_ciphertext: 'x', configuration: { mode }, ...extra }];
+  assert.equal(pluginState(plugin, row('TEST'), 0, now).state, 'TESTING'); assert.equal(pluginState(plugin, row('LIVE'), 0, now).state, 'CONNECTED');
+  assert.equal(pluginState(plugin, row('LIVE', { actionEvidence: { taxInvoiceAt: '2026-12-31T10:00:00Z' } }), 0, now).state, 'WORKING');
+  assert.equal(pluginState(plugin, row('TEST', { last_error_code: 'TAX_KEY_REFUSED' }), 0, now).state, 'NEEDS_ATTENTION');
 });
 
 test('Connected is not Working until the job itself succeeded recently', () => {

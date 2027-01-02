@@ -1,5 +1,5 @@
 /** Any service the connect steps can open on. */
-export type ConnectProvider = 'MICROSOFT_365' | 'GOOGLE_WORKSPACE' | 'WHATSAPP_BUSINESS' | 'PAWAPAY_MOBILE_MONEY' | 'AFRICAS_TALKING_SMS' | 'PHONE_SMS_GATEWAY' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD';
+export type ConnectProvider = 'MICROSOFT_365' | 'GOOGLE_WORKSPACE' | 'WHATSAPP_BUSINESS' | 'PAWAPAY_MOBILE_MONEY' | 'AFRICAS_TALKING_SMS' | 'PHONE_SMS_GATEWAY' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD' | 'DIGITAX';
 export const CONNECTIONS_CHANGED = 'enerlectra:connections-changed';
 export type ConnectionSetupProvider = 'GOOGLE_WORKSPACE' | 'WHATSAPP_BUSINESS';
 type Scope = { userId: string; organizationId: string };
@@ -43,7 +43,7 @@ export function resolveConnectionReturn(url: URL, storage: Storage, scope: Scope
 }
 
 const SETTINGS_TOOLS: Record<ConnectProvider, string> = { GOOGLE_WORKSPACE: 'google', WHATSAPP_BUSINESS: 'whatsapp', MICROSOFT_365: 'microsoft', PAWAPAY_MOBILE_MONEY: 'pawapay',
-  AFRICAS_TALKING_SMS: 'sms', PHONE_SMS_GATEWAY: 'phone', MCP_APP: 'app', VICTRON_VRM: 'victron', DEYE_CLOUD: 'deye' };
+  AFRICAS_TALKING_SMS: 'sms', PHONE_SMS_GATEWAY: 'phone', MCP_APP: 'app', VICTRON_VRM: 'victron', DEYE_CLOUD: 'deye', DIGITAX: 'digitax' };
 
 /** The one place a tool is set up or fixed: Settings, already open on that tool. */
 export function connectionSettingsPath(provider?: ConnectProvider, signIn = false) {

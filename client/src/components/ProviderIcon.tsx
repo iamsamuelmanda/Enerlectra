@@ -1,5 +1,6 @@
 import africasTalking from '@/assets/tool-logos/africas-talking.png';
 import deye from '@/assets/tool-logos/deye.png';
+import digitax from '@/assets/tool-logos/digitax.png';
 import mcp from '@/assets/tool-logos/mcp.svg';
 import pawapay from '@/assets/tool-logos/pawapay.png';
 import victron from '@/assets/tool-logos/victron.svg';
@@ -11,6 +12,7 @@ type Props = { providerKey: string };
 const LOGOS: Record<string, { src: string; name: string }> = {
   AFRICAS_TALKING_SMS: { src: africasTalking, name: 'Africa’s Talking' },
   DEYE_CLOUD: { src: deye, name: 'Deye' },
+  DIGITAX: { src: digitax, name: 'DigiTax' },
   MCP_APP: { src: mcp, name: 'Connected app' },
   PAWAPAY_MOBILE_MONEY: { src: pawapay, name: 'pawaPay' },
   VICTRON_VRM: { src: victron, name: 'Victron' },

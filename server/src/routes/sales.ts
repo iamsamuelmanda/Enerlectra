@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createTenantContextResolver, TenantContextError } from '../platform/tenant/resolver.js';
 import { recordAudit } from '../services/audit.js';
+import { readVatChanges, standardVat, vatChoices, zambiaDay, zeroRatingReviewedAfter } from '../services/vatRates.js';
 
 // Quotes and invoices (migration 240). Every invoice is collected through Collections.
 type Tenant = Awaited<ReturnType<ReturnType<typeof createTenantContextResolver>['resolve']>>;
@@ -36,6 +37,8 @@ const ERRORS_LIST: [string, number, string][] = [
   ['SALES_PRODUCT_INVALID', 422, 'Choose a product from your stock list'],
   ['SALES_LINES_REQUIRED', 422, 'Add at least one line with a price'],
   ['SALES_LINE_INVALID', 422, 'Each line needs a description, a quantity above zero, a price and a VAT rate from 0 to 100'],
+  ['SALES_VAT_RATE_CHANGED', 409, 'The standard VAT rate has changed. The new rate is filled in now: check the total, then save again.'],
+  ['SALES_QUOTE_VAT_CHANGED', 409, 'VAT has changed since this quote. Move it back to draft, check the VAT and save it, then send it again so the customer agrees to the new total.'],
   ['SALES_QUOTE_NOT_DRAFT', 409, 'Only a draft quote can be changed. Move it back to draft first.'],
   ['SALES_QUOTE_NOT_FOUND', 404, 'Quote not found'],
   ['SALES_QUOTE_STATUS_INVALID', 409, 'This quote cannot move to that status'],
@@ -45,6 +48,8 @@ const ERRORS_LIST: [string, number, string][] = [
   ['SALES_TOTAL_INVALID', 422, 'An invoice must be for more than zero'],
   ['SALES_INVOICE_NOT_FOUND', 404, 'Invoice not found'],
   ['SALES_INVOICE_HAS_PAYMENTS', 409, 'Payments are recorded against this invoice, so it cannot be voided'],
+  ['SALES_TAX_REGISTERED', 409, 'ZRA has this tax invoice, or is about to, so it can’t be voided. It needs a ZRA credit note, which isn’t available here yet.'],
+  ['SALES_TAX_CREDIT_UNAVAILABLE', 409, 'ZRA has this tax invoice, or is about to. Its credit note must be registered with ZRA too, which isn’t available here yet.'],
   ['SALES_REASON_REQUIRED', 422, 'Give a reason of at least 3 characters'],
   ['SALES_QUOTE_INVALID', 422, 'Check the quote details'],
   ['SALES_INVOICE_INVALID', 422, 'Check the invoice details'],
@@ -128,19 +133,28 @@ export function createSalesRouter(db: SupabaseClient): Router {
     });
   };
   const lines = async (t: Tenant, kind: 'QUOTE' | 'INVOICE', id: string) => {
-    const { data, error } = await db.from('sales_document_lines').select('line_number,product_id,description,quantity,unit_price,tax_rate,line_subtotal,line_tax,quantity_delivered,quantity_credited,quantity_restocked')
+    const { data, error } = await db.from('sales_document_lines').select('line_number,product_id,description,quantity,unit_price,tax_rate,line_subtotal,line_tax,vat_category,quantity_delivered,quantity_credited,quantity_restocked')
       .eq('organization_id', t.organizationId).eq('document_kind', kind).eq('document_id', id).order('line_number', { ascending: true });
     if (error) throw error;
     return data ?? [];
+  };
+
+  /** Today's VAT, and the type each product was last given, so nobody picks "zero-rated" again on every sale. */
+  const vatToday = async (t: Tenant) => {
+    const day = zambiaDay(new Date()), changes = await readVatChanges(db), standard = standardVat(changes, day).rate, review = zeroRatingReviewedAfter(changes, day);
+    const { data, error } = await db.from('tax_item_details').select('product_id,vat_category,updated_at').eq('organization_id', t.organizationId).not('product_id', 'is', null).neq('vat_category', 'A').limit(1000);
+    if (error) throw error;
+    return { standard, choices: vatChoices(standard), products: Object.fromEntries((data ?? []).filter((row: any) => row.vat_category !== 'C3' || review === null || Date.parse(row.updated_at) >= review).map((row: any) => [row.product_id, row.vat_category])) };
   };
 
   router.get('/summary', async (req, res) => {
     try {
       const t = await resolve(req);
       if (!gate(t, 'read', res)) return;
-      const [quotes, invoices] = await Promise.all([
+      const [quotes, invoices, vat] = await Promise.all([
         db.from('quotes').select(QUOTE_COLUMNS).eq('organization_id', t.organizationId).order('updated_at', { ascending: false }).limit(200),
         db.from('invoices').select(INVOICE_COLUMNS).eq('organization_id', t.organizationId).order('created_at', { ascending: false }).limit(200),
+        vatToday(t),
       ]);
       if (quotes.error) throw quotes.error;
       if (invoices.error) throw invoices.error;
@@ -152,7 +166,7 @@ export function createSalesRouter(db: SupabaseClient): Router {
         invoices: invoiceRows.map((i: any) => ({ ...i, customerName: names.get(i.customer_id) ?? null })),
         outstanding: invoiceRows.reduce((sum: number, i: any) => sum + i.outstanding, 0),
         refundsDue: await (async () => { const r = await db.from('credit_notes').select('id,credit_number,invoice_id,customer_id,refund_due').eq('organization_id', t.organizationId).eq('refund_status', 'DUE'); if (r.error) throw r.error; return r.data ?? []; })(),
-        canWrite: t.permissions.includes('sales.write'),
+        canWrite: t.permissions.includes('sales.write'), vat,
       });
     } catch (error) { return fail(res, error, 'Could not load quotes and invoices'); }
   });

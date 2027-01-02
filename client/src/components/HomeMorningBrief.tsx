@@ -48,6 +48,7 @@ type Props = {
   enabledCapabilities: readonly string[];
   permissions: readonly string[];
   refreshKey: number;
+  needsYouCount?: number | null;
   onOpenQuickPay: () => void;
 };
 
@@ -58,6 +59,7 @@ export default function HomeMorningBrief({
   businessModels,
   enabledCapabilities,
   permissions,
+  needsYouCount,
   refreshKey,
   onOpenQuickPay,
 }: Props) {
@@ -137,6 +139,7 @@ export default function HomeMorningBrief({
         openWorkCount: counts.openWorkCount ?? 0,
         customerCount: counts.customerCount ?? 0,
         enabledCapabilityCount: counts.enabledCapabilityCount ?? enabledCapabilities.length,
+        needsYouCount,
         hour: currentHour,
       })
     : null;

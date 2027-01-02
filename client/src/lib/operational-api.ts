@@ -422,6 +422,35 @@ export async function createIntegrationConnection(body: { connectorKey: string; 
 export async function setIntegrationConnectionStatus(id: string, status: 'ACTIVE'|'SUSPENDED'|'REVOKED', scope: ApiWriteScope) {
   return apiPut<{ connection: IntegrationConnection; organizationId: string; providerAuthorizationRevoked?: boolean | null }>(`/integrations/connections/${encodeURIComponent(id)}/status`, { status }, scope);
 }
+export type TaxConnection = { id: string; taxPin: string | null; test: boolean; needsKey: boolean; problem: string | null };
+export type TaxLine = { lineNumber: number; description: string; goods: boolean; ready: boolean; problem: string | null; fixable: boolean;
+  classCode: string | null; className: string | null; vat: string | null; vatKnown?: boolean; unit: string | null; origin: string | null };
+export type TaxReceipt = { receiptNumber: string; signature: string | null; internalData: string | null; receiptUrl: string | null; reference: string; registeredAt: string;
+  taxable: number; tax: number; test: boolean; customerTpin: string | null; taxDiffers: boolean };
+export type TaxInvoiceView = { organizationId: string; available: true; locked: boolean; connection: TaxConnection | null; canConnect: boolean; canSend: boolean;
+  status: 'NOT_SENT' | 'WAITING' | 'SENDING' | 'REGISTERED' | 'NEEDS_ATTENTION'; problem: string | null; registered: TaxReceipt | null; blocked: string | null;
+  needsExchangeRate: string | null; exchangeRate: number | null; customer: { name: string; tpin: string | null; canEdit: boolean };
+  vatChoices: Array<{ code: string; label: string; rate: number }>; unitChoices: Array<{ code: string; label: string }>; lines: TaxLine[] };
+export async function getTaxConnection() { return apiGet<{ organizationId: string; connection: TaxConnection | null }>('/tax-invoices/connection'); }
+export async function connectTaxAccount(apiKey: string, scope: ApiWriteScope) { return apiPost<{ connected: true; test: boolean }>('/tax-invoices/connection', { apiKey }, scope); }
+export async function getTaxInvoice(invoiceId: string) { return apiGet<TaxInvoiceView | { organizationId: string; available: false }>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId)); }
+export async function searchProductTypes(query: string) { return apiGet<{ types: Array<{ code: string; name: string }> }>('/tax-invoices/product-types?q=' + encodeURIComponent(query)); }
+export async function saveTaxLine(invoiceId: string, lineNumber: number, details: { classCode: string; vat: string; unit?: string; origin?: string }) {
+  return apiPut<TaxInvoiceView>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId) + '/lines/' + lineNumber, details);
+}
+export type SupplierBillMatch = { lineId: string; productId: string; quantity: number };
+export type SupplierBill = { id: string; kind: 'PURCHASE' | 'IMPORT'; goods: boolean; note: 'CREDIT' | 'DEBIT' | null; supplier: string | null; supplierTpin: string | null; number: string | null; date: string | null; currency: string; total: number; tax: number | null;
+  status: 'NEW' | 'NEEDS_ATTENTION' | 'ACCEPTING' | 'REJECTING' | 'ACCEPTED' | 'REJECTED'; problem: string | null; canRefuse: boolean; orderId: string | null; matches: SupplierBillMatch[]; reason: string | null; likelyOrders: string[];
+  lines: Array<{ id: string; name: string; quantity: number; unit: string | null; total: number | null; tax: number | null; classCode: string | null; origin: string | null; before: string | null }> };
+export type SupplierBillsView = { organizationId: string; available: false } | { organizationId: string; available: true; canDecide: boolean; test: boolean; readyProducts: string[]; vatChoices: Array<{ code: string; label: string; rate: number }>; unitChoices: Array<{ code: string; label: string }>;
+  covered: Array<{ billId: string; orderId: string; productId: string; quantity: number }>; bills: SupplierBill[] };
+export async function listSupplierBills() { return apiGet<SupplierBillsView>('/tax-invoices/bills'); }
+export async function acceptSupplierBill(id: string, answer: { orderId?: string; matches: SupplierBillMatch[] }) { return apiPost<SupplierBillsView>('/tax-invoices/bills/' + encodeURIComponent(id) + '/accept', answer); }
+export async function refuseSupplierBill(id: string, reason: string) { return apiPost<SupplierBillsView>('/tax-invoices/bills/' + encodeURIComponent(id) + '/refuse', { reason }); }
+export async function saveProductTax(productId: string, details: { classCode: string; vat: string; unit?: string; origin?: string }) { return apiPut<SupplierBillsView>('/tax-invoices/products/' + encodeURIComponent(productId), details); }
+export async function sendTaxInvoice(invoiceId: string, details: { tpin?: string; exchangeRate?: number }) {
+  return apiPost<TaxInvoiceView>('/tax-invoices/invoices/' + encodeURIComponent(invoiceId) + '/send', details);
+}
 export type ConnectedDevice = { id: string; siteName: string; manufacturer: string | null; model: string | null; serialNumber: string | null;
   kind: 'INVERTER' | 'BATTERY' | 'SOLAR_CHARGER' | 'METER' | 'GATEWAY' | 'OTHER'; online: boolean | null; lastReportedAt: string | null;
   equipment: { id: string; assetType: string; manufacturer: string | null; model: string | null; serialNumber: string | null } | null };
@@ -469,7 +498,7 @@ export async function updateIntegrationAccessScopes(connectionId: string, access
 
 export type ByocProvider = 'CUSTOM_WEBHOOK'|'EXCEL_INVENTORY'|'GOOGLE_WORKSPACE'|'WHATSAPP_BUSINESS'|'AFRICAS_TALKING_SMS'|'PHONE_SMS_GATEWAY'|'LENCO_MOBILE_MONEY'|'PAWAPAY_MOBILE_MONEY'|'MICROSOFT_365'|'AIRTEL_MONEY_DIRECT'|'MTN_MOMO_DIRECT';
 export type ByocCatalogueCategory = { key: string; label: string; description: string };
-export type ByocCatalogueItem = { providerKey: ByocProvider | 'PAYGOPS' | 'FLUTTERWAVE' | 'ODOO' | 'SOLARMAN' | 'OPENSOLAR' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD'; name: string; category: string; workAreas?: Array<{ key: string; label: string }>; connectionMethod: string; capabilities: Array<string | { key: string; label: string; availability: 'AVAILABLE'|'PLANNED'; access: 'READ'|'WRITE'|'INBOUND'|'IMPORT' }>; availability: 'AVAILABLE'|'SETUP_REQUIRED'|'COMING_SOON'; description: string; existingAccountRequired?: boolean; accountCreationByEnerlectra?: false; authorizationModel?: string; regions?: string[]; productBoundary?: string };
+export type ByocCatalogueItem = { providerKey: ByocProvider | 'PAYGOPS' | 'FLUTTERWAVE' | 'ODOO' | 'SOLARMAN' | 'OPENSOLAR' | 'MCP_APP' | 'VICTRON_VRM' | 'DEYE_CLOUD' | 'DIGITAX'; name: string; category: string; workAreas?: Array<{ key: string; label: string }>; connectionMethod: string; capabilities: Array<string | { key: string; label: string; availability: 'AVAILABLE'|'PLANNED'; access: 'READ'|'WRITE'|'INBOUND'|'IMPORT' }>; availability: 'AVAILABLE'|'SETUP_REQUIRED'|'COMING_SOON'; description: string; existingAccountRequired?: boolean; accountCreationByEnerlectra?: false; authorizationModel?: string; regions?: string[]; productBoundary?: string };
 export type ConnectorToolState = 'NOT_CONNECTED'|'SETTING_UP'|'TESTING'|'CONNECTED'|'WORKING'|'NEEDS_ATTENTION';
 export type ConnectorJobTool = { key: string; providerKey: string|null; name: string; adds: string; setup: 'ONE_TAP'|'WITH_HELP'|'TECHNICAL'; steps: string[]; whoPays: string; status: 'AVAILABLE'|'COMING_SOON'; state: ConnectorToolState; connectionId: string|null; alsoFor?: string[]; lastWorkedAt?: string|null };
 export type ConnectorJob = { key: string; title: string; example: string; workAreas: string[]; freeWay: { title: string; how: string; status: 'AVAILABLE'|'COMING_SOON' }; tools: ConnectorJobTool[] };
@@ -776,9 +805,12 @@ export async function closePaygoAccount(accountId: string, body: { status:'REPOS
 // Quotes and invoices (migration 240).
 export type Quote = { customerReply?:'APPROVED'|'DECLINED'|null; id:string; quote_number:string; customer_id:string|null; prospect_party_id?:string|null; prospectName?:string|null; site_id:string|null; status:'DRAFT'|'SENT'|'ACCEPTED'|'DECLINED'|'EXPIRED'|'CANCELLED'; valid_until:string|null; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; sent_at:string|null; accepted_at:string|null; accepted_by_name:string|null; acceptance_reference:string|null; closed_reason:string|null; created_at:string; updated_at:string; customerName?:string|null };
 export type Invoice = { id:string; invoice_number:string; customer_id:string; site_id:string|null; quote_id:string|null; status:'ISSUED'|'VOID'; issue_date:string; due_date:string; currency:string; notes:string|null; subtotal:number|string; tax_total:number|string; total:number|string; collection_obligation_id:string; void_reason:string|null; created_at:string; updated_at:string; paid:number; credited?:number; outstanding:number; paymentStatus:'UNPAID'|'PART_PAID'|'PAID'|'CREDITED'|'OVERDUE'|'VOID'; collectionStatus:string|null; customerName?:string|null };
-export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
-export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number };
-export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean }>('/sales/summary'); }
+export type SalesLine = { line_number:number; product_id:string|null; description:string; quantity:number|string; unit_price:number|string; tax_rate:number|string; vat_category?:VatCategory|null; line_subtotal:number|string; line_tax:number|string; quantity_delivered?:number|string; quantity_credited?:number|string; quantity_restocked?:number|string };
+export type VatCategory = 'A'|'C3'|'D';
+/** VAT today, from the server. Never written into the screen, because the rate changes by law on a given day. */
+export type VatToday = { standard:number; choices:Array<{ code:VatCategory; label:string; rate:number }>; products:Record<string,VatCategory> };
+export type SalesLineInput = { productId?:string; description:string; quantity:number; unitPrice:number; taxRate:number; vatCategory?:VatCategory };
+export async function getSalesSummary() { return apiGet<{ quotes: Quote[]; invoices: Invoice[]; outstanding: number; refundsDue?: {id:string;credit_number:string;invoice_id:string;customer_id:string;refund_due:number|string}[]; canWrite: boolean; vat?: VatToday }>('/sales/summary'); }
 export type QuoteEnquiry = {id:string;channel:string;text:string|null;at:string;connectionId?:string|null;contactId?:string|null};
 export async function getQuoteEnquiry(messageId:string,recipient:{customerId?:string;prospectId?:string}) { return apiGet<{enquiry:QuoteEnquiry;organizationId:string}>('/sales/quote-enquiry/'+encodeURIComponent(messageId)+'?'+new URLSearchParams(recipient as Record<string,string>).toString()); }
 export async function getQuote(quoteId: string) { return apiGet<{ quote: Quote; lines: SalesLine[]; enquiry?:QuoteEnquiry|null }>('/sales/quotes/' + encodeURIComponent(quoteId)); }
