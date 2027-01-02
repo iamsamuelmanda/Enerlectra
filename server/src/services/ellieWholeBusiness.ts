@@ -4,13 +4,12 @@ import { heldQuantities, roundStock, soldQuantities } from './soldGoods.js';
 import { customersLike, whichCustomer, type FormReply, type Person } from './ellieFormRequests.js';
 import { amount, customerMoney, customersNamed, day, rows, say } from './ellieMoneyAnswers.js';
 import { listNativeResponsibilities } from './nativeResponsibilities.js';
-import { getMarketplaceProvider } from './integrationMarketplaceCatalog.js';
-import { discoverWorkspaceCapabilityRegistry, providerAuthorizationMissing } from './workspaceCapabilityDiscovery.js';
-import { googleSignInNeeded } from './googleSignIn.js';
+import { discoverWorkspaceCapabilityRegistry } from './workspaceCapabilityDiscovery.js';
 import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
 import { areaReply } from './ellieWorkAreas.js';
 import { whoseItems } from './commerceResponsibilities.js';
 import { whatIsKnown } from './ellieKnownPatterns.js';
+import { canSeeTools, connectedTools, downLine, fixLine, isDown, usesOf, type ConnectedTool } from './ellieTools.js';
 import { areaQuestion, stepOf, type StepArea, type StepRow } from './workAreaSteps.js';
 import { businessQuestion } from './ellieBusinessAnswers.js';
 
@@ -168,9 +167,9 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   for (const [, name,, list] of others) stand(name, openFirst(list).map(jobText));
 
   // A waiting customer comes first, then what stops the work, then the money.
-  const last = contacts?.length ? (await read('Messages', true, () => readIn<{ contact_id: string; direction: string; occurred_at: string }>(contacts.map(row => row.id), part => db.from('communication_messages').select('contact_id,direction,occurred_at').eq('organization_id', org).in('contact_id', part).order('occurred_at', { ascending: false }).limit(50))) ?? []).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0] : undefined;
+  const last = contacts?.length ? (await read('Messages', true, () => readIn<{ contact_id: string; channel: string; direction: string; occurred_at: string }>(contacts.map(row => row.id), part => db.from('communication_messages').select('contact_id,channel,direction,occurred_at').eq('organization_id', org).in('contact_id', part).order('occurred_at', { ascending: false }).limit(50))) ?? []).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0] : undefined;
   if (last) stand('Messages', [(last.direction === 'INBOUND' ? 'They wrote last, ' : 'We wrote last, ') + day(last.occurred_at)]);
-  if (last?.direction === 'INBOUND') next.push({ text: 'They wrote on ' + day(last.occurred_at) + ' and nobody has replied.', label: 'Reply', to: '/workspace/messages?contact=' + last.contact_id });
+  if (last?.direction === 'INBOUND') next.push({ text: 'They wrote on ' + day(last.occurred_at) + ' and nobody has replied.', label: 'Reply', to: '/workspace/messages?contact=' + last.contact_id + (may('communication.send') && ['WHATSAPP', 'SMS'].includes(last.channel) ? '&reply=1' : '') });
   const linked = await read('Service & repair jobs', on('FIELD_SERVICE', 'site.read') && Boolean(cases?.length || claims?.length), () => readIn<{ source_record_id: string; field_service_order_id: string }>([...(cases ?? []), ...(claims ?? [])].map(row => row.id), part => db.from('service_case_field_visits').select('source_record_id,field_service_order_id').eq('organization_id', org).in('source_record_id', part).limit(1000)));
   for (const [kind, name, list] of [['CUSTOMER_SUPPORT', 'case', open(cases)], ['WARRANTY', 'claim', open(claims)]] as const) for (const row of list) {
     if (!linked || !visits) break;
@@ -254,22 +253,11 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   return { customer: customer.name, stands, next, repair, fitting, cover: units, underWay: Boolean(repair.open.length || open(installs).length || open(runs).length || others.some(([key,,, list]) => key !== 'CONTRACT_MANAGEMENT' && open(list).length) || terms?.some(row => row.due_at < now.toISOString()) || goods?.length || money?.owed.length), notChecked };
 }
 
-type Tool = { name: string; connected: boolean; testOnly: boolean; worksWith: string[] };
-const GOOGLE: Array<[string, RegExp]> = [['Gmail', /\/auth\/gmail\./], ['Google Calendar', /\/auth\/calendar/], ['Google Sheets', /\/auth\/spreadsheets/], ['Google Drive', /\/auth\/drive/]];
 /** The work areas that are on and the tools that are connected, as they are now. */
 export async function workspaceSetUp(db: SupabaseClient, tenant: Caller) {
   const areas = discoverWorkspaceCapabilityRegistry(tenant.operatingContext.capabilities, [], tenant.permissions).nativeCapabilities.filter(item => item.enabled)
     .map(item => ({ key: item.key, name: item.label, canOpen: item.authorized }));
-  if (!['organization.read', 'communication.read'].some(permission => tenant.permissions.includes(permission))) return { areas, tools: null };
-  const connections = await rows<any>(db.from('integration_connections').select('id,organization_id,provider_key,connector_key,display_name,status,sync_status,last_error_code,credential_ciphertext,configuration').eq('organization_id', tenant.organizationId).in('status', ['ACTIVE', 'CONNECTED']).limit(100));
-  const tools = connections.flatMap((row): Tool[] => {
-    const provider = getMarketplaceProvider(row.provider_key, tenant.organizationId);
-    const connected = !providerAuthorizationMissing(row) && !googleSignInNeeded(row) && ['HEALTHY', 'CONNECTED', 'SYNCING'].includes(row.sync_status);
-    const worksWith = areas.filter(item => provider?.workAreas.some(work => work.key === item.key)).map(item => item.name);
-    const scopes = Array.isArray(row.configuration?.granted_provider_scopes) ? row.configuration.granted_provider_scopes.map(String) : [];
-    const parts = row.provider_key === 'GOOGLE_WORKSPACE' ? GOOGLE.filter(([, scope]) => scopes.some((item: string) => scope.test(item))).map(([name]) => name) : [];
-    return (parts.length ? parts : [provider?.name ?? String(row.display_name ?? 'A connected tool')]).map(name => ({ name, connected, testOnly: /^(?:sandbox|test)$/i.test(String(row.configuration?.environment ?? '')), worksWith }));
-  });
+  const tools = canSeeTools(tenant) ? await connectedTools(db, tenant) : null;
   return { areas, tools };
 }
 
@@ -282,11 +270,11 @@ export async function wholeReply(db: SupabaseClient, tenant: Caller, request: Wh
     if (request.job === 'SET_UP') {
       const [{ areas, tools }, waiting] = await Promise.all([workspaceSetUp(db, tenant), listNativeResponsibilities(db, tenant).catch(() => null)]);
       const count = (key: string) => { const found = (waiting?.items ?? []).filter(item => item.capability === key).length; const more = waiting?.more.some(item => item.key === key); return more ? found ? 'at least ' + found + ' waiting for you' : 'some waiting for you' : found ? found + ' waiting for you' : ''; };
-      const ready = tools?.filter(tool => tool.connected) ?? [], stuck = tools?.filter(tool => !tool.connected) ?? [];
-      const tool = (row: Tool) => '- ' + row.name + (row.testOnly ? ' (test money only)' : '') + (row.worksWith.length ? ': works with ' + row.worksWith.join(', ') : '');
-      return only(areas.length + (areas.length === 1 ? ' work area is' : ' work areas are') + ' on' + (tools ? ' and ' + ready.length + (ready.length === 1 ? ' tool is' : ' tools are') + ' connected.' : '.'), [
+      const ready = tools?.filter(tool => tool.state === 'WORKING') ?? [], down = tools?.filter(isDown) ?? [], stuck = tools?.filter(tool => tool.state === 'NOT_FINISHED') ?? [];
+      const tool = (row: ConnectedTool) => '- ' + row.name + (row.testOnly ? ' (test money only)' : '') + (row.worksWith.length ? ': works with ' + row.worksWith.join(', ') : '');
+      return only(areas.length + (areas.length === 1 ? ' work area is' : ' work areas are') + ' on' + (tools ? ' and ' + ready.length + (ready.length === 1 ? ' tool is' : ' tools are') + ' connected and working.' : '.'), [
         'Work areas\n' + areas.map(row => '- ' + row.name + (!row.canOpen ? ': your role can’t open this' : count(row.key) ? ': ' + count(row.key) : '')).join('\n'),
-        ready.length ? 'Tools\n' + ready.map(tool).join('\n') : '', stuck.length ? 'Not finished connecting\n' + stuck.map(row => '- ' + row.name + ': finish it in Settings').join('\n') : '',
+        ready.length ? 'Tools\n' + ready.map(tool).join('\n') : '', down.length ? 'Not working\n' + down.map(row => '- ' + downLine(row) + ' ' + fixLine(tenant, row)).join('\n') : '', stuck.length ? 'Not finished connecting\n' + stuck.map(row => '- ' + row.name + ': finish it in Settings').join('\n') : '',
         'Ask me what is happening with any customer and I’ll follow them through all of these.'].filter(Boolean).join('\n\n'));
     }
     if (request.job === 'APPROVE') return only('I can’t approve anything.', 'An approval is decided by a person, and not by the one who asked for it. Open Settings, then Approvals, to see what is waiting.');
@@ -407,6 +395,7 @@ async function subject(db: SupabaseClient, tenant: Caller, about: string): Promi
 }
 
 const WHOLE_RULE = 'This is the whole business as it is now, read from its own records for this question. workAreas and tools are the only ones turned on: never offer or describe one that is not listed as if it were in use. ' +
+  'If a tool with a problem could hold part of the answer, say what may be missing. A working tool with nothing new is not a fault. Offer only what whatYouDoWithIt says. ' +
   'waitingNow is what Home shows this person. customerRecord follows one customer through every work area; use it to connect a problem in one area with its effect in another, and give its next steps in that order. ' +
   'If something is NOT_CHECKED, listed in notChecked or simply absent, say you do not have it. Never fill a gap with a likely answer.';
 /** What Ellie knows before she answers anything in her own words. */
@@ -418,5 +407,6 @@ export async function loadWholeBusiness(db: SupabaseClient, tenant: Caller, ques
     !tenant.permissions.includes('customer.read') ? null : customersNamed(db, tenant, question, previous).then(async found => found.length === 1
       ? await customerStory(db, tenant, found[0], now).then(story => ({ ...story, next: story.next.map(item => item.text) })) : null).catch(() => unchecked),
   ]);
-  return { rule: WHOLE_RULE, workAreas: setUp ? setUp.areas.map(item => item.canOpen ? item.name : item.name + ' (this person cannot open it)') : unchecked, tools: setUp ? setUp.tools ?? 'This person cannot see connected tools.' : unchecked, waitingNow: waiting, ...(record ? { customerRecord: record } : {}) };
+  return { rule: WHOLE_RULE, workAreas: setUp ? setUp.areas.map(item => item.canOpen ? item.name : item.name + ' (this person cannot open it)') : unchecked, tools: !setUp ? unchecked : setUp.tools?.filter(tool => tool.state !== 'OFF').map(tool => ({ name: tool.name, working: tool.state === 'WORKING', testOnly: tool.testOnly, worksWith: tool.worksWith, whatYouDoWithIt: usesOf(tenant, tool),
+    ...(isDown(tool) ? { problem: downLine(tool, now) } : tool.state === 'NOT_FINISHED' ? { problem: 'It was never finished connecting.' } : {}) })) ?? 'This person cannot see connected tools.', waitingNow: waiting, ...(record ? { customerRecord: record } : {}) };
 }

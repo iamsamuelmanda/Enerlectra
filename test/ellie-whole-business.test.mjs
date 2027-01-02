@@ -154,9 +154,9 @@ test('only what is really on and really connected is listed', async () => {
     link({ provider_key: 'AFRICAS_TALKING_SMS', sync_status: 'PENDING_AUTH', credential_ciphertext: null }), { ...link({ provider_key: 'WHATSAPP_BUSINESS' }), organization_id: other }];
   const { areas: on, tools } = await workspaceSetUp(database(b.tables), person());
   assert.equal(on.length, areas.length);
-  assert.deepEqual(tools.map(tool => [tool.name, tool.connected, tool.testOnly]), [['Gmail', true, false], ['Google Calendar', true, false], ['pawaPay', true, true], ["Africa's Talking SMS", false, false]]);
+  assert.deepEqual(tools.map(tool => [tool.name, tool.state, tool.testOnly]), [['Gmail', 'WORKING', false], ['Google Calendar', 'WORKING', false], ['pawaPay', 'WORKING', true], ["Africa's Talking SMS", 'NOT_FINISHED', false]]);
   const reply = await wholeReply(database(b.tables), person(), { job: 'SET_UP' }, NOW);
-  assert.equal(reply.inference.summary, '12 work areas are on and 3 tools are connected.');
+  assert.equal(reply.inference.summary, '12 work areas are on and 3 tools are connected and working.');
   assert.match(reply.inference.rationale, /pawaPay \(test money only\)/); assert.match(reply.inference.rationale, /Not finished connecting\n- Africa's Talking SMS/); assert.doesNotMatch(reply.inference.rationale, /WhatsApp|Google Sheets|saved/);
   assert.equal((await workspaceSetUp(database(b.tables), person(['customer.read']))).tools, null);
 });
