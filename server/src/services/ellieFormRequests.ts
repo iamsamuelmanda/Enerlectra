@@ -13,7 +13,7 @@ export type FormRequest =
   | { job: 'REMIND' | 'ORDER' | 'RECEIVE' | 'HAND_OVER'; about: string }
   | { job: 'QUOTE' | 'INVOICE'; about: string };
 export type RestockProposal = { supplierId: string; supplierName: string; productId: string; productName: string; quantity: number; unitCost: number; currency: string };
-export type FormReply = { inference: EllieInference; openTools: Array<{ label: string; to: string }>; restock?: RestockProposal };
+export type FormReply = { inference: EllieInference; openTools: Array<{ label: string; to: string }>; restock?: RestockProposal; visitAsk?: { about?: string } };
 
 export function formRequest(message: string): FormRequest | null {
   const clean = message.trim().replace(/[?!.\s]+$/, '').replace(/\s+/g, ' ')
