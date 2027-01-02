@@ -28,3 +28,63 @@ test('runtime reasoning tools are tenant-snapshot read-only and permission gated
   assert.match(worker, /reasoningEvidenceRefs/);
   assert.match(worker, /ELLIE_REASONING_EVIDENCE_INVALID/);
 });
+
+import { withBackgroundInferenceBudget, estimateBackgroundNeurons, BackgroundInferenceUnavailable } from '../server/src/services/ellieBackgroundBudget.ts';
+
+const model = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const request = { model, messages: [{role:'user',content:'Synthetic operational event only'}], maxTokens:1400 };
+const env = { UPSTASH_REDIS_REST_URL:'https://fake.upstash.io', UPSTASH_REDIS_REST_TOKEN:'fixture-not-a-secret' };
+
+test('background budget reserves before each provider call across worker instances, rejects excess and resets on UTC day', async () => {
+  const counters = new Map();
+  let calls = 0, tick = new Date('2027-01-02T23:59:00Z');
+  const fetcher = async (url, options) => {
+    assert.equal(String(url),'https://fake.upstash.io/');
+    const [cmd,lua,nkeys,key,amount,limit] = JSON.parse(options.body);
+    assert.equal(cmd,'EVAL'); assert.equal(nkeys,'1');
+    assert.match(lua,/current \+ requested > ceiling/);
+    assert.match(lua,/redis.call\('SET'/);
+    assert.equal(options.headers.Authorization,'Bearer fixture-not-a-secret');
+    assert.equal(options.body.includes('Synthetic operational event only'),false);
+    const current = counters.get(key) ?? 0;
+    const accepted = current + Number(amount) <= Number(limit);
+    if (accepted) counters.set(key,current+Number(amount));
+    return {ok:true,json:async()=>({result:accepted?1:0})};
+  };
+  const adapter = {provider:'cloudflare',complete:async()=>({provider:'cloudflare',model,content:String(++calls)})};
+  const cost=estimateBackgroundNeurons(request);
+  const settings={...env,PLATFORM_ELLIE_BACKGROUND_DAILY_NEURONS:String(cost*2)};
+  const factory=()=>withBackgroundInferenceBudget(adapter,{env:settings,fetcher,now:()=>tick});
+  const responses=await Promise.allSettled([factory().complete(request),factory().complete(request),factory().complete(request)]);
+  assert.equal(responses.filter(r=>r.status==='fulfilled').length,2);
+  assert.equal(calls,2);
+  tick=new Date('2027-01-03T00:00:00Z');
+  await factory().complete(request); assert.equal(calls,3);
+  assert.equal(counters.size,2);
+});
+
+test('background provider is never called when budget config, pricing or reservation is unavailable', async () => {
+  let calls=0;
+  const adapter={provider:'cloudflare',complete:async()=>{calls++;throw Error('must not reach provider')}};
+  const good=async()=>({ok:true,json:async()=>({result:1})});
+  const denied=[
+    [adapter,{env:{},fetcher:good},request],
+    [adapter,{env:{...env,PLATFORM_ELLIE_BACKGROUND_DAILY_NEURONS:'2001'},fetcher:good},request],
+    [adapter,{env:{...env,PLATFORM_ELLIE_BACKGROUND_DAILY_NEURONS:'0'},fetcher:good},request],
+    [adapter,{env:{...env,UPSTASH_REDIS_REST_URL:'https://untrusted.example/'},fetcher:good},request],
+    [adapter,{env,fetcher:async()=>{throw Error('uncertain')}},request],
+    [adapter,{env,fetcher:async()=>({ok:false})},request],
+    [adapter,{env,fetcher:async()=>({ok:true,json:async()=>({result:0})})},request],
+    [adapter,{env,fetcher:good},{...request,model:'unknown'}],
+    [{...adapter,provider:'another-provider'},{env,fetcher:good},request],
+  ];
+  for (const [a,options,req] of denied) await assert.rejects(()=>withBackgroundInferenceBudget(a,options).complete(req),BackgroundInferenceUnavailable);
+  assert.equal(calls,0);
+});
+
+test('both operational and document analysis use the budget wrapper while existing approvals stay intact', () => {
+  assert.equal((worker.match(/withBackgroundInferenceBudget\(rawAdapter\)/g)||[]).length,2);
+  assert.match(worker,/triggeringEvent \|\| findings.length \|\| independentWorkFindings.length/);
+  assert.match(worker,/reason: 'BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE'/);
+  assert.match(worker,/reasoningBlockedReason = 'BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE'/);
+});

@@ -8,6 +8,7 @@ import { parseEvidenceAnalysisObject, restoreEvidenceExtraction } from './eviden
 import type { TenantContext } from '../platform/tenant/context.js';
 import { createInferenceAdapter } from 'enerlectra-core/ai/inference-adapter.js';
 import { tenantEllieInferenceEnv } from './ellieModelSetting.js';
+import { BackgroundInferenceUnavailable, withBackgroundInferenceBudget } from './ellieBackgroundBudget.js';
 import { EllieCapabilityRegistry } from 'enerlectra-core/ai/capability-registry.js';
 import { runEllieReasoning } from 'enerlectra-core/ai/ellie-reasoning.js';
 import { buildOrganizationalIntelligence } from '../platform/intelligence/organizational-intelligence.js';
@@ -781,9 +782,11 @@ const analyzeOperationalStateHandler: AgentStepHandler = async ({ serviceDb, run
   let reasoningProvider: string | undefined;
   let reasoningModel: string | undefined;
   let reasoningSummary: string | undefined;
-  if (process.env.PLATFORM_ELLIE_AI_REASONING_ENABLED === 'true') {
+  let reasoningBlockedReason: string | undefined;
+  if (process.env.PLATFORM_ELLIE_AI_REASONING_ENABLED === 'true' && (triggeringEvent || findings.length || independentWorkFindings.length)) {
     try {
-      const { adapter, model } = createInferenceAdapter(await tenantEllieInferenceEnv(serviceDb,run.organization_id));
+      const { adapter: rawAdapter, model } = createInferenceAdapter(await tenantEllieInferenceEnv(serviceDb,run.organization_id));
+      const adapter = withBackgroundInferenceBudget(rawAdapter);
       const registry = new EllieCapabilityRegistry([
         {
           id: 'ellie.inspect_organizational_intelligence',
@@ -949,8 +952,9 @@ const analyzeOperationalStateHandler: AgentStepHandler = async ({ serviceDb, run
       reasoningProvider = reasoning.provider;
       reasoningModel = reasoning.model;
       reasoningSummary = parsed.summary;
-    } catch {
+    } catch (error) {
       reasoningMode = 'DETERMINISTIC_FALLBACK';
+      if (error instanceof BackgroundInferenceUnavailable) reasoningBlockedReason = 'BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE';
     }
   }
 
@@ -961,6 +965,7 @@ const analyzeOperationalStateHandler: AgentStepHandler = async ({ serviceDb, run
     ...(reasoningProvider ? { reasoningProvider } : {}),
     ...(reasoningModel ? { reasoningModel } : {}),
     ...(reasoningSummary ? { reasoningSummary } : {}),
+    ...(reasoningBlockedReason ? { reasoningBlockedReason } : {}),
     organizationId: run.organization_id,
     sourceObservationStepId: priorStep.id,
     observedAt: observation.observedAt ?? null,
@@ -1417,7 +1422,8 @@ const extractEvidenceDocumentHandler: AgentStepHandler = async ({ serviceDb, run
           permissions.has('work.read') ? serviceDb.from('work_items').select('id,title,status,priority,customer_id,site_id').eq('organization_id',run.organization_id).not('status','in','(COMPLETED,CANCELLED,VERIFIED)').limit(100) : Promise.resolve({data:[]}),
         ]);
         await assertActive();
-        const { adapter, model } = createInferenceAdapter(await tenantEllieInferenceEnv(serviceDb,run.organization_id));
+        const { adapter: rawAdapter, model } = createInferenceAdapter(await tenantEllieInferenceEnv(serviceDb,run.organization_id));
+      const adapter = withBackgroundInferenceBudget(rawAdapter);
         const promptContext = {
           organizationId: run.organization_id,
           customers: customers ?? [], sites: sites ?? [], openSituations: openSituations ?? [], activeWork: activeWork ?? [],
@@ -1464,6 +1470,15 @@ const extractEvidenceDocumentHandler: AgentStepHandler = async ({ serviceDb, run
         analysisStatus = 'COMPLETED';
       }
       } catch (analysisError) {
+        if (analysisError instanceof BackgroundInferenceUnavailable) {
+          const { data: pending } = await serviceDb.from('evidence_document_analyses').upsert({
+            organization_id: run.organization_id, evidence_document_id: documentId, extraction_id: extractionId,
+            status: 'PENDING', provider: 'unavailable', model: 'unavailable',
+            analysis: { reason: 'BACKGROUND_INFERENCE_BUDGET_UNAVAILABLE' }, analyzed_at: new Date().toISOString(),
+          }, { onConflict: 'organization_id,extraction_id' }).select('id').single();
+          analysisId = pending?.id ?? null;
+          analysisStatus = 'PENDING';
+        } else {
         const errorCode = analysisError instanceof Error && /^EVIDENCE_ANALYSIS_[A-Z0-9_]+$/.test(analysisError.message)
           ? analysisError.message
           : permissions === null ? 'EVIDENCE_ANALYSIS_PERMISSION_LOOKUP_FAILED' : 'EVIDENCE_ANALYSIS_PROVIDER_FAILED';
@@ -1474,6 +1489,7 @@ const extractEvidenceDocumentHandler: AgentStepHandler = async ({ serviceDb, run
         }, { onConflict: 'organization_id,extraction_id' }).select('id').single();
         analysisId = failed?.id ?? null;
         analysisStatus = 'FAILED';
+        }
       }
       if (permissions && !permissions.has('observation.read')) {
         const { data: pending } = await serviceDb.from('evidence_document_analyses').upsert({
