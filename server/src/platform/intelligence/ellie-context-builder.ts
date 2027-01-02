@@ -1,7 +1,8 @@
 import type { TenantContext } from '../tenant/context.js';
+import { isActiveWorkStatus } from './work-attention.js';
 import { buildOrganizationalIntelligence } from './organizational-intelligence.js';
 import { learnNativeHandoffs, recallNativeCorrections } from './native-handoff-learning.js';
-import {scopeNativeEvidence,scopeNativeCoverage} from './native-operational-evidence.js';
+import {isOverdue,scopeNativeEvidence,scopeNativeCoverage} from './native-operational-evidence.js';
 import type {
   EllieContext,
   EllieEvidence,
@@ -11,6 +12,7 @@ import type {
   EllieMemory,
   EllieOrganizationSnapshot,
   EllieOperationalDigest,
+  EllieOverdueNow,
 } from 'enerlectra-core/domain/intelligence/ellie-context.js';
 
 type OperationalQueue = {
@@ -81,6 +83,27 @@ type OperationalQueue = {
     }>;
   }>;
 };
+
+const OVERDUE_LISTED = 15;
+function overdueNow(nativeEvidence: readonly EllieEvidence[], work: readonly EllieWorkItem[]): EllieOverdueNow {
+  const now = Date.now();
+  const entry = (area: string, record: string, status: string, dueAt: string, id: string) =>
+    ({ area, record, status, dueAt, daysOverdue: Math.floor((now - Date.parse(dueAt)) / 86_400_000), id });
+  // Native evidence already alternates between work areas, so a busy area cannot fill the list by itself.
+  const records = [
+    ...nativeEvidence.filter(isOverdue).map(item => entry(
+      String(item.metadata?.sourceKey).replaceAll('_', ' ').toLowerCase(), item.summary ?? '', String(item.metadata?.status), String(item.metadata?.dueAt), item.id)),
+    ...work.filter(item => isActiveWorkStatus(item.status) && Date.parse(String(item.metadata?.dueAt ?? '')) < now).map(item => entry(
+      'work', String(item.metadata?.title ?? ''), item.status, String(item.metadata?.dueAt), item.id)),
+  ];
+  return {
+    today: new Date(now).toISOString().slice(0, 10),
+    meaning: 'Records past their due date and not finished, by work area. Use this list when asked what is overdue or late, and name the record. '
+      + 'overdueWorkItemCount in organizationSnapshot counts only the "work" area. Only sampled records are checked, so do not call this list complete.',
+    records: records.slice(0, OVERDUE_LISTED),
+    notListed: Math.max(0, records.length - OVERDUE_LISTED),
+  };
+}
 
 export function buildCanonicalEllieContext(
   tenant: TenantContext,
@@ -286,6 +309,7 @@ export function buildCanonicalEllieContext(
   } : undefined;
 
   return {
+    overdueNow: overdueNow(nativeEvidence, work),
     actorId: tenant.actorId,
     organizationId: tenant.organizationId,
     permissions: [...tenant.permissions],

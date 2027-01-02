@@ -177,7 +177,16 @@ export interface EllieNativeCorrection {
   interpretation: string;
 }
 
+/** Written out for the model, which otherwise has to compare dates across long lists without knowing today's. */
+export interface EllieOverdueNow {
+  today: string;
+  meaning: string;
+  records: Array<{ area: string; record: string; status: string; dueAt: string; daysOverdue: number; id: string }>;
+  notListed: number;
+}
+
 export interface EllieContext {
+  overdueNow: EllieOverdueNow;
   actorId: string;
   organizationId: string;
   permissions: string[];

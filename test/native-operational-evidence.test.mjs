@@ -310,4 +310,23 @@ test('an overdue record survives when the context is shortened for a small model
  assert.ok(new Set(fitted.map(item=>item.metadata.sourceKey)).size>=Math.min(fitted.length-1,14),'the other work areas are still represented');
  assert.equal(result.evidence.filter(item=>item.metadata.status==='CLOSED').length,1);
  assert.notEqual(result.evidence[1].metadata.status,'CLOSED','a settled record is not treated as overdue');
+ const {overdueNow}=JSON.parse(fitEllieContext(full,50000));
+ assert.equal(full.indexOf('"overdueNow"'),1,'the list comes before everything else');
+ assert.equal(overdueNow.today,new Date().toISOString().slice(0,10));
+ const support=overdueNow.records.filter(item=>item.area==='customer support');
+ assert.deepEqual(support.map(item=>[item.record,item.id]),[['Paid, no token yet (open)','native:CUSTOMER_SUPPORT:CUSTOMER_SUPPORT-record-1']]);
+ assert.ok(support[0].daysOverdue>=13);
+});
+
+test('the overdue list names unfinished late work, keeps to permitted areas and says how many it left out',async()=>{
+ const past='2026-12-01T00:00:00Z',items=[{id:'late',status:'IN_PROGRESS',title:'Battery check',due_at:past},{id:'done',status:'COMPLETED',title:'Done late',due_at:past},{id:'open',status:'OPEN',title:'No date'}];
+ const build=(allowed,rows)=>buildCanonicalEllieContext(tenant(allowed),{workItems:rows},[],undefined,{availableResourceTypes:[],recentEvidence:[],nativeEvidence:[],nativeCoverage:[]}).overdueNow;
+ assert.deepEqual(build(permissions,items).records.map(item=>[item.area,item.record]),[['work','Battery check']]);
+ assert.deepEqual(build(['site.read'],items).records,[]);
+ const many=build(permissions,Array.from({length:20},(_,index)=>({...items[0],id:'late-'+index})));
+ assert.equal(many.records.length,15);assert.equal(many.notListed,5);
+ const db=database();db.rows.customer_support_cases[0].due_at=past;
+ const digest=await loadNativeOperationalEvidence(db,org,permissions,keys);
+ assert.equal(context(digest).overdueNow.records.length,1);
+ assert.deepEqual(context(digest,['site.read']).overdueNow.records,[]);
 });
