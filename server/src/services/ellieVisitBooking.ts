@@ -4,6 +4,7 @@ import { DEFAULT_ZONE } from './calendarJobs.js';
 import { whichCustomer, type FormReply, type Person } from './ellieFormRequests.js';
 import { subject } from './ellieWholeBusiness.js';
 import { readIn } from './repairHandoffs.js';
+import { heldQuantities, roundStock, soldQuantities } from './soldGoods.js';
 
 /**
  * "Book a visit for Chanda tomorrow at 9 with Mutale." Ellie finds the open job, the place and a technician who is free,
@@ -165,6 +166,33 @@ async function technicians(db: SupabaseClient, org: string) {
 }
 const list = (names: string[]) => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' or ' + names.at(-1);
 
+const longDay = (date: string) => new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** Who may have to pay, and whether the part is on the shelf. Said before anyone is sent, and only as far as the records go. */
+async function beforeSending(db: SupabaseClient, tenant: Caller, job: OpenJob, now: Date): Promise<string> {
+  const org = tenant.organizationId, on = (key: string, permission: string) => tenant.operatingContext.capabilities.includes(key) && tenant.permissions.includes(permission);
+  const cover = job.source === 'CUSTOMER_SUPPORT' && on('WARRANTY', 'asset.read'), parts = on('STOCK', 'stock.read');
+  if (job.source === 'WORK' || !cover && !parts) return '';
+  if (!job.asset_id) return 'No equipment is linked to this job, so I can’t check ' + [cover ? 'its warranty' : '', parts ? 'the parts' : ''].filter(Boolean).join(' or ') + '.';
+  const said: string[] = [];
+  if (cover) try {
+    const held = await rows<{ ends_on: string | null }>(db.from('asset_warranty_coverages').select('ends_on').eq('organization_id', org).eq('asset_id', job.asset_id).eq('status', 'ACTIVE').limit(100));
+    const current = held.filter(row => !row.ends_on || row.ends_on >= today(now)), last = (list: typeof held) => list.map(row => row.ends_on ?? '9999').sort().at(-1)!;
+    said.push(current.length ? 'The equipment is under warranty' + (last(current) === '9999' ? '' : ' until ' + longDay(last(current))) + ', so the supplier may cover the repair.'
+      : held.length ? 'The warranty ended on ' + longDay(last(held)) + ', so agree who pays first.' : 'No warranty is saved for this equipment, so agree who pays first.');
+  } catch { said.push('I couldn’t check the warranty just now.'); }
+  if (parts) try {
+    const [unit] = await rows<{ product_id: string }>(db.from('stock_units').select('product_id').eq('organization_id', org).eq('asset_id', job.asset_id).limit(1));
+    const [product] = unit ? await rows<{ name: string }>(db.from('stock_products').select('name').eq('organization_id', org).eq('id', unit.product_id).limit(1)) : [];
+    if (!unit || !product) said.push('I can’t match it to a product in Stock, so check the parts before they go.');
+    else {
+      const [held, sold] = await Promise.all([heldQuantities(db, org, [unit.product_id]), soldQuantities(db, tenant)]);
+      const shelf = held.get(unit.product_id) ?? 0, free = roundStock(shelf - (sold.get(unit.product_id) ?? 0));
+      said.push('If it has to be replaced: ' + (free > 0 ? free + ' × ' + product.name + ' in stock.' : shelf > 0 ? 'every ' + product.name + ' in stock is already sold, so order one.' : 'no ' + product.name + ' is in stock, so order one.'));
+    }
+  } catch { said.push('I couldn’t check the parts just now.'); }
+  return said.join(' ');
+}
+
 /** `canRequest` says whether this person may ask a colleague to approve it here. Without that she still does the finding and opens the job. */
 export async function visitReply(db: SupabaseClient, tenant: Caller, ask: VisitAsk, canRequest: boolean, now = new Date()): Promise<VisitReply | null> {
   const org = tenant.organizationId, may = (permission: string) => tenant.permissions.includes(permission), on = (key: string) => tenant.operatingContext.capabilities.includes(key);
@@ -246,9 +274,10 @@ export async function visitReply(db: SupabaseClient, tenant: Caller, ask: VisitA
     const visit: VisitProposal = { source: job.source, sourceId: job.id, sourceTitle: job.title, customerName: job.customer_id ?? site.customer_id ? who.name : null, siteId: site.id, siteName: site.name,
       technicianId: technician.id, technicianName: technician.name, scheduledStart: start.toISOString(), scheduledEnd: end!.toISOString() };
     const plan = technician.name + ' goes to ' + site.name + ' on ' + visitTime(start, end) + '.' + (ask.until ? '' : ' I have allowed two hours.');
+    const weighed = await beforeSending(db, tenant, job, now), first = weighed ? '\n\n' + weighed : '';
     return canRequest
-      ? { inference: say('The visit for “' + job.title + '” is ready to check.', plan + '\n\nNothing is booked yet. Once a colleague approves it, I book it and send it to ' + technician.name + '. The customer is not messaged.'), openTools: [openJob], visit }
-      : { inference: say('Here is the visit for “' + job.title + '”.', plan + '\n\nNothing is booked yet. Open the job and book it there.'), openTools: [openJob] };
+      ? { inference: say('The visit for “' + job.title + '” is ready to check.', plan + first + '\n\nNothing is booked yet. Once a colleague approves it, I book it and send it to ' + technician.name + '. The customer is not messaged.'), openTools: [openJob], visit }
+      : { inference: say('Here is the visit for “' + job.title + '”.', plan + first + '\n\nNothing is booked yet. Open the job and book it there.'), openTools: [openJob] };
   } catch { return only('I couldn’t get that visit ready just now.', 'Nothing was booked. Ask me again in a moment.'); }
 }
 

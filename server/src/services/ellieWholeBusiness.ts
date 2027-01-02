@@ -71,7 +71,8 @@ const finished = (row: { status: string }) => DONE.has(row.status) && !(row.stat
 const plain = (status: string) => status.toLowerCase().replaceAll('_', ' ');
 const area = (name: string, query: Record<string, string>) => '/workspace/capabilities/' + name + '?' + new URLSearchParams(query);
 type Next = { text: string; label: string; to: string };
-type Repair = { open: string[]; finished: string[]; refused: string[] };
+/** unproven: closed after a visit that did not finish, with no repair recorded since. */
+type Repair = { open: string[]; finished: string[]; refused: string[]; unproven: string[] };
 /** Fitting and its safety checks: what still stands in the way, and what was signed off. */
 type Fitting = { any: boolean; left: string[]; signedOff: string[] };
 type Cover = { unit: string; until: string | null; ended: string | null };
@@ -107,18 +108,18 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   ]).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const SALES = on('SALES', 'sales.read');
   type Quote = { id: string; quote_number: string; status: string; total: number; currency: string; valid_until: string | null; updated_at: string };
-  type Invoice = { id: string; invoice_number: string; quote_id: string | null; currency: string };
-  const [quotes, money, refunds, invoices, installs, runs, cover, claims, alerts, cases, visits, plans, accounts, contacts, inspections, remote, contracts, followUps, checksOfPayment] = await Promise.all([
+  type Invoice = { id: string; invoice_number: string; quote_id: string | null; currency: string; created_at: string };
+  const [quotes, money, refunds, invoices, installs, runs, cover, claims, alerts, cases, visits, plans, accounts, contacts, inspections, remote, contracts, followUps, checksOfPayment, work] = await Promise.all([
     read('Quotes and invoices', SALES, () => rows<Quote>(db.from('quotes').select('id,quote_number,status,total,currency,valid_until,updated_at').eq('organization_id', org).eq('customer_id', customer.id).order('updated_at', { ascending: false }).limit(1000))),
     read('Quotes and invoices', SALES, () => customerMoney(db, tenant, customer.id)),
     read('Quotes and invoices', SALES, () => rows<{ invoice_id: string; refund_due: number }>(db.from('credit_notes').select('invoice_id,refund_due').eq('organization_id', org).eq('customer_id', customer.id).eq('refund_status', 'DUE').limit(1000))),
-    read('Quotes and invoices', SALES, () => rows<Invoice>(db.from('invoices').select('id,invoice_number,quote_id,currency').eq('organization_id', org).eq('customer_id', customer.id).eq('status', 'ISSUED').limit(1000))),
+    read('Quotes and invoices', SALES, () => rows<Invoice>(db.from('invoices').select('id,invoice_number,quote_id,currency,created_at').eq('organization_id', org).eq('customer_id', customer.id).eq('status', 'ISSUED').limit(1000))),
     read('Installations', on('INSTALLATION', 'site.read'), () => jobs('installation_orders', ['customer', 'site'])),
     read('Commissioning', on('COMMISSIONING', 'site.read'), () => jobs('commissioning_runs', ['site'], ',installation_order_id')),
     read('Warranty', on('WARRANTY', 'asset.read'), () => readIn<{ asset_id: string; ends_on: string | null; status: string }>(assetIds, part => db.from('asset_warranty_coverages').select('asset_id,ends_on,status').eq('organization_id', org).in('asset_id', part).limit(1000))),
     read('Warranty', on('WARRANTY', 'customer.read'), () => jobs('warranty_claims', ['customer', 'site', 'asset'])),
     read('Monitoring', on('MONITORING', 'situation.read'), () => jobs('monitoring_alerts', ['site', 'asset'], ',created_at,source_cleared_at')),
-    read('Customer support', on('CUSTOMER_SUPPORT', 'customer.read'), () => jobs('customer_support_cases', ['customer', 'site', 'asset'], ',from_alert:details->>monitoringAlertId')),
+    read('Customer support', on('CUSTOMER_SUPPORT', 'customer.read'), () => jobs('customer_support_cases', ['customer', 'site', 'asset'], ',created_at,from_alert:details->>monitoringAlertId')),
     // A technician hears only about the visits given to them, as everywhere else.
     read('Service & repair jobs', on('FIELD_SERVICE', 'site.read'), async () => (await jobs('field_service_orders', ['customer', 'site', 'asset'], ',assigned_to,scheduled_start,scheduled_end')).filter(row => !visitScope || row.assigned_to === visitScope)),
     read('Maintenance', on('MAINTENANCE', 'site.read'), () => jobs('maintenance_plans', ['site', 'asset'])),
@@ -129,6 +130,7 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
     read('Contracts', on('CONTRACT_MANAGEMENT', 'customer.read'), () => jobs('contracts', ['customer', 'site'], ',effective_to,obligations')),
     read('Customers', on('CUSTOMER_MANAGEMENT', 'customer.read'), () => rows<Job & Record<string, any>>(db.from('customer_relationship_operations').select('id,title,status,due_at,updated_at').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))),
     read('Payment reconciliation', on('PAYMENT_RECONCILIATION', 'payments.manage'), () => rows<Job & Record<string, any>>(db.from('payment_reconciliation_cases').select('id,title,status,due_at,updated_at,service_delivery_status,collection_obligation_id,collection_allocation_id').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))),
+    read('Jobs', may('work.read') && !visitScope, () => jobs('work_items', ['customer', 'site', 'asset'])),
   ]);
   const terms = contracts?.length ? await read('Contracts', true, () => readIn<{ contract_id: string; title: string; amount_due: number; currency: string; due_at: string }>(contracts.filter(row => row.status === 'ACTIVE').map(row => row.id), part => db.from('contract_payment_terms').select('contract_id,title,amount_due,currency,due_at').eq('organization_id', org).in('contract_id', part).eq('status', 'AGREED').is('collection_obligation_id', null).limit(1000))) : null;
   const stand = (name: string, texts: string[]) => { if (texts.length) stands.push({ area: name, text: texts.slice(0, 3).join('; ') + (texts.length > 3 ? '; and ' + (texts.length - 3) + ' more' : '') }); };
@@ -163,6 +165,7 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   stand('Alerts', openFirst(alerts).map(jobText));
   stand('Support', openFirst(cases).map(jobText));
   stand('Visits', openFirst(visits).map(row => jobText(row) + (row.scheduled_start ? ', ' + day(row.scheduled_start) : '')));
+  stand('Jobs', openFirst(work).map(jobText));
   stand('Maintenance', openFirst(plans).map(row => jobText(row) + (row.due_at ? ', ' + (row.due_at.slice(0, 10) < today ? 'was due ' : 'due ') + day(row.due_at) : '')));
   stand('PAYGo', (accounts ?? []).map(row => row.account_number + ', ' + (row.status === 'ACTIVE' ? row.paid_until && Date.parse(row.paid_until) > now.getTime() ? 'paid until ' + day(row.paid_until) : 'out of credit' : plain(row.status))));
 
@@ -185,7 +188,16 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
       : latest ? 'The last visit for “' + row.title + '” ' + (latest === 'FAILED' ? 'did not finish' : 'was cancelled') + '. Book another.'
       : '“' + row.title + '” ' + (kind === 'WARRANTY' ? row.status === 'APPROVED' ? 'was approved, but the repair has not started and ' : row.status === 'IN_REPAIR' ? 'is being repaired and ' : 'has not been decided and ' : '') + 'has no visit booked.' + (kind === 'CUSTOMER_SUPPORT' && ends ? ' ' + (unit(row.asset_id) || 'The equipment') + ' is still under warranty, so the supplier may cover it.' : '') + (kind === 'WARRANTY' && !ends && lapsed(row.asset_id) ? ' The recorded warranty ended on ' + long(lapsed(row.asset_id)!) + ', so agree who pays before sending anyone.' : ''), label: 'Open the ' + name, to: area(kind, { recordId: row.id }) });
   }
+  // A job raised without a case has only its visit to speak for it, so a visit that failed must not take it out of sight.
+  const workVisits = await read('Service & repair jobs', on('FIELD_SERVICE', 'site.read') && open(work).length > 0, () => readIn<{ work_item_id: string; field_service_order_id: string }>(open(work).map(row => row.id), part => db.from('work_item_field_visits').select('work_item_id,field_service_order_id').eq('organization_id', org).in('work_item_id', part).limit(1000)));
+  if (workVisits && visits) for (const row of open(work)) {
+    const mine = visits.filter(visit => workVisits.some(link => link.work_item_id === row.id && link.field_service_order_id === visit.id));
+    if (mine.length && mine.every(visit => ['FAILED', 'CANCELLED'].includes(visit.status))) next.push({ text: 'The last visit for “' + (row.title ?? 'Job') + '” ' + (mine[0].status === 'FAILED' ? 'did not finish' : 'was cancelled') + '. Book another.', label: 'Open the job', to: '/workspace/work/' + row.id });
+  }
   const month = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const visitsFor = (row: Job) => linked && visits ? visits.filter(visit => linked.some(link => link.source_record_id === row.id && link.field_service_order_id === visit.id)) : [];
+  const closed = (list: Array<Job & Record<string, any>> | null) => (list ?? []).filter(row => ['RESOLVED', 'CLOSED'].includes(row.status));
+  const unproven = new Set([...closed(cases), ...closed(claims)].filter(row => { const mine = visitsFor(row); return mine[0]?.status === 'FAILED' && !mine.some(visit => visit.status === 'COMPLETED'); }).map(row => row.id));
   const refused = (claims ?? []).filter(row => row.status === 'REJECTED' && ![...(cases ?? []), ...(visits ?? [])].some(item => (item.asset_id ? item.asset_id === row.asset_id : item.site_id === row.site_id) && (!finished(item) || ['RESOLVED', 'CLOSED', 'COMPLETED'].includes(item.status) && item.updated_at > row.updated_at)));
   for (const row of refused) if (row.updated_at >= month) next.push({ text: 'The warranty claim “' + row.title + '” was refused and no repair is recorded since. Tell the customer, or agree a paid repair.', label: 'Open the claim', to: area('WARRANTY', { recordId: row.id }) });
   // A booked visit is not a visit that happened. Say so when it was never sent, nobody arrived or no report came back.
@@ -202,9 +214,22 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
     const kase = same(open(cases), row);
     if (row.status === 'OPEN' && kase?.from_alert && kase.from_alert !== row.id && !open(cases).some(item => item.from_alert === row.id)) next.push({ text: '“' + row.title + '” is also open' + (unit(row.asset_id) ? ' on ' + unit(row.asset_id) : '') + '. “' + kase.title + '” came from a different alert, so check whether this is the same fault or needs its own case.', label: 'Open the alert', to: '/workspace/capabilities/MONITORING?record=' + row.id });
   }
+  const unsettled = new Set<string>();
   for (const row of open(alerts)) if (!same(open(cases), row) && !same(open(claims), row) && !same(open(visits), row)) {
+    const shaky = same([...closed(cases), ...closed(claims)].filter(item => unproven.has(item.id) && item.updated_at >= (row.created_at ?? '9')), row), kind = cases?.some(item => item.id === shaky?.id) ? 'CUSTOMER_SUPPORT' : 'WARRANTY';
+    if (shaky) { unsettled.add(shaky.id); next.push({ text: '“' + row.title + '” is still open. “' + shaky.title + '” was closed although its last visit did not finish. Reopen it and send someone again.', label: kind === 'WARRANTY' ? 'Open the claim' : 'Open the case', to: area(kind, { recordId: shaky.id }) }); continue; }
     const repaired = same([...(cases ?? []), ...(claims ?? []), ...(visits ?? []).filter(item => item.status === 'COMPLETED')].filter(item => finished(item) && item.updated_at >= (row.created_at ?? '9')), row);
     next.push({ text: '“' + row.title + '” is ' + (repaired ? 'still open although the repair was recorded as finished. Check the equipment is working, then close the alert.' : (row.status === 'INVESTIGATING' ? 'being looked into' : row.status === 'ESCALATED' ? 'passed up because it could not be solved' : row.status === 'ACKNOWLEDGED' ? 'seen' : 'open') + (unit(row.asset_id) ? ' on ' + unit(row.asset_id) : '') + (row.status === 'OPEN' ? ' and nobody is working on it.' : ', with no case or visit for it yet.') + (row.source_cleared_at ? ' The equipment has since reported that it cleared.' : '') + (until(row.asset_id) ? ' The unit is still under warranty.' : '')), label: 'Open the alert', to: area('MONITORING', { recordId: row.id }) });
+  }
+  for (const [kind, name, list] of [['CUSTOMER_SUPPORT', 'case', cases], ['WARRANTY', 'claim', claims]] as const) for (const row of list ?? [])
+    if (row.status === 'RESOLVED' && unproven.has(row.id) && !unsettled.has(row.id)) next.push({ text: '“' + row.title + '” was marked as solved, but its last visit did not finish. Ask the customer if it works, then close it or reopen it.', label: 'Open the ' + name, to: area(kind, { recordId: row.id }) });
+  // A repair the warranty no longer covers is somebody's bill. Closing the case is how a person says it was free.
+  if (invoices && quotes && cover && may('sales.write')) for (const row of cases ?? []) {
+    if (row.status !== 'RESOLVED' || !row.asset_id || !visitsFor(row).some(visit => visit.status === 'COMPLETED') || !lapsed(row.asset_id)) continue;
+    const swapped = assets.find(item => item.id === row.asset_id)?.replaced;
+    if (until(row.asset_id) || swapped && until(swapped) || claims?.some(claim => claim.asset_id === row.asset_id && claim.status !== 'REJECTED' && claim.updated_at >= row.created_at)) continue;
+    if (invoices.some(invoice => invoice.created_at >= row.created_at) || quotes.some(quote => ['DRAFT', 'SENT', 'ACCEPTED'].includes(quote.status) && quote.updated_at >= row.created_at)) continue;
+    next.push({ text: 'The repair for “' + row.title + '” was out of warranty and I can find no invoice for it. Bill it, or close the case if it was free.', label: 'Open the case', to: area('CUSTOMER_SUPPORT', { recordId: row.id }) });
   }
   const parts = visits?.some(row => row.status === 'COMPLETED') ? await read('Stock', on('STOCK', 'stock.read'), () => visitPartsStillInStock(db, org, { now })) : null;
   for (const row of parts ?? []) if (visits!.some(visit => visit.id === row.visitId)) next.push({ text: row.parts.map(part => part.quantity + ' × ' + part.productName).join(', ') + ' used on the visit has not been taken out of stock.', label: 'Record the parts', to: area('STOCK', { partsVisit: row.visitId }) });
@@ -247,13 +272,14 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   }
   const repairs = [['Alert', alerts], ['Case', cases], ['Warranty claim', claims], ['Visit', visits]] as const;
   const repair = { open: repairs.flatMap(([name, list]) => open(list).map(row => name + ': ' + jobText(row))),
-    finished: repairs.flatMap(([name, list]) => (list ?? []).filter(row => ['RESOLVED', 'CLOSED', 'COMPLETED'].includes(row.status)).map(row => name + ': ' + jobText(row) + ' ' + day(row.updated_at))), refused: refused.map(row => row.title ?? 'Warranty claim') };
+    unproven: [...closed(cases), ...closed(claims)].filter(row => unproven.has(row.id) && ![...closed(cases), ...closed(claims), ...(visits ?? []).filter(visit => visit.status === 'COMPLETED')].some(item => !unproven.has(item.id) && item.updated_at > row.updated_at && (item.asset_id ? item.asset_id === row.asset_id : item.site_id === row.site_id))).map(row => row.title ?? 'The case'),
+    finished: repairs.flatMap(([name, list]) => (list ?? []).filter(row => ['RESOLVED', 'CLOSED', 'COMPLETED'].includes(row.status) && !unproven.has(row.id)).map(row => name + ': ' + jobText(row) + ' ' + day(row.updated_at))), refused: refused.map(row => row.title ?? 'Warranty claim') };
   const name = (row: Job, other: string) => '“' + (row.title?.trim() || other) + '”';
   const fitting: Fitting = { any: Boolean(installs?.length || runs?.length), left: [...open(installs).map(row => name(row, 'The installation') + ' is still ' + plain(row.status) + '.'),
     ...(installs ?? []).filter(row => row.status === 'INSTALLED' && runs && !runs.some(run => run.installation_order_id === row.id || run.site_id === row.site_id)).map(row => name(row, 'The installation') + ' is fitted, but its safety checks have not been started.'),
     ...unsigned.map(row => name(row, 'The safety check') + ' ' + checks[row.status])], signedOff: (runs ?? []).filter(row => row.status === 'ACCEPTED').map(row => name(row, 'The safety check') + ' signed off on ' + day(row.updated_at)) };
   const units: Cover[] | null = cover ? assets.filter(row => !row.replaced).map(row => ({ unit: unit(row.id), until: until(row.id) ? until(row.id) === '9999' ? 'with no end date saved' : 'until ' + long(until(row.id)!) : null, ended: lapsed(row.id) ? long(lapsed(row.id)!) : null })) : null;
-  return { customer: customer.name, stands, next, repair, fitting, cover: units, underWay: Boolean(repair.open.length || open(installs).length || open(runs).length || others.some(([key,,, list]) => key !== 'CONTRACT_MANAGEMENT' && open(list).length) || terms?.some(row => row.due_at < now.toISOString()) || goods?.length || money?.owed.length), notChecked };
+  return { customer: customer.name, stands, next, repair, fitting, cover: units, underWay: Boolean(repair.open.length || open(installs).length || open(runs).length || open(work).length || others.some(([key,,, list]) => key !== 'CONTRACT_MANAGEMENT' && open(list).length) || terms?.some(row => row.due_at < now.toISOString()) || goods?.length || money?.owed.length), notChecked };
 }
 
 /** The work areas that are on and the tools that are connected, as they are now. */
@@ -356,6 +382,7 @@ function doneReply(story: CustomerStory, asked: 'REPAIR' | 'ALL' | 'INSTALL', cu
   if (missing) return reply('I can’t say yet.', missing, steps);
   if (asked === 'ALL' && (story.next.length || story.underWay)) return reply('Not everything. ' + story.customer + ' still has work or money outstanding.', steps, 'Where things stand\n' + story.stands.map(row => '- ' + row.area + ': ' + row.text).join('\n'));
   if (asked === 'ALL') return reply(story.stands.length ? 'Nothing is outstanding on their records.' : 'Only their name is saved so far.', story.stands.length ? 'Where things stand\n' + story.stands.map(row => '- ' + row.area + ': ' + row.text).join('\n') : '');
+  if (story.repair.unproven.length) return reply('I can’t say it is fixed.', 'Closed, but the last visit did not finish and no repair is recorded since\n' + story.repair.unproven.slice(0, 4).map(row => '- ' + row).join('\n'), steps);
   if (story.repair.refused.length) return reply('No repair is recorded.', 'The warranty claim was refused: ' + story.repair.refused.join(', ') + '. Nobody has recorded fixing it since.', steps);
   if (!story.repair.finished.length) return reply('I have no fault or repair recorded for ' + story.customer + '.', steps);
   return reply('The records say it is finished.', 'Recorded as finished\n' + story.repair.finished.slice(0, 4).map(row => '- ' + row).join('\n'), 'This is what people recorded. I have not seen a reading from the equipment itself, so confirm with the customer if you are unsure.', steps);

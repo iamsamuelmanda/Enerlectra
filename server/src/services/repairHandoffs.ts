@@ -114,10 +114,15 @@ export async function visitPartsStillInStock(db: SupabaseClient, organizationId:
 
 export type FinishedRepair = { source: 'CUSTOMER_SUPPORT' | 'WARRANTY'; recordId: string; outcome: string | null; visitId: string | null };
 
+type LinkedAlert = { id: string; caseId?: unknown; warrantyClaimId?: unknown };
 /** The faults whose linked case or claim is finished, so all that is left is to say what fixed them. */
-export async function finishedRepairs(db: SupabaseClient, organizationId: string,
-  alerts: ReadonlyArray<{ id: string; caseId?: unknown; warrantyClaimId?: unknown }>): Promise<Map<string, FinishedRepair>> {
-  const found = new Map<string, FinishedRepair>();
+export async function finishedRepairs(db: SupabaseClient, organizationId: string, alerts: ReadonlyArray<LinkedAlert>): Promise<Map<string, FinishedRepair>> {
+  return (await linkedRepairs(db, organizationId, alerts)).finished;
+}
+
+/** A case closed after a visit that failed is not a repair. Those faults are kept apart, so nobody is told they are fixed. */
+export async function linkedRepairs(db: SupabaseClient, organizationId: string, alerts: ReadonlyArray<LinkedAlert>): Promise<{ finished: Map<string, FinishedRepair>; visitFailed: Set<string> }> {
+  const found = new Map<string, FinishedRepair>(), visitFailed = new Set<string>();
   const sources = [['CUSTOMER_SUPPORT', 'customer_support_cases', 'caseId'], ['WARRANTY', 'warranty_claims', 'warrantyClaimId']] as const;
   for (const [source, table, key] of sources) {
     const linked = alerts.filter(alert => typeof alert[key] === 'string' && !found.has(alert.id));
@@ -128,9 +133,11 @@ export async function finishedRepairs(db: SupabaseClient, organizationId: string
     for (const alert of linked) {
       const record = records.find(row => row.id === alert[key]);
       if (!record) continue;
+      if (record.latestServiceVisit?.status === 'FAILED') { visitFailed.add(alert.id); continue; }
+      visitFailed.delete(alert.id);
       const visit = record.latestServiceVisit?.status === 'COMPLETED' ? record.latestServiceVisit : null;
       found.set(alert.id, { source, recordId: record.id, outcome: visit?.outcome?.trim() || record.outcome?.trim() || null, visitId: visit?.visitId ?? null });
     }
   }
-  return found;
+  return { finished: found, visitFailed };
 }

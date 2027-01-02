@@ -118,6 +118,29 @@ async function missedVisits(db: SupabaseClient, organizationId: string, now = ne
     nextStep: 'The visit time has passed and nobody has recorded arriving. Call the technician or move the visit.', updatedAt: row.updated_at, dueAt: row.scheduled_end, href: base + '?recordId=' + encodeURIComponent(row.id) + '&manageVisit=1' })) };
 }
 
+/** A job with no case of its own, whose visit failed. It was handed to the technician, so whoever sends people out is told. */
+async function failedWorkVisits(db: SupabaseClient, organizationId: string, now: Date): Promise<ResponsibilityGroup> {
+  const group: ResponsibilityGroup = { key: 'WORK', label: 'Jobs', href: '/workspace', items: [] };
+  const failed = await db.from('field_service_orders').select('id').eq('organization_id', organizationId).eq('status', 'FAILED')
+    .gte('updated_at', new Date(now.getTime() - 30 * 86_400_000).toISOString()).order('updated_at', { ascending: false }).order('id').limit(50);
+  if (failed.error) throw failed.error;
+  if (!failed.data?.length) return group;
+  const links = await db.from('work_item_field_visits').select('work_item_id').eq('organization_id', organizationId).in('field_service_order_id', failed.data.map(row => row.id));
+  if (links.error) throw links.error;
+  const ids = [...new Set((links.data ?? []).map(row => row.work_item_id as string))];
+  if (!ids.length) return group;
+  const [jobs, all] = await Promise.all([
+    db.from('work_items').select('id,title,updated_at,due_at').eq('organization_id', organizationId).in('id', ids).in('status', ['OPEN', 'ASSIGNED', 'IN_PROGRESS']).order('updated_at', { ascending: false }).order('id'),
+    db.from('work_item_field_visits').select('work_item_id,field_service_order_id').eq('organization_id', organizationId).in('work_item_id', ids)]);
+  if (jobs.error || all.error) throw jobs.error ?? all.error;
+  const visits = all.data?.length ? await db.from('field_service_orders').select('id').eq('organization_id', organizationId).in('id', all.data.map(row => row.field_service_order_id)).not('status', 'in', '(FAILED,CANCELLED)') : { data: [], error: null };
+  if (visits.error) throw visits.error;
+  const live = new Set((visits.data ?? []).map(row => row.id)), covered = new Set((all.data ?? []).filter(link => live.has(link.field_service_order_id)).map(link => link.work_item_id));
+  group.items = (jobs.data ?? []).filter(row => !covered.has(row.id)).slice(0, LIMIT + 1).map(row => ({ id: row.id, ref: 'FAILED_VISIT', shared: true, rank: 0 as const, capability: 'WORK', capabilityLabel: 'Job', title: row.title?.trim() || 'Job',
+    nextStep: 'The site visit did not finish. Book another visit.', updatedAt: row.updated_at, dueAt: row.due_at ?? null, href: '/workspace/work/' + encodeURIComponent(row.id) }));
+  return group;
+}
+
 export async function listNativeResponsibilities(db: SupabaseClient, context: CurrentContext, now = new Date()) {
   const groups: ResponsibilityGroup[] = await Promise.all(SOURCES.filter(source => {
     const { read, write } = NATIVE_RECORD_DOMAINS[source.key];
@@ -148,7 +171,7 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
   if (context.permissions.includes('work.assign')) groups.push(...await Promise.all((['CUSTOMER_SUPPORT', 'WARRANTY', 'FIELD_SERVICE'] as const).filter(key =>
     context.operatingContext.capabilities.includes(key) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].read) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].write))
     .map(key => unassignedWork(db, context.organizationId, key))), ...(context.operatingContext.capabilities.includes('FIELD_SERVICE')
-    && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.read) && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.write) ? [await missedVisits(db, context.organizationId, now)] : []));
+    && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.read) && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.write) ? [await missedVisits(db, context.organizationId, now), ...(context.permissions.includes('work.read') ? [await failedWorkVisits(db, context.organizationId, now)] : [])] : []));
   // A customer answered a quote from their own phone. Everyone who can write quotes sees it until
   // the invoice is raised or the quote is closed; without this nobody would know they had replied.
   if (context.operatingContext.capabilities.includes('SALES') && context.permissions.includes('sales.read') && context.permissions.includes('sales.write')) {
@@ -186,6 +209,8 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
         updatedAt: row.updated_at, dueAt: row.due_at ?? null, href: '/workspace/work/' + encodeURIComponent(row.id),
       })) });
   }
+  const unfinished = new Set(groups.flatMap(group => group.items.filter(item => item.ref === 'FAILED_VISIT').map(item => item.id)));
+  for (const group of groups) if (group.key === 'WORK') group.items = group.items.filter(item => item.ref === 'FAILED_VISIT' || !unfinished.has(item.id));
   // Overdue work and customer replies first, then what is due soonest, then the rest by latest change.
   const rank = (item: ResponsibilityItem) => item.rank !== undefined ? item.rank : item.capability === 'SALES' ? 0 : item.dueAt ? (Date.parse(item.dueAt) < now.getTime() ? 0 : 1) : 2;
   // The first entry for a record wins: a customer's reply says more than the quote's expiry date.

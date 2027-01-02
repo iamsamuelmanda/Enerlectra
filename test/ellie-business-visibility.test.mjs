@@ -5,8 +5,8 @@ import { whoseItems, listTeamResponsibilities } from '../server/src/services/com
 import { businessAnswer, businessQuestion } from '../server/src/services/ellieBusinessAnswers.ts';
 import { withoutDetails } from '../client/src/lib/analytics-address.ts';
 import { formReply, formRequest } from '../server/src/services/ellieFormRequests.ts';
-import { finishedRepairs, visitPartsStillInStock } from '../server/src/services/repairHandoffs.ts';
-import { monitoringAlertNextStep, MONITORING_REPAIRED_NEXT_STEP } from '../server/src/services/monitoringAlertGuidance.ts';
+import { finishedRepairs, linkedRepairs, visitPartsStillInStock } from '../server/src/services/repairHandoffs.ts';
+import { monitoringAlertNextStep, MONITORING_REPAIRED_NEXT_STEP, MONITORING_VISIT_FAILED_NEXT_STEP } from '../server/src/services/monitoringAlertGuidance.ts';
 
 const NOW = new Date('2026-12-30T09:00:00Z'), org = crypto.randomUUID();
 // The privacy checks below look for the amounts 8500 and 9000 anywhere in Home, so a random id must not contain them by chance.
@@ -170,6 +170,11 @@ test('a finished case tells the fault it is time to close, but never closes it',
   kase.status = 'RESOLVED';
   assert.deepEqual((await finishedRepairs(database({ customer_support_cases: [kase] }), org, [alert])).get(alert.id), { source: 'CUSTOMER_SUPPORT', recordId: kase.id, outcome: 'Swapped the inverter.', visitId: 'v1' });
   assert.equal((await finishedRepairs(database({ customer_support_cases: [{ ...kase, organization_id: id() }] }), org, [alert])).size, 0);
+  // Closed after a visit that failed: nobody has repaired anything, so nobody is told so.
+  const failed = { ...kase, status: 'RESOLVED', latestServiceVisit: { status: 'FAILED', visitId: 'v1', outcome: 'Gate locked.' } };
+  const unproven = await linkedRepairs(database({ customer_support_cases: [failed] }), org, [alert]);
+  assert.equal(unproven.finished.size, 0); assert.ok(unproven.visitFailed.has(alert.id));
+  assert.equal(monitoringAlertNextStep('OPEN', null, ['work.execute', 'work.assign'], 'me', false, true, true), MONITORING_VISIT_FAILED_NEXT_STEP);
   assert.equal(monitoringAlertNextStep('OPEN', null, ['work.execute', 'work.assign'], 'me', true), MONITORING_REPAIRED_NEXT_STEP);
   assert.match(monitoringAlertNextStep('OPEN', 'someone', ['work.execute'], 'me', true), /Ask an authorised team member/);
   assert.equal(monitoringAlertNextStep('RESOLVED', null, ['work.execute', 'work.assign'], 'me', true), null);
