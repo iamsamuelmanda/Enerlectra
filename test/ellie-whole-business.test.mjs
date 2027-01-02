@@ -49,7 +49,7 @@ const story = (b, who = person(), broken) => customerStory(database(b.tables, br
 test('asking about a customer, their papers or the workspace is understood however it is put', () => {
   for (const question of ['What is happening with Mary Phiri?', 'Ellie, what’s going on with Mary Phiri?', 'Tell me about Mary Phiri', 'Where are we with Mary Phiri?', 'Give me an update on Mary Phiri', 'What do we know about customer Mary Phiri?'])
     assert.deepEqual(wholeRequest(question), { job: 'STORY', about: 'Mary Phiri' }, question);
-  for (const question of ['What work areas and tools do we have on?', 'Which tools are connected?', 'What tools do we have?', 'Show me our work areas']) assert.deepEqual(wholeRequest(question), { job: 'SET_UP' }, question);
+  for (const question of ['What work areas and tools do we have on?', 'Which tools are connected?', 'Which tools are connected and working?', 'How many tools are connected?', 'What tools can you see?', 'What tools do we have?', 'Show me our work areas']) assert.deepEqual(wholeRequest(question), { job: 'SET_UP' }, question);
   for (const question of ['What needs my attention today?', 'Who owes us money?', 'Remind Mary to pay', 'Does Mary Phiri owe us anything?', 'What is happening with it?', 'What tools do I need for a roof?']) assert.equal(wholeRequest(question), null, question);
   assert.equal(moneyRequest('What is happening with Mary Phiri?'), null); assert.equal(formRequest('What is happening with Mary Phiri?'), null); assert.equal(businessQuestion('What is happening with Mary Phiri?'), null);
 });
