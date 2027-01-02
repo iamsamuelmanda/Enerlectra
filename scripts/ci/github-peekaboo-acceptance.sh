@@ -205,6 +205,10 @@ if [[ "${SUPABASE_TEST_MODE:-hosted}" == isolated ]]; then
   env "${party_test_env[@]}" REQUIRE_LIVE_INTEGRATION=true \
     node --import tsx --test-reporter=tap --test test/ellie-closes-the-loop.live.test.mjs | tee /tmp/ellie-loop.tap
   node scripts/ci/assert-complete-tap.mjs /tmp/ellie-loop.tap
+  # An approved visit: asked for, approved by a colleague, sent, and followed until the job and its alert are closed.
+  env "${party_test_env[@]}" REQUIRE_LIVE_INTEGRATION=true \
+    node --import tsx --test-reporter=tap --test test/ellie-books-a-visit.live.test.mjs | tee /tmp/ellie-visit.tap
+  node scripts/ci/assert-complete-tap.mjs /tmp/ellie-visit.tap
   # A solar installer, a distributor and a business using all six models, from the first enquiry to the warranty swap.
   env "${party_test_env[@]}" REQUIRE_LIVE_INTEGRATION=true \
     node --import tsx --test-reporter=tap --test test/business-journeys.live.test.mjs | tee /tmp/business-journeys.tap

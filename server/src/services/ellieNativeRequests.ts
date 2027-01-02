@@ -114,12 +114,12 @@ export async function startEllieNativeRequest(db:SupabaseClient,tenant:TenantCon
  if(!prior.data&&action.status!=='PROPOSED')throw new EllieNativeRequestError('ELLIE_REQUEST_REQUIRES_PROPOSAL',409);
  const created=await createAgentRunWithPlan(db,{
   organizationId:tenant.organizationId,requestedByActorId:tenant.actorId,agentKey:'ellie',
-  objective:definition.actionType==='CREATE_CUSTOMER'?'Create the reviewed customer record':'Save the reviewed draft purchase order',idempotencyKey:requestKey,correlationId:tenant.correlationId,
+  objective:definition.runObjective!,idempotencyKey:requestKey,correlationId:tenant.correlationId,
   input:{source:'NATIVE_CAPABILITY_REQUEST',actionId,capabilityKey:definition.capabilityKey,
    operationKey:definition.operationKey,conversationId:conversationId??null},maxAttempts:8,
   steps:[
    {stepKey:'approval',sequenceNumber:0,stepType:'REQUEST_APPROVAL',input:{actionId,
-    consequenceClass:definition.consequenceClass,reason:definition.actionType==='CREATE_CUSTOMER'?'Create this customer with the reviewed details.':'Save this draft order with the reviewed details.'},maxAttempts:3},
+    consequenceClass:definition.consequenceClass,reason:definition.runReason!},maxAttempts:3},
    {stepKey:'execute',sequenceNumber:1,stepType:'EXECUTE_ACTION',input:{actionId},maxAttempts:3},
   ],
  });

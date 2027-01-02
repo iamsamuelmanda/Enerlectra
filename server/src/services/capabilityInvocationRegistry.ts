@@ -19,6 +19,8 @@ export type CapabilityInvocationDefinition = {
   inputSchema?: Record<string, unknown>;
   verificationRequirements?: readonly string[];
   approvalTitle?: string;
+  runObjective?: string;
+  runReason?: string;
   approvalReadPermissions?: readonly string[];
   approvalTargetRequired?: boolean;
 };
@@ -30,6 +32,8 @@ const DEFINITIONS: readonly CapabilityInvocationDefinition[] = Object.freeze([
     version: 1,
     actionType: 'CREATE_CUSTOMER',
     approvalTitle: 'Create customer',
+    runObjective: 'Create the reviewed customer record',
+    runReason: 'Create this customer with the reviewed details.',
     approvalReadPermissions: Object.freeze(['customer.read']),
     approvalTargetRequired: true,
     consequenceClass: 'OPERATIONAL',
@@ -57,6 +61,8 @@ const DEFINITIONS: readonly CapabilityInvocationDefinition[] = Object.freeze([
     version: 1,
     actionType: 'CREATE_PURCHASE_ORDER_DRAFT',
     approvalTitle: 'Draft purchase order',
+    runObjective: 'Save the reviewed draft purchase order',
+    runReason: 'Save this draft order with the reviewed details.',
     approvalReadPermissions: Object.freeze(['purchasing.read']),
     approvalTargetRequired: true,
     consequenceClass: 'OPERATIONAL',
@@ -68,6 +74,28 @@ const DEFINITIONS: readonly CapabilityInvocationDefinition[] = Object.freeze([
     actionScope: 'ORGANIZATION',
     adapterKey: 'CREATE_PURCHASE_ORDER_DRAFT',
     targetKeys: Object.freeze(['supplierId', 'supplierName', 'productId', 'productName', 'quantity', 'unitCost', 'currency']),
+    verificationRequirements: Object.freeze(['canonical successful execution receipt', 'independent current verifier', 'fresh outcome observation tied to the action']),
+  }),
+  // Prepared from the records by the server, like the order above. Booking and sending are one decision.
+  Object.freeze({
+    capabilityKey: 'enerlectra.field_service',
+    operationKey: 'book_site_visit',
+    version: 1,
+    actionType: 'BOOK_SITE_VISIT',
+    approvalTitle: 'Book and send a visit',
+    runObjective: 'Book and send the reviewed site visit',
+    runReason: 'Book this visit and send it to the technician with the reviewed details.',
+    approvalReadPermissions: Object.freeze(['site.read', 'customer.read']),
+    approvalTargetRequired: true,
+    consequenceClass: 'OPERATIONAL',
+    requiredPermission: 'work.assign',
+    additionalPermissions: Object.freeze(['work.execute', 'site.read', 'customer.read']),
+    nativeCapabilityKey: 'FIELD_SERVICE',
+    organizationScopeKey: 'FIELD_SERVICE',
+    executionBoundary: 'ACTION_LEDGER',
+    actionScope: 'ORGANIZATION',
+    adapterKey: 'BOOK_SITE_VISIT',
+    targetKeys: Object.freeze(['source', 'sourceId', 'sourceTitle', 'customerName', 'siteId', 'siteName', 'technicianId', 'technicianName', 'scheduledStart', 'scheduledEnd']),
     verificationRequirements: Object.freeze(['canonical successful execution receipt', 'independent current verifier', 'fresh outcome observation tied to the action']),
   }),
   Object.freeze({
@@ -152,6 +180,16 @@ export function validateCapabilityInvocationTarget(
         !places(quantity, 3) || Number(quantity) <= 0 || Number(quantity) > 1000000 || !places(unitCost, 2) || Number(unitCost) < 0 ||
         typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) throw new CapabilityInvocationError('CAPABILITY_TARGET_INVALID');
     return { supplierId, supplierName, productId, productName, quantity, unitCost, currency };
+  }
+  if (definition.adapterKey === 'BOOK_SITE_VISIT') {
+    const { source, sourceId, sourceTitle, customerName, siteId, siteName, technicianId, technicianName, scheduledStart, scheduledEnd } = target;
+    const id = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+    const name = (value: unknown) => typeof value === 'string' && value.trim().length > 0 && value.length <= 320;
+    const at = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value ? Date.parse(value) : NaN;
+    const minutes = (at(scheduledEnd) - at(scheduledStart)) / 60_000;
+    if (!['CUSTOMER_SUPPORT', 'WARRANTY', 'WORK'].includes(String(source)) || ![sourceId, siteId, technicianId].every(id) || ![sourceTitle, siteName, technicianName].every(name) ||
+        customerName !== null && !name(customerName) || !(minutes > 0 && minutes <= 1440)) throw new CapabilityInvocationError('CAPABILITY_TARGET_INVALID');
+    return { source, sourceId, sourceTitle, customerName, siteId, siteName, technicianId, technicianName, scheduledStart, scheduledEnd };
   }
   if (target.workType !== undefined &&
       !['INVESTIGATE', 'CONTACT_CUSTOMER', 'VISIT_SITE', 'RECONCILE_PAYMENT', 'ESCALATE_EXTERNAL'].includes(String(target.workType))) {

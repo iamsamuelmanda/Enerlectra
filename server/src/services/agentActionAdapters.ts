@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getCapabilityInvocationForAction } from './capabilityInvocationRegistry.js';
+import { sendPhoneAlerts } from './visitAlerts.js';
 import type {
   AgentActionAdapter,
   AgentActionAdapterRegistry,
@@ -152,6 +153,37 @@ export function createEllieActionAdapters(serviceDb: SupabaseClient): AgentActio
       evidence: { purchaseOrderId: result.purchase_order_id, actionId: context.actionId, verificationRequired: true },
     };
   };
+  const bookSiteVisit: AgentActionAdapter = async (context) => {
+    try { await context.assertActive(); } catch { return { status: 'FAILED', errorCode: 'ELLIE_ACTION_LEASE_NOT_ACTIVE' }; }
+    if (context.signal.aborted) return { status: 'FAILED', errorCode: 'ELLIE_ACTION_CANCELLED_BEFORE_EXECUTION' };
+    const invocation = getCapabilityInvocationForAction(context.actionType);
+    if (!invocation || invocation.adapterKey !== 'BOOK_SITE_VISIT' || invocation.consequenceClass !== context.consequenceClass) {
+      return { status: 'FAILED', errorCode: 'ELLIE_ACTION_TYPE_NOT_SUPPORTED' };
+    }
+    const { data, error } = await serviceDb.rpc('execute_ellie_book_site_visit', {
+      p_organization_id: context.organizationId, p_action_id: context.actionId, p_agent_run_id: context.runId,
+      p_agent_step_id: context.stepId, p_run_lease_token: context.runLeaseToken,
+      p_step_lease_token: context.stepLeaseToken, p_execution_idempotency_key: context.executionIdempotencyKey,
+    });
+    // The database raised this itself and undid everything, so no visit was booked and nobody was told.
+    // NATIVE_VISIT_ALREADY_SAVED is not one of these: it means an earlier attempt did book it.
+    const refused = error && (error.code === '42501' || error.code === 'P0001') ? /^(?:NATIVE_VISIT|SERVICE_VISIT|WORK_VISIT|NATIVE_CUSTOMER|ELLIE)_[A-Z_]+/.exec(error.message)?.[0] : undefined;
+    if (refused && refused !== 'NATIVE_VISIT_ALREADY_SAVED') {
+      return { status: 'FAILED', errorCode: refused.slice(0, 100), errorSummary: 'The approved visit could no longer be booked as it was reviewed.' };
+    }
+    const result = data as Record<string, unknown> | null;
+    if (error || !result || typeof result !== 'object' || result.status !== 'CREATED' || typeof result.visit_id !== 'string' ||
+        result.action_id !== context.actionId || result.verification_required !== true) {
+      return { status: 'EXECUTION_UNKNOWN', errorCode: 'ELLIE_SITE_VISIT_OUTCOME_UNKNOWN' };
+    }
+    // The alert is already in the technician's Enerlectra. This only rings a phone, and never undoes the booking.
+    await sendPhoneAlerts(serviceDb, context.organizationId).catch(() => 0);
+    return {
+      status: 'SUCCEEDED', resultCode: 'SITE_VISIT_SENT', resultSummary: 'Site visit booked and sent through the approved native operation.',
+      externalSystem: 'enerlectra', externalReference: result.visit_id,
+      evidence: { visitId: result.visit_id, actionId: context.actionId, verificationRequired: true },
+    };
+  };
   const attachSupportEvidence: AgentActionAdapter = async (context) => {
     if (process.env.PLATFORM_ELLIE_NATIVE_OPERATION_PLANNING_ENABLED !== 'true' ||
         context.actionType !== 'ATTACH_SUPPORT_EVIDENCE' || context.consequenceClass !== 'OPERATIONAL') {
@@ -175,5 +207,5 @@ export function createEllieActionAdapters(serviceDb: SupabaseClient): AgentActio
       evidence: { supportCaseId: data.caseId, evidenceLinkId: data.evidenceLinkId, duplicate:data.duplicate, verificationRequired:true },
     };
   };
-  return { CREATE_FOLLOW_UP_WORK_ITEM: createFollowUp, CREATE_CUSTOMER: createCustomer, CREATE_PURCHASE_ORDER_DRAFT: draftPurchaseOrder, ATTACH_SUPPORT_EVIDENCE: attachSupportEvidence };
+  return { CREATE_FOLLOW_UP_WORK_ITEM: createFollowUp, CREATE_CUSTOMER: createCustomer, CREATE_PURCHASE_ORDER_DRAFT: draftPurchaseOrder, BOOK_SITE_VISIT: bookSiteVisit, ATTACH_SUPPORT_EVIDENCE: attachSupportEvidence };
 }

@@ -6,7 +6,8 @@ import { OrganizationReadError, readOrganizationData } from '../platform/intelli
 import { countActiveWork, isActiveWorkStatus } from '../platform/intelligence/work-attention.js';
 import { attachConversationSources, citeMentionedMonitoringAlerts, workspaceRecordSource } from '../platform/intelligence/conversation-sources.js';
 import { conversationRecordLookup, recordLookupReference, recordLookupReply, scopeRecordLookup } from '../platform/intelligence/conversation-record-lookup.js';
-import { formReply, formRequest, type FormReply } from '../services/ellieFormRequests.js';
+import { formReply, formRequest } from '../services/ellieFormRequests.js';
+import { visitAnswer, visitReply, visitRequest, type VisitAsk, type VisitReply } from '../services/ellieVisitBooking.js';
 import { moneyReply, moneyRequest } from '../services/ellieMoneyAnswers.js';
 import { loadWholeBusiness, wholeReply, wholeRequest } from '../services/ellieWholeBusiness.js';
 import { businessAnswer, businessQuestion } from '../services/ellieBusinessAnswers.js';
@@ -1191,6 +1192,7 @@ export function createEllieRouter(
       if (!message && !retryMessageId) return res.status(400).json({ error: 'message is required', code: 'MESSAGE_REQUIRED' });
       pendingConversationId = conversationId;
       let conversationHistory: Array<{ role: string; content: string }> = [];
+      let visitAsked: VisitAsk | null = null;
       if (conversationId) {
         const { data: conversation, error: conversationError } = await db.from('ellie_conversations')
           .select('id').eq('id', conversationId).eq('organization_id', tenant.organizationId)
@@ -1201,6 +1203,9 @@ export function createEllieRouter(
           .select('id,role,content,metadata').eq('organization_id', tenant.organizationId)
           .eq('conversation_id', conversationId).order('created_at', { ascending: false }).limit(40);
         if (historyError) throw historyError;
+        // Only her very last message can be the question this one answers.
+        const lastTurn = (priorMessages ?? []).find((item: any) => item.id !== retryMessageId);
+        visitAsked = lastTurn?.role === 'ASSISTANT' && lastTurn.metadata?.visitAsk ? lastTurn.metadata.visitAsk : null;
 
         // Fetch the newest turns first, then restore chronological order. Apply a
         // character budget from newest to oldest so long-running conversations
@@ -1287,24 +1292,32 @@ export function createEllieRouter(
       const money = moneyRequest(message), whole = money ? null : wholeRequest(message);
       const answered = money ? await moneyReply(db, tenant, money) : whole ? await wholeReply(db, tenant, whole) : null;
       const wantedForm = answered ? null : formRequest(message);
-      if (answered || wantedForm) {
-        const { inference, openTools, restock }: FormReply = answered ?? await formReply(db, tenant, wantedForm!);
+      // A visit is booked against a job that is already open. What she still needs to know is asked for, never guessed.
+      const wantedVisit = answered || wantedForm ? null : visitRequest(message)
+        ?? (visitAsked && !businessQuestion(message) && !isAttentionQuestion(message) ? visitAnswer(message, visitAsked) : null);
+      const canAsk = Boolean(conversationId && pendingUserMessageId);
+      const bookVisit = wantedVisit && canAsk ? canProposeOperation(tenant, 'BOOK_SITE_VISIT') : null;
+      const visited = wantedVisit ? await visitReply(db, tenant, wantedVisit, Boolean(bookVisit)) : null;
+      if (answered || wantedForm || visited) {
+        const { inference, openTools, restock, visit, visitAsk }: VisitReply = answered ?? visited ?? await formReply(db, tenant, wantedForm!);
         // Where the business allows it, the same order can go to a colleague for approval and Ellie saves the draft.
-        const definition = restock && conversationId && pendingUserMessageId ? canProposeOperation(tenant, 'CREATE_PURCHASE_ORDER_DRAFT') : null;
+        const definition = visit ? bookVisit : restock && canAsk ? canProposeOperation(tenant, 'CREATE_PURCHASE_ORDER_DRAFT') : null;
         let actionProposals: EllieConversationActionProposal[] = [];
         if (definition) {
           try {
             const writer = createConversationActionProposalWriter(() => createRequestScopedSupabaseClient(bearer(req)),
               { organizationId: tenant.organizationId, actorId: tenant.actorId, conversationId: conversationId!, messageId: pendingUserMessageId! });
-            await writer.writeProposal(definition, restock!, tenant);
+            await writer.writeProposal(definition, visit ?? restock!, tenant);
             actionProposals = writer.getProposals();
-          } catch (error) { console.error('ELLIE_ORDER_PROPOSAL_FAILED', error instanceof Error ? error.message : 'unknown'); }
+          } catch (error) { console.error('ELLIE_PROPOSAL_FAILED', error instanceof Error ? error.message : 'unknown'); }
+          // Without a saved request there is nothing for a colleague to approve, so she must not say there is.
+          if (visit && !actionProposals.length) { inference.summary = 'I couldn’t save that visit request.'; inference.rationale = 'Nothing was booked. Ask me again in a moment, or open the job and book it there.'; }
         }
         if (conversationId) {
           const { error: saveError } = await db.from('ellie_conversation_messages').insert({
             organization_id: tenant.organizationId, conversation_id: conversationId, actor_id: null, role: 'ASSISTANT',
             content: [inference.summary, inference.rationale].filter(Boolean).join('\n\n'),
-            metadata: { evidenceUsed: inference.evidenceUsed, attentionList: true, openTools },
+            metadata: { evidenceUsed: inference.evidenceUsed, attentionList: true, openTools, ...(visitAsk ? { visitAsk } : {}) },
           });
           if (saveError) throw saveError;
           if (pendingUserMessageId) {

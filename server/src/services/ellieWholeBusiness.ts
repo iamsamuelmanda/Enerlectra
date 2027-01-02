@@ -18,6 +18,9 @@ import { businessQuestion } from './ellieBusinessAnswers.js';
  * areas and tools. Both are read from the records; an area that could not be read is named, never passed over in silence.
  */
 type Caller = Parameters<typeof listNativeResponsibilities>[1];
+/** A problem with nobody going to it. She offers to book the visit, and the next message can simply be the day, time and name. */
+const unvisited = (next: ReadonlyArray<{ text: string }>, tenant: Caller) => tenant.operatingContext.capabilities.includes('FIELD_SERVICE') && ['work.execute', 'work.assign', 'site.read', 'customer.read'].every(permission => tenant.permissions.includes(permission))
+  && next.some(row => /has no visit booked|Book another\./.test(row.text));
 export type WholeRequest = { job: 'SET_UP' } | { job: 'STORY'; about: string } | { job: 'DONE'; about: string; asked: 'REPAIR' | 'ALL' | 'INSTALL' } | { job: 'COVER'; about: string } | { job: 'APPROVE' } | { job: 'AREA'; area: string };
 
 export function wholeRequest(message: string): WholeRequest | null {
@@ -287,7 +290,9 @@ export async function wholeReply(db: SupabaseClient, tenant: Caller, request: Wh
     return { inference: say(story.customer + ': ' + (story.next.length ? story.next.length + (story.next.length === 1 ? ' thing needs' : ' things need') + ' doing.' : story.notChecked.length ? 'nothing is waiting in the areas I could check.' : story.underWay ? 'work is open, with nothing late on their records.' : story.stands.length ? 'nothing is waiting.' : 'only their name is saved so far.'), [
       story.next.length ? 'What to do next\n' + listed(story.next) : '',
       story.stands.length ? 'Where things stand\n' + story.stands.map(row => '- ' + row.area + ': ' + row.text).join('\n') : '',
-      story.notChecked.length ? 'I couldn’t check ' + story.notChecked.join(', ') + ' just now, so there may be more.' : ''].filter(Boolean).join('\n\n')),
+      story.notChecked.length ? 'I couldn’t check ' + story.notChecked.join(', ') + ' just now, so there may be more.' : '',
+      unvisited(story.next, tenant) ? 'I can get that visit booked. Tell me the day, the time and who should go.' : ''].filter(Boolean).join('\n\n')),
+      ...(unvisited(story.next, tenant) ? { visitAsk: { about: story.customer } } : {}),
       openTools: [...story.next.slice(0, 3).map(({ label, to }) => ({ label, to })), { label: 'Open the customer', to: '/workspace/customers/' + customer.id }] };
   } catch { return only('I couldn’t check the records just now.', 'Nothing has changed. Ask me again in a moment.'); }
 }
@@ -330,7 +335,7 @@ function coverReply(story: CustomerStory, customerId: string): FormReply {
 }
 
 /** A customer by name, or through their invoice, quote, site or a serial number. */
-async function subject(db: SupabaseClient, tenant: Caller, about: string): Promise<{ id: string; name: string } | { many: Person[] } | null> {
+export async function subject(db: SupabaseClient, tenant: Caller, about: string): Promise<{ id: string; name: string } | { many: Person[] } | null> {
   const org = tenant.organizationId, may = (permission: string) => tenant.permissions.includes(permission);
   if (!may('customer.read')) return null;
   const owner = async (id: string | null | undefined) => id ? (await rows<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', org).eq('id', id).limit(1)))[0] ?? null : null;
