@@ -1,3 +1,4 @@
+import { ellieLinks } from '@/lib/ellie-links';
 import EllieMarketReview from '@/components/EllieMarketReview';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, ChevronDown, ListChecks, Mic, Plus, Send, Volume2 } from 'lucide-react';
@@ -40,7 +41,7 @@ function nativeActionIds(item: EllieMessage): string[] {
 /** The tools Ellie read for this answer, so the person can carry on in them. */
 function toolsToOpen(item: EllieMessage): Array<{ label: string; to: string }> {
   if (item.role !== 'ASSISTANT' || !Array.isArray(item.metadata?.openTools)) return [];
-  return item.metadata.openTools.filter((tool): tool is { label: string; to: string } => typeof tool?.label === 'string' && typeof tool?.to === 'string' && /^\/workspace\/(tools\/[a-z.]+|messages|capabilities\/(STOCK|SALES|COLLECTIONS|CUSTOMER_MANAGEMENT)\?[A-Za-z0-9=&%+._~!*'()-]{1,900})$/.test(tool.to)).slice(0, 3);
+  return ellieLinks(item.metadata.openTools);
 }
 export default function EllieConversationPage({ canSend, organizationId, canApprove, canReadSituations, canReadMessageLinks }: {
   canSend: boolean; organizationId: string; canApprove: boolean; canReadSituations: boolean; canReadMessageLinks?: boolean;

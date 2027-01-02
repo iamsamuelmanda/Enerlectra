@@ -203,7 +203,8 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     }).slice(0, PER_KIND);
   }
 
-  // A customer we already know has written and heard nothing for a day. Their last message may be a fault nobody has logged.
+  // A customer we already know has written and heard nothing: for a day by text, or for four hours on WhatsApp, which
+  // closes the reply after 24. Their last message may be a fault nobody has logged.
   async function customersWaiting() {
     const contacts = await rowsOf<{ id: string; channel: string; customer_id: string }>(db.from('communication_contacts').select('id,channel,customer_id')
       .eq('organization_id', org).not('customer_id', 'is', null).in('channel', Object.keys(channels)).gte('updated_at', new Date(now.getTime() - 14 * DAY).toISOString()).order('updated_at', { ascending: false }).order('id').limit(20));
@@ -213,8 +214,8 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
       rowsOf<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', org).in('id', contacts.map(contact => contact.customer_id)))]);
     return contacts.flatMap(contact => {
       const last = messages.find(message => message.contact_id === contact.id), name = people.find(row => row.id === contact.customer_id)?.name;
-      return name && last?.direction === 'INBOUND' && Date.parse(last.occurred_at) < now.getTime() - DAY ? [item('MESSAGES', contact.id, name + ' is waiting for a reply',
-        'They wrote on ' + channels[contact.channel] + ' and nobody has answered.', last.occurred_at, 0)] : [];
+      return name && last?.direction === 'INBOUND' && Date.parse(last.occurred_at) < now.getTime() - (contact.channel === 'WHATSAPP' ? DAY / 6 : DAY) ? [item('MESSAGES', contact.id, name + ' is waiting for a reply',
+        'They wrote on ' + channels[contact.channel] + ' and nobody has answered.' + (contact.channel !== 'WHATSAPP' ? '' : Date.parse(last.occurred_at) < now.getTime() - DAY ? ' WhatsApp no longer allows a reply, so call them.' : ' Reply within 24 hours of their message.'), last.occurred_at, 0)] : [];
     }).slice(0, PER_KIND);
   }
 

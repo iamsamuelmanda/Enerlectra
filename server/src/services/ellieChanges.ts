@@ -6,6 +6,8 @@ import { customerStory } from './ellieWholeBusiness.js';
 import { AREA_STEPS, areaQuestion, onDay, type StepArea } from './workAreaSteps.js';
 import { discoverWorkspaceCapabilityRegistry } from './workspaceCapabilityDiscovery.js';
 import { ORGANIZATION_CAPABILITY_KEYS } from './organizationCapabilityRegistry.js';
+import { aboutLine, CHANNEL as CHANNELS } from './ellieReplies.js';
+import { canSeeTools, connectedTools, downLine, isDown, withGaps } from './ellieTools.js';
 import { whatIsKnown } from './ellieKnownPatterns.js';
 import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
 
@@ -15,7 +17,7 @@ import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
  * nobody touches them, such as a payment becoming late, so those are worked out from their dates.
  */
 type Caller = Parameters<typeof customerStory>[1];
-export type ChangeKind = 'PROBLEM' | 'MONEY' | 'DONE' | 'SALE' | 'STOCK' | 'MOVED';
+export type ChangeKind = 'PROBLEM' | 'MESSAGE' | 'MONEY' | 'DONE' | 'SALE' | 'STOCK' | 'MOVED';
 export type Change = { kind: ChangeKind; area: string; text: string; customerId: string | null; at: string };
 export type Changes = { entries: Change[]; notChecked: string[]; from: Date; cutShort: boolean };
 export type Period = { since: Date; until: Date | null; label: string };
@@ -24,7 +26,7 @@ export type ChangesRequest = { period: Period | 'LAST_LOOKED' | 'UNCLEAR'; about
 const HOUR = 3_600_000, DAY = 24 * HOUR, OFFSET = 2 * HOUR, SCAN = 1000, LISTED = 4;
 export const LOOK_BACK_DAYS = 31;
 const KINDS: ReadonlyArray<readonly [ChangeKind, string, string, string]> = [
-  ['PROBLEM', 'Problems', 'problem came up', 'problems came up'], ['MONEY', 'Money in', 'payment came in', 'payments came in'], ['DONE', 'Finished', 'job finished', 'jobs finished'],
+  ['PROBLEM', 'Problems', 'problem came up', 'problems came up'], ['MESSAGE', 'Messages', 'person wrote in', 'people wrote in'], ['MONEY', 'Money in', 'payment came in', 'payments came in'], ['DONE', 'Finished', 'job finished', 'jobs finished'],
   ['SALE', 'Sales', 'sales update', 'sales updates'], ['STOCK', 'Stock', 'stock change', 'stock changes'], ['MOVED', 'Also moved on', 'other update', 'other updates'],
 ];
 const NOUNS: Record<StepArea, string> = { CUSTOMER_MANAGEMENT: 'customer follow-up', SITE_MANAGEMENT: 'inspection', INSTALLATION: 'installation', COMMISSIONING: 'safety check', WARRANTY: 'warranty claim', MAINTENANCE: 'maintenance plan',
@@ -126,8 +128,10 @@ export async function loadChanges(db: SupabaseClient, tenant: Caller, period: { 
   type Debt = { id: string; customer_id: string | null; description: string | null; amount_due: number; amount_allocated: number; currency: string; due_at: string };
   type Account = { account_number: string; customer_id: string | null; paid_until: string };
   type Visit = { id: string; title: string | null; customer_id: string | null; site_id: string | null; scheduled_start: string; scheduled_end: string | null; status: string };
+  type Message = { contact_id: string; channel: string; direction: string; text_body: string | null; occurred_at: string };
+  type Contact = { id: string; customer_id: string | null; display_name: string | null; verification_status: string };
   const money = on('COLLECTIONS', 'payments.manage') || on('SALES', 'sales.read');
-  const [events, paid, reversed, quotesMoved, invoices, credits, movements, people, falling, accounts, paidAccounts, missed] = await Promise.all([
+  const [events, paid, reversed, quotesMoved, invoices, credits, movements, people, falling, accounts, paidAccounts, missed, written, tools] = await Promise.all([
     read('Work areas', stepAreas.length > 0, async () => {
       const found = await rows<Event>(between(from_('capability_operation_events', EVENT).in('capability_key', stepAreas), 'occurred_at').order('occurred_at', { ascending: false }).limit(SCAN));
       // Too much to read: keep the newest, and say from when the answer is complete.
@@ -147,6 +151,8 @@ export async function loadChanges(db: SupabaseClient, tenant: Caller, period: { 
     read('PAYGo', on('PAYGO', 'paygo.read'), () => rows<{ account_number: string; customer_id: string | null; last_payment_at: string }>(between(from_('paygo_accounts', 'account_number,customer_id,last_payment_at'), 'last_payment_at').limit(SCAN))),
     read('Service & repair jobs', areas.has('FIELD_SERVICE'), () => rows<Visit>((visitScope ? from_('field_service_orders', 'id,title,customer_id,site_id,scheduled_start,scheduled_end,status').eq('assigned_to', visitScope) : from_('field_service_orders', 'id,title,customer_id,site_id,scheduled_start,scheduled_end,status'))
       .in('status', ['OPEN', 'DISPATCHED', 'ACCEPTED', 'EN_ROUTE']).gte('scheduled_start', new Date(period.since.getTime() - 7 * DAY).toISOString()).lt('scheduled_start', until).limit(SCAN))),
+    read('Messages', may('communication.read') && !visitScope, () => rows<Message>(between(from_('communication_messages', 'contact_id,channel,direction,text_body,occurred_at'), 'occurred_at').order('occurred_at', { ascending: false }).limit(SCAN))),
+    read('Connected tools', canSeeTools(tenant) && !visitScope, () => connectedTools(db, tenant, now)),
   ]);
 
   // Work may be saved against the customer, the site or the unit. All three lead to the same customer.
@@ -164,8 +170,15 @@ export async function loadChanges(db: SupabaseClient, tenant: Caller, period: { 
   const siteOf = (row: { site_id: string | null; asset_id?: string | null }) => row.site_id ?? assetOf.get(row.asset_id ?? '')?.site_id ?? '';
   const sites = new Map((await look<{ id: string; customer_id: string | null }>('Sites', unowned.map(siteOf).filter(Boolean), part => from_('sites', 'id,customer_id').in('id', part))).map(row => [row.id, row.customer_id]));
   const owner = (row: { customer_id: string | null; site_id: string | null; asset_id?: string | null }) => row.customer_id ?? assetOf.get(row.asset_id ?? '')?.customer_id ?? sites.get(siteOf(row)) ?? null;
+  // One line for each person who wrote, from the last thing they said. An email counts only from a known customer, because anyone can send one.
+  const contacts = new Map((await look<Contact>('Messages', written.filter(row => row.direction === 'INBOUND').map(row => row.contact_id), part => from_('communication_contacts', 'id,customer_id,display_name,verification_status').in('id', part))).map((row): [string, Contact] => [row.id, row]));
+  const wrote = [...contacts.values()].flatMap(contact => {
+    const theirs = written.filter(row => row.contact_id === contact.id), last = theirs.find(row => row.direction === 'INBOUND')!, customerId = contact.verification_status === 'VERIFIED' ? contact.customer_id : null;
+    if (contact.verification_status === 'REJECTED' || last.channel === 'EMAIL' && !customerId) return [];
+    return [{ customerId, said: contact.display_name?.trim() || null, channel: CHANNELS[last.channel] ?? 'another channel', text: last.text_body ?? '', at: last.occurred_at, answered: theirs[0].direction !== 'INBOUND' }];
+  });
   const debtOf = index(debts, row => row.id), invoiceOf = index(billed, row => row.collection_obligation_id);
-  const wanted = [...events.map(owner), ...missed.map(owner), ...debts.map(row => row.customer_id), ...[...quotesMoved, ...invoices, ...credits, ...falling, ...accounts, ...paidAccounts].map(row => row.customer_id)].filter((id): id is string => Boolean(id));
+  const wanted = [...wrote.map(row => row.customerId), ...events.map(owner), ...missed.map(owner), ...debts.map(row => row.customer_id), ...[...quotesMoved, ...invoices, ...credits, ...falling, ...accounts, ...paidAccounts].map(row => row.customer_id)].filter((id): id is string => Boolean(id));
   const names = new Map<string, string>(may('customer.read') ? (await look<{ id: string; name: string }>('Customers', wanted, part => from_('customers', 'id,name').in('id', part))).map((row): [string, string] => [row.id, row.name]) : []);
   const staff = new Map<string, string>(actors.map(row => [row.id, row.id === tenant.actorId ? 'you' : row.display_name?.trim() ?? '']));
   const of = (id: string | null | undefined, word = ' for ') => id && names.get(id) ? word + names.get(id) : '';
@@ -230,6 +243,14 @@ export async function loadChanges(db: SupabaseClient, tenant: Caller, period: { 
   for (const row of accounts) put('PROBLEM', 'PAYGO', 'PAYGo account ' + row.account_number + of(row.customer_id) + ' ran out of credit.', row.customer_id, row.paid_until);
   for (const row of missed) { const over = row.scheduled_end ?? row.scheduled_start, customer = owner(row), title = row.title?.trim() || 'the visit'; if (inside(over)) put('PROBLEM', 'FIELD_SERVICE', 'The time for “' + title + '”' + (names.get(customer ?? '') && title.includes(names.get(customer!)!) ? '' : of(customer)) + ' passed and nobody recorded arriving.', customer, over); }
 
+  // A tool that stopped is a change too: from then on, less of the business reaches this page.
+  for (const tool of tools) {
+    if (isDown(tool) && tool.since && inside(tool.since)) put('PROBLEM', 'TOOLS', downLine(tool, now), null, tool.since);
+    else if (tool.state === 'WORKING' && tool.connectedAt && inside(tool.connectedAt)) put('MOVED', 'TOOLS', tool.name + ' was connected.', null, tool.connectedAt);
+    else if (tool.state === 'OFF' && tool.since && inside(tool.since)) put('MOVED', 'TOOLS', tool.name + ' was disconnected.', null, tool.since);
+  }
+  for (const row of wrote) { const about = aboutLine(row.text); put('MESSAGE', 'MESSAGES', (row.customerId ? names.get(row.customerId) ?? 'A customer' : row.said ?? 'Someone new') + (row.channel === 'email' ? ' sent an email' : ' wrote on ' + row.channel) + (about ? ': ' + about : '') + '.' + (row.answered ? '' : ' Nobody has replied yet.'), row.customerId, row.at); }
+
   const order = KINDS.map(([kind]) => kind);
   return { entries: entries.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.at.localeCompare(a.at)), notChecked: notChecked.filter(name => !(cutShort && name.startsWith('Work areas ('))), from, cutShort };
 }
@@ -241,7 +262,12 @@ async function lastSpoke(db: SupabaseClient, tenant: Caller, now: Date): Promise
   return found ? new Date(found.created_at) : null;
 }
 
-export async function changesReply(db: SupabaseClient, tenant: Caller, request: ChangesRequest, now = new Date()): Promise<FormReply> {
+/** What changed, and any tool that is down and would have said more. */
+export const changesReply = async (db: SupabaseClient, tenant: Caller, request: ChangesRequest, now = new Date()): Promise<FormReply> => {
+  const area = request.about ? areaQuestion('what is happening in ' + request.about) : null;
+  return request.period === 'UNCLEAR' ? changedIn(db, tenant, request, now) : withGaps(db, tenant, await changedIn(db, tenant, request, now), area && area !== 'ALL' ? [area] : 'ALL', now);
+};
+async function changedIn(db: SupabaseClient, tenant: Caller, request: ChangesRequest, now: Date): Promise<FormReply> {
   const only = (summary: string, rationale = ''): FormReply => ({ inference: say(summary, rationale), openTools: [] });
   if (request.period === 'UNCLEAR') return only('Since when?', 'Ask me what changed today, yesterday, this week, in the last 3 days, or since a date such as 28 December.');
   try {
