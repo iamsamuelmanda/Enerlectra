@@ -177,6 +177,44 @@ test('Ellie books an approved visit, sends the technician and follows it until t
     await request(owner, mineReports + '/complete', 'POST', { reportId: done });
     assert.equal(ok(await admin.from('work_items').select('status').eq('id', item.id).single()).status, 'COMPLETED');
     assert.equal((await outcome(planned))[0], 'RESOLVED');
+
+    // 7. She learns how the work ended, from the business's own records, and prepares the next visit differently.
+    const learn = async () => { ok(await admin.rpc('ellie_learn_organization', { p_organization_id: org })); return ok(await admin.from('intelligence_memories').select('scope_key,knowledge_type,statement,status,evidence_refs').eq('organization_id', org).eq('status', 'ACTIVE')); };
+    const resultOf = (lessons, done) => lessons.find(row => row.scope_key === 'action-result:' + done.actionId), days = count => new Date(Date.now() - count * 86_400_000).toISOString();
+    assert.equal(resultOf(await learn(), action), undefined, 'a repair finished today has not proved itself yet');
+    ok(await admin.from('monitoring_alerts').update({ observed_at: days(11) }).eq('id', alert.id)); ok(await admin.from('customer_support_cases').update({ created_at: days(11) }).eq('id', kase.id));
+    ok(await admin.from('field_service_orders').update({ resolved_at: days(9) }).in('id', [visit.id, mine.id]));
+    let lessons = await learn();
+    assert.match(resultOf(lessons, action).statement, /finished, the job is closed and no new problem was reported in the week after it/); assert.equal(resultOf(lessons, action).knowledge_type, 'OUTCOME');
+    assert.equal(resultOf(lessons, service.actionProposals[0]), undefined, 'the person who asked also did the work and recorded it, so nobody else has confirmed it');
+    assert.equal((await first.seen()).verificationStatus, 'REQUIRED', 'a lesson never stands in for a colleague’s check');
+    assert.equal(ok(await admin.from('verifications').select('id').eq('organization_id', org)).length, 0);
+
+    // The same unit fails again. The good result is corrected, the repair is remembered as one that did not last, and one fault stays one fault.
+    const again = (await request(owner, operations + 'monitoring/events', 'POST', { sourceKey: 'staff', sourceEventId: id(), alertCode: 'F01', title: 'Not charging again', severity: 'HIGH', observedAt: new Date().toISOString(), assetId: asset.id })).alert;
+    await request(owner, operations + 'monitoring/records/' + again.id + '/case', 'POST', {});
+    lessons = await learn();
+    assert.match(resultOf(lessons, action).statement, /finished, but a new problem was reported on the same equipment: “Not charging again”/);
+    const returned = lessons.find(row => row.scope_key === 'repair-returned:' + asset.id);
+    assert.match(returned.statement, /^Deye SUN-5K \(V-[^)]+\) had a new problem (8|9) days after a finished repair visit\.$/);
+    assert.match(lessons.find(row => row.scope_key === 'asset-faults:' + asset.id).statement, /2 problems in the last 90 days \(2 alerts, 0 support cases/);
+    const wiser = await plan('Not charging again', 'In three days at 9 with Mutale');
+    assert.equal(wiser.actionProposals?.length, 1, JSON.stringify(wiser)); assert.match(wiser.inference.rationale, /after a finished repair visit\. Ask the technician to find the cause this time\./);
+
+    // A visit that stopped is remembered against its job, until a person says the lesson is wrong.
+    const trip = await plan('Meter fault', 'In three days at 1pm with Mutale'), locked = await begin(trip.actionProposals[0]);
+    assert.doesNotMatch(trip.inference.rationale, /did not finish/);
+    await locked.approve(200); assert.equal((await locked.finish()).status, 'SUCCEEDED');
+    const tried = (await visits()).find(row => Date.parse(row.scheduled_start) === Date.parse(trip.actionProposals[0].target.scheduledStart));
+    for (const status of ['ACCEPTED', 'EN_ROUTE', 'ON_SITE']) await move(mutale, tried.id, status);
+    await request(mutale, operations + 'FIELD_SERVICE/records/' + tried.id + '/outcome', 'PATCH', { status: 'FAILED', outcome: 'The gate was locked.', evidence });
+    const lesson = resultOf(await learn(), trip.actionProposals[0]); assert.equal(lesson.statement, 'The last visit for “Meter fault” did not finish: “The gate was locked”.');
+    const retry = async () => (await plan('Meter fault', 'In four days at 1pm with Mutale')).inference.rationale;
+    assert.match(await retry(), /“The gate was locked”\. Make sure that is sorted out first\./);
+    const memory = ok(await admin.from('intelligence_memories').select('id').eq('organization_id', org).eq('scope_key', lesson.scope_key).single()).id;
+    ok(await admin.rpc('ellie_record_memory_verdict', { p_organization_id: org, p_actor_id: owner.actor, p_memory_id: memory, p_verdict: 'REJECTED' }));
+    assert.equal(resultOf(await learn(), trip.actionProposals[0]), undefined); assert.doesNotMatch(await retry(), /gate was locked/);
+    assert.equal(ok(await admin.from('intelligence_memories').select('id').eq('organization_id', outsider.org).like('scope_key', 'action-result:%')).length, 0, 'nothing is learned about another business');
   } finally {
     if (before === undefined) delete process.env[flag]; else process.env[flag] = before;
     if (server) await new Promise(resolve => server.close(resolve));

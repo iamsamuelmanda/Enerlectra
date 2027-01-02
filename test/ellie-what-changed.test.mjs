@@ -118,6 +118,11 @@ test('what keeps happening with the people affected is said as a fact, and stops
   assert.doesNotMatch(await ask(person(learner.filter(permission => permission !== 'payments.manage'))), /pays late/); assert.doesNotMatch(await ask(person()), /Worth knowing/);
   b.tables.customer_support_cases.at(-1).alert = null; assert.match(await ask(person(learner)), /4 separate faults/);
   late.human_verdict = 'REJECTED'; assert.doesNotMatch(await ask(person(learner)), /pays late/);
+
+  // A repair that did not last is said with what to do about it, and only to someone who may see equipment alerts.
+  b.tables.intelligence_memories = [pattern('repair-returned:' + unit.id, 'Deye 5K (A1) had a new problem 6 days after a finished repair visit.', { occurrence_count: 1 })];
+  assert.match(await ask(person(learner)), /6 days after a finished repair visit\. Find the cause before closing the next one\./);
+  assert.doesNotMatch(await ask(person(learner.filter(permission => permission !== 'situation.read'))), /finished repair visit/);
 });
 
 test('Home carries counts only, for the same time as the question it asks', async () => {

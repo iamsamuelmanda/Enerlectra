@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { learnedDelivery } from './ellieKnownPatterns.js';
 import { productStem } from './productWords.js';
 import { heldQuantities, quantityToOrder, roundStock, soldQuantities } from './soldGoods.js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
@@ -128,7 +129,7 @@ export async function customersLike(db: SupabaseClient, tenant: Caller, about: s
 }
 
 /** The last supplier and price for this product, and enough to clear the reorder level. */
-async function restock(db: SupabaseClient, tenant: Caller, about: string, _now: Date): Promise<FormReply> {
+async function restock(db: SupabaseClient, tenant: Caller, about: string, now: Date): Promise<FormReply> {
   const org = tenant.organizationId;
   let query = db.from('stock_products').select('id,name,reorder_level,unit_cost,currency').eq('organization_id', org).eq('status', 'ACTIVE');
   const words = likely(about).map(productStem);
@@ -150,10 +151,11 @@ async function restock(db: SupabaseClient, tenant: Caller, about: string, _now: 
     openTools: [{ label: 'Open the order', to: area('STOCK') + '?purchaseOrderId=' + coming.id }] };
   const last = orders.find(order => order.status !== 'CANCELLED');
   const [supplier] = last ? await rows<{ id: string; display_name: string }>(db.from('parties').select('id,display_name').eq('organization_id', org).eq('id', last.supplier_party_id).limit(1)) : [];
+  const delivery = supplier ? await learnedDelivery(db, tenant, supplier.id, now) : '';
   const unitCost = Number(bought.find(line => line.purchase_order_id === last?.id)?.unit_cost ?? product.unit_cost ?? 0);
   return {
     inference: say('An order for ' + quantity + ' × ' + product.name + ' is ready to check.', (held === 0 ? 'None are left' : held + (held === 1 ? ' is' : ' are') + ' left') + (owed > 0 ? ', and ' + owed + (owed === 1 ? ' is' : ' are') + ' sold but not handed over' : '') + '. '
-      + (supplier ? supplier.display_name + ' supplied it last time.' : 'Choose the supplier.') + ' Change anything you need, then save the draft.', ['attention:STOCK_PRODUCT:' + product.id]),
+      + (supplier ? supplier.display_name + ' supplied it last time.' + (delivery ? ' ' + delivery : '') : 'Choose the supplier.') + ' Change anything you need, then save the draft.', ['attention:STOCK_PRODUCT:' + product.id]),
     openTools: [{ label: 'Open the order', to: area('STOCK') + '?orderProduct=' + product.id }],
     ...(supplier && last && unitCost > 0 ? { restock: { supplierId: supplier.id, supplierName: supplier.display_name, productId: product.id, productName: product.name, quantity, unitCost, currency: last.currency } } : {}),
   };

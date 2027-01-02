@@ -3,6 +3,7 @@ import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
 import { DEFAULT_ZONE } from './calendarJobs.js';
 import { whichCustomer, type FormReply, type Person } from './ellieFormRequests.js';
 import { subject } from './ellieWholeBusiness.js';
+import { learnedBeforeVisit } from './ellieKnownPatterns.js';
 import { readIn } from './repairHandoffs.js';
 import { heldQuantities, roundStock, soldQuantities } from './soldGoods.js';
 
@@ -274,7 +275,8 @@ export async function visitReply(db: SupabaseClient, tenant: Caller, ask: VisitA
     const visit: VisitProposal = { source: job.source, sourceId: job.id, sourceTitle: job.title, customerName: job.customer_id ?? site.customer_id ? who.name : null, siteId: site.id, siteName: site.name,
       technicianId: technician.id, technicianName: technician.name, scheduledStart: start.toISOString(), scheduledEnd: end!.toISOString() };
     const plan = technician.name + ' goes to ' + site.name + ' on ' + visitTime(start, end) + '.' + (ask.until ? '' : ' I have allowed two hours.');
-    const weighed = await beforeSending(db, tenant, job, now), first = weighed ? '\n\n' + weighed : '';
+    const [weighed, learned] = await Promise.all([beforeSending(db, tenant, job, now), learnedBeforeVisit(db, tenant, job, now)]);
+    const first = [learned, weighed].filter(Boolean).map(text => '\n\n' + text).join('');
     return canRequest
       ? { inference: say('The visit for “' + job.title + '” is ready to check.', plan + first + '\n\nNothing is booked yet. Once a colleague approves it, I book it and send it to ' + technician.name + '. The customer is not messaged.'), openTools: [openJob], visit }
       : { inference: say('Here is the visit for “' + job.title + '”.', plan + first + '\n\nNothing is booked yet. Open the job and book it there.'), openTools: [openJob] };
