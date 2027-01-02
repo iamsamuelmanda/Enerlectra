@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { startAdaptivePoller } from '../adaptivePoller.js';
 import { decryptConnectorCredentials, encryptConnectorCredentials } from '../integrationCredentialVault.js';
 import { onWorkSignal, signalWork } from '../workSignal.js';
-import { checkedDevices, checkedFaults, EquipmentConnectionError, type EquipmentAdapter, type EquipmentCredentials, type EquipmentDevice, type EquipmentReader } from './contract.js';
+import { checkedDevices, checkedFaults, EquipmentConnectionError, type EquipmentAdapter, type EquipmentCredentials, type EquipmentDevice, type EquipmentFault, type EquipmentReader } from './contract.js';
 import { equipmentReader, requestQueue } from './http.js';
 
 export type EquipmentAdapters = Readonly<Record<string, EquipmentAdapter>>;
@@ -37,6 +37,40 @@ async function savedDevices(db: SupabaseClient, row: ClaimedConnection): Promise
       model: d.model, serialNumber: d.serial_number, kind: d.device_kind, online: d.online, lastReportedAt: d.last_reported_at })));
     if ((data ?? []).length < 1000) return devices;
   }
+}
+
+/**
+ * A maker that never says when a fault ended reports the same finished faults every time. Those are news only when
+ * still recorded as going on, or begun since the last look. One already seen to be over is never reopened by a later one.
+ */
+async function onlyNews(db: SupabaseClient, row: ClaimedConnection, faults: EquipmentFault[], since: string): Promise<EquipmentFault[]> {
+  if (!faults.some(f => f.endTimeUnknown)) return faults;
+  const known = new Map<string, { last: number; open: Set<number>; over: Set<number> }>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from('monitoring_alerts').select('id,alert_code,details,observed_at,source_last_observed_at,source_cleared_at')
+      .eq('organization_id', row.organization_id).eq('source_connection_id', row.connection_id).order('id').range(from, from + 999);
+    if (error) throw new Error('EQUIPMENT_FAULTS_NOT_READ');
+    for (const a of (data ?? []) as any[]) {
+      const key = a.details?.deviceId + '\n' + a.alert_code, last = Date.parse(a.source_last_observed_at ?? a.observed_at);
+      const record = known.get(key) ?? { last, open: new Set(), over: new Set() };
+      record.last = Math.max(record.last, last); (a.source_cleared_at ? record.over : record.open).add(last); known.set(key, record);
+    }
+    if ((data ?? []).length < 1000) break;
+  }
+  const ids = new Map<string, string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from('equipment_connection_devices').select('id,external_device_id')
+      .eq('organization_id', row.organization_id).eq('connection_id', row.connection_id).order('id').range(from, from + 999);
+    if (error) throw new Error('EQUIPMENT_DEVICES_NOT_READ');
+    for (const d of (data ?? []) as any[]) ids.set(d.external_device_id, d.id);
+    if ((data ?? []).length < 1000) break;
+  }
+  return faults.filter(f => {
+    if (!f.endTimeUnknown) return true;
+    const record = known.get(ids.get(f.deviceExternalId) + '\n' + f.code), at = Date.parse(f.startedAt);
+    if (f.clearedAt) return record?.open.has(at) || (at >= Date.parse(since) && at > (record?.last ?? 0));
+    return !record || (at >= record.last && !record.over.has(at));
+  });
 }
 
 const errorCode = (error: unknown) => {
@@ -74,7 +108,8 @@ export async function checkConnection(db: SupabaseClient, row: ClaimedConnection
 
     const first = !row.faults_since;
     const since = new Date(first ? startedAt - 30 * 24 * 60 * 60_000 : Date.parse(row.faults_since!) - OVERLAP_MS).toISOString();
-    const faults = devices.length ? checkedFaults(await adapter.listFaults(credentials, devices, since, reader), new Set(devices.map(d => d.externalId)), startedAt) : [];
+    const seen = devices.length ? checkedFaults(await adapter.listFaults(credentials, devices, since, reader), new Set(devices.map(d => d.externalId)), now()) : [];
+    const faults = await onlyNews(db, row, seen, since);
     for (const fault of faults) {
       // A newly connected account brings in what is wrong now, not a month of faults already over.
       if (first && fault.clearedAt) continue;
