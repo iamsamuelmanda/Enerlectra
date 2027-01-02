@@ -36,7 +36,7 @@ export function wholeRequest(message: string): WholeRequest | null {
   const best = /^(?:who(?:'s| is)|which (?:one )?is) (?:the |our |my )?(?:best|worst|laziest|fastest|most reliable) (technician|installer|worker|salesperson|employee|team member|person)$/i.exec(clean);
   if (best) return { job: 'BEST', who: best[1].toLowerCase() };
   const things = '(?:work areas?|tools?|apps?|areas|connections)(?: and (?:work areas?|tools?|apps?))?';
-  if (new RegExp('^(?:(?:tell|show) me )?(?:what|which) ' + things + ' (?:do (?:we|i) have(?: (?:on|turned on|enabled|connected|set up))?|are (?:on|turned on|enabled|connected|set up|working)|have we (?:connected|turned on|enabled))(?: here| now)?$', 'i').test(clean)
+  if (new RegExp('^(?:(?:tell|show) me )?(?:what|which|how many) ' + things + ' (?:do (?:we|i) have(?: (?:on|turned on|enabled|connected|set up))?|(?:do|can) you (?:know(?: about)?|see|work with)|are (?:on|turned on|enabled|connected|set up|working)(?: and (?:on|working|connected|enabled|active))?|have we (?:connected|turned on|enabled))(?: here| now)?$', 'i').test(clean)
     || /^(?:how is|what is|what's) (?:our|my|the|this) (?:business|workspace) set up(?: here)?$/i.test(clean) || new RegExp('^(?:list|show(?: me)?) (?:all )?(?:the |our |my )?' + things + '$', 'i').test(clean)) return { job: 'SET_UP' };
   const named = businessQuestion(message) ? null : areaQuestion(clean);
   if (named) return { job: 'AREA', area: named };

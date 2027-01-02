@@ -133,12 +133,16 @@ export async function replyDraft(db: SupabaseClient, tenant: Caller, contactId: 
   return { status: 'READY', text: greeting + lines.join(' '), from: [...new Set(from)], check: [...new Set(check)] };
 }
 
-export type ReplyRequest = { job: 'REPLY'; about: string } | { job: 'WAITING'; channel: 'WHATSAPP' | 'SMS' | null };
+export type ReplyRequest = { job: 'REPLY'; about: string } | { job: 'WAITING'; channel: 'WHATSAPP' | 'SMS' | 'EMAIL' | null };
 export function replyRequest(message: string): ReplyRequest | null {
   const clean = message.trim().replace(/[’]/g, '\'').replace(/\s+/g, ' ').replace(/[?!.\s]+$/, '')
     .replace(/^(?:(?:hi|hello|hey)[,.!]? )?(?:ellie[,:]? )?(?:please )?(?:(?:can|could|will) you )?(?:please )?(?:(?:tell|show) me )?(?:help me (?:to )?)?/i, '').replace(/,? please$/i, '');
   if (clean.length > 160) return null;
   const kind = '(?:(?:new|unread|unanswered|customer) )?(?:(whats ?app|sms|text)s?)?(?: ?(?:messages?|chats?|texts?))?';
+  // "Which emails are waiting for a reply?" The messages are named first, then what they still need.
+  const unanswered = new RegExp("^(?:(?:do (?:we|i) have|are there|have (?:we|i) got)(?: any| some)?|is there (?:an?|any)|any|(?:which|what|how many|list|show)(?: me)?(?: all)?(?: of)?(?: the| my| our)?) (?:(?:new|unread|unanswered|customer) )*(messages?|chats?|texts?|sms|whats ?app(?: messages?| chats?)?|e-?mails?) "
+    + "(?:(?:that|which|are|is|still|have|has) )*(?:waiting(?: for (?:an? |my |our )?(?:reply|answer|response))?|need(?:s|ing)? (?:an? )?(?:reply|answer|response|answering|replying to)|unanswered|(?:not|haven't|hasn't) (?:been )?(?:answered|replied to)|(?:(?:should|must) (?:i|we)|do (?:i|we) (?:need|have) to|(?:i|we) (?:need|have) to) (?:answer|reply to))$", 'i').exec(clean);
+  if (unanswered) { const said = unanswered[1].toLowerCase(); return { job: 'WAITING', channel: said.startsWith('whats') ? 'WHATSAPP' : /^(?:text|sms)/.test(said) ? 'SMS' : /mail/.test(said) ? 'EMAIL' : null }; }
   const waiting = /^(?:who|which customers?|what customers?|anyone|is anyone|are any customers|how many (?:customers|people)) (?:(?:is|are|still|has|have|been) )*(?:waiting for (?:a |an |our |my )?(?:reply|answer|response)|(?:not|un)[ -]?(?:been )?(?:answered|replied to)|waiting (?:to hear )?(?:from|on) us)(?: on (whats ?app|sms))?$/i.exec(clean)
     ?? new RegExp('^(?:do (?:we|i) have|are there|is there|have (?:we|i) got|any|what|which|show|list)(?: me)?(?: any| the| my| our| a)? ' + kind + '(?: (?:waiting|unanswered|have come in|came in|need (?:a |an )?(?:reply|answer)|do (?:we|i) have|to (?:reply to|answer)))?$', 'i').exec(clean)
     ?? /^(?:new|unread|unanswered) (?:(whats ?app|sms) )?(?:messages|chats|texts)$/i.exec(clean)
@@ -176,10 +180,12 @@ export async function replyReply(db: SupabaseClient, tenant: Caller, request: Re
     const missing = tools.filter(tool => isDown(tool) && ['WHATSAPP', 'PHONE', 'SMS', 'GMAIL'].includes(tool.key)).map(tool => downLine(tool, now));
     if (request.job === 'WAITING') {
       const mine = people.filter(row => !request.channel || row.contact.channel === request.channel), where = request.channel ? ' on ' + CHANNEL[request.channel] : '';
-      if (!mine.length) return only(missing.length ? 'I see nobody waiting for a reply' + where + ', but I may be missing messages.' : 'Nobody is waiting for a reply' + where + '.', missing.join('\n'));
+      // Anyone can send an email, so only known customers are counted. She says so instead of calling the inbox clear.
+      const counted = request.channel === 'EMAIL' ? 'I count email from customers you have confirmed. Check your inbox for email from anyone else.' : '';
+      if (!mine.length) return only(missing.length ? 'I see nobody waiting for a reply' + where + ', but I may be missing messages.' : (counted ? 'No confirmed customer is waiting for a reply' : 'Nobody is waiting for a reply') + where + '.', [...missing, counted].filter(Boolean).join('\n'), counted && tools.some(tool => tool.key === 'GMAIL' && tool.state === 'WORKING') ? [{ label: 'Open Gmail', to: '/workspace/messages/google.gmail' }] : []);
       const late = (row: Waiting) => row.contact.channel === 'WHATSAPP' && now.getTime() - Date.parse(row.at) >= DAY, soon = (row: Waiting) => row.contact.channel === 'WHATSAPP' && !late(row) && now.getTime() - Date.parse(row.at) > 18 * 3_600_000;
       return only((more ? 'At least ' : '') + mine.length + (mine.length === 1 ? ' person is' : ' people are') + ' waiting for a reply' + where + '.', [mine.slice(0, 6).map((row, index) => (index + 1) + '. ' + row.name + (row.known ? '' : ' (not linked to a customer)') + ', ' + CHANNEL[row.contact.channel] + ', ' + ago(row.at, now) + (aboutLine(row.text) ? ': ' + aboutLine(row.text) : '') + '.'
-        + (late(row) ? ' WhatsApp no longer allows a reply, so call them.' : soon(row) ? ' Reply soon: WhatsApp allows it for only 24 hours.' : '')).join('\n') + (mine.length > 6 ? '\nAnd ' + (mine.length - 6) + ' more in Messages.' : ''), ...missing].join('\n\n'),
+        + (late(row) ? ' WhatsApp no longer allows a reply, so call them.' : soon(row) ? ' Reply soon: WhatsApp allows it for only 24 hours.' : '')).join('\n') + (mine.length > 6 ? '\nAnd ' + (mine.length - 6) + ' more in Messages.' : ''), ...missing, counted].filter(Boolean).join('\n\n'),
         may(tenant, 'communication.send') ? mine.filter(row => !late(row)).slice(0, 3).map(replyLink) : [{ label: 'Open Messages', to: '/workspace/messages' }]);
     }
     if (!may(tenant, 'communication.send')) return only('Your role can read messages but not send them.', 'Ask a colleague who answers customers.');
