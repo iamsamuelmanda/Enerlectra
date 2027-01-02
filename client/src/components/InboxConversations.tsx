@@ -120,14 +120,16 @@ export default function InboxConversations({ scope, permissions, emptyFallback, 
   const [openRef, setOpenRef] = useState<{ key: string; contacts: string[] } | null>(null);
   const openKey = openRef?.key ?? null;
   const openChat = (item: Conversation) => setOpenRef({ key: item.key, contacts: [item.contactId, ...Object.values(item.replyContacts).filter((v): v is string => Boolean(v))] });
-  // Home and Ellie link to the one chat a new enquiry came in on.
+  // Home and Ellie link to the one chat a new enquiry came in on. Ellie can also bring the reply she wrote.
   const contactFor = params.get('contact');
+  const [draftFor, setDraftFor] = useState<string | null>(null);
   useEffect(() => {
     if (!contactFor || !data) return;
     const found = data.conversations.find((item) => item.contactId === contactFor || Object.values(item.replyContacts).includes(contactFor));
     if (found) openChat(found);
-    setParams((current) => { const next = new URLSearchParams(current); next.delete('contact'); return next; }, { replace: true });
-  }, [contactFor, data, setParams]);
+    if (found && params.get('reply') === '1') setDraftFor(contactFor);
+    setParams((current) => { const next = new URLSearchParams(current); next.delete('contact'); next.delete('reply'); return next; }, { replace: true });
+  }, [contactFor, data, params, setParams]);
   const load = useCallback(async () => {
     try {
       const result = await apiGet<Partial<{ conversations: Conversation[]; newContacts: Conversation[]; syncWarnings: SyncWarning[]; smsMode: SmsMode }>>('/communications/conversations', scope);
@@ -175,15 +177,18 @@ export default function InboxConversations({ scope, permissions, emptyFallback, 
           </button>
         </li>)}</ul>}
     </section>
-    {open ? <ConversationThread key={open.key} conversation={open} scope={scope} permissions={permissions} smsMode={data.smsMode} onBack={() => setOpenRef(null)} onChanged={load} />
+    {open ? <ConversationThread key={open.key} conversation={open} scope={scope} permissions={permissions} smsMode={data.smsMode} onBack={() => setOpenRef(null)} onChanged={load}
+      draftFor={draftFor && (open.contactId === draftFor || Object.values(open.replyContacts).includes(draftFor)) ? draftFor : null} />
       : <section className="chat-empty panel" aria-hidden="true"><p className="muted">Choose a conversation to read and reply.</p></section>}
   </div>;
 }
 
-export function ConversationThread({ conversation, scope, permissions, smsMode, onBack, onChanged, embedded = false, startingText = '' }: {
+export function ConversationThread({ conversation, scope, permissions, smsMode, onBack, onChanged, embedded = false, startingText = '', draftFor = null }: {
   conversation: Conversation; scope: ApiWriteScope; permissions: string[]; smsMode: SmsMode; onBack: () => void; onChanged: () => Promise<void>;
   /** Open inside a quote, job or other record: same chat and reply box, without starting another quote. */
   embedded?: boolean; startingText?: string;
+  /** The contact Ellie wrote a reply for. It fills the box; a person reads it and presses send. */
+  draftFor?: string | null;
 }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -194,6 +199,7 @@ export function ConversationThread({ conversation, scope, permissions, smsMode, 
   const canReplyHere = channel === 'SMS' ? Boolean(conversation.customerId) && (!fromPhone || Boolean(conversation.phone)) : Boolean(conversation.replyContacts.WHATSAPP);
   const suggestion = useSmsSuggestion(channel === 'SMS' ? conversation.customerId : null, scope);
   const [text, setText] = useState(startingText);
+  const reply = useEllieReply(draftFor, scope, setText);
   const [busy, setBusy] = useState(false);
   const [attachment, setAttachment] = useState<Attachment|null>(null);
   const [recording, setRecording] = useState(false);
@@ -260,7 +266,7 @@ export function ConversationThread({ conversation, scope, permissions, smsMode, 
       if (channel === 'SMS') await apiPost('/customer-messages/customers/' + encodeURIComponent(conversation.customerId!) + '/sms', { text: body, requestId }, scope);
       else await apiPost('/communications/whatsapp/send', { contactId: conversation.replyContacts.WHATSAPP, textBody: body, idempotencyKey: 'inbox:' + requestId }, scope);
       pending.current = null;
-      setText(''); suggestion.clear();
+      setText(''); suggestion.clear(); reply.clear();
       await load();
       void onChanged();
     } catch (sendError) {
@@ -287,16 +293,18 @@ export function ConversationThread({ conversation, scope, permissions, smsMode, 
       {messageText(message)&&<p>{messageText(message)}</p>}
       <small>{CHANNEL[message.channel] ?? message.channel} · {when(message.occurred_at)}{message.direction === 'OUTBOUND' ? ' · ' + (STATUS[message.delivery_status] ?? message.delivery_status) : ''}</small>
     </li>)}<li ref={endRef} className="chat-end" aria-hidden="true" /></ol>}
-    {canSend && canReplyHere && fromPhone ? <PhoneSmsReply conversation={conversation} scope={scope} suggestion={suggestion} onSaved={async () => { await load(); void onChanged(); }} />
-    : canSend && canReplyHere ? <form className="chat-reply" onSubmit={(event) => void send(event)}>
+    {canSend && canReplyHere && fromPhone ? <PhoneSmsReply conversation={conversation} scope={scope} suggestion={suggestion} draft={reply} onSaved={async () => { await load(); void onChanged(); }} />
+    : canSend && canReplyHere ? <form className={'chat-reply' + (reply.draft ? ' has-draft' : '')} onSubmit={(event) => void send(event)}>
       {blocked ? <p className="muted chat-blocked">{blocked}</p> : <>
         {channel==='WHATSAPP'&&messages!==null&&whatsappWindowOpen&&<WhatsAppAttachmentComposer attachment={attachment} onSelected={setAttachment} onRecording={setRecording} disabled={busy}/>}
-        <textarea className="field" rows={2} aria-label={'Message by ' + CHANNEL[channel]} placeholder={'Message by ' + CHANNEL[channel]}
+        <textarea className="field" rows={reply.draft?.text ? 6 : 2} aria-label={'Message by ' + CHANNEL[channel]} placeholder={'Message by ' + CHANNEL[channel]}
           maxLength={channel === 'SMS' ? 459 : 4096} disabled={recording||attachment?.kind==='audio'||busy} value={text} onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
         <button className="button button-dark" disabled={busy || recording || (!attachment&&!text.trim())}>{busy ? 'Sending…' : 'Send'}</button>
-        {channel === 'SMS' && <SuggestButton suggestion={suggestion} text={text} setText={setText} />}
+        {channel === 'SMS' ? <SuggestButton suggestion={suggestion} text={text} setText={setText} />
+          : !text.trim() && !attachment && lastInbound && messages?.at(-1)?.direction === 'INBOUND' && <button type="button" className="button button-light chat-suggest" disabled={busy || reply.busy} onClick={() => void reply.write(conversation.replyContacts.WHATSAPP!)}>{reply.busy ? 'Ellie is writing…' : 'Suggest with Ellie'}</button>}
       </>}
+      {!blocked && <EllieReplyNotes reply={reply} />}
       {suggestion.notice && <p className="muted chat-suggested">{suggestion.notice}</p>}
       {error && <p role="alert" className="chat-error">{error}</p>}
     </form> : <p className="muted chat-blocked">{!canSend ? 'Your role can read messages but not send them.'
@@ -344,6 +352,39 @@ function CaseFromChat({ messageId, scope, permissions }: { messageId: string; sc
   </div>;
 }
 
+type ReplyDraft = { status: string; text: string; from: string[]; check: string[] };
+/** Ellie's reply, written from this customer's own records. It fills an empty box and never sends. */
+export function useEllieReply(contactId: string | null, scope: ApiWriteScope | undefined, setText: (update: (current: string) => string) => void) {
+  const [draft, setDraft] = useState<ReplyDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  // The same person in the same business: a new object each time the page draws is not a reason to ask again.
+  const organizationId = scope?.organizationId, userId = scope?.userId;
+  const write = useCallback(async (id: string) => {
+    if (!organizationId || !userId) return;
+    setBusy(true); setError('');
+    try {
+      const result = await apiGet<ReplyDraft>('/intelligence/ellie/reply-draft?contactId=' + encodeURIComponent(id), { organizationId, userId });
+      setDraft(result);
+      // Words somebody has already typed are never replaced.
+      if (result.text) setText((current) => current.trim() ? current : result.text);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Ellie could not write a reply just now. Write your own.'); }
+    finally { setBusy(false); }
+  }, [organizationId, userId, setText]);
+  useEffect(() => { if (contactId) void write(contactId); }, [contactId, write]);
+  return { draft, busy, error, write, clear: () => { setDraft(null); setError(''); } };
+}
+export function EllieReplyNotes({ reply }: { reply: Pick<ReturnType<typeof useEllieReply>, 'draft' | 'error' | 'busy'> }) {
+  if (reply.busy) return <p className="muted chat-suggested" role="status">Ellie is writing…</p>;
+  if (reply.error) return <p className="muted chat-suggested" role="status">{reply.error}</p>;
+  if (!reply.draft) return null;
+  const { text, from, check } = reply.draft;
+  return <div className="chat-suggested" role="status">
+    {text && <p className="muted">Written by Ellie{from.length ? ' using ' + from.join(' and ') : ''}. Read it and change anything before sending.</p>}
+    {check.length > 0 && <ul className="chat-reply-checks">{check.map((item) => <li key={item}>{item}</li>)}</ul>}
+  </div>;
+}
+
 type Suggestion = ReturnType<typeof useSmsSuggestion>;
 /** Ellie suggests an SMS response; it only fills the box, and staff edit it before it goes anywhere. */
 function useSmsSuggestion(customerId: string | null, scope: ApiWriteScope) {
@@ -371,10 +412,12 @@ function SuggestButton({ suggestion, text, setText, disabled }: { suggestion: Su
 }
 
 /** SMS from the staff member's own phone: free, no app. Kept in the chat once they say it went out. */
-function PhoneSmsReply({ conversation, scope, suggestion, onSaved }: {
-  conversation: Conversation; scope: ApiWriteScope; suggestion: Suggestion; onSaved: () => Promise<void>;
+function PhoneSmsReply({ conversation, scope, suggestion, draft, onSaved }: {
+  conversation: Conversation; scope: ApiWriteScope; suggestion: Suggestion; draft: ReturnType<typeof useEllieReply>; onSaved: () => Promise<void>;
 }) {
   const [text, setText] = useState('');
+  const written = draft.draft?.text ?? '';
+  useEffect(() => { if (written) setText((current) => current.trim() ? current : written); }, [written]);
   // The same key is kept until it is saved, so confirming twice can never record it twice.
   const [opened, setOpened] = useState<{ text: string; requestId: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -385,13 +428,13 @@ function PhoneSmsReply({ conversation, scope, suggestion, onSaved }: {
     setBusy(true); setError('');
     try {
       await apiPost('/customer-messages/customers/' + encodeURIComponent(conversation.customerId!) + '/sms/sent-from-phone', opened, { ...scope, timeoutMs: 30000 });
-      setOpened(null); setText(''); suggestion.clear();
+      setOpened(null); setText(''); suggestion.clear(); draft.clear();
       await onSaved();
     } catch (saveError) { setError(saveError instanceof Error ? saveError.message : 'Could not save it to the chat. Try again.'); }
     finally { setBusy(false); }
   };
-  return <div className="chat-reply chat-reply-phone" role="group" aria-label="Respond by SMS">
-    <textarea className="field" rows={2} aria-label="Message by SMS" placeholder="Message by SMS" maxLength={459} value={text}
+  return <div className={'chat-reply chat-reply-phone' + (draft.draft ? ' has-draft' : '')} role="group" aria-label="Respond by SMS">
+    <textarea className="field" rows={draft.draft?.text ? 6 : 2} aria-label="Message by SMS" placeholder="Message by SMS" maxLength={459} value={text}
       disabled={opened !== null} onChange={(event) => setText(event.target.value)} />
     {!opened ? <div className="button-row">
       {body ? <a className="button button-dark" href={'sms:' + conversation.phone + '?body=' + encodeURIComponent(body)}
@@ -406,6 +449,7 @@ function PhoneSmsReply({ conversation, scope, suggestion, onSaved }: {
       </div>
     </div>}
     {suggestion.notice && <p className="muted chat-suggested">{suggestion.notice}</p>}
+    <EllieReplyNotes reply={draft} />
     <p className="muted chat-phone-note">Sent from your own phone and SIM, at no extra cost. Their replies come to your phone.</p>
     {error && <p role="alert" className="chat-error">{error}</p>}
   </div>;

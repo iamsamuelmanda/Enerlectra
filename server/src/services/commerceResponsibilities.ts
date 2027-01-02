@@ -203,7 +203,8 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     }).slice(0, PER_KIND);
   }
 
-  // A customer we already know has written and heard nothing for a day. Their last message may be a fault nobody has logged.
+  // A customer we already know has written and heard nothing: for a day by text, or for four hours on WhatsApp, which
+  // closes the reply after 24. Their last message may be a fault nobody has logged.
   async function customersWaiting() {
     const contacts = await rowsOf<{ id: string; channel: string; customer_id: string }>(db.from('communication_contacts').select('id,channel,customer_id')
       .eq('organization_id', org).not('customer_id', 'is', null).in('channel', Object.keys(channels)).gte('updated_at', new Date(now.getTime() - 14 * DAY).toISOString()).order('updated_at', { ascending: false }).order('id').limit(20));
@@ -213,8 +214,8 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
       rowsOf<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', org).in('id', contacts.map(contact => contact.customer_id)))]);
     return contacts.flatMap(contact => {
       const last = messages.find(message => message.contact_id === contact.id), name = people.find(row => row.id === contact.customer_id)?.name;
-      return name && last?.direction === 'INBOUND' && Date.parse(last.occurred_at) < now.getTime() - DAY ? [item('MESSAGES', contact.id, name + ' is waiting for a reply',
-        'They wrote on ' + channels[contact.channel] + ' and nobody has answered.', last.occurred_at, 0)] : [];
+      return name && last?.direction === 'INBOUND' && Date.parse(last.occurred_at) < now.getTime() - (contact.channel === 'WHATSAPP' ? DAY / 6 : DAY) ? [item('MESSAGES', contact.id, name + ' is waiting for a reply',
+        'They wrote on ' + channels[contact.channel] + ' and nobody has answered.' + (contact.channel !== 'WHATSAPP' ? '' : Date.parse(last.occurred_at) < now.getTime() - DAY ? ' WhatsApp no longer allows a reply, so call them.' : ' Reply within 24 hours of their message.'), last.occurred_at, 0)] : [];
     }).slice(0, PER_KIND);
   }
 
@@ -234,4 +235,34 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
     group('MESSAGES', ['communication.read', 'customer.write'].every(permission => context.permissions.includes(permission)) ? [newEnquiries(), customersWaiting()] : []),
     group('PAYGO', on('PAYGO', 'paygo.read', 'paygo.write') ? [paygoAccounts()] : []),
   ]).then(groups => groups.filter(entry => entry.items.length));
+}
+
+/**
+ * Home says "A customer payment is late", because anyone walking past can read it. Asked by someone who may see customers,
+ * Ellie says whose payment it is and how much. If the names cannot be read, the plain wording stays.
+ */
+export async function whoseItems<T extends { ref?: string; id: string; title: string }>(db: SupabaseClient, context: Context, items: T[]): Promise<T[]> {
+  if (!context.permissions.includes('customer.read')) return items;
+  const org = context.organizationId, ids = (...kinds: string[]) => items.filter(row => row.ref && kinds.includes(row.ref)).map(row => row.id);
+  const read = async <R>(table: string, fields: string, wanted: string[]): Promise<R[]> => {
+    if (!wanted.length) return [];
+    const { data, error } = await db.from(table).select(fields).eq('organization_id', org).in('id', wanted) as unknown as { data: R[] | null; error: unknown };
+    if (error) throw error;
+    return data ?? [];
+  };
+  try {
+    type Owned = { id: string; customer_id: string | null };
+    const [debts, invoices, accounts] = await Promise.all([
+      read<Owned & { currency: string; amount_due: number; amount_allocated: number }>('collection_obligations', 'id,customer_id,currency,amount_due,amount_allocated', ids('LATE_PAYMENT')),
+      read<Owned>('invoices', 'id,customer_id', ids('SALES_INVOICE', 'SALES_HANDOVER')), read<Owned>('paygo_accounts', 'id,customer_id', ids('PAYGO'))]);
+    const owners = new Map([...debts, ...invoices, ...accounts].map(row => [row.id, row.customer_id])), left = new Map(debts.map(row => [row.id, row.currency + ' '
+      + (Number(row.amount_due) - Number(row.amount_allocated)).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 })]));
+    const names = new Map((await read<{ id: string; name: string }>('customers', 'id,name', [...new Set([...owners.values()].filter((id): id is string => Boolean(id)))])).map(row => [row.id, row.name]));
+    return items.map(row => {
+      const name = names.get(owners.get(row.id) ?? ''), owed = row.ref === 'LATE_PAYMENT' ? left.get(row.id) : undefined;
+      if (owed && !/\binvoice\b/i.test(row.title)) return { ...row, title: (name ?? 'A customer') + ' owes ' + owed };
+      const titled = name ? row.title.replace(/\b(Invoice|invoice|PAYGo account|The token for) (\S+)/, (_, kind: string, number: string) => kind + ' ' + number + ' for ' + name) : row.title;
+      return { ...row, title: titled + (owed ? ', ' + owed : '') };
+    });
+  } catch { return items; }
 }

@@ -21,7 +21,7 @@ function database(tables, broken = []) {
     const filters = []; let bound = Infinity;
     const q = new Proxy({}, { get: (_, name) => name === 'then' ? (resolve, reject) => Promise.resolve(broken.includes(table) ? { data: null, error: { message: 'down' } }
       : { data: (tables[table] ?? []).filter(r => filters.every(f => f(r))).slice(0, bound), error: null }).then(resolve, reject)
-      : (k, v, w) => { if (name === 'not' && v === 'in') filters.push(r => !w.slice(1, -1).split(',').includes(r[k])); if (name === 'lt') filters.push(r => r[k] < v); if (name === 'eq') filters.push(r => r[k] === v); if (name === 'in') filters.push(r => v.includes(r[k])); if (name === 'is') filters.push(r => (r[k] ?? null) === v);
+      : (k, v, w) => { if (name === 'not' && v === 'in') filters.push(r => !w.slice(1, -1).split(',').includes(r[k])); if (name === 'lt') filters.push(r => r[k] < v); if (name === 'gte') filters.push(r => r[k] >= v); if (name === 'eq') filters.push(r => r[k] === v); if (name === 'in') filters.push(r => v.includes(r[k])); if (name === 'is') filters.push(r => (r[k] ?? null) === v);
         if (name === 'ilike') { const match = like(v); filters.push(r => r[k] != null && match.test(r[k])); } if (name === 'limit') bound = k; return q; } });
     return q;
   } };
@@ -154,9 +154,9 @@ test('only what is really on and really connected is listed', async () => {
     link({ provider_key: 'AFRICAS_TALKING_SMS', sync_status: 'PENDING_AUTH', credential_ciphertext: null }), { ...link({ provider_key: 'WHATSAPP_BUSINESS' }), organization_id: other }];
   const { areas: on, tools } = await workspaceSetUp(database(b.tables), person());
   assert.equal(on.length, areas.length);
-  assert.deepEqual(tools.map(tool => [tool.name, tool.connected, tool.testOnly]), [['Gmail', true, false], ['Google Calendar', true, false], ['pawaPay', true, true], ["Africa's Talking SMS", false, false]]);
+  assert.deepEqual(tools.map(tool => [tool.name, tool.state, tool.testOnly]), [['Gmail', 'WORKING', false], ['Google Calendar', 'WORKING', false], ['pawaPay', 'WORKING', true], ["Africa's Talking SMS", 'NOT_FINISHED', false]]);
   const reply = await wholeReply(database(b.tables), person(), { job: 'SET_UP' }, NOW);
-  assert.equal(reply.inference.summary, '12 work areas are on and 3 tools are connected.');
+  assert.equal(reply.inference.summary, '12 work areas are on and 3 tools are connected and working.');
   assert.match(reply.inference.rationale, /pawaPay \(test money only\)/); assert.match(reply.inference.rationale, /Not finished connecting\n- Africa's Talking SMS/); assert.doesNotMatch(reply.inference.rationale, /WhatsApp|Google Sheets|saved/);
   assert.equal((await workspaceSetUp(database(b.tables), person(['customer.read']))).tools, null);
 });
@@ -228,10 +228,37 @@ test('one unit is never promised to two customers, and two people with one name 
   }
 });
 
+test('a customer’s word is not proof, people are not ranked, and customers who owe money while waiting on us are named', async () => {
+  for (const question of ['Mary Phiri told me the inverter is fixed now. Is everything done for her?', 'Mary Phiri says it works, so is everything finished for her now?']) assert.deepEqual(wholeRequest(question), { job: 'DONE', about: 'Mary Phiri', asked: 'ALL' }, question);
+  for (const question of ['Which customers have a problem and also owe us money?', 'Which customers owe us money and have open faults?', 'Who has a problem and owes us money?']) assert.deepEqual(wholeRequest(question), { job: 'FAULTS_AND_DEBTS' }, question);
+  const b = business(), ask = (question, who = person(), broken) => wholeReply(database(b.tables, broken), who, wholeRequest(question), NOW);
+  assert.match((await ask('Mary Phiri told me the inverter is fixed now. Is everything done for her?')).inference.summary, /^Not yet\. Mary Phiri still has 2 open records\.$/);
+  // The alert names only the site and the unit; it is still hers. Someone who owes nothing, or has no problem, is not listed.
+  const quiet = mine({ name: 'Peter Zulu' }); b.tables.customers.push(quiet); b.tables.collection_obligations.push({ ...b.owed, id: id(), customer_id: quiet.id });
+  const both = await ask('Which customers have a problem and also owe us money?');
+  assert.equal(both.inference.summary, '1 customer has an open problem and also owes you money.');
+  assert.match(both.inference.rationale, /^1\. Mary Phiri: owes ZMW 9,000, overdue\. Waiting on “No power at night” and 1 more\./); assert.doesNotMatch(both.inference.rationale, /Peter|Someone else/);
+  assert.equal((await ask('Which customers have a problem and also owe us money?', person(), ['monitoring_alerts'])).inference.summary, 'I couldn’t check the records just now.');
+  assert.match((await ask('Which customers have a problem and also owe us money?', person(['customer.read']))).inference.summary, /^I can’t compare/);
+  b.kase.status = 'RESOLVED'; b.alert.status = 'RESOLVED';
+  assert.equal((await ask('Which customers have a problem and also owe us money?')).inference.summary, 'No customer has both an open problem and money owed.');
+  assert.match((await ask('Who is the best technician?')).inference.summary, /^I can’t say\./);
+});
+
+test('a late payment names who owes what, and is never counted again as money still to come', async () => {
+  const b = business(), ask = () => wholeReply(database(b.tables), person(), { job: 'AREA', area: 'COLLECTIONS' }, NOW), debt = (due, extra = {}) => ({ ...b.owed, id: id(), due_at: due, ...extra });
+  b.tables.collection_obligations.push(debt('2026-12-22T00:00:00Z', { amount_due: 500, amount_allocated: 300 }));
+  const few = (await ask()).inference;
+  assert.match(few.rationale, /Mary Phiri owes ZMW 200\. Send the customer a reminder\./); assert.doesNotMatch(few.rationale, /A customer payment is late|still to come|in all|not due yet/);
+  b.tables.collection_obligations.push(debt('2027-02-01T00:00:00Z'), ...['23', '24', '25'].map(day => debt('2026-12-' + day + 'T00:00:00Z')));
+  assert.match((await ask()).inference.rationale, /Also there: 5 overdue payments in all, 1 payment not due yet\./);
+});
+
 test('a question about any work area is understood, and every step in every area has one plain meaning', () => {
   for (const [words, area] of Object.entries({ Customers: 'CUSTOMER_MANAGEMENT', 'site inspections': 'SITE_MANAGEMENT', installations: 'INSTALLATION', commissioning: 'COMMISSIONING', warranty: 'WARRANTY', maintenance: 'MAINTENANCE', visits: 'FIELD_SERVICE', 'payment reconciliation': 'PAYMENT_RECONCILIATION',
     'payment follow-ups': 'COLLECTIONS', 'customer support': 'CUSTOMER_SUPPORT', 'remote service': 'REMOTE_SERVICE', monitoring: 'MONITORING', contracts: 'CONTRACT_MANAGEMENT', reports: 'PORTFOLIO_REPORTING', stock: 'STOCK', PAYGo: 'PAYGO', sales: 'SALES', 'the business': 'ALL', 'all work areas': 'ALL' }))
     for (const question of ['What is happening in ' + words + '?', 'What needs doing in ' + words + '?', 'Is anything stuck in ' + words, 'Ellie, give me an update on ' + words + ' please', 'Take me through ' + words]) assert.deepEqual(wholeRequest(question), { job: 'AREA', area }, question);
+  for (const words of ['service visits', 'site visits', 'technician visits', 'repair jobs', 'service jobs', 'call-outs']) assert.equal(areaQuestion('What is happening with ' + words), 'FIELD_SERVICE', words);
   for (const question of ['What is happening with Mary Phiri?', 'How is Mary Phiri?', 'What is happening in the news?', 'How is the weather?']) assert.equal(areaQuestion(question), null, question);
   for (const question of ['Which invoices are overdue?', 'What purchase orders are late?', 'What is on order?']) assert.notEqual(wholeRequest(question)?.job, businessQuestion(question) ? 'AREA' : undefined, question);
   assert.deepEqual(wholeRequest('What is happening with Mary Phiri?'), { job: 'STORY', about: 'Mary Phiri' });

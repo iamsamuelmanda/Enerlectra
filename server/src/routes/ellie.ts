@@ -11,6 +11,9 @@ import { visitAnswer, visitReply, visitRequest, type VisitAsk, type VisitReply }
 import { moneyReply, moneyRequest } from '../services/ellieMoneyAnswers.js';
 import { loadWholeBusiness, wholeReply, wholeRequest } from '../services/ellieWholeBusiness.js';
 import { businessAnswer, businessQuestion } from '../services/ellieBusinessAnswers.js';
+import { toolReply, toolRequest, withGaps } from '../services/ellieTools.js';
+import { replyDraft, replyReply, replyRequest } from '../services/ellieReplies.js';
+import { changesReply, changesRequest, homeChanges } from '../services/ellieChanges.js';
 import { attentionReply, isAttentionQuestion } from '../services/ellieAttention.js';
 import { searchWorkspaceRecords } from '../services/workspaceRecordSearch.js';
 import { canReadNativeEventAttention, loadNativeEventAttention } from '../services/ellieNativeEventAttention.js';
@@ -469,11 +472,20 @@ async function loadOperationalDigest(
  * Conversation can reference an authorised record, but it does not create
  * operational proposals or learning. Model output cannot grant write intent.
  */
+const INTERNAL_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bcustomerMoney(?: status)?\b/g, 'payment record'], [/\bcustomerRecord\b/g, 'customer’s record'], [/\bwaitingNow\b/g, 'list of work on Home'], [/\b(?:businessPulse|business pulse)\b/gi, 'last 30 days of records'],
+  [/\bworkspaceTools\b/g, 'connected tools'], [/\bwholeBusiness\b/g, 'business records'], [/\bworkAreas\b/g, 'work areas'], [/\bellieProposals\b/g, 'suggested work'], [/\b(?:NOT_CHECKED|notChecked)\b/g, 'not checked'],
+];
+/** The names our own code gives to what Ellie reads mean nothing to the person reading her answer. */
+export const withoutInternalNames = (text: string) => INTERNAL_NAMES.reduce((words, [name, plain]) => words.replace(name, plain), text);
+
 export function normalizeInferenceForConversation(
   inference: Awaited<ReturnType<typeof askEllieStructured>>,
 ) {
   return {
     ...inference,
+    summary: withoutInternalNames(inference.summary),
+    rationale: withoutInternalNames(inference.rationale),
     proposedWorkType: undefined,
     learningSignal: undefined,
   };
@@ -609,6 +621,21 @@ export function createEllieRouter(
         return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
       }
       return res.status(503).json({ error: 'Market review is temporarily unavailable.', code: 'ELLIE_MARKET_UNAVAILABLE' });
+    }
+  });
+
+  // The reply Ellie wrote, read fresh when the reply box opens. Reading it sends nothing and saves nothing.
+  router.get('/ellie/reply-draft', async (req: any, res) => {
+    try {
+      const contactId = String(req.query.contactId ?? '');
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(contactId)) return res.status(400).json({ error: 'Choose a conversation.' });
+      const tenant = await resolver.resolve({ accessToken: bearer(req), organizationId: req.header('x-organization-id') || undefined,
+        correlationId: req.header('x-correlation-id') || crypto.randomUUID(), requestId: req.id || crypto.randomUUID(), source: 'api' });
+      const draft = await replyDraft(db, tenant, contactId);
+      return draft ? res.set('Cache-Control', 'no-store').json(draft) : res.status(404).json({ error: 'This conversation is not available to you.' });
+    } catch (error) {
+      if (error instanceof TenantContextError) return res.status(error.code === 'UNAUTHENTICATED' ? 401 : 403).json({ error: error.message, code: error.code });
+      return res.status(503).json({ error: 'Ellie could not write a reply just now. Write your own.' });
     }
   });
 
@@ -1044,7 +1071,8 @@ export function createEllieRouter(
           || new Date(a.dueAt ?? a.updatedAt ?? 0).getTime() - new Date(b.dueAt ?? b.updatedAt ?? 0).getTime()
         ).slice(0, 20);
       const attentionItems = situations.slice(0, 10);
-      const counts = await loadHomeBriefCounts(db, tenant, { openSituations: snapshot.openSituationCount });
+      const [counts, changes] = await Promise.all([loadHomeBriefCounts(db, tenant, { openSituations: snapshot.openSituationCount }),
+        req.query?.since ? homeChanges(db, tenant, req.query.since) : null]);
       return res.json({
         organizationId: tenant.organizationId,
         summary: {
@@ -1059,6 +1087,7 @@ export function createEllieRouter(
           overdueRoutineWork: routineSummary?.overdue ?? null,
         },
         counts,
+        ...(changes ? { changes } : {}),
         attentionItems,
         routineWork,
         generatedAt: new Date().toISOString(),
@@ -1289,8 +1318,12 @@ export function createEllieRouter(
       // Work with a form of its own opens that form, filled in. The person saves it.
       // What a named customer owes, or whether a payment is recorded, is read from the records in the same way.
       // So is a customer's whole story across the work areas, and what this business has turned on.
-      const money = moneyRequest(message), whole = money ? null : wholeRequest(message);
-      const answered = money ? await moneyReply(db, tenant, money) : whole ? await wholeReply(db, tenant, whole) : null;
+      // So is what each connected tool is doing, and who has written and is waiting for a reply.
+      const changed = changesRequest(message), tool = changed ? null : toolRequest(message), reply = changed || tool ? null : replyRequest(message);
+      const money = changed || tool || reply ? null : moneyRequest(message), whole = changed || tool || reply || money ? null : wholeRequest(message);
+      const answered = changed ? await changesReply(db, tenant, changed) : tool ? await toolReply(db, tenant, tool) : reply ? await replyReply(db, tenant, reply)
+        : money ? await withGaps(db, tenant, await moneyReply(db, tenant, money), ['COLLECTIONS'])
+        : whole ? await withGaps(db, tenant, await wholeReply(db, tenant, whole), whole.job === 'AREA' ? [whole.area] : whole.job === 'FAULTS_AND_DEBTS' ? ['MONITORING', 'COLLECTIONS'] : ['STORY', 'DONE'].includes(whole.job) ? 'ALL' : []) : null;
       const wantedForm = answered ? null : formRequest(message);
       // A visit is booked against a job that is already open. What she still needs to know is asked for, never guessed.
       const wantedVisit = answered || wantedForm ? null : visitRequest(message)

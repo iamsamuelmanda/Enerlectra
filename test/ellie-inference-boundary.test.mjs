@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
-import { createEllieRouter, normalizeInferenceForConversation, validateInferenceAgainstContext } from '../server/src/routes/ellie.ts';
+import { createEllieRouter, normalizeInferenceForConversation, validateInferenceAgainstContext, withoutInternalNames } from '../server/src/routes/ellie.ts';
 
 const baseContext = {
   actorId: 'actor-1',
@@ -364,4 +364,12 @@ test('the organisation endpoint asks people to try again when the database never
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('names from our own code never reach the person reading the answer', () => {
+  assert.equal(withoutInternalNames('The customerMoney information shows INV-0005 is paid.'), 'The payment record information shows INV-0005 is paid.');
+  assert.equal(withoutInternalNames('The customerMoney status is NOT_CHECKED, and the business pulse is worse.'), 'The payment record is not checked, and the last 30 days of records is worse.');
+  assert.equal(withoutInternalNames('Mary checked her customer money.'), 'Mary checked her customer money.');
+  const shown = normalizeInferenceForConversation({ summary: 'See waitingNow.', rationale: 'From customerRecord.', evidenceUsed: [], confidence: 1, recommendationType: 'NO_ACTION', targetResourceIds: [] });
+  assert.doesNotMatch(shown.summary + shown.rationale, /waitingNow|customerRecord/);
 });
