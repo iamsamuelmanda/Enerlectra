@@ -77,6 +77,15 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
   useEffect(() => {
     if (pendingQuestion) pendingArticle.current?.scrollIntoView({ block: 'nearest' });
   }, [pendingQuestion]);
+  // A chat opens at its latest question, and a new answer comes into view with the question above it. Only the chat
+  // itself moves, never the page, and nothing moves while the reader is looking back through the same messages.
+  const latestQuestion = useRef<HTMLElement>(null);
+  const lastMessageId = conversationMessages.at(-1)?.id;
+  const lastQuestionId = conversationMessages.filter(item => item.role === 'USER').at(-1)?.id;
+  useEffect(() => {
+    const question = latestQuestion.current, chat = question?.closest('.ellie-dialog-body');
+    if (lastMessageId && question && chat) chat.scrollTop += question.getBoundingClientRect().top - chat.getBoundingClientRect().top - 8;
+  }, [lastMessageId]);
   const [error, setError] = useState('');
   // Ordinary conversation never writes a shared record. A request is created
   // only when the reader explicitly asks for one, and the server rechecks
@@ -422,7 +431,7 @@ export default function EllieConversationPage({ canSend, organizationId, canAppr
             const displayText = ellieMessageDisplayText(item.content, item.role);
             const actions = nativeActionIds(item);
             const hasEvidence = item.role === 'ASSISTANT' && (!!item.sources?.length || item.sourcesUnavailable);
-            return <article key={item.id} className={item.role === 'USER' ? 'ellie-dialog-answer ellie-dialog-user-message' : 'ellie-dialog-answer'}>
+            return <article key={item.id} ref={item.id === lastQuestionId ? latestQuestion : undefined} className={item.role === 'USER' ? 'ellie-dialog-answer ellie-dialog-user-message' : 'ellie-dialog-answer'}>
               <header>{item.role === 'USER' ? 'You' : item.role === 'SYSTEM' ? 'System note' : <><EllieFlowmark compact /> Ellie</>}</header>
               <p>{displayText}</p>
               {toolsToOpen(item).length > 0 && <div className="button-row ellie-open-tools">{toolsToOpen(item).map(tool => <Link key={tool.to} className="button button-light" to={tool.to}>{tool.label}</Link>)}</div>}

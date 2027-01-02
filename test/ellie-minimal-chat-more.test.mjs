@@ -15,6 +15,12 @@ test('Ellie opens into chat without a settings shortcut or visible message-card 
   assert.match(css, /\.ellie-page \.ellie-dialog-answer,\.ellie-page \.ellie-dialog-working\{border:0;border-radius:0;background:transparent;box-shadow:none\}/);
 });
 
+test('a chat opens at its latest question and new answers come into view', () => {
+  assert.match(ellie, /ref=\{item\.id === lastQuestionId \? latestQuestion : undefined\}/);
+  assert.match(ellie, /chat\.scrollTop \+= /);
+  assert.match(ellie, /\}, \[lastMessageId\]\);/);
+});
+
 test('Home and Ellie stay in main navigation, while Settings lives under More', () => {
   const nav = app.match(/<nav className="side-nav"[^>]*>.*?<\/nav>/)?.[0];
   assert.ok(nav);
