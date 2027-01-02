@@ -1,0 +1,236 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { readIn } from './repairHandoffs.js';
+import { heldQuantities, roundStock } from './soldGoods.js';
+import { customersLike, type FormReply } from './ellieFormRequests.js';
+import { amount, customerMoney, customersNamed, day, rows, say } from './ellieMoneyAnswers.js';
+import { listNativeResponsibilities } from './nativeResponsibilities.js';
+import { getMarketplaceProvider } from './integrationMarketplaceCatalog.js';
+import { discoverWorkspaceCapabilityRegistry, providerAuthorizationMissing } from './workspaceCapabilityDiscovery.js';
+import { googleSignInNeeded } from './googleSignIn.js';
+
+/**
+ * One business, not separate work areas. "What is happening with Mary?" follows her from quote to invoice, stock, installation,
+ * warranty, fault, visit and payment, and says what is holding the job up. "What do we have turned on?" lists the real work
+ * areas and tools. Both are read from the records; an area that could not be read is named, never passed over in silence.
+ */
+type Caller = Parameters<typeof listNativeResponsibilities>[1];
+export type WholeRequest = { job: 'SET_UP' } | { job: 'STORY'; about: string };
+
+export function wholeRequest(message: string): WholeRequest | null {
+  const clean = message.trim().replace(/[’]/g, '\'').replace(/\s+/g, ' ').replace(/[?!.\s]+$/, '')
+    .replace(/^(?:(?:hi|hello|hey)\s+)?(?:ellie[,:]?\s+)?(?:please\s+)?(?:(?:can|could|will) you\s+)?(?:please\s+)?/i, '').replace(/,? please$/i, '');
+  if (clean.length > 200) return null;
+  const things = '(?:work areas?|tools?|apps?|areas|connections)(?: and (?:work areas?|tools?|apps?))?';
+  if (new RegExp('^(?:(?:tell|show) me )?(?:what|which) ' + things + ' (?:do (?:we|i) have(?: (?:on|turned on|enabled|connected|set up))?|are (?:on|turned on|enabled|connected|set up|working)|have we (?:connected|turned on|enabled))(?: here| now)?$', 'i').test(clean)
+    || /^(?:how is|what is|what's) (?:our|my|the|this) (?:business|workspace) set up(?: here)?$/i.test(clean) || new RegExp('^(?:list|show(?: me)?) (?:all )?(?:the |our |my )?' + things + '$', 'i').test(clean)) return { job: 'SET_UP' };
+  const story = /^(?:what's|what is|whats) (?:happening|going on|the (?:latest|status|situation|story|update|progress|history))(?: now)? (?:with|for|on|at|about|of) (.{2,80})$/i.exec(clean)
+    ?? /^(?:where are we|how (?:are|is) (?:we|it|things) (?:doing|going)|how far are we) (?:with|for|on) (.{2,80})$/i.exec(clean)
+    ?? /^(?:tell me (?:everything )?about|(?:give|get) me (?:an? )?(?:full |quick )?(?:update|summary|overview|everything) (?:on|about|for)|(?:update|brief) me on|catch me up on|what do we know about|show me everything (?:about|on|for)) (.{2,80})$/i.exec(clean);
+  const about = story?.[1].trim().replace(/^(?:customer|client)\s+/i, '');
+  return about && !/^(?:him|her|them|it|us|me|you|this|that|the (?:business|company|weather)|our|my)\b/i.test(about) ? { job: 'STORY', about } : null;
+}
+
+const DONE = new Set(['ABORTED', 'ACCEPTED', 'ARCHIVED', 'CANCELLED', 'CLOSED', 'COMPLETED', 'DISMISSED', 'EXPIRED', 'FAILED', 'IGNORED', 'INSTALLED', 'REJECTED', 'RESOLVED', 'TERMINATED']);
+const plain = (status: string) => status.toLowerCase().replaceAll('_', ' ');
+const area = (name: string, query: Record<string, string>) => '/workspace/capabilities/' + name + '?' + new URLSearchParams(query);
+type Next = { text: string; label: string; to: string };
+export type CustomerStory = { customer: string; stands: Array<{ area: string; text: string }>; next: Next[]; notChecked: string[] };
+type Job = { id: string; title: string | null; status: string; customer_id?: string | null; site_id: string | null; asset_id?: string | null; due_at?: string | null; updated_at: string };
+
+/** Everything linked to one customer, in every area that is on and this person may open. */
+export async function customerStory(db: SupabaseClient, tenant: Caller, customer: { id: string; name: string }, now = new Date()): Promise<CustomerStory> {
+  const org = tenant.organizationId, today = new Date(now.getTime() + 2 * 3_600_000).toISOString().slice(0, 10);
+  const on = (key: string, ...needed: string[]) => tenant.operatingContext.capabilities.includes(key) && needed.every(permission => tenant.permissions.includes(permission));
+  const may = (permission: string) => tenant.permissions.includes(permission);
+  const stands: CustomerStory['stands'] = [], next: Next[] = [], notChecked: string[] = [];
+  const read = async <T>(label: string, wanted: boolean, work: () => Promise<T>): Promise<T | null> => {
+    if (!wanted) return null;
+    try { return await work(); } catch { if (!notChecked.includes(label)) notChecked.push(label); return null; }
+  };
+  const sites = await read('Sites', may('site.read') || may('asset.read'), () => rows<{ id: string; name: string }>(db.from('sites').select('id,name').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))) ?? [];
+  const siteIds = sites.map(row => row.id);
+  const merge = <T extends { id: string }>(lists: T[][]) => [...new Map(lists.flat().map(row => [row.id, row])).values()];
+  type Asset = { id: string; asset_type: string | null; manufacturer: string | null; model: string | null; serial_number: string | null; status: string };
+  const ASSET = 'id,asset_type,manufacturer,model,serial_number,status';
+  const assets = await read('Equipment', may('asset.read'), async () => merge<Asset>([
+    await rows(db.from('assets').select(ASSET).eq('organization_id', org).eq('customer_id', customer.id).limit(1000)),
+    await readIn(siteIds, part => db.from('assets').select(ASSET).eq('organization_id', org).in('site_id', part).limit(1000))])) ?? [];
+  const assetIds = assets.map(row => row.id);
+  const unit = (id: string | null | undefined) => { const found = assets.find(row => row.id === id); return found ? [found.manufacturer, found.model ?? found.asset_type].filter(Boolean).join(' ') + (found.serial_number ? ' (' + found.serial_number + ')' : '') : ''; };
+  // Work is saved against the customer, the site or the unit, depending on where it began. All three are the same customer's work.
+  const jobs = async (table: string, links: Array<'customer' | 'site' | 'asset'>, extra = '') => merge<Job & Record<string, any>>([
+    links.includes('customer') ? await rows(db.from(table).select('id,title,status,site_id,due_at,updated_at' + (links.includes('asset') ? ',asset_id' : '') + extra).eq('organization_id', org).eq('customer_id', customer.id).limit(1000)) : [],
+    links.includes('site') ? await readIn(siteIds, part => db.from(table).select('id,title,status,site_id,due_at,updated_at' + (links.includes('asset') ? ',asset_id' : '') + extra).eq('organization_id', org).in('site_id', part).limit(1000)) : [],
+    links.includes('asset') ? await readIn(assetIds, part => db.from(table).select('id,title,status,site_id,due_at,updated_at,asset_id' + extra).eq('organization_id', org).in('asset_id', part).limit(1000)) : [],
+  ]).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const SALES = on('SALES', 'sales.read');
+  type Quote = { id: string; quote_number: string; status: string; total: number; currency: string; valid_until: string | null; updated_at: string };
+  type Invoice = { id: string; invoice_number: string; quote_id: string | null };
+  const [quotes, money, invoices, installs, runs, cover, claims, alerts, cases, visits, plans, accounts, contacts] = await Promise.all([
+    read('Quotes and invoices', SALES, () => rows<Quote>(db.from('quotes').select('id,quote_number,status,total,currency,valid_until,updated_at').eq('organization_id', org).eq('customer_id', customer.id).order('updated_at', { ascending: false }).limit(1000))),
+    read('Quotes and invoices', SALES, () => customerMoney(db, tenant, customer.id)),
+    read('Quotes and invoices', SALES, () => rows<Invoice>(db.from('invoices').select('id,invoice_number,quote_id').eq('organization_id', org).eq('customer_id', customer.id).eq('status', 'ISSUED').limit(1000))),
+    read('Installations', on('INSTALLATION', 'site.read'), () => jobs('installation_orders', ['customer', 'site'])),
+    read('Commissioning', on('COMMISSIONING', 'site.read'), () => jobs('commissioning_runs', ['site'], ',installation_order_id')),
+    read('Warranty', on('WARRANTY', 'asset.read'), () => readIn<{ asset_id: string; ends_on: string | null; status: string }>(assetIds, part => db.from('asset_warranty_coverages').select('asset_id,ends_on,status').eq('organization_id', org).in('asset_id', part).limit(1000))),
+    read('Warranty', on('WARRANTY', 'customer.read'), () => jobs('warranty_claims', ['customer', 'site', 'asset'])),
+    read('Monitoring', on('MONITORING', 'situation.read'), () => jobs('monitoring_alerts', ['site', 'asset'])),
+    read('Customer support', on('CUSTOMER_SUPPORT', 'customer.read'), () => jobs('customer_support_cases', ['customer', 'site', 'asset'])),
+    read('Service & repair jobs', on('FIELD_SERVICE', 'site.read'), () => jobs('field_service_orders', ['customer', 'site', 'asset'], ',scheduled_start')),
+    read('Maintenance', on('MAINTENANCE', 'site.read'), () => jobs('maintenance_plans', ['site', 'asset'])),
+    read('Pay-as-you-go accounts', on('PAYGO', 'paygo.read'), () => rows<{ id: string; account_number: string; status: string; paid_until: string | null }>(db.from('paygo_accounts').select('id,account_number,status,paid_until').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))),
+    read('Messages', may('communication.read'), () => rows<{ id: string; channel: string }>(db.from('communication_contacts').select('id,channel').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))),
+  ]);
+  const stand = (name: string, texts: string[]) => { if (texts.length) stands.push({ area: name, text: texts.slice(0, 3).join('; ') + (texts.length > 3 ? '; and ' + (texts.length - 3) + ' more' : '') }); };
+  const openFirst = <T extends { status: string }>(list: T[] | null) => [...(list ?? [])].sort((a, b) => Number(DONE.has(a.status)) - Number(DONE.has(b.status)));
+  const jobText = (row: Job) => (row.title?.trim() || 'Untitled') + ', ' + plain(row.status);
+  const open = (list: Array<Job & Record<string, any>> | null) => (list ?? []).filter(row => !DONE.has(row.status));
+
+  stand('Quotes', openFirst(quotes).map(row => row.quote_number + ' for ' + amount(Number(row.total), row.currency) + ', ' + plain(row.status)));
+  if (money) stand('Invoices', money.owed.length ? money.owed.map(row => row.name + ', ' + amount(row.value, row.currency) + ' still owed' + (row.disputed ? ', disputed' : row.due.slice(0, 10) < today ? ', overdue since ' + day(row.due) : ', due ' + day(row.due))) : invoices?.length ? ['All ' + invoices.length + ' paid'] : []);
+
+  // Sold, but still waiting: this is where sales, stock and suppliers meet.
+  const goods = invoices?.length ? await read('Stock', on('STOCK', 'stock.read') && SALES, async () => {
+    const number = new Map(invoices.map(row => [row.id, row]));
+    const lines = (await readIn<{ document_id: string; product_id: string | null; description: string; quantity: number; quantity_delivered: number | null; quantity_credited: number | null }>([...number.keys()], part => db.from('sales_document_lines')
+      .select('document_id,product_id,description,quantity,quantity_delivered,quantity_credited').eq('organization_id', org).eq('document_kind', 'INVOICE').in('document_id', part).limit(1000)))
+      .map(row => ({ ...row, left: roundStock(Number(row.quantity) - Number(row.quantity_delivered ?? 0) - Number(row.quantity_credited ?? 0)) })).filter((row): row is typeof row & { product_id: string } => Boolean(row.product_id) && row.left > 0);
+    const products = [...new Set(lines.map(row => row.product_id))], held = await heldQuantities(db, org, products);
+    const bought = await readIn<{ purchase_order_id: string; product_id: string; quantity_ordered: number; quantity_received: number | null }>(products, part => db.from('purchase_order_lines').select('purchase_order_id,product_id,quantity_ordered,quantity_received').eq('organization_id', org).in('product_id', part).limit(1000));
+    const orders = may('purchasing.read') ? await readIn<{ id: string; po_number: string; status: string; expected_on: string | null }>(bought.filter(row => Number(row.quantity_ordered) > Number(row.quantity_received ?? 0)).map(row => row.purchase_order_id), part => db.from('purchase_orders').select('id,po_number,status,expected_on').eq('organization_id', org).in('status', ['DRAFT', 'ORDERED', 'PARTLY_RECEIVED']).in('id', part)) : [];
+    return lines.map(line => ({ ...line, invoice: number.get(line.document_id)!, held: held.get(line.product_id) ?? 0, order: orders.find(order => bought.some(row => row.purchase_order_id === order.id && row.product_id === line.product_id)) }));
+  }) : null;
+  stand('Goods to hand over', (goods ?? []).map(row => row.left + ' × ' + row.description + ' on ' + row.invoice.invoice_number + ', ' + row.held + ' in stock' + (row.order ? ', ' + row.order.po_number + (row.order.status === 'DRAFT' ? ' not sent yet' : row.order.expected_on ? row.order.expected_on < today ? ' is late' : ' expected ' + day(row.order.expected_on) : ' on order') : '')));
+  stand('Installation', openFirst(installs).map(jobText));
+  stand('Commissioning', openFirst(runs).map(jobText));
+  const active = (cover ?? []).filter(row => row.status === 'ACTIVE' && (!row.ends_on || row.ends_on >= today));
+  const until = (id: string | null | undefined) => active.filter(row => row.asset_id === id).map(row => row.ends_on ?? '9999').sort().at(-1);
+  stand('Equipment', assets.map(row => unit(row.id) + ', ' + plain(row.status) + (until(row.id) ? until(row.id) === '9999' ? ', under warranty' : ', under warranty until ' + new Date(until(row.id)! + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '')));
+  stand('Warranty claims', openFirst(claims).map(jobText));
+  stand('Alerts', openFirst(alerts).map(jobText));
+  stand('Support', openFirst(cases).map(jobText));
+  stand('Visits', openFirst(visits).map(row => jobText(row) + (row.scheduled_start ? ', ' + day(row.scheduled_start) : '')));
+  stand('Maintenance', openFirst(plans).map(row => jobText(row) + (row.due_at ? ', ' + (row.due_at.slice(0, 10) < today ? 'was due ' : 'due ') + day(row.due_at) : '')));
+  stand('PAYGo', (accounts ?? []).map(row => row.account_number + ', ' + (row.status === 'ACTIVE' ? row.paid_until && Date.parse(row.paid_until) > now.getTime() ? 'paid until ' + day(row.paid_until) : 'out of credit' : plain(row.status))));
+
+  // A waiting customer comes first, then what stops the work, then the money.
+  const last = contacts?.length ? (await read('Messages', true, () => readIn<{ contact_id: string; direction: string; occurred_at: string }>(contacts.map(row => row.id), part => db.from('communication_messages').select('contact_id,direction,occurred_at').eq('organization_id', org).in('contact_id', part).order('occurred_at', { ascending: false }).limit(50))) ?? []).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0] : undefined;
+  if (last) stand('Messages', [(last.direction === 'INBOUND' ? 'They wrote last, ' : 'We wrote last, ') + day(last.occurred_at)]);
+  if (last?.direction === 'INBOUND') next.push({ text: 'They wrote on ' + day(last.occurred_at) + ' and nobody has replied.', label: 'Reply', to: '/workspace/messages?contact=' + last.contact_id });
+  const linked = await read('Service & repair jobs', on('FIELD_SERVICE', 'site.read') && Boolean(cases?.length || claims?.length), () => readIn<{ source_record_id: string; field_service_order_id: string }>([...(cases ?? []), ...(claims ?? [])].map(row => row.id), part => db.from('service_case_field_visits').select('source_record_id,field_service_order_id').eq('organization_id', org).in('source_record_id', part).limit(1000)));
+  for (const [kind, name, list] of [['CUSTOMER_SUPPORT', 'case', open(cases)], ['WARRANTY', 'claim', open(claims)]] as const) for (const row of list) {
+    if (!linked || !visits) break;
+    const mine = visits.filter(visit => linked.some(link => link.source_record_id === row.id && link.field_service_order_id === visit.id));
+    if (mine.some(visit => !DONE.has(visit.status))) continue;
+    const done = mine.some(visit => visit.status === 'COMPLETED'), ends = until(row.asset_id);
+    next.push({ text: done ? 'The visit for “' + row.title + '” is finished. Check it is fixed, then close the ' + name + '.'
+      : '“' + row.title + '” has no visit booked.' + (kind === 'CUSTOMER_SUPPORT' && ends ? ' ' + (unit(row.asset_id) || 'The equipment') + ' is still under warranty, so the supplier may cover it.' : ''), label: 'Open the ' + name, to: area(kind, { recordId: row.id }) });
+  }
+  for (const row of open(alerts)) if (!open(cases).some(item => item.asset_id && item.asset_id === row.asset_id) && !open(claims).some(item => item.asset_id && item.asset_id === row.asset_id) && !open(visits).some(item => item.asset_id && item.asset_id === row.asset_id))
+    next.push({ text: '“' + row.title + '” is open' + (unit(row.asset_id) ? ' on ' + unit(row.asset_id) : '') + ' and nobody is working on it.' + (until(row.asset_id) ? ' The unit is still under warranty.' : ''), label: 'Open the alert', to: area('MONITORING', { recordId: row.id }) });
+  for (const row of goods ?? []) if (row.held < row.left) {
+    if (!row.order) next.push({ text: row.invoice.invoice_number + ' needs ' + row.left + ' × ' + row.description + ', with ' + row.held + ' in stock' + (may('purchasing.read') ? ' and none on order.' : '.'), label: 'Order ' + row.description, to: area('STOCK', { orderProduct: row.product_id }) });
+    else if (row.order.status === 'DRAFT' || row.order.expected_on && row.order.expected_on < today) next.push({ text: row.invoice.invoice_number + ' is waiting for ' + row.description + '. ' + row.order.po_number + (row.order.status === 'DRAFT' ? ' has not been sent to the supplier.' : ' is late, so chase the supplier.'), label: 'Open ' + row.order.po_number, to: area('STOCK', { purchaseOrderId: row.order.id }) });
+  }
+  // Goods on the shelf that are already sold: everything on that invoice must be there before it is called ready.
+  if (may('sales.write')) for (const invoice of invoices ?? []) {
+    const waiting = (goods ?? []).filter(row => row.document_id === invoice.id);
+    if (waiting.length && waiting.every(row => row.held >= row.left)) next.push({ text: waiting.map(row => row.left + ' × ' + row.description).join(', ') + ' for ' + invoice.invoice_number + (waiting.length === 1 && waiting[0].left === 1 ? ' is' : ' are') + ' in stock and ready to hand over.', label: 'Hand over goods', to: area('SALES', { invoiceId: invoice.id, deliver: '1' }) });
+  }
+  if (invoices && may('sales.write')) for (const row of quotes ?? []) if (row.status === 'ACCEPTED' && !invoices.some(invoice => invoice.quote_id === row.id)) next.push({ text: row.quote_number + ' was accepted but has no invoice yet.', label: 'Open ' + row.quote_number, to: area('SALES', { quoteId: row.id }) });
+  if (runs) for (const row of installs ?? []) if (row.status === 'INSTALLED' && !runs.some(run => run.installation_order_id === row.id || run.site_id === row.site_id))
+    next.push({ text: '“' + (row.title ?? 'The installation') + '” is finished but not commissioned, so its warranty and servicing have not started.', label: 'Start commissioning', to: area('COMMISSIONING', { start: '1', ...(row.site_id ? { siteId: row.site_id } : {}), title: (row.title ?? 'Installation') + ' check' }) });
+  for (const row of quotes ?? []) if (row.status === 'SENT') next.push({ text: row.quote_number + ' is waiting for their answer' + (row.valid_until ? row.valid_until < today ? ' and has expired.' : ', valid until ' + day(row.valid_until) + '.' : '.'), label: 'Open ' + row.quote_number, to: area('SALES', { quoteId: row.id }) });
+  for (const row of accounts ?? []) if (row.status === 'ACTIVE' && !(row.paid_until && Date.parse(row.paid_until) > now.getTime())) next.push({ text: 'PAYGo account ' + row.account_number + ' is out of credit.', label: 'Open ' + row.account_number, to: area('PAYGO', { accountId: row.id }) });
+  if (money?.noted.length && may('payments.manage')) next.push({ text: amount(money.noted[0].amount, money.noted[0].currency) + (money.noted[0].reference ? ' (' + money.noted[0].reference + ')' : '') + ' is noted but not taken off what they owe. Match it before asking for more.', label: 'Check the payment', to: '/workspace/capabilities/PAYMENT_RECONCILIATION' });
+  else for (const row of (money?.owed ?? []).filter(row => !row.disputed && row.due.slice(0, 10) < today).slice(0, 1)) {
+    const unhappy = open(cases).length + open(claims).length > 0;
+    next.push({ text: row.name + ' is overdue, ' + amount(row.value, row.currency) + '.' + (unhappy ? ' They also have an open problem, so speak to them about both.' : ''), ...(on('COLLECTIONS', 'payments.manage', 'communication.send')
+      ? { label: 'Open the reminder', to: area('COLLECTIONS', { recordId: row.obligationId, remind: '1' }) } : row.invoiceId ? { label: 'Open ' + row.name, to: area('SALES', { invoiceId: row.invoiceId }) } : { label: 'Open the customer', to: '/workspace/customers/' + customer.id }) });
+  }
+  return { customer: customer.name, stands, next, notChecked };
+}
+
+type Tool = { name: string; connected: boolean; testOnly: boolean; worksWith: string[] };
+const GOOGLE: Array<[string, RegExp]> = [['Gmail', /\/auth\/gmail\./], ['Google Calendar', /\/auth\/calendar/], ['Google Sheets', /\/auth\/spreadsheets/], ['Google Drive', /\/auth\/drive/]];
+/** The work areas that are on and the tools that are connected, as they are now. */
+export async function workspaceSetUp(db: SupabaseClient, tenant: Caller) {
+  const areas = discoverWorkspaceCapabilityRegistry(tenant.operatingContext.capabilities, [], tenant.permissions).nativeCapabilities.filter(item => item.enabled)
+    .map(item => ({ key: item.key, name: item.label, canOpen: item.authorized }));
+  if (!['organization.read', 'communication.read'].some(permission => tenant.permissions.includes(permission))) return { areas, tools: null };
+  const connections = await rows<any>(db.from('integration_connections').select('id,organization_id,provider_key,connector_key,display_name,status,sync_status,last_error_code,credential_ciphertext,configuration').eq('organization_id', tenant.organizationId).in('status', ['ACTIVE', 'CONNECTED']).limit(100));
+  const tools = connections.flatMap((row): Tool[] => {
+    const provider = getMarketplaceProvider(row.provider_key, tenant.organizationId);
+    const connected = !providerAuthorizationMissing(row) && !googleSignInNeeded(row) && ['HEALTHY', 'CONNECTED', 'SYNCING'].includes(row.sync_status);
+    const worksWith = areas.filter(item => provider?.workAreas.some(work => work.key === item.key)).map(item => item.name);
+    const scopes = Array.isArray(row.configuration?.granted_provider_scopes) ? row.configuration.granted_provider_scopes.map(String) : [];
+    const parts = row.provider_key === 'GOOGLE_WORKSPACE' ? GOOGLE.filter(([, scope]) => scopes.some((item: string) => scope.test(item))).map(([name]) => name) : [];
+    return (parts.length ? parts : [provider?.name ?? String(row.display_name ?? 'A connected tool')]).map(name => ({ name, connected, testOnly: /^(?:sandbox|test)$/i.test(String(row.configuration?.environment ?? '')), worksWith }));
+  });
+  return { areas, tools };
+}
+
+const only = (summary: string, rationale = ''): FormReply => ({ inference: say(summary, rationale), openTools: [] });
+/** Null when the words are not about a customer, so Ellie's usual answer can take the question. */
+export async function wholeReply(db: SupabaseClient, tenant: Caller, request: WholeRequest, now = new Date()): Promise<FormReply | null> {
+  try {
+    if (request.job === 'SET_UP') {
+      const [{ areas, tools }, waiting] = await Promise.all([workspaceSetUp(db, tenant), listNativeResponsibilities(db, tenant).catch(() => null)]);
+      const count = (key: string) => { const found = (waiting?.items ?? []).filter(item => item.capability === key).length; return found + (waiting?.more.some(item => item.key === key) ? ' or more' : ''); };
+      const ready = tools?.filter(tool => tool.connected) ?? [], stuck = tools?.filter(tool => !tool.connected) ?? [];
+      const tool = (row: Tool) => '- ' + row.name + (row.testOnly ? ' (test money only)' : '') + (row.worksWith.length ? ': works with ' + row.worksWith.join(', ') : '');
+      return only(areas.length + (areas.length === 1 ? ' work area is' : ' work areas are') + ' on' + (tools ? ' and ' + ready.length + (ready.length === 1 ? ' tool is' : ' tools are') + ' connected.' : '.'), [
+        'Work areas\n' + areas.map(row => '- ' + row.name + (!row.canOpen ? ': your role can’t open this' : count(row.key) !== '0' ? ': ' + count(row.key) + ' waiting for you' : '')).join('\n'),
+        ready.length ? 'Tools\n' + ready.map(tool).join('\n') : '', stuck.length ? 'Not finished connecting\n' + stuck.map(row => '- ' + row.name + ': finish it in Settings').join('\n') : '',
+        'Ask me what is happening with any customer and I’ll follow them through all of these.'].filter(Boolean).join('\n\n'));
+    }
+    const customer = await subject(db, tenant, request.about);
+    if (!customer) return null;
+    if ('many' in customer) return only('More than one customer matches “' + request.about + '”.', customer.many.map((name, index) => (index + 1) + '. ' + name).join('\n') + '\n\nWhich one do you mean?');
+    const story = await customerStory(db, tenant, customer, now);
+    return { inference: say(story.customer + ': ' + (story.next.length ? story.next.length + (story.next.length === 1 ? ' thing needs' : ' things need') + ' doing.' : story.notChecked.length ? 'nothing is waiting in the areas I could check.' : story.stands.length ? 'nothing is waiting.' : 'only their name is saved so far.'), [
+      story.next.length ? 'What to do next\n' + story.next.slice(0, 6).map((item, index) => (index + 1) + '. ' + item.text).join('\n') : '',
+      story.stands.length ? 'Where things stand\n' + story.stands.map(row => '- ' + row.area + ': ' + row.text).join('\n') : '',
+      story.notChecked.length ? 'I couldn’t check ' + story.notChecked.join(', ') + ' just now, so there may be more.' : ''].filter(Boolean).join('\n\n')),
+      openTools: [...story.next.slice(0, 3).map(({ label, to }) => ({ label, to })), { label: 'Open the customer', to: '/workspace/customers/' + customer.id }] };
+  } catch { return only('I couldn’t check the records just now.', 'Nothing has changed. Ask me again in a moment.'); }
+}
+
+/** A customer by name, or through their invoice, quote, site or a serial number. */
+async function subject(db: SupabaseClient, tenant: Caller, about: string): Promise<{ id: string; name: string } | { many: string[] } | null> {
+  const org = tenant.organizationId, may = (permission: string) => tenant.permissions.includes(permission);
+  if (!may('customer.read')) return null;
+  const owner = async (id: string | null | undefined) => id ? (await rows<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', org).eq('id', id).limit(1)))[0] ?? null : null;
+  const document = /^(?:(?:invoice|quote) )?((inv|q)-\d{1,10})$/i.exec(about);
+  if (document) {
+    if (!may('sales.read')) return null;
+    const invoice = document[2].toLowerCase() === 'inv';
+    const [found] = await rows<{ customer_id: string | null }>(db.from(invoice ? 'invoices' : 'quotes').select('customer_id').eq('organization_id', org).eq(invoice ? 'invoice_number' : 'quote_number', document[1].toUpperCase()).limit(1));
+    return owner(found?.customer_id);
+  }
+  const people = await customersLike(db, tenant, about);
+  if (people.length) return people.length === 1 ? people[0] : { many: people.map(row => row.name) };
+  const text = about.replace(/^(?:the )?(?:serial(?: number)?|unit|site|equipment)\s+/i, '').replace(/[%_\\]/g, '').trim();
+  if (!text) return null;
+  if (may('asset.read')) {
+    const [asset, second] = await rows<{ customer_id: string | null; site_id: string | null }>(db.from('assets').select('customer_id,site_id').eq('organization_id', org).ilike('serial_number', text).limit(2));
+    if (asset && !second) return await owner(asset.customer_id) ?? (asset.site_id ? owner((await rows<{ customer_id: string | null }>(db.from('sites').select('customer_id').eq('organization_id', org).eq('id', asset.site_id).limit(1)))[0]?.customer_id) : null);
+  }
+  const places = may('site.read') ? await rows<{ customer_id: string | null }>(db.from('sites').select('customer_id').eq('organization_id', org).ilike('name', text).limit(2)) : [];
+  return places.length === 1 ? owner(places[0].customer_id) : null;
+}
+
+const WHOLE_RULE = 'This is the whole business as it is now, read from its own records for this question. workAreas and tools are the only ones turned on: never offer or describe one that is not listed as if it were in use. ' +
+  'waitingNow is what Home shows this person. customerRecord follows one customer through every work area; use it to connect a problem in one area with its effect in another, and give its next steps in that order. ' +
+  'If something is NOT_CHECKED, listed in notChecked or simply absent, say you do not have it. Never fill a gap with a likely answer.';
+/** What Ellie knows before she answers anything in her own words. */
+export async function loadWholeBusiness(db: SupabaseClient, tenant: Caller, question: string, previous = '', now = new Date()) {
+  const unchecked = { status: 'NOT_CHECKED' as const };
+  const [setUp, waiting, record] = await Promise.all([
+    workspaceSetUp(db, tenant).catch(() => null),
+    listNativeResponsibilities(db, tenant).then(({ items, more }) => ({ items: items.map(item => ({ workArea: item.capabilityLabel, title: item.title, nextStep: item.nextStep, dueAt: item.dueAt ?? null })), moreIn: more.map(item => item.label) })).catch(() => unchecked),
+    !tenant.permissions.includes('customer.read') ? null : customersNamed(db, tenant, question, previous).then(async found => found.length === 1
+      ? await customerStory(db, tenant, found[0], now).then(story => ({ ...story, next: story.next.map(item => item.text) })) : null).catch(() => unchecked),
+  ]);
+  return { rule: WHOLE_RULE, workAreas: setUp ? setUp.areas.map(item => item.canOpen ? item.name : item.name + ' (this person cannot open it)') : unchecked, tools: setUp ? setUp.tools ?? 'This person cannot see connected tools.' : unchecked, waitingNow: waiting, ...(record ? { customerRecord: record } : {}) };
+}

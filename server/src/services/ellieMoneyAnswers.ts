@@ -53,11 +53,11 @@ export function moneyRequest(message: string): MoneyRequest | null {
   return { job: 'RECORD', about: who, amount: figure && Number(figure) > 0 ? Number(figure) : null, method, provider, reference: referenceIn(details) };
 }
 
-const say = (summary: string, rationale = '', evidenceUsed: string[] = []): EllieInference =>
+export const say = (summary: string, rationale = '', evidenceUsed: string[] = []): EllieInference =>
   ({ summary, rationale, recommendationType: 'NO_ACTION', confidence: 1, evidenceUsed, targetResourceIds: [] });
 const only = (summary: string, rationale = '', evidence: string[] = []): FormReply => ({ inference: say(summary, rationale, evidence), openTools: [] });
-const amount = (value: number, currency: string) => currency + ' ' + value.toLocaleString('en-GB', { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 });
-const day = (value: string) => new Date(value.length === 10 ? value + 'T00:00:00Z' : value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Africa/Lusaka' });
+export const amount = (value: number, currency: string) => currency + ' ' + value.toLocaleString('en-GB', { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 });
+export const day = (value: string) => new Date(value.length === 10 ? value + 'T00:00:00Z' : value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Africa/Lusaka' });
 const round = (value: number) => Math.round(value * 100) / 100;
 const invoiceRef = (id: string) => 'attention:SALES_INVOICE:' + id;
 /** The same rule the database uses: capitals and spaces never make a different reference. */
@@ -68,7 +68,7 @@ const totals = (rows: Array<{ currency: string; value: number }>) => {
   for (const row of rows) sums.set(row.currency, round((sums.get(row.currency) ?? 0) + row.value));
   return [...sums].map(([currency, value]) => amount(value, currency)).join(' and ');
 };
-async function rows<T>(query: PromiseLike<unknown>): Promise<T[]> {
+export async function rows<T>(query: PromiseLike<unknown>): Promise<T[]> {
   const { data, error } = await query as { data: T[] | null; error: unknown };
   if (error) throw error;
   // A figure drawn from part of the records is never given as if it were all of them.
@@ -208,11 +208,8 @@ export async function moneyReply(db: SupabaseClient, tenant: Caller, request: Mo
 }
 
 const MONEY = /\b(?:ow(?:e|es|ed|ing)|pa(?:y|ys|id|ying|yments?)|balances?|invoices?|debts?|arrears|deposits?|references?|settled?)\b/i;
-/** Real figures for a customer named in a wider question, so the reply is built on them and never on a guess. */
-export async function moneyFacts(db: SupabaseClient, tenant: Caller, question: string, previous = '') {
-  if (!MONEY.test(question)) return null;
-  const unchecked = (reason: string) => ({ status: 'NOT_CHECKED' as const, reason });
-  if (!['sales.read', 'customer.read'].every(permission => tenant.permissions.includes(permission)) || !tenant.operatingContext.capabilities.includes('SALES')) return unchecked('This person cannot open invoices here.');
+/** The customers a question is about: the best match on their name, or on the question before it for "does she…". */
+export async function customersNamed(db: SupabaseClient, tenant: Caller, question: string, previous = '') {
   const people = await rows<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', tenant.organizationId).limit(SCAN));
   const named = (text: string) => {
     const words = new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 2));
@@ -220,7 +217,16 @@ export async function moneyFacts(db: SupabaseClient, tenant: Caller, question: s
     const best = Math.max(0, ...scored.map(row => row.score));
     return best ? scored.filter(row => row.score === best) : [];
   };
-  const found = named(question).length ? named(question) : named(previous);
+  const found = named(question);
+  return found.length ? found : named(previous);
+}
+
+/** Real figures for a customer named in a wider question, so the reply is built on them and never on a guess. */
+export async function moneyFacts(db: SupabaseClient, tenant: Caller, question: string, previous = '') {
+  if (!MONEY.test(question)) return null;
+  const unchecked = (reason: string) => ({ status: 'NOT_CHECKED' as const, reason });
+  if (!['sales.read', 'customer.read'].every(permission => tenant.permissions.includes(permission)) || !tenant.operatingContext.capabilities.includes('SALES')) return unchecked('This person cannot open invoices here.');
+  const found = await customersNamed(db, tenant, question, previous);
   if (!found.length) return unchecked('No customer in this question was matched to a record.');
   if (found.length > 3) return unchecked('Several customers match. Ask which one.');
   return { status: 'CHECKED' as const, customers: await Promise.all(found.map(async row => {
