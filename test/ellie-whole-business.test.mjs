@@ -31,7 +31,7 @@ function business() {
   const owed = mine({ customer_id: mary.id, status: 'OPEN', amount_due: 9000, amount_allocated: 0, currency: 'ZMW', due_at: '2026-12-20T00:00:00Z' });
   const invoice = mine({ customer_id: mary.id, invoice_number: 'INV-0001', status: 'ISSUED', quote_id: null, collection_obligation_id: owed.id, due_date: '2026-12-20' });
   const kase = mine({ title: 'No power at night', status: 'OPEN', customer_id: mary.id, site_id: site.id, asset_id: asset.id });
-  const alert = mine({ title: 'Inverter not charging', status: 'OPEN', site_id: site.id, asset_id: asset.id });
+  const alert = mine({ title: 'Inverter not charging', created_at: '2026-12-31T08:00:00Z', status: 'OPEN', site_id: site.id, asset_id: asset.id });
   const order = mine({ po_number: 'PO-0007', status: 'ORDERED', expected_on: '2026-12-28' });
   const stranger = { ...mary, id: id(), organization_id: other, name: 'Mary Phiri' };
   return { mary, site, product, asset, owed, invoice, kase, alert, order, tables: {
@@ -64,7 +64,7 @@ test('one customer is followed across every work area, and each problem is joine
   const visit = mine({ title: 'Check inverter', status: 'COMPLETED', customer_id: b.mary.id, site_id: b.site.id, asset_id: b.asset.id });
   b.tables.field_service_orders.push(visit); b.tables.service_case_field_visits.push(mine({ source_record_id: b.kase.id, field_service_order_id: visit.id }));
   assert.equal((await story(b)).next[0].text, 'The visit for “No power at night” is finished. Check it is fixed, then close the case.');
-  visit.status = 'DISPATCHED'; assert.doesNotMatch((await story(b)).next.map(item => item.text).join(), /No power/);
+  visit.status = 'DISPATCHED'; visit.scheduled_start = '2027-01-05T08:00:00Z'; assert.doesNotMatch((await story(b)).next.map(item => item.text).join(), /No power/);
   b.tables.customer_support_cases = []; b.tables.field_service_orders = [];
   assert.match((await story(b)).next[0].text, /^“Inverter not charging” is open on Deye SUN-5K \(SN-77\) and nobody is working on it\. The unit is still under warranty\.$/);
 });
@@ -77,6 +77,43 @@ test('goods on the shelf are handed over, and an accepted quote is invoiced', as
   assert.ok(next.some(item => item.text === 'Q-0009 was accepted but has no invoice yet.'));
   assert.ok(!(await story(b, person(), ['invoices'])).next.some(item => /no invoice yet/.test(item.text)), 'unread invoices are not missing invoices');
   b.invoice.quote_id = quote.id; assert.ok(!(await story(b)).next.some(item => /no invoice yet/.test(item.text)));
+});
+
+test('a visit that was not sent, not attended or not reported is never called fine', async () => {
+  const b = business(), visit = mine({ title: 'Check inverter', status: 'OPEN', customer_id: b.mary.id, site_id: b.site.id, asset_id: b.asset.id, scheduled_start: '2027-01-03T08:00:00Z', scheduled_end: '2027-01-03T10:00:00Z' });
+  b.tables.field_service_orders = [visit]; b.tables.service_case_field_visits = [mine({ source_record_id: b.kase.id, field_service_order_id: visit.id })];
+  const first = async () => (await story(b)).next[0].text;
+  assert.equal(await first(), '“Check inverter” is booked for 3 Jan but has not been sent to the technician.');
+  visit.scheduled_start = '2026-12-30T08:00:00Z'; visit.scheduled_end = '2026-12-30T10:00:00Z';
+  assert.match(await first(), /was never sent to a technician/);
+  for (const status of ['DISPATCHED', 'ACCEPTED', 'EN_ROUTE']) { visit.status = status; assert.match(await first(), /was booked for 30 Dec and nobody has recorded arriving/, status); }
+  visit.status = 'IN_PROGRESS'; assert.match(await first(), /started but has no finished report/);
+  visit.status = 'FAILED'; assert.match(await first(), /did not finish\. Book another\./);
+  visit.status = 'CANCELLED'; assert.match(await first(), /was cancelled\. Book another\./);
+});
+
+test('“is it fixed?” is never a yes while anything is open, unread or only said', async () => {
+  for (const question of ['Is Mary Phiri’s inverter fixed?', 'Has Mary Phiri\'s system been repaired yet?', 'Is the inverter for Mary Phiri working again?', 'Can I close the case for Mary Phiri?', 'Close the case for Mary Phiri'])
+    assert.deepEqual(wholeRequest(question), { job: 'DONE', about: 'Mary Phiri', asked: 'REPAIR' }, question);
+  assert.deepEqual(wholeRequest('Is everything done for Mary Phiri?'), { job: 'DONE', about: 'Mary Phiri', asked: 'ALL' });
+  assert.deepEqual(wholeRequest('Approve my purchase order'), { job: 'APPROVE' });
+  const b = business(), ask = (asked = 'REPAIR', broken) => wholeReply(database(b.tables, broken), person(), { job: 'DONE', about: 'Mary Phiri', asked }, NOW);
+  assert.match((await ask()).inference.summary, /^Not yet\. Mary Phiri still has 2 open records/);
+  b.kase.status = 'RESOLVED';
+  assert.match((await ask()).inference.rationale, /still open although the repair was recorded as finished/);
+  b.alert.status = 'RESOLVED';
+  const finished = await ask(); assert.equal(finished.inference.summary, 'The records say it is finished.'); assert.match(finished.inference.rationale, /I have not seen a reading from the equipment itself/);
+  assert.match((await ask('ALL')).inference.summary, /^Not everything/);
+  assert.equal((await ask('REPAIR', ['monitoring_alerts'])).inference.summary, 'I can’t say yet.');
+  assert.equal((await ask('REPAIR', ['field_service_orders'])).inference.summary, 'I can’t say yet.');
+  assert.match((await wholeReply(database(b.tables), person(), { job: 'APPROVE' }, NOW)).inference.summary, /can’t approve/);
+  assert.match((await wholeReply(database(b.tables), person(), { job: 'STORY', about: 'Zed Nobody' }, NOW)).inference.summary, /didn’t find “Zed Nobody”/);
+  assert.equal(moneyRequest('Mark the invoice for Mary Phiri as paid')?.about, 'Mary Phiri');
+});
+
+test('cover belongs to the unit in use, not the one that was swapped out', async () => {
+  const b = business(); b.asset.replaced = id();
+  assert.doesNotMatch((await story(b)).next[0].text, /warranty/); assert.match((await story(b)).stands.find(row => row.area === 'Equipment').text, /swapped out/);
 });
 
 test('an area that could not be read is named, never passed off as nothing waiting', async () => {
@@ -102,7 +139,7 @@ test('she reads only this business, the areas that are on and what the person ma
 test('a customer is found by invoice, serial number or site; two matches are asked about; a stranger is left alone', async () => {
   const b = business(), ask = about => wholeReply(database(b.tables), person(), { job: 'STORY', about }, NOW);
   for (const about of ['Mary Phiri', 'INV-0001', 'invoice inv-0001', 'serial SN-77', 'Mary house']) assert.match((await ask(about)).inference.summary, /^Mary Phiri: 3 things need doing/, about);
-  assert.equal(await ask('Zed Nobody'), null);
+  assert.equal(await ask('the weather'), null);
   b.tables.customers.push(mine({ name: 'Mary Zulu' }));
   assert.match((await ask('Mary')).inference.rationale, /Mary Phiri\n2\. Mary Zulu\n\nWhich one do you mean\?/);
 });

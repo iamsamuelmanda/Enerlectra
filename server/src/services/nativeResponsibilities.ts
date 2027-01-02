@@ -107,6 +107,17 @@ async function unassignedWork(db: SupabaseClient, organizationId: string, key: '
     updatedAt: row.updated_at, dueAt: (visit ? row.scheduled_start : row.due_at) ?? null, href: base + '?recordId=' + encodeURIComponent(row.id) + (visit ? '&manageVisit=1' : '') })) };
 }
 
+/** A visit whose time has passed with nobody there. The technician may have forgotten, so whoever sends people out is told. */
+async function missedVisits(db: SupabaseClient, organizationId: string, now = new Date()): Promise<ResponsibilityGroup> {
+  const base = '/workspace/capabilities/FIELD_SERVICE';
+  const { data, error } = await db.from('field_service_orders').select('id,title,updated_at,scheduled_start,scheduled_end').eq('organization_id', organizationId)
+    .in('status', ['DISPATCHED', 'ACCEPTED', 'EN_ROUTE']).lt('scheduled_end', now.toISOString()).order('scheduled_end').order('id').limit(LIMIT + 1);
+  if (error) throw error;
+  return { key: 'FIELD_SERVICE', label: 'Service & repair jobs', href: base, items: ((data ?? []) as Array<{ id: string; title?: string | null; updated_at: string; scheduled_end: string }>).map(row => ({
+    id: row.id, ref: 'MISSED_VISIT', shared: true, rank: 0, capability: 'FIELD_SERVICE', capabilityLabel: 'Service & repair jobs', title: row.title?.trim() || 'Site visit',
+    nextStep: 'The visit time has passed and nobody has recorded arriving. Call the technician or move the visit.', updatedAt: row.updated_at, dueAt: row.scheduled_end, href: base + '?recordId=' + encodeURIComponent(row.id) + '&manageVisit=1' })) };
+}
+
 export async function listNativeResponsibilities(db: SupabaseClient, context: CurrentContext) {
   const groups: ResponsibilityGroup[] = await Promise.all(SOURCES.filter(source => {
     const { read, write } = NATIVE_RECORD_DOMAINS[source.key];
@@ -136,7 +147,8 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
   // Work nobody has been given yet: whoever hands out work sees it, so a case, claim or booked visit is never lost.
   if (context.permissions.includes('work.assign')) groups.push(...await Promise.all((['CUSTOMER_SUPPORT', 'WARRANTY', 'FIELD_SERVICE'] as const).filter(key =>
     context.operatingContext.capabilities.includes(key) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].read) && context.permissions.includes(NATIVE_RECORD_DOMAINS[key].write))
-    .map(key => unassignedWork(db, context.organizationId, key))));
+    .map(key => unassignedWork(db, context.organizationId, key))), ...(context.operatingContext.capabilities.includes('FIELD_SERVICE')
+    && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.read) && context.permissions.includes(NATIVE_RECORD_DOMAINS.FIELD_SERVICE.write) ? [await missedVisits(db, context.organizationId)] : []));
   // A customer answered a quote from their own phone. Everyone who can write quotes sees it until
   // the invoice is raised or the quote is closed; without this nobody would know they had replied.
   if (context.operatingContext.capabilities.includes('SALES') && context.permissions.includes('sales.read') && context.permissions.includes('sales.write')) {
@@ -154,6 +166,9 @@ export async function listNativeResponsibilities(db: SupabaseClient, context: Cu
           updatedAt: reply.decidedAt, dueAt: null, href: '/workspace/capabilities/SALES?quoteId=' + encodeURIComponent(quote.id) };
       }) });
   }
+  // The technician's own "accept the visit" gives way to the warning that its time has passed.
+  const missed = new Set(groups.flatMap(group => group.items.filter(item => item.ref === 'MISSED_VISIT').map(item => item.id)));
+  for (const group of groups) if (group.key === 'FIELD_SERVICE') group.items = group.items.filter(item => item.ref === 'MISSED_VISIT' || !missed.has(item.id));
   const [team, projects] = await Promise.all([listTeamResponsibilities(db, context), listProjectResponsibilities(db, context)]);
   groups.push(...team, ...projects);
   // Separate jobs assigned to this person (for example one created from a follow-up). They

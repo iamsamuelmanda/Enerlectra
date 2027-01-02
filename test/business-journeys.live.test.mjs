@@ -313,3 +313,32 @@ test('six models in one business: one customer, one unit, one shelf and one paym
     await silent('goods to hand over');
   } finally { await j.finish(); }
 });
+
+// The same repair, going wrong at every step. Ellie must never say all is well while something is late, unsent, unproven or unpaid.
+test('hard job: an unsent visit, a technician who never arrives, a failed visit, a repair nobody confirmed and a fault that returns', { skip }, async () => {
+  const j = await businessJourney('Hard job', INSTALLER.concat('MONITORING').filter((key, at, all) => all.indexOf(key) === at), server.origin), { call, owner, id, ok, admin, org, ask, sees } = j, t = tools(j), base = '/capability-operations/';
+  try {
+    const customer = (await call(owner, '/resources/customers', 'POST', { name: 'Grace Tembo' })).customer, { site } = await call(owner, '/resources/sites', 'POST', { name: 'Grace house', customerId: customer.id });
+    const { asset } = await call(owner, '/resources/assets', 'POST', { siteId: site.id, customerId: customer.id, assetType: 'INVERTER', manufacturer: 'Deye', model: 'SUN-5K', serialNumber: 'HJ-1' });
+    const fault = async () => (await call(owner, base + 'monitoring/events', 'POST', { sourceKey: 'staff', sourceEventId: id(), alertCode: 'F01', title: 'Inverter not charging', severity: 'HIGH', observedAt: new Date().toISOString(), assetId: asset.id })).alert;
+    const told = async pattern => { const { inference } = await ask('What is happening with Grace Tembo?'); assert.match(inference.summary + inference.rationale, pattern); };
+    const notFixed = async () => assert.match((await ask('Is Grace Tembo\'s inverter fixed?')).inference.summary, /^Not yet/);
+    const alert = await fault(); await told(/nobody is working on it/);
+    const kase = (await call(owner, base + 'monitoring/records/' + alert.id + '/case', 'POST', {})).case; await told(/has no visit booked/);
+    await call(owner, base + 'service-cases/CUSTOMER_SUPPORT/' + kase.id + '/visits', 'POST', { id: id(), purpose: 'Check inverter', siteId: site.id, assignedTo: j.ownerActor, scheduledStart: new Date(Date.now() - 50 * 36e5).toISOString(), scheduledEnd: new Date(Date.now() - 49 * 36e5).toISOString() });
+    await told(/was never sent to a technician/);
+    const first = (await ok(admin.from('field_service_orders').select('id').eq('organization_id', org).single())).id;
+    const move = async status => call(owner, base + 'FIELD_SERVICE/records/' + first + '/outcome', 'PATCH', { status, outcome: 'CI ' + status, evidence });
+    await move('DISPATCHED'); await told(/nobody has recorded arriving/); await sees('The visit time has passed and nobody has recorded arriving.');
+    await move('ACCEPTED'); await told(/nobody has recorded arriving/); // agreed to go is not there yet
+    for (const status of ['EN_ROUTE', 'ON_SITE', 'IN_PROGRESS', 'FAILED']) await move(status);
+    await told(/did not finish\. Book another/); await notFixed();
+    await visit(j, 'CUSTOMER_SUPPORT', kase.id, site.id, 'Try again'); await told(/Check it is fixed, then close the case/); await notFixed();
+    for (const status of ['IN_PROGRESS', 'RESOLVED']) await call(owner, base + 'CUSTOMER_SUPPORT/records/' + kase.id + '/outcome', 'PATCH', { status, outcome: 'Repaired', evidence });
+    await told(/still open although the repair was recorded as finished/); await notFixed();
+    await call(owner, base + 'monitoring/records/' + alert.id + '/resolution', 'POST', { outcome: 'Repaired', evidence });
+    const closed = (await ask('Is Grace Tembo\'s inverter fixed?')).inference; assert.equal(closed.summary, 'The records say it is finished.'); assert.match(closed.rationale, /not seen a reading from the equipment/);
+    await new Promise(resolve => setTimeout(resolve, 20)); await fault(); await told(/Inverter not charging” is open on Deye SUN-5K/); await notFixed();
+    assert.match((await ask('Approve my purchase order')).inference.summary, /can’t approve/);
+  } finally { await j.finish(); }
+});

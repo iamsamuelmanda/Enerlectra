@@ -40,6 +40,8 @@ export function moneyRequest(message: string): MoneyRequest | null {
     /^(?:has|have) (.{2,80}?) (?:paid|paid us|paid me|been paid|paid up|paid everything|paid in full|finished paying)(?: yet| us yet)?$/i, /^is (.{2,80}?) (?:paid|fully paid|paid up|paid in full)(?: yet)?$/i);
   if (owes) { const about = named(owes[1]); return about ? { job: 'OWES', about } : null; }
 
+  const mark = first(/^(?:mark|set|make) (?:the |this )?(?:invoice |bill |balance |account |payment )?(?:for |of |from )?(.{2,80}?)(?:'s|s')?(?: invoice| bill| balance| account)? (?:as |to )?(?:fully )?paid$/i);
+  if (mark) { const about = named(mark[1]); return about ? { job: 'RECORD', about, amount: null, method: null, provider: '', reference: '' } : null; }
   // A follow-on "How do I record it?" belongs to the payment just described.
   const told = clean.split(/(?<=[a-z0-9])[.!?] (?=[A-Za-z])/i)[0].replace(/,? (?:how do i|can you|please) record (?:it|this|that).*$/i, '');
   const paid = /^(.{2,80}?) (?:has |have )?(?:just )?(?:paid|sent)(?: us| me)? (?:zmw|k|kwacha)?\s?(\d[\d,]*(?:\.\d{1,2})?)\s?(?:zmw|kwacha|k)?\b(.*)$/i.exec(told);

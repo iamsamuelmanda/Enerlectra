@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { readIn } from './repairHandoffs.js';
+import { readIn, visitPartsStillInStock } from './repairHandoffs.js';
 import { heldQuantities, roundStock } from './soldGoods.js';
 import { customersLike, type FormReply } from './ellieFormRequests.js';
 import { amount, customerMoney, customersNamed, day, rows, say } from './ellieMoneyAnswers.js';
@@ -14,7 +14,7 @@ import { googleSignInNeeded } from './googleSignIn.js';
  * areas and tools. Both are read from the records; an area that could not be read is named, never passed over in silence.
  */
 type Caller = Parameters<typeof listNativeResponsibilities>[1];
-export type WholeRequest = { job: 'SET_UP' } | { job: 'STORY'; about: string };
+export type WholeRequest = { job: 'SET_UP' } | { job: 'STORY'; about: string } | { job: 'DONE'; about: string; asked: 'REPAIR' | 'ALL' } | { job: 'APPROVE' };
 
 export function wholeRequest(message: string): WholeRequest | null {
   const clean = message.trim().replace(/[’]/g, '\'').replace(/\s+/g, ' ').replace(/[?!.\s]+$/, '')
@@ -23,6 +23,16 @@ export function wholeRequest(message: string): WholeRequest | null {
   const things = '(?:work areas?|tools?|apps?|areas|connections)(?: and (?:work areas?|tools?|apps?))?';
   if (new RegExp('^(?:(?:tell|show) me )?(?:what|which) ' + things + ' (?:do (?:we|i) have(?: (?:on|turned on|enabled|connected|set up))?|are (?:on|turned on|enabled|connected|set up|working)|have we (?:connected|turned on|enabled))(?: here| now)?$', 'i').test(clean)
     || /^(?:how is|what is|what's) (?:our|my|the|this) (?:business|workspace) set up(?: here)?$/i.test(clean) || new RegExp('^(?:list|show(?: me)?) (?:all )?(?:the |our |my )?' + things + '$', 'i').test(clean)) return { job: 'SET_UP' };
+  // "Is it fixed?" and "can I close it?" are where a wrong yes does the most harm, so the records answer them.
+  const thing = '(?:inverter|battery|batteries|panels?|system|solar system|equipment|unit|power|fault|problem|issue|pump|meter|controller)';
+  const fixed = new RegExp("^(?:is|are|has|have) (?:the )?(.{2,80}?)(?:'s|s') " + thing + " (?:been )?(?:fixed|working|repaired|sorted|resolved|ok|okay|back on)(?: again| now| yet| properly)*$", 'i').exec(clean)
+    ?? new RegExp('^(?:is|has) the (?:' + thing + '|repair) (?:at|for) (.{2,80}?) (?:been )?(?:fixed|working|repaired|sorted|resolved|finished|done|complete)(?: again| now| yet)*$', 'i').exec(clean)
+    ?? /^(?:can|should|may) (?:i|we) close (?:the |this )?(?:case|claim|alert|job|fault|ticket)s? (?:for|at|with) (.{2,80})$/i.exec(clean) ?? /^close (?:the |this )?(?:case|claim|alert|fault|ticket)s? (?:for|at|with) (.{2,80})$/i.exec(clean);
+  if (fixed) return { job: 'DONE', about: fixed[1].trim(), asked: 'REPAIR' };
+  const all = /^(?:is|are) (?:everything|the (?:whole )?(?:job|work|visit|installation)|all the work) (?:for|at|with) (.{2,80}?) (?:done|finished|complete|completed|sorted)(?: now| yet)?$/i.exec(clean)
+    ?? /^(?:is|are) (?:everything|the (?:whole )?(?:job|work)|all the work) (?:done|finished|complete|completed|sorted) (?:for|at|with) (.{2,80})$/i.exec(clean) ?? /^are we (?:done|finished) with (.{2,80})$/i.exec(clean);
+  if (all) return { job: 'DONE', about: all[1].trim(), asked: 'ALL' };
+  if (/^(?:approve|authori[sz]e|sign off)(?: on)? (?:it|this|that|all|everything|(?:my|the|this|that|all|our) .{2,80})$/i.test(clean)) return { job: 'APPROVE' };
   const story = /^(?:what's|what is|whats) (?:happening|going on|the (?:latest|status|situation|story|update|progress|history))(?: now)? (?:with|for|on|at|about|of) (.{2,80})$/i.exec(clean)
     ?? /^(?:where are we|how (?:are|is) (?:we|it|things) (?:doing|going)|how far are we) (?:with|for|on) (.{2,80})$/i.exec(clean)
     ?? /^(?:tell me (?:everything )?about|(?:give|get) me (?:an? )?(?:full |quick )?(?:update|summary|overview|everything) (?:on|about|for)|(?:update|brief) me on|catch me up on|what do we know about|show me everything (?:about|on|for)) (.{2,80})$/i.exec(clean);
@@ -31,10 +41,13 @@ export function wholeRequest(message: string): WholeRequest | null {
 }
 
 const DONE = new Set(['ABORTED', 'ACCEPTED', 'ARCHIVED', 'CANCELLED', 'CLOSED', 'COMPLETED', 'DISMISSED', 'EXPIRED', 'FAILED', 'IGNORED', 'INSTALLED', 'REJECTED', 'RESOLVED', 'TERMINATED']);
+/** An accepted quote or commissioning result is settled. An accepted visit has only been agreed to by the technician. */
+const finished = (row: { status: string }) => DONE.has(row.status) && !(row.status === 'ACCEPTED' && 'scheduled_start' in row);
 const plain = (status: string) => status.toLowerCase().replaceAll('_', ' ');
 const area = (name: string, query: Record<string, string>) => '/workspace/capabilities/' + name + '?' + new URLSearchParams(query);
 type Next = { text: string; label: string; to: string };
-export type CustomerStory = { customer: string; stands: Array<{ area: string; text: string }>; next: Next[]; notChecked: string[] };
+type Repair = { open: string[]; finished: string[] };
+export type CustomerStory = { customer: string; stands: Array<{ area: string; text: string }>; next: Next[]; repair: Repair; underWay: boolean; notChecked: string[] };
 type Job = { id: string; title: string | null; status: string; customer_id?: string | null; site_id: string | null; asset_id?: string | null; due_at?: string | null; updated_at: string };
 
 /** Everything linked to one customer, in every area that is on and this person may open. */
@@ -50,8 +63,8 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   const sites = await read('Sites', may('site.read') || may('asset.read'), () => rows<{ id: string; name: string }>(db.from('sites').select('id,name').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))) ?? [];
   const siteIds = sites.map(row => row.id);
   const merge = <T extends { id: string }>(lists: T[][]) => [...new Map(lists.flat().map(row => [row.id, row])).values()];
-  type Asset = { id: string; asset_type: string | null; manufacturer: string | null; model: string | null; serial_number: string | null; status: string };
-  const ASSET = 'id,asset_type,manufacturer,model,serial_number,status';
+  type Asset = { id: string; asset_type: string | null; manufacturer: string | null; model: string | null; serial_number: string | null; status: string; replaced?: string | null };
+  const ASSET = 'id,asset_type,manufacturer,model,serial_number,status,replaced:metadata->>replacedByAssetId';
   const assets = await read('Equipment', may('asset.read'), async () => merge<Asset>([
     await rows(db.from('assets').select(ASSET).eq('organization_id', org).eq('customer_id', customer.id).limit(1000)),
     await readIn(siteIds, part => db.from('assets').select(ASSET).eq('organization_id', org).in('site_id', part).limit(1000))])) ?? [];
@@ -74,17 +87,17 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
     read('Commissioning', on('COMMISSIONING', 'site.read'), () => jobs('commissioning_runs', ['site'], ',installation_order_id')),
     read('Warranty', on('WARRANTY', 'asset.read'), () => readIn<{ asset_id: string; ends_on: string | null; status: string }>(assetIds, part => db.from('asset_warranty_coverages').select('asset_id,ends_on,status').eq('organization_id', org).in('asset_id', part).limit(1000))),
     read('Warranty', on('WARRANTY', 'customer.read'), () => jobs('warranty_claims', ['customer', 'site', 'asset'])),
-    read('Monitoring', on('MONITORING', 'situation.read'), () => jobs('monitoring_alerts', ['site', 'asset'])),
+    read('Monitoring', on('MONITORING', 'situation.read'), () => jobs('monitoring_alerts', ['site', 'asset'], ',created_at,source_cleared_at')),
     read('Customer support', on('CUSTOMER_SUPPORT', 'customer.read'), () => jobs('customer_support_cases', ['customer', 'site', 'asset'])),
-    read('Service & repair jobs', on('FIELD_SERVICE', 'site.read'), () => jobs('field_service_orders', ['customer', 'site', 'asset'], ',scheduled_start')),
+    read('Service & repair jobs', on('FIELD_SERVICE', 'site.read'), () => jobs('field_service_orders', ['customer', 'site', 'asset'], ',scheduled_start,scheduled_end')),
     read('Maintenance', on('MAINTENANCE', 'site.read'), () => jobs('maintenance_plans', ['site', 'asset'])),
     read('Pay-as-you-go accounts', on('PAYGO', 'paygo.read'), () => rows<{ id: string; account_number: string; status: string; paid_until: string | null }>(db.from('paygo_accounts').select('id,account_number,status,paid_until').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))),
     read('Messages', may('communication.read'), () => rows<{ id: string; channel: string }>(db.from('communication_contacts').select('id,channel').eq('organization_id', org).eq('customer_id', customer.id).limit(1000))),
   ]);
   const stand = (name: string, texts: string[]) => { if (texts.length) stands.push({ area: name, text: texts.slice(0, 3).join('; ') + (texts.length > 3 ? '; and ' + (texts.length - 3) + ' more' : '') }); };
-  const openFirst = <T extends { status: string }>(list: T[] | null) => [...(list ?? [])].sort((a, b) => Number(DONE.has(a.status)) - Number(DONE.has(b.status)));
+  const openFirst = <T extends { status: string }>(list: T[] | null) => [...(list ?? [])].sort((a, b) => Number(finished(a)) - Number(finished(b)));
   const jobText = (row: Job) => (row.title?.trim() || 'Untitled') + ', ' + plain(row.status);
-  const open = (list: Array<Job & Record<string, any>> | null) => (list ?? []).filter(row => !DONE.has(row.status));
+  const open = (list: Array<Job & Record<string, any>> | null) => (list ?? []).filter(row => !finished(row));
 
   stand('Quotes', openFirst(quotes).map(row => row.quote_number + ' for ' + amount(Number(row.total), row.currency) + ', ' + plain(row.status)));
   if (money) stand('Invoices', money.owed.length ? money.owed.map(row => row.name + ', ' + amount(row.value, row.currency) + ' still owed' + (row.disputed ? ', disputed' : row.due.slice(0, 10) < today ? ', overdue since ' + day(row.due) : ', due ' + day(row.due))) : invoices?.length ? ['All ' + invoices.length + ' paid'] : []);
@@ -104,8 +117,9 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   stand('Installation', openFirst(installs).map(jobText));
   stand('Commissioning', openFirst(runs).map(jobText));
   const active = (cover ?? []).filter(row => row.status === 'ACTIVE' && (!row.ends_on || row.ends_on >= today));
-  const until = (id: string | null | undefined) => active.filter(row => row.asset_id === id).map(row => row.ends_on ?? '9999').sort().at(-1);
-  stand('Equipment', assets.map(row => unit(row.id) + ', ' + plain(row.status) + (until(row.id) ? until(row.id) === '9999' ? ', under warranty' : ', under warranty until ' + new Date(until(row.id)! + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '')));
+  // A unit that was swapped out hands its cover to the one in use.
+  const until = (id: string | null | undefined) => active.filter(row => row.asset_id === id && !assets.find(unit => unit.id === id)?.replaced).map(row => row.ends_on ?? '9999').sort().at(-1);
+  stand('Equipment', [...assets].sort((a, b) => Number(Boolean(a.replaced)) - Number(Boolean(b.replaced))).map(row => unit(row.id) + ', ' + (row.replaced ? 'swapped out' : plain(row.status)) + (until(row.id) ? until(row.id) === '9999' ? ', under warranty' : ', under warranty until ' + new Date(until(row.id)! + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '')));
   stand('Warranty claims', openFirst(claims).map(jobText));
   stand('Alerts', openFirst(alerts).map(jobText));
   stand('Support', openFirst(cases).map(jobText));
@@ -121,13 +135,29 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
   for (const [kind, name, list] of [['CUSTOMER_SUPPORT', 'case', open(cases)], ['WARRANTY', 'claim', open(claims)]] as const) for (const row of list) {
     if (!linked || !visits) break;
     const mine = visits.filter(visit => linked.some(link => link.source_record_id === row.id && link.field_service_order_id === visit.id));
-    if (mine.some(visit => !DONE.has(visit.status))) continue;
-    const done = mine.some(visit => visit.status === 'COMPLETED'), ends = until(row.asset_id);
+    if (mine.some(visit => !finished(visit))) continue;
+    const latest = mine[0]?.status, done = latest === 'COMPLETED', ends = until(row.asset_id);
     next.push({ text: done ? 'The visit for “' + row.title + '” is finished. Check it is fixed, then close the ' + name + '.'
+      : latest ? 'The last visit for “' + row.title + '” ' + (latest === 'FAILED' ? 'did not finish' : 'was cancelled') + '. Book another.'
       : '“' + row.title + '” has no visit booked.' + (kind === 'CUSTOMER_SUPPORT' && ends ? ' ' + (unit(row.asset_id) || 'The equipment') + ' is still under warranty, so the supplier may cover it.' : ''), label: 'Open the ' + name, to: area(kind, { recordId: row.id }) });
   }
-  for (const row of open(alerts)) if (!open(cases).some(item => item.asset_id && item.asset_id === row.asset_id) && !open(claims).some(item => item.asset_id && item.asset_id === row.asset_id) && !open(visits).some(item => item.asset_id && item.asset_id === row.asset_id))
-    next.push({ text: '“' + row.title + '” is open' + (unit(row.asset_id) ? ' on ' + unit(row.asset_id) : '') + ' and nobody is working on it.' + (until(row.asset_id) ? ' The unit is still under warranty.' : ''), label: 'Open the alert', to: area('MONITORING', { recordId: row.id }) });
+  // A booked visit is not a visit that happened. Say so when it was never sent, nobody arrived or no report came back.
+  for (const row of open(visits)) {
+    const start = row.scheduled_start as string | null, late = start && Date.parse(row.scheduled_end ?? start) < now.getTime(), at = start ? ' for ' + day(start) : '';
+    const to = area('FIELD_SERVICE', { recordId: row.id, ...(may('work.assign') ? { manageVisit: '1' } : {}) });
+    if (row.status === 'OPEN') next.push({ text: '“' + row.title + '” is booked' + at + ' but ' + (late ? 'was never sent to a technician. Choose a new time and send it.' : 'has not been sent to the technician.'), label: late ? 'Rebook the visit' : 'Send the visit', to });
+    else if (late && ['DISPATCHED', 'ACCEPTED', 'EN_ROUTE'].includes(row.status)) next.push({ text: '“' + row.title + '” was booked' + at + ' and nobody has recorded arriving. Call the technician, then move the visit or tell the customer.', label: 'Open the visit', to });
+    else if (late && Date.parse(row.scheduled_end ?? start) < now.getTime() - 86_400_000) next.push({ text: '“' + row.title + '” started but has no finished report' + (start ? ', and it was booked' + at : '') + '.', label: 'Open the visit', to });
+  }
+  const same = (list: Array<Job & Record<string, any>>, row: Job) => list.find(item => item.asset_id ? item.asset_id === row.asset_id : item.site_id && !row.asset_id && item.site_id === row.site_id);
+  for (const row of open(alerts)) if (!same(open(cases), row) && !same(open(claims), row) && !same(open(visits), row)) {
+    const repaired = same([...(cases ?? []), ...(claims ?? []), ...(visits ?? []).filter(item => item.status === 'COMPLETED')].filter(item => finished(item) && item.updated_at >= (row.created_at ?? '9')), row);
+    next.push({ text: '“' + row.title + '” is ' + (repaired ? 'still open although the repair was recorded as finished. Check the equipment is working, then close the alert.' : 'open' + (unit(row.asset_id) ? ' on ' + unit(row.asset_id) : '') + ' and nobody is working on it.' + (row.source_cleared_at ? ' The equipment has since reported that it cleared.' : '') + (until(row.asset_id) ? ' The unit is still under warranty.' : '')), label: 'Open the alert', to: area('MONITORING', { recordId: row.id }) });
+  }
+  const parts = visits?.some(row => row.status === 'COMPLETED') ? await read('Stock', on('STOCK', 'stock.read'), () => visitPartsStillInStock(db, org, { now })) : null;
+  for (const row of parts ?? []) if (visits!.some(visit => visit.id === row.visitId)) next.push({ text: row.parts.map(part => part.quantity + ' × ' + part.productName).join(', ') + ' used on the visit has not been taken out of stock.', label: 'Record the parts', to: area('STOCK', { partsVisit: row.visitId }) });
+  for (const [name, label, list] of [['INSTALLATION', 'installation', open(installs)], ['MAINTENANCE', 'maintenance', open(plans)]] as const) for (const row of list)
+    if (row.due_at && row.due_at.slice(0, 10) < today) next.push({ text: '“' + (row.title ?? 'The ' + label) + '” was due ' + day(row.due_at) + ' and is still ' + plain(row.status) + '.', label: 'Open the ' + label, to: area(name, { recordId: row.id }) });
   for (const row of goods ?? []) if (row.held < row.left) {
     if (!row.order) next.push({ text: row.invoice.invoice_number + ' needs ' + row.left + ' × ' + row.description + ', with ' + row.held + ' in stock' + (may('purchasing.read') ? ' and none on order.' : '.'), label: 'Order ' + row.description, to: area('STOCK', { orderProduct: row.product_id }) });
     else if (row.order.status === 'DRAFT' || row.order.expected_on && row.order.expected_on < today) next.push({ text: row.invoice.invoice_number + ' is waiting for ' + row.description + '. ' + row.order.po_number + (row.order.status === 'DRAFT' ? ' has not been sent to the supplier.' : ' is late, so chase the supplier.'), label: 'Open ' + row.order.po_number, to: area('STOCK', { purchaseOrderId: row.order.id }) });
@@ -148,7 +178,10 @@ export async function customerStory(db: SupabaseClient, tenant: Caller, customer
     next.push({ text: row.name + ' is overdue, ' + amount(row.value, row.currency) + '.' + (unhappy ? ' They also have an open problem, so speak to them about both.' : ''), ...(on('COLLECTIONS', 'payments.manage', 'communication.send')
       ? { label: 'Open the reminder', to: area('COLLECTIONS', { recordId: row.obligationId, remind: '1' }) } : row.invoiceId ? { label: 'Open ' + row.name, to: area('SALES', { invoiceId: row.invoiceId }) } : { label: 'Open the customer', to: '/workspace/customers/' + customer.id }) });
   }
-  return { customer: customer.name, stands, next, notChecked };
+  const repairs = [['Alert', alerts], ['Case', cases], ['Warranty claim', claims], ['Visit', visits]] as const;
+  const repair = { open: repairs.flatMap(([name, list]) => open(list).map(row => name + ': ' + jobText(row))),
+    finished: repairs.flatMap(([name, list]) => (list ?? []).filter(row => ['RESOLVED', 'CLOSED', 'COMPLETED'].includes(row.status)).map(row => name + ': ' + jobText(row) + ' ' + day(row.updated_at))) };
+  return { customer: customer.name, stands, next, repair, underWay: Boolean(repair.open.length || open(installs).length || open(runs).length || goods?.length || money?.owed.length), notChecked };
 }
 
 type Tool = { name: string; connected: boolean; testOnly: boolean; worksWith: string[] };
@@ -184,16 +217,33 @@ export async function wholeReply(db: SupabaseClient, tenant: Caller, request: Wh
         ready.length ? 'Tools\n' + ready.map(tool).join('\n') : '', stuck.length ? 'Not finished connecting\n' + stuck.map(row => '- ' + row.name + ': finish it in Settings').join('\n') : '',
         'Ask me what is happening with any customer and I’ll follow them through all of these.'].filter(Boolean).join('\n\n'));
     }
+    if (request.job === 'APPROVE') return only('I can’t approve anything.', 'An approval is decided by a person, and not by the one who asked for it. Open Settings, then Approvals, to see what is waiting.');
     const customer = await subject(db, tenant, request.about);
-    if (!customer) return null;
+    // A full name nobody has saved is said plainly. Other words are not a customer, and get her usual answer.
+    if (!customer) return may(tenant, 'customer.read') && (request.job === 'DONE' || /^\p{Lu}[\p{L}'-]+(?: \p{Lu}[\p{L}'-]+)+$/u.test(request.about)) ? only('I didn’t find “' + request.about + '”.', 'Check the spelling, or give me an invoice, site or serial number.') : null;
     if ('many' in customer) return only('More than one customer matches “' + request.about + '”.', customer.many.map((name, index) => (index + 1) + '. ' + name).join('\n') + '\n\nWhich one do you mean?');
     const story = await customerStory(db, tenant, customer, now);
-    return { inference: say(story.customer + ': ' + (story.next.length ? story.next.length + (story.next.length === 1 ? ' thing needs' : ' things need') + ' doing.' : story.notChecked.length ? 'nothing is waiting in the areas I could check.' : story.stands.length ? 'nothing is waiting.' : 'only their name is saved so far.'), [
+    if (request.job === 'DONE') return doneReply(story, request.asked, customer.id);
+    return { inference: say(story.customer + ': ' + (story.next.length ? story.next.length + (story.next.length === 1 ? ' thing needs' : ' things need') + ' doing.' : story.notChecked.length ? 'nothing is waiting in the areas I could check.' : story.underWay ? 'work is open, with nothing late on their records.' : story.stands.length ? 'nothing is waiting.' : 'only their name is saved so far.'), [
       story.next.length ? 'What to do next\n' + story.next.slice(0, 6).map((item, index) => (index + 1) + '. ' + item.text).join('\n') : '',
       story.stands.length ? 'Where things stand\n' + story.stands.map(row => '- ' + row.area + ': ' + row.text).join('\n') : '',
       story.notChecked.length ? 'I couldn’t check ' + story.notChecked.join(', ') + ' just now, so there may be more.' : ''].filter(Boolean).join('\n\n')),
       openTools: [...story.next.slice(0, 3).map(({ label, to }) => ({ label, to })), { label: 'Open the customer', to: '/workspace/customers/' + customer.id }] };
   } catch { return only('I couldn’t check the records just now.', 'Nothing has changed. Ask me again in a moment.'); }
+}
+
+const may = (tenant: Caller, permission: string) => tenant.permissions.includes(permission);
+/** Never a yes on someone's word alone: what is open, what is recorded as finished, and what that record does not prove. */
+function doneReply(story: CustomerStory, asked: 'REPAIR' | 'ALL', customerId: string): FormReply {
+  const missing = story.notChecked.length ? 'I couldn’t check ' + story.notChecked.join(', ') + ' just now.' : '';
+  const tools = [...story.next.slice(0, 3).map(({ label, to }) => ({ label, to })), { label: 'Open the customer', to: '/workspace/customers/' + customerId }];
+  const steps = story.next.length ? 'What to do next\n' + story.next.slice(0, 6).map((item, index) => (index + 1) + '. ' + item.text).join('\n') : '';
+  const reply = (summary: string, ...parts: string[]): FormReply => ({ inference: say(summary, parts.filter(Boolean).join('\n\n')), openTools: tools });
+  if (story.repair.open.length) return reply('Not yet. ' + story.customer + ' still has ' + story.repair.open.length + ' open ' + (story.repair.open.length === 1 ? 'record.' : 'records.'), 'Still open\n' + story.repair.open.map(row => '- ' + row).join('\n'), steps, missing);
+  if (missing) return reply('I can’t say yet.', missing, steps);
+  if (asked === 'ALL' && (story.next.length || story.underWay)) return reply('Not everything. ' + story.customer + ' still has work or money outstanding.', steps, 'Where things stand\n' + story.stands.map(row => '- ' + row.area + ': ' + row.text).join('\n'));
+  if (!story.repair.finished.length) return reply('I have no fault or repair recorded for ' + story.customer + '.', steps);
+  return reply('The records say it is finished.', 'Recorded as finished\n' + story.repair.finished.slice(0, 4).map(row => '- ' + row).join('\n'), 'This is what people recorded. I have not seen a reading from the equipment itself, so confirm with the customer if you are unsure.', steps);
 }
 
 /** A customer by name, or through their invoice, quote, site or a serial number. */
