@@ -47,7 +47,7 @@ const REMOTE_SERVICE_REQUIRED_SAFETY_CHECKS = [
 // the application can be released independently of the database change and the
 // one-result-per-check behaviour remains in force until then.
 const remoteServiceSafetyRetriesEnabled=()=>process.env.REMOTE_SERVICE_SAFETY_RETRIES_ENABLED==='true';
-const STATUSES:Record<Key,readonly string[]>={
+export const STATUSES:Record<Key,readonly string[]>={
  CUSTOMER_MANAGEMENT:['OPEN','CONTACTED','QUALIFIED','ACTIVE','INACTIVE','CLOSED'],
  SITE_MANAGEMENT:['OPEN','SCHEDULED','IN_PROGRESS','INSPECTED','ISSUES_FOUND','CLOSED'],
  INSTALLATION:['OPEN','PLANNED','SCHEDULED','IN_PROGRESS','ON_HOLD','INSTALLED','CANCELLED'],
