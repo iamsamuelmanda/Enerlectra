@@ -10,7 +10,7 @@ import toast from 'react-hot-toast';
 import { getActiveOrganizationId } from '@/lib/api';
 import { Copy, FileText, Printer, Receipt, Trash2, X } from 'lucide-react';
 import AskForPayment from './AskForPayment';
-import CasePaymentEvidence from './CasePaymentEvidence';
+import CasePaymentEvidence, { type NotedPayment } from './CasePaymentEvidence';
 import EllieInlineHelper from './EllieInlineHelper';
 import QuoteStockHolds,{getQuoteStockAvailability,type QuoteStockLevel} from './QuoteStockHolds';
 import InvoiceAfterSales from './InvoiceAfterSales';
@@ -128,10 +128,14 @@ export default function SalesWorkspace({ permissions, organizationName, customer
   // Home and messages link straight to one quote.
   const linkedInvoice = routeParams.get('invoiceId');
   const [handOver, setHandOver] = useState('');
+  const [noted, setNoted] = useState<(NotedPayment & { invoiceId: string }) | null>(null);
   useEffect(() => {
     if (!linkedInvoice || busy) return;
     setView('invoices'); setHandOver(routeParams.get('deliver') === '1' ? linkedInvoice : ''); void openInvoiceDetail(linkedInvoice);
-    const next = new URLSearchParams(routeParams); next.delete('invoiceId'); next.delete('deliver'); setRouteParams(next, { replace: true });
+    // Ellie opens the payment form with what she was told. Nothing is saved until the person presses save.
+    const given = (key: string) => (routeParams.get(key) ?? '').slice(0, 160);
+    setNoted(routeParams.get('noted') === 'MOBILE_MONEY' ? { invoiceId: linkedInvoice, amount: given('amount'), reference: given('reference'), provider: given('provider') } : null);
+    const next = new URLSearchParams(routeParams); for (const key of ['invoiceId', 'deliver', 'noted', 'amount', 'reference', 'provider']) next.delete(key); setRouteParams(next, { replace: true });
   }, [linkedInvoice, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   const linkedQuote = routeParams.get('quoteId');
   useEffect(() => {
@@ -390,7 +394,7 @@ export default function SalesWorkspace({ permissions, organizationName, customer
       )}
       <p className="muted">Receipts and payment follow-up for this invoice are in Payment follow-ups.</p>
       {canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && <AskForPayment key={'ask:' + openInvoice.invoice.id} obligationId={openInvoice.invoice.collection_obligation_id} onChanged={() => { void load(); void openInvoiceDetail(openInvoice.invoice.id); }}/>}
-      <CasePaymentEvidence key={openInvoice.invoice.id + ':' + openInvoice.invoice.paid} caseId={openInvoice.invoice.id} source="invoice" receivePath={canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && Number(openInvoice.invoice.outstanding) > 0 ? '/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id) + '&pay=1' : undefined}/>
+      <CasePaymentEvidence key={openInvoice.invoice.id + ':' + openInvoice.invoice.paid} caseId={openInvoice.invoice.id} source="invoice" start={noted?.invoiceId === openInvoice.invoice.id ? noted : undefined} receivePath={canReceivePayments && openInvoice.invoice.status === 'ISSUED' && openInvoice.invoice.collection_obligation_id && Number(openInvoice.invoice.outstanding) > 0 ? '/workspace/capabilities/COLLECTIONS?recordId=' + encodeURIComponent(openInvoice.invoice.collection_obligation_id) + '&pay=1' : undefined}/>
       <InvoiceAfterSales invoice={openInvoice.invoice} key={'after:' + openInvoice.invoice.id} startDelivery={handOver === openInvoice.invoice.id} lines={openInvoice.lines} creditNotes={openInvoice.creditNotes || []} products={products} locations={stockLocations} sites={sites} permissions={permissions} onChanged={async () => { await load(); await openInvoiceDetail(openInvoice.invoice.id); }}/>
       <div className="button-row flex flex-wrap gap-2">
         <button className="button button-light" type="button" onClick={() => setPreviewDoc({ kind: 'Invoice', number: openInvoice.invoice.invoice_number, organizationName, customer: customerName(openInvoice.invoice.customer_id), rows: openInvoice.lines, totals: { subtotal: openInvoice.invoice.subtotal, tax: openInvoice.invoice.tax_total, total: openInvoice.invoice.total }, currency: openInvoice.invoice.currency, details: ['Issued ' + new Date(openInvoice.invoice.issue_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}), 'Due ' + new Date(openInvoice.invoice.due_date).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})] })}><Printer size={15}/> Preview or share</button>

@@ -6,7 +6,9 @@ import { OrganizationReadError, readOrganizationData } from '../platform/intelli
 import { countActiveWork, isActiveWorkStatus } from '../platform/intelligence/work-attention.js';
 import { attachConversationSources, citeMentionedMonitoringAlerts, workspaceRecordSource } from '../platform/intelligence/conversation-sources.js';
 import { conversationRecordLookup, recordLookupReference, recordLookupReply, scopeRecordLookup } from '../platform/intelligence/conversation-record-lookup.js';
-import { formReply, formRequest } from '../services/ellieFormRequests.js';
+import { formReply, formRequest, type FormReply } from '../services/ellieFormRequests.js';
+import { moneyReply, moneyRequest } from '../services/ellieMoneyAnswers.js';
+import { loadWholeBusiness, wholeReply, wholeRequest } from '../services/ellieWholeBusiness.js';
 import { businessAnswer, businessQuestion } from '../services/ellieBusinessAnswers.js';
 import { attentionReply, isAttentionQuestion } from '../services/ellieAttention.js';
 import { searchWorkspaceRecords } from '../services/workspaceRecordSearch.js';
@@ -1280,9 +1282,13 @@ export function createEllieRouter(
       }
 
       // Work with a form of its own opens that form, filled in. The person saves it.
-      const wantedForm = formRequest(message);
-      if (wantedForm) {
-        const { inference, openTools, restock } = await formReply(db, tenant, wantedForm);
+      // What a named customer owes, or whether a payment is recorded, is read from the records in the same way.
+      // So is a customer's whole story across the work areas, and what this business has turned on.
+      const money = moneyRequest(message), whole = money ? null : wholeRequest(message);
+      const answered = money ? await moneyReply(db, tenant, money) : whole ? await wholeReply(db, tenant, whole) : null;
+      const wantedForm = answered ? null : formRequest(message);
+      if (answered || wantedForm) {
+        const { inference, openTools, restock }: FormReply = answered ?? await formReply(db, tenant, wantedForm!);
         // Where the business allows it, the same order can go to a colleague for approval and Ellie saves the draft.
         const definition = restock && conversationId && pendingUserMessageId ? canProposeOperation(tenant, 'CREATE_PURCHASE_ORDER_DRAFT') : null;
         let actionProposals: EllieConversationActionProposal[] = [];
@@ -1302,7 +1308,7 @@ export function createEllieRouter(
           });
           if (saveError) throw saveError;
           if (pendingUserMessageId) {
-            const { error: doneError } = await db.from('ellie_conversation_messages').update({ metadata: { deliveryStatus: 'COMPLETED', ...(wantedForm.job === 'ADD_CUSTOMER' ? {} : { attentionList: true }) } })
+            const { error: doneError } = await db.from('ellie_conversation_messages').update({ metadata: { deliveryStatus: 'COMPLETED', ...(wantedForm?.job === 'ADD_CUSTOMER' ? {} : { attentionList: true }) } })
               .eq('id', pendingUserMessageId).eq('organization_id', tenant.organizationId).eq('conversation_id', conversationId).eq('actor_id', tenant.actorId);
             if (doneError) throw doneError;
           }
@@ -1361,13 +1367,14 @@ export function createEllieRouter(
 
       let connectionEvidenceUnavailable = false;
       const previousQuestion = conversationHistory.filter(item => item.role === 'USER').at(-1)?.content ?? '';
-      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance, tools] = await Promise.all([
+      const [queue, organizationSnapshot, operationalDigest, checkedToolGuidance, tools, wholeBusiness] = await Promise.all([
         loadQueue(db, tenant.organizationId, tenant.permissions),
         loadOrganizationSnapshot(db, tenant.organizationId, tenant.permissions),
         loadOperationalDigest(db, tenant.organizationId, tenant.permissions, tenant.operatingContext.capabilities, tenant.actorId,
           () => { connectionEvidenceUnavailable = true; }),
         loadConversationToolGuidance(db, tenant.organizationId, tenant.operatingContext.capabilities, tenant.permissions),
         loadEllieToolContext(db, tenant, message, previousQuestion),
+        loadWholeBusiness(db, tenant, message, previousQuestion).catch(() => ({ status: 'NOT_CHECKED' as const })),
       ]);
       const connectedToolGuidance = connectionEvidenceUnavailable
         ? { rule: checkedToolGuidance.rule, status: 'UNAVAILABLE' as const, workAreas: [],
@@ -1424,6 +1431,7 @@ export function createEllieRouter(
       // not consent to publish a recommendation or create operational work.
       const rawInference = await infer(promptWithHistory, JSON.stringify({
         ...context,
+        wholeBusiness,
         workspaceTools: tools.workspaceTools,
         connectedToolGuidance,
         businessPulse,
