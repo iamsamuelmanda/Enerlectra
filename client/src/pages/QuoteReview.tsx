@@ -1,11 +1,12 @@
 import { plainTime, plainMoney } from '@/lib/calendar-days';
 import {useEffect,useState,type FormEvent} from 'react';
+import { privateLinkToken } from '@/lib/private-link';
 
 type Decision='APPROVED'|'DECLINED';
 type Review={businessName:string;quoteNumber:string;currency:string;subtotal:number;tax:number;total:number;expiresAt:string;
  lines:{description:string;quantity:number;unitPrice:number;lineTotal:number}[]};
 type Receipt={decision:Decision;decidedAt:string};
-const readToken=()=>window.location.hash.slice(1);
+const readToken=()=>privateLinkToken('quote-review');
 const unavailable='This quote link is no longer available. Ask the business for a new link.';
 async function call<T>(action:'resolve'|'decide',body:object):Promise<T>{
  const response=await fetch('/api/public/quote-review/'+action,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
