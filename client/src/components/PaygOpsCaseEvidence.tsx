@@ -91,7 +91,7 @@ export default function PaygOpsCaseEvidence({id}:{id:string}){
   <button type="button" className="button button-light" disabled={busy} onClick={()=>void read()}>{busy?'Checking…':'Check PaygOps evidence'}</button>
   {failure&&<p role="alert">Could not confirm PaygOps evidence for this case. Try again or check the original payment record.</p>}
   {answer&&<div role="status"><p>Payment: {answer.evidence.payment==='RECORDED'?'Recorded in PaygOps':'Not verified'}. Contract credit: {answer.evidence.credit==='POSTED_LINKED_REPAYMENT'?'Posted':'Not verified'}.</p>
-   <p>Settlement and device unlock: Not verified.</p><p><strong>Next step</strong> · {next[answer.nextStep.code]}</p>
+   <p>Settlement and device unlock: Not verified.</p>{answer.evidence.credit==='POSTED_LINKED_REPAYMENT'&&<p>PaygOps can keep showing this credit after the mobile money network takes the money back, until someone there confirms the reversal. Check the money arrived.</p>}<p><strong>Next step</strong> · {next[answer.nextStep.code]}</p>
    <p className="muted">The case stays open. No work was assigned.</p></div>}
  </section>;
 }
