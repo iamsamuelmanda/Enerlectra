@@ -42,3 +42,21 @@ test('the two ways to start: hidden by default, "Find work" says honestly when t
   assert.doesNotMatch(page, /Find someone|partners? I need|check your fit/i);
   assert.ok(page.indexOf('data-market-start') < page.indexOf('id="market-opps-title"'));
 });
+
+test('WhatsApp Channel updates can link to one job, and the follow link stays hidden until the Channel exists', async () => {
+  const { jobAnchor, channelLink, MARKET_CHANNEL_URL } = await import('../website/market/market.js');
+  assert.equal(jobAnchor('3ea63860-1b2c-4d5e-8f90-123456789abc'), 'job-3ea63860-1b2c-4d5e-8f90-123456789abc');
+  assert.equal(jobAnchor('"><script>'), null, 'Odd ids get no anchor');
+  assert.equal(jobAnchor(undefined), null);
+  assert.equal(channelLink('https://whatsapp.com/channel/0029VaAbCdEfGhIjKlMn0o1p'), 'https://whatsapp.com/channel/0029VaAbCdEfGhIjKlMn0o1p');
+  assert.equal(channelLink('https://wa.me/260970000000'), null, 'A phone number is not a Channel');
+  assert.equal(channelLink('javascript:alert(1)'), null);
+  assert.equal(channelLink(''), null);
+  assert.equal(MARKET_CHANNEL_URL === '' || channelLink(MARKET_CHANNEL_URL) !== null, true, 'Set only to a real Channel link');
+  const page = await readFile(new URL('../website/market/index.html', import.meta.url), 'utf8');
+  assert.match(page, /<section class="market-channel" data-market-channel hidden/, 'Hidden until the Channel link is set');
+  const config = JSON.parse(await readFile(new URL('../website/vercel.json', import.meta.url), 'utf8'));
+  const wa = config.rewrites.filter(r => r.source.startsWith('/market/wa'));
+  assert.deepEqual(wa.map(r => r.source), ['/market/wa/deal/:id', '/market/wa', '/market/wa/']);
+  assert.ok(config.rewrites.indexOf(wa[0]) < config.rewrites.findIndex(r => r.source === '/market/deal/:id'));
+});

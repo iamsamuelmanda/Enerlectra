@@ -25,6 +25,18 @@
   ],
   "rewrites": [
     {
+      "source": "/market/wa/deal/:id",
+      "destination": "https://enerlectra.onrender.com/api/public/market/deals/:id/page"
+    },
+    {
+      "source": "/market/wa",
+      "destination": "/market/"
+    },
+    {
+      "source": "/market/wa/",
+      "destination": "/market/"
+    },
+    {
       "source": "/market/deal/:id",
       "destination": "https://enerlectra.onrender.com/api/public/market/deals/:id/page"
     },

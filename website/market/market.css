@@ -66,6 +66,8 @@
 .market-brief-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:28px 0 8px}
 .market-brief-actions .market-share-button{min-height:44px;padding:10px 18px;font-size:.95rem}
 .market-follow{background:#f2f7ed;border-block-end:1px solid var(--site-rule);padding-block:clamp(18px,3vw,30px)}
+.market-channel{background:#eef6f0;border-block-end:1px solid var(--site-rule);padding-block:clamp(14px,2.4vw,22px)}
+.market-channel p{margin:0 0 10px;color:#34483a;max-width:62ch}
 .market-follow h2{font:750 clamp(20px,2.4vw,26px)/1.2 var(--display);margin:0;color:#203829;letter-spacing:-.02em}
 .market-follow-consent{margin:6px 0 0;color:#34483a;font-size:.95rem;max-width:62ch}
 .market-follow-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin-top:12px}
