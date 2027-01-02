@@ -64,6 +64,8 @@ test('what a customer owes is exact, and never called nothing unless everything 
   assert.equal(owing.inference.rationale, '1. INV-0004: ZMW 130, due 15 Jan');
   assert.deepEqual(owing.openTools, [{ label: 'Open the reminder', to: '/workspace/capabilities/COLLECTIONS?recordId=' + b.owed.id + '&remind=1' }, { label: 'Open INV-0004', to: '/workspace/capabilities/SALES?invoiceId=' + b.invoice.id }]);
   assert.equal((await ask(b, 'Is INV-0004 paid?')).inference.summary, 'INV-0004 is not fully paid. ZMW 130 is still owed.');
+  for (const question of ['Has Mary Phiri paid INV-0004?', 'Did Mary pay for invoice INV-0004?', 'Has she paid INV-0004 yet?']) assert.equal((await ask(b, question)).inference.summary, 'INV-0004 is not fully paid. ZMW 130 is still owed.', question);
+  assert.equal((await ask(b, 'Has Chanda paid INV-0004?')).inference.summary, 'INV-0004 belongs to Mary Phiri, not Chanda.');
   assert.equal((await ask(b, 'Does Chanda owe us anything?')).inference.summary, 'Chanda Mulenga has no invoices, so nothing is owed.');
   assert.match((await ask(b, 'Does Mwansa owe us anything?')).inference.summary, /didn’t find a customer/);
   for (const table of ['collection_obligations', 'invoices', 'payment_reconciliation_cases', 'customers'])

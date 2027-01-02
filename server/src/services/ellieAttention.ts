@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EllieInference } from 'enerlectra-core/ai/ellie.js';
+import { whoseItems } from './commerceResponsibilities.js';
 import { listNativeResponsibilities } from './nativeResponsibilities.js';
 import { loadMonitoringAttention } from './monitoringAttention.js';
 import { loadHomeBriefCounts, type HomeBriefCounts } from './homeBriefCounts.js';
@@ -75,7 +76,7 @@ export async function attentionReply(db: SupabaseClient, tenant: Caller, now = n
   }
   // Array sort is stable, so each source keeps its own order: overdue first, then what is due soonest.
   const ordered = [...new Map(items.map(item => [item.ref + ':' + item.id, item])).values()].sort((a, b) => a.rank - b.rank);
-  const shown = ordered.slice(0, LISTED);
+  const shown = await whoseItems(db, tenant, ordered.slice(0, LISTED));
   more ||= ordered.length > LISTED;
   const waiting = approvals.status === 'fulfilled' ? approvals.value : 0;
   const unchecked = [work.status === 'rejected' ? 'the work given to you' : '', alerts.status === 'rejected' ? 'equipment alerts' : '',

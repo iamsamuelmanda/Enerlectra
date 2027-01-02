@@ -17,7 +17,7 @@ export const ELLIE_TOOLS_RULE = 'Read just now from tools this business connecte
   'Answer from it directly and name the tool, spreadsheet or event you used. Say NOT_CHECKED tools could not be read; never say they are empty. ' +
   'Use columnTotals for sums instead of adding rows yourself. If moreRows is true, say the answer covers only the rows read. ' +
   'If several spreadsheets could fit, name them and ask which one. You can read these tools but not change them: say where in Enerlectra the person can. ' +
-  'customerMoney is exact, from this business\'s own records: use its figures as they are. Never say what a named customer owes, that they owe nothing, or whether a payment or reference is recorded, unless customerMoney is CHECKED and shows it. Otherwise say plainly that you could not check it and ask for the customer\'s full name or the invoice number.';
+  'customerMoney is exact, from this business\'s own records: use its figures as they are, and call it "your records", never by that name. Never say what a named customer owes, that they owe nothing, or whether a payment or reference is recorded, unless customerMoney is CHECKED and shows it. Otherwise say plainly that you could not check it and ask for the customer\'s full name or the invoice number.';
 
 const CALENDAR = /\b(calendar|schedul\w*|agenda|meetings?|appointments?|events?|book(ed|ing|ings)?|busy|free|availab\w*|today|tomorrow|tonight|week(end|s)?|month|(mon|tues|wednes|thurs|fri|satur|sun)day|visits?|clash\w*|planned)\b/i;
 const SHEET = /\b(spread\s?sheets?|google sheets?|sheets?|workbooks?|excel|columns?|rows?)\b/i;

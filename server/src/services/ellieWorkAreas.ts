@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fieldVisitAssigneeScope } from './fieldVisitAccess.js';
 import { NATIVE_RECORD_DOMAINS } from './nativeRecordDomains.js';
-import { listTeamResponsibilities } from './commerceResponsibilities.js';
+import { listTeamResponsibilities, whoseItems } from './commerceResponsibilities.js';
 import { readIn } from './repairHandoffs.js';
 import { ORGANIZATION_CAPABILITY_KEYS } from './organizationCapabilityRegistry.js';
 import { discoverWorkspaceCapabilityRegistry } from './workspaceCapabilityDiscovery.js';
@@ -30,8 +30,8 @@ async function openWork(db: SupabaseClient, tenant: Caller, key: string, now: Da
     // Sales, stock, payments and PAYGo have no single list of jobs: what needs someone is worked out from the records, as on Home.
     const groups = await team();
     const partial = !(ACTS[key] ?? []).every(permission => tenant.permissions.includes(permission));
-    const items = groups.find(group => group.key === key)?.items ?? [];
-    return { open: items.map(item => ({ id: item.id, title: item.title, who: '', customerId: null, move: item.rank === 0 ? 'LATE' : 'DO', text: item.nextStep, to: item.href })), more: items.length >= 4, limits, running: await running(db, tenant, key), partial };
+    const items = await whoseItems(db, tenant, groups.find(group => group.key === key)?.items ?? []);
+    return { open: items.map(item => ({ id: item.id, title: item.title, who: '', customerId: null, move: item.rank === 0 ? 'LATE' : 'DO', text: item.nextStep, to: item.href })), more: items.length >= 4, limits, running: await running(db, tenant, key, now, items.length < 4 && !partial), partial };
   }
   const table = NATIVE_RECORD_DOMAINS[key].table, done = Object.entries(AREA_STEPS[key]).filter(([, [move]]) => move === 'DONE').map(([status]) => status);
   const has = { customer: !['site_inspections', 'commissioning_runs', 'maintenance_plans', 'remote_service_sessions', 'monitoring_alerts', 'portfolio_report_definitions'].includes(table), site: !['customer_relationship_operations', 'payment_reconciliation_cases', 'portfolio_report_definitions'].includes(table) };
@@ -61,16 +61,19 @@ async function openWork(db: SupabaseClient, tenant: Caller, key: string, now: Da
 }
 
 /** What is running normally in an area whose to-do list holds only problems, so "nothing to do" is never read as "nothing there". */
-async function running(db: SupabaseClient, tenant: Caller, key: string): Promise<string> {
+async function running(db: SupabaseClient, tenant: Caller, key: string, now: Date, listedAll: boolean): Promise<string> {
   const many = async (table: string, statuses: string[], one: string, several: string, more: (query: any) => any = query => query) => {
     const { data, error } = await more(db.from(table).select('id').eq('organization_id', tenant.organizationId).in('status', statuses)).limit(SCAN + 1) as { data: unknown[] | null; error: unknown };
     if (error) throw error;
     const count = data?.length ?? 0;
     return count ? (count > SCAN ? 'more than ' + SCAN : count) + ' ' + (count === 1 ? one : several) : '';
   };
+  // A late payment that is already on the list is not counted again as money still to come.
+  const overdue = () => many('collection_obligations', ['OPEN', 'PARTIALLY_PAID'], 'overdue payment in all', 'overdue payments in all', query => query.lt('due_at', now.toISOString()));
+  const notDue = () => many('collection_obligations', ['OPEN', 'PARTIALLY_PAID'], 'payment not due yet', 'payments not due yet', query => query.gte('due_at', now.toISOString()));
   const may = (permission: string) => tenant.permissions.includes(permission), found = await Promise.all(
-    key === 'SALES' ? [many('quotes', ['DRAFT'], 'quote not sent yet', 'quotes not sent yet'), many('quotes', ['SENT'], 'quote waiting for an answer', 'quotes waiting for an answer'), ...(may('payments.manage') ? [many('collection_obligations', ['OPEN', 'PARTIALLY_PAID'], 'payment still to come', 'payments still to come')] : [])]
-      : key === 'COLLECTIONS' ? [many('collection_obligations', ['OPEN', 'PARTIALLY_PAID'], 'payment still to come', 'payments still to come'), many('collection_obligations', ['DISPUTED'], 'payment disputed', 'payments disputed')]
+    key === 'SALES' ? [many('quotes', ['DRAFT'], 'quote not sent yet', 'quotes not sent yet'), many('quotes', ['SENT'], 'quote waiting for an answer', 'quotes waiting for an answer'), ...(may('payments.manage') ? [overdue(), notDue()] : [])]
+      : key === 'COLLECTIONS' ? [...(listedAll ? [] : [overdue()]), notDue(), many('collection_obligations', ['DISPUTED'], 'payment disputed', 'payments disputed')]
         : key === 'STOCK' && may('purchasing.read') ? [many('purchase_orders', ['DRAFT'], 'order not sent to the supplier', 'orders not sent to the supplier'), many('purchase_orders', ['ORDERED', 'PARTLY_RECEIVED'], 'order on the way', 'orders on the way')]
           : key === 'PAYGO' ? [many('paygo_accounts', ['ACTIVE'], 'account paying', 'accounts paying'), many('paygo_accounts', ['AWAITING_DEPOSIT'], 'account waiting for a deposit', 'accounts waiting for a deposit')] : []);
   return found.filter(Boolean).join(', ');

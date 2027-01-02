@@ -10,7 +10,8 @@ import { productStem } from './productWords.js';
  */
 type Caller = { organizationId: string; actorId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 export type BusinessQuestion =
-  | { topic: 'UNPAID' | 'HANDOVER' | 'RESTOCK' | 'ON_ORDER' | 'OUT_OF_CREDIT'; product?: undefined }
+  | { topic: 'UNPAID'; invoicesOnly?: true; product?: undefined }
+  | { topic: 'HANDOVER' | 'RESTOCK' | 'ON_ORDER' | 'OUT_OF_CREDIT'; product?: undefined }
   | { topic: 'STOCK'; product: string | null }
   | { topic: 'SOLD'; period: 'today' | 'yesterday' | 'this week' | 'this month' };
 
@@ -36,7 +37,7 @@ export function businessQuestion(message: string): BusinessQuestion | null {
   const is = (...patterns: string[]) => patterns.some(pattern => new RegExp('^(?:' + pattern + ')$').test(clean));
   if (is('(?:which |what )?(?:invoices|customers|payments|bills) (?:are|have|is) (?:unpaid|not paid|outstanding|overdue|late|not been paid|due)(?: now| today)?',
     '(?:all |the |my |our )?(?:unpaid|outstanding|overdue|late) (?:invoices|payments|bills)', 'who (?:still )?(?:owes|is owing) (?:us|me)(?: money)?',
-    'who (?:hasnt|has not|havent|have not) paid(?: us| me| yet)?', 'which customers (?:still )?owe (?:us|me)(?: money)?', 'how much (?:are we|am i|is) owed(?: to (?:us|me))?')) return { topic: 'UNPAID' };
+    'who (?:hasnt|has not|havent|have not) paid(?: us| me| yet)?', 'which customers (?:still )?owe (?:us|me)(?: money)?', 'how much (?:are we|am i|is) owed(?: to (?:us|me))?')) return /\binvoices?\b/.test(clean) ? { topic: 'UNPAID', invoicesOnly: true } : { topic: 'UNPAID' };
   if (is('(?:what|which)(?: products| items| stock| goods)? (?:needs?|need) (?:restocking|reordering|to be (?:restocked|reordered|ordered))',
     'what (?:should|do) (?:we|i) (?:need to )?(?:order|reorder|restock|buy)(?: more of)?(?: now| today)?', '(?:what|which)(?: products| items| stock)? (?:is|are) (?:running )?(?:low|out)(?: of stock| on stock| in stock)?',
     '(?:what are we |are we )(?:running )?(?:low on|out of)', '(?:the )?low stock')) return { topic: 'RESTOCK' };
@@ -65,7 +66,10 @@ const numbered = (lines: string[], total = lines.length) => lines.slice(0, LISTE
   + (total > LISTED ? '\n\nThere are ' + (total - LISTED) + ' more.' : '');
 
 export async function businessAnswer(db: SupabaseClient, tenant: Caller, question: BusinessQuestion, now = new Date()): Promise<EllieInference> {
-  const need = NEEDS[question.topic];
+  // Money can be owed without an invoice, such as an instalment. Someone who follows up payments may ask about that on its own.
+  const followsUp = tenant.operatingContext.capabilities.includes('COLLECTIONS') && tenant.permissions.includes('payments.manage');
+  const sells = tenant.operatingContext.capabilities.includes('SALES') && tenant.permissions.includes('sales.read');
+  const need = question.topic === 'UNPAID' && !question.invoicesOnly && followsUp && !sells ? { area: 'COLLECTIONS', read: ['payments.manage'], name: 'payments' } : NEEDS[question.topic];
   if (!need.read.every(permission => tenant.permissions.includes(permission))) return answer('Your role doesn’t include ' + need.name + '.', 'Ask the business owner if you need them.');
   if (!tenant.operatingContext.capabilities.includes(need.area)) return answer('There are no ' + need.name + ' to check here yet.', 'The owner can turn on ' + (need.area === 'SALES' ? 'Quotes and invoices' : need.area === 'STOCK' ? 'Stock' : 'PAYGo') + ' in Settings.');
   try { return await read(db, tenant, question, now); }
@@ -86,18 +90,27 @@ async function read(db: SupabaseClient, tenant: Caller, question: BusinessQuesti
     : new Map((await readIn<{ id: string; name: string }>(ids.filter((id): id is string => Boolean(id)), part => db.from('customers').select('id,name').eq('organization_id', org).in('id', part))).map(row => [row.id, row.name]));
 
   if (question.topic === 'UNPAID') {
-    const owed = whole(await rowsOf<{ id: string; amount_due: number; amount_allocated: number }>(db.from('collection_obligations').select('id,amount_due,amount_allocated')
-      .eq('organization_id', org).in('status', ['OPEN', 'PARTIALLY_PAID', 'DISPUTED']).limit(SCAN)));
-    const left = new Map(owed.map(row => [row.id, Math.round((Number(row.amount_due) - Number(row.amount_allocated)) * 100) / 100]));
-    const invoices = (await readIn<{ id: string; invoice_number: string; customer_id: string; due_date: string; currency: string; collection_obligation_id: string }>([...left.keys()],
-      part => db.from('invoices').select('id,invoice_number,customer_id,due_date,currency,collection_obligation_id').eq('organization_id', org).eq('status', 'ISSUED').in('collection_obligation_id', part)))
-      .map(row => ({ ...row, value: left.get(row.collection_obligation_id) ?? 0 })).filter(row => row.value > 0)
-      .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.invoice_number.localeCompare(b.invoice_number));
-    if (!invoices.length) return answer('No invoices are unpaid.');
-    const today = localDay(), late = invoices.filter(row => row.due_date < today).length, who = await names(invoices.slice(0, LISTED).map(row => row.customer_id));
-    return answer(plural(invoices.length, 'invoice is', 'invoices are') + ' unpaid, ' + totals(invoices) + ' in all' + (late ? '. ' + late + ' ' + (late === 1 ? 'is' : 'are') + ' overdue.' : '.'),
-      numbered(invoices.map(row => row.invoice_number + (who.get(row.customer_id) ? ', ' + who.get(row.customer_id) : '') + ': ' + amount(row.value, row.currency) + (row.due_date < today ? ', overdue since ' : ', due ') + day(row.due_date))),
-      invoices.slice(0, LISTED).map(row => 'attention:SALES_INVOICE:' + row.id));
+    const owed = whole(await rowsOf<{ id: string; customer_id: string | null; description: string | null; currency: string; due_at: string; amount_due: number; amount_allocated: number }>(db.from('collection_obligations')
+      .select('id,customer_id,description,currency,due_at,amount_due,amount_allocated').eq('organization_id', org).in('status', ['OPEN', 'PARTIALLY_PAID', 'DISPUTED']).limit(SCAN)));
+    const sells = tenant.operatingContext.capabilities.includes('SALES') && tenant.permissions.includes('sales.read');
+    const invoices = new Map((sells ? await readIn<{ id: string; invoice_number: string; customer_id: string; due_date: string; collection_obligation_id: string; status: string }>(owed.map(row => row.id),
+      part => db.from('invoices').select('id,invoice_number,customer_id,due_date,collection_obligation_id,status').eq('organization_id', org).in('collection_obligation_id', part)) : []).map(row => [row.collection_obligation_id, row]));
+    const debts = owed.flatMap(row => {
+      const invoice = invoices.get(row.id), value = Math.round((Number(row.amount_due) - Number(row.amount_allocated)) * 100) / 100;
+      // A cancelled invoice is owed by nobody.
+      return value <= 0 || invoice && invoice.status !== 'ISSUED' ? [] : [{ ref: invoice ? 'SALES_INVOICE:' + invoice.id : 'LATE_PAYMENT:' + row.id, number: invoice?.invoice_number ?? null, customer: invoice?.customer_id ?? row.customer_id,
+        about: row.description?.trim() || null, due: invoice?.due_date ?? new Date(Date.parse(row.due_at) + LOCAL_OFFSET).toISOString().slice(0, 10), currency: row.currency, value }];
+    }).sort((a, b) => a.due.localeCompare(b.due) || (a.number ?? '').localeCompare(b.number ?? ''));
+    const others = debts.filter(row => !row.number), shown = question.invoicesOnly ? debts.filter(row => row.number) : debts;
+    // Asked only about invoices, she still says when that is not all the money owed.
+    const besides = question.invoicesOnly && others.length ? plural(others.length, 'other payment', 'other payments') + ' with no invoice, ' + totals(others) + ', ' + (others.length === 1 ? 'is' : 'are') + ' also owed. Ask me who owes us money to see everything.'
+      : !sells ? 'Invoices are not included, because you can’t see them here.' : '';
+    if (!shown.length) return answer(question.invoicesOnly || sells && !debts.length ? 'No invoices are unpaid.' : 'No payments are owed.', besides);
+    const today = localDay(), late = shown.filter(row => row.due < today).length, who = await names(shown.slice(0, LISTED).map(row => row.customer));
+    const kind = shown.every(row => row.number) ? plural(shown.length, 'invoice is', 'invoices are') : plural(shown.length, 'payment is', 'payments are');
+    return answer(kind + ' unpaid, ' + totals(shown) + ' in all' + (late ? '. ' + late + ' ' + (late === 1 ? 'is' : 'are') + ' overdue.' : '.'),
+      [numbered(shown.map(row => [row.number, row.customer && who.get(row.customer), row.number ? null : row.about].filter(Boolean).join(', ').replace(/^$/, 'A payment') + ': ' + amount(row.value, row.currency) + (row.due < today ? ', overdue since ' : ', due ') + day(row.due))), besides].filter(Boolean).join('\n\n'),
+      shown.slice(0, LISTED).map(row => 'attention:' + row.ref));
   }
 
   if (question.topic === 'SOLD') {
