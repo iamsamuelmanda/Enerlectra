@@ -110,7 +110,7 @@ async function rows<T>(query: PromiseLike<unknown>): Promise<T[]> {
   if (error) throw error;
   return data ?? [];
 }
-async function customersLike(db: SupabaseClient, tenant: Caller, about: string) {
+export async function customersLike(db: SupabaseClient, tenant: Caller, about: string) {
   if (!tenant.permissions.includes('customer.read')) return [];
   let query = db.from('customers').select('id,name').eq('organization_id', tenant.organizationId);
   const words = likely(about);
