@@ -34,12 +34,12 @@ test('Ellie names the real items, overdue first, with the next step', async () =
   const late = supportCase('Paid but no token', '2026-12-17T10:00:00Z'), later = supportCase('Inverter beeping', '2027-01-02T10:00:00Z');
   const owed = crypto.randomUUID();
   const db = database({ customer_support_cases: [later, late, supportCase('Someone else’s', null, { owner_id: crypto.randomUUID() }), supportCase('Another company', null, { organization_id: crypto.randomUUID() })],
-    collection_obligations: [{ id: owed, organization_id: org, status: 'OPEN', updated_at: '2026-12-01T00:00:00Z', due_at: '2026-12-01T00:00:00Z' }] });
+    collection_obligations: [{ id: owed, organization_id: org, status: 'OPEN', customer_id: null, currency: 'ZMW', amount_due: 500, amount_allocated: 300, updated_at: '2026-12-01T00:00:00Z', due_at: '2026-12-01T00:00:00Z' }] });
   const reply = await attentionReply(db, tenant(), NOW);
   assert.equal(reply.summary, '3 things need you, 2 of them overdue.');
   const one = await attentionReply(database({ customer_support_cases: [late] }), tenant(), NOW);
   assert.equal(one.summary, '1 thing needs you, and it’s overdue.');
-  assert.match(reply.rationale, /^1\. Paid but no token \(Customer support, overdue since 17 Dec\)\n {3}Next: .+\n2\. A customer payment is late \(Payment follow-ups, overdue since 1 Dec\)\n {3}Next: Send the customer a reminder\.\n3\. Inverter beeping \(Customer support, due 2 Jan\)/);
+  assert.match(reply.rationale, /^1\. Paid but no token \(Customer support, overdue since 17 Dec\)\n {3}Next: .+\n2\. A customer owes ZMW 200 \(Payment follow-ups, overdue since 1 Dec\)\n {3}Next: Send the customer a reminder\.\n3\. Inverter beeping \(Customer support, due 2 Jan\)/);
   assert.match(reply.rationale, /Across the business, 1 payment is overdue and 3 jobs are open\./);
   assert.doesNotMatch(reply.rationale, /Someone else|Another company/);
   assert.deepEqual(reply.evidenceUsed, ['attention:CUSTOMER_SUPPORT:' + late.id, 'attention:LATE_PAYMENT:' + owed, 'attention:CUSTOMER_SUPPORT:' + later.id]);
