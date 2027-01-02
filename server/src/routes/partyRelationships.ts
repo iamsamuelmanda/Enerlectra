@@ -152,13 +152,19 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
       const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
       const group = typeof req.query.group === 'string' ? req.query.group.trim() : '';
       if (group.length > 80) return res.status(400).json({ error: 'Choose a valid group', code: 'INVALID_CUSTOMER_GROUP' });
+      // A role, such as SUPPLIER, is what the contact is to this business. A group is a label on a customer.
+      const role = typeof req.query.role === 'string' ? req.query.role.trim().toUpperCase() : '';
+      if (role && (group || !/^[A-Z][A-Z0-9_]{0,79}$/.test(role))) return res.status(400).json({ error: 'Choose a valid role', code: 'INVALID_PARTY_ROLE' });
       const canReadCustomers = t.permissions.includes('customer.read');
       if (group && !requirePermission(t, 'customer.read', res)) return;
       const columns = 'id,party_kind,display_name,email,phone,external_ref,metadata,created_at,updated_at';
       // Groups are saved on the customer, so a group lists only the contacts who are customers in it.
       let query = (group
         ? db.from('parties').select(columns + ',customers!customers_party_tenant_fk!inner(id)').contains('customers.metadata', { customerGroups: [group] })
-        : db.from('parties').select(columns))
+        : role
+          ? db.from('parties').select(columns + ',holds:party_relationships!party_relationships_organization_id_party_id_fkey!inner(id,party_relationship_types!inner(key))')
+            .eq('holds.status', 'ACTIVE').eq('holds.party_relationship_types.key', role)
+          : db.from('parties').select(columns))
         .eq('organization_id', t.organizationId)
         .order('display_name', { ascending: true }).limit(100);
       if (search) {
@@ -173,7 +179,7 @@ export function createPartyRelationshipsRouter(db: SupabaseClient): Router {
       if (groupResult.error) throw groupResult.error;
       const groups = [...new Set((groupResult.data ?? []).flatMap((item: any) => Array.isArray(item.metadata?.customerGroups) ? item.metadata.customerGroups : [])
         .filter((name: unknown): name is string => typeof name === 'string' && Boolean(name.trim())))].sort((a, b) => a.localeCompare(b));
-      const parties = (data ?? []).map(({ customers: _customers, ...party }: any) => party);
+      const parties = (data ?? []).map(({ customers: _customers, holds: _holds, ...party }: any) => party);
       const partyIds = parties.map((party: any) => party.id);
       const relationshipResult = partyIds.length
         ? await db.from('party_relationships')

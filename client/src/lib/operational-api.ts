@@ -177,10 +177,11 @@ export async function createPartyEngagement(partyId:string,input:{engagementType
 }
 
 export async function getParty(partyId:string) { return apiGet<{party:Party;organizationId:string}>('/resources/parties/'+encodeURIComponent(partyId)); }
-export async function listParties(search = '', group = '') {
+export async function listParties(search = '', group = '', role = '') {
   const params = new URLSearchParams();
   if (search.trim()) params.set('search', search.trim());
   if (group) params.set('group', group);
+  if (role) params.set('role', role);
   const query = params.size ? '?' + params : '';
   return apiGet<{ parties: Party[]; groups?: string[]; truncated?: boolean; organizationId: string }>('/resources/parties' + query);
 }
@@ -726,7 +727,7 @@ export async function recordCustomerMessageOptOut(body: { customerId: string; ch
 }
 // Stock (migration 238): products, locations, levels, serial-numbered units and movements.
 export type StockMovementType = 'RECEIVE'|'TRANSFER'|'ISSUE'|'RETURN'|'ADJUST_IN'|'ADJUST_OUT'|'WRITE_OFF';
-export type StockProduct = { id:string; sku:string; name:string; category:string|null; unit:string; tracks_serials:boolean; reorder_level:number|string; unit_cost:number|string|null; sale_price:number|string|null; currency:string; status:'ACTIVE'|'ARCHIVED'; onHand:number; hasStockLedger?:boolean; levels:{locationId:string;quantity:number}[]; low:boolean };
+export type StockProduct = { id:string; sku:string; name:string; category:string|null; unit:string; tracks_serials:boolean; reorder_level:number|string; unit_cost:number|string|null; sale_price:number|string|null; currency:string; status:'ACTIVE'|'ARCHIVED'; onHand:number; sold?:number; hasStockLedger?:boolean; levels:{locationId:string;quantity:number}[]; low:boolean };
 export type StockLocation = { id:string; name:string; location_type:string; site_id:string|null; status:'ACTIVE'|'ARCHIVED' };
 export type StockMovement = { id:string; product_id:string; movement_type:StockMovementType; quantity:number|string; from_location_id:string|null; to_location_id:string|null; serial_numbers:string[]; unit_condition:'GOOD'|'FAULTY'|null; reference_type:string|null; reference_id:string|null; reference_text:string|null; customer_id:string|null; site_id:string|null; note:string|null; recorded_by_actor_id:string; created_at:string };
 export type StockUnit = { id:string; product_id:string; serial_number:string; status:string; location_id:string|null; asset_id:string|null; last_movement_id:string; updated_at:string };
@@ -816,7 +817,7 @@ export async function startStockCount(body: { id:string; locationId:string; note
 export async function recordStockCountLine(countId: string, body: { productId:string; countedQuantity?:number; serialNumbers?:string[] }) { return apiPost<{ result: null }>('/stock/counts/' + encodeURIComponent(countId) + '/lines', body); }
 export async function changeStockCount(countId: string, action: 'submit'|'approve'|'cancel') { return apiPost<{ result: StockCount }>('/stock/counts/' + encodeURIComponent(countId) + '/' + action, {}); }
 export async function recordFaultyOutcome(body: { id:string; productId:string; locationId:string; quantity?:number; serialNumbers?:string[]; outcome:'REPAIRED'|'RETURNED_TO_SUPPLIER'|'SCRAPPED'; supplierId?:string; note?:string }) { return apiPost<{ result: unknown }>('/stock/faulty', body); }
-export async function swapStockUnit(body: { id:string; productId:string; faultySerial:string; replacementSerial:string; fromLocationId:string; returnLocationId:string; warrantyClaimId?:string; supportCaseId?:string }) { return apiPost<{ result: { replacementAssetId:string } }>('/stock/swaps', body); }
+export async function swapStockUnit(body: { id:string; productId:string; faultySerial:string; replacementSerial:string; fromLocationId:string; returnLocationId:string; warrantyClaimId?:string; supportCaseId?:string }) { return apiPost<{ result: { replacementAssetId:string | null } }>('/stock/swaps', body); }
 export async function deliverInvoice(invoiceId: string, body: { id:string; locationId:string; installAtSiteId?:string; lines:{lineNumber:number;quantity:number;serialNumbers?:string[]}[] }) { return apiPost<{ invoice: Invoice }>('/sales/invoices/' + encodeURIComponent(invoiceId) + '/deliveries', body); }
 export async function createCreditNote(invoiceId: string, body: { id:string; reason:string; restockLocationId?:string; condition?:'GOOD'|'FAULTY'; lines:{lineNumber:number;quantity:number;serialNumbers?:string[]}[] }) { return apiPost<{ creditNote: CreditNote }>('/sales/invoices/' + encodeURIComponent(invoiceId) + '/credit-notes', body); }
 export async function recordCreditRefund(creditId: string, body: { reference:string }) { return apiPost<{ creditNote: CreditNote }>('/sales/credit-notes/' + encodeURIComponent(creditId) + '/refund', body); }

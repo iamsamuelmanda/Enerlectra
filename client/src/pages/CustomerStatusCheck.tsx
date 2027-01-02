@@ -1,10 +1,11 @@
+import { privateLinkToken } from '@/lib/private-link';
 import { plainTime } from '@/lib/calendar-days';
 import {useCallback,useEffect,useRef,useState} from 'react';
 
 type CurrentStatus={title:string;status:string;detail:string|null;checkedAt:string;expiresAt:string};
 const invalid='This update link has expired or is unavailable. Ask the business for a new one.';
 export default function CustomerStatusCheck(){
- const [token]=useState(()=>window.location.hash.slice(1));
+ const [token]=useState(()=>privateLinkToken('customer-update'));
  const [record,setRecord]=useState<CurrentStatus|null>(null);
  const [error,setError]=useState('');const [busy,setBusy]=useState(true);
  const generation=useRef(0);

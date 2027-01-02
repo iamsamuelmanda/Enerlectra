@@ -74,9 +74,6 @@ const groupIcons = {
 
 const attentionOutsideHome: Readonly<Record<string, string>> = {
   CONTRACT_MANAGEMENT: 'Contracts',
-  INSTALLATION: 'Installations',
-  COMMISSIONING: 'Commissioning',
-  MAINTENANCE: 'Maintenance',
   REMOTE_SERVICE: 'Remote service',
   PORTFOLIO_REPORTING: 'Reports',
 };
@@ -228,7 +225,9 @@ export default function HomeExperience({
 
   const assignmentCapabilities = [...native.filter(item => canFinishResponsibility(item.key, permissions)).map(item => item.key),
     // Messages is not a work area, but a new person waiting for an answer still needs someone.
-    ...(permissions.includes('communication.read') && permissions.includes('customer.write') ? ['MESSAGES'] : [])];
+    ...(permissions.includes('communication.read') && permissions.includes('customer.write') ? ['MESSAGES'] : []),
+    // Jobs given to this person belong to them, whichever work area they came from.
+    ...(permissions.includes('work.read') && permissions.includes('work.execute') ? ['WORK'] : [])];
   const otherAttentionAreas = native.flatMap(item => (attentionOutsideHome[item.key] ? [attentionOutsideHome[item.key]] : []));
   const canReadMonitoring = native.some(item => item.key === 'MONITORING');
   const canRouteMonitoring = permissions.includes('work.assign') && permissions.includes('work.execute');

@@ -1,3 +1,4 @@
+import { previewOrganizationAllowed } from './googlePreviewOrganizations.js';
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { decryptConnectorCredentials, encryptConnectorCredentials } from './integrationCredentialVault.js';
 
@@ -21,8 +22,9 @@ type Tab={id:number;title:string;rowCount:number;columnCount:number};
 const asJson=(input:unknown):Json=>input&&typeof input==='object'&&!Array.isArray(input)?input as Json:{};
 function fail(code:string):never{throw new Error(code);}
 export function sheetsPickerEnabled(organizationId:string, env=process.env) {
- return (env.PLATFORM_GOOGLE_SHEETS_PICKER_ENABLED==='true' && uuid.test(organizationId)) ||
- !!(uuid.test(organizationId) && env.PLATFORM_GOOGLE_SHEETS_PICKER_PREVIEW_ORGANIZATION_ID?.toLowerCase()===organizationId.toLowerCase());
+  return (env.PLATFORM_GOOGLE_SHEETS_PICKER_ENABLED === 'true' && uuid.test(organizationId)) ||
+    previewOrganizationAllowed(organizationId, env.PLATFORM_GOOGLE_SHEETS_PICKER_PREVIEW_ORGANIZATION_ID,
+      env.PLATFORM_GOOGLE_SHEETS_PICKER_PREVIEW_ORGANIZATION_IDS);
 }
 export function getSheetsPickerConfig(env=process.env):Config|null {
  const clientId=env.GOOGLE_SHEETS_PICKER_CLIENT_ID,clientSecret=env.GOOGLE_SHEETS_PICKER_CLIENT_SECRET,

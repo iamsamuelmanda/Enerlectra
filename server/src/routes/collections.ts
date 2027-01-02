@@ -315,7 +315,8 @@ export function createCollectionsRouter(authDb: SupabaseClient, serviceDb: Supab
         p_confirmed_at:new Date(confirmedAtMs).toISOString(),p_actor_id:tenant.actorId,
       });
       if(error) {
-        const conflictCodes=['COLLECTION_OVER_ALLOCATION','COLLECTION_ATTEMPT_OVER_ALLOCATION','COLLECTION_PAYMENT_REFERENCE_CONFLICT','COLLECTION_OBLIGATION_NOT_ALLOCATABLE','COLLECTION_ATTEMPT_NOT_ALLOCATABLE'];
+        if(error.message?.includes('COLLECTION_PAYMENT_REFERENCE_CONFLICT')) return res.status(409).json({error:'This reference is already on another payment. Check it, or open that payment instead of recording it again.',code:'COLLECTION_PAYMENT_REFERENCE_CONFLICT'});
+        const conflictCodes=['COLLECTION_OVER_ALLOCATION','COLLECTION_ATTEMPT_OVER_ALLOCATION','COLLECTION_OBLIGATION_NOT_ALLOCATABLE','COLLECTION_ATTEMPT_NOT_ALLOCATABLE'];
         if(conflictCodes.some(code=>error.message?.includes(code))) return res.status(409).json({error:'Payment could not be allocated; check its amount, reference and obligation balance',code:'COLLECTION_ALLOCATION_CONFLICT'});
         throw error;
       }
