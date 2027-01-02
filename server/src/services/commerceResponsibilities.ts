@@ -101,13 +101,16 @@ export async function listTeamResponsibilities(db: SupabaseClient, context: Cont
   }
 
   async function latePayments() {
-    const owed = await rowsOf<{ id: string; due_at: string; updated_at: string }>(db.from('collection_obligations').select('id,due_at,updated_at')
+    const owed = await rowsOf<{ id: string; due_at: string; updated_at: string; customer_id: string | null; currency: string; amount_due: number; amount_allocated: number }>(db.from('collection_obligations').select('id,due_at,updated_at,customer_id,currency,amount_due,amount_allocated')
       .eq('organization_id', org).in('status', ['OPEN', 'PARTIALLY_PAID']).lt('due_at', now.toISOString()).order('due_at').order('id').limit(PER_KIND));
     const numbers = owed.length && on('SALES', 'sales.read') ? await rowsOf<{ invoice_number: string; collection_obligation_id: string }>(db.from('invoices')
       .select('invoice_number,collection_obligation_id').eq('organization_id', org).in('collection_obligation_id', owed.map(row => row.id))) : [];
+    const owing = owed.flatMap(row => row.customer_id ? [row.customer_id] : []);
+    const people = owing.length && context.permissions.includes('customer.read') ? await rowsOf<{ id: string; name: string }>(db.from('customers').select('id,name').eq('organization_id', org).in('id', owing)) : [];
     return owed.map(row => {
       const invoice = numbers.find(entry => entry.collection_obligation_id === row.id)?.invoice_number;
-      return item('LATE_PAYMENT', row.id, invoice ? 'Invoice ' + invoice + ' is not paid' : 'A customer payment is late',
+      return item('LATE_PAYMENT', row.id, invoice ? 'Invoice ' + invoice + ' is not paid' : (people.find(entry => entry.id === row.customer_id)?.name ?? 'A customer') + ' owes '
+        + row.currency + ' ' + (Number(row.amount_due) - Number(row.amount_allocated)).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 }),
         'Send the customer a reminder.', row.updated_at, 0, row.due_at);
     });
   }

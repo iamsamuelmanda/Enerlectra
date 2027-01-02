@@ -18,12 +18,19 @@ import { businessQuestion } from './ellieBusinessAnswers.js';
  * areas and tools. Both are read from the records; an area that could not be read is named, never passed over in silence.
  */
 type Caller = Parameters<typeof listNativeResponsibilities>[1];
-export type WholeRequest = { job: 'SET_UP' } | { job: 'STORY'; about: string } | { job: 'DONE'; about: string; asked: 'REPAIR' | 'ALL' | 'INSTALL' } | { job: 'COVER'; about: string } | { job: 'APPROVE' } | { job: 'AREA'; area: string };
+export type WholeRequest = { job: 'SET_UP' } | { job: 'STORY'; about: string } | { job: 'DONE'; about: string; asked: 'REPAIR' | 'ALL' | 'INSTALL' } | { job: 'COVER'; about: string } | { job: 'APPROVE' } | { job: 'AREA'; area: string } | { job: 'FAULTS_AND_DEBTS' } | { job: 'BEST'; who: string };
 
 export function wholeRequest(message: string): WholeRequest | null {
   const clean = message.trim().replace(/[’]/g, '\'').replace(/\s+/g, ' ').replace(/[?!.\s]+$/, '')
     .replace(/^(?:(?:hi|hello|hey)\s+)?(?:ellie[,:]?\s+)?(?:please\s+)?(?:(?:can|could|will) you\s+)?(?:please\s+)?/i, '').replace(/,? please$/i, '');
   if (clean.length > 200) return null;
+  // "Mary told me it is fixed. Is everything done for her?" The first sentence names the person; what they said is not proof.
+  const told = /^(.{2,80}?) (?:just )?(?:told (?:me|us)|says?|said|called|confirmed|messaged|texted|wrote)\b.{0,120}?[.!,;] *(?:so |and )?(.{5,120}?) (?:for|with|at) (?:her|him|them)(?: now| yet)?$/i.exec(clean);
+  if (told && /^\p{Lu}/u.test(told[1])) { const about = told[1].trim(), job = wholeRequest(told[2] + ' for ' + about) ?? wholeRequest(told[2] + ' with ' + about); if (job?.job === 'DONE') return job; }
+  if (/^(?:which|what) customers? (?:have|has|with) (?:an? |any )?(?:open )?(?:problems?|issues?|faults?|complaints?|cases?)(?: open)? (?:and|but|who|that)(?: also| still)* owe(?: us| me)?(?: money)?$/i.test(clean) || /^(?:which|what) customers? (?:who |that )?owe(?: us| me)?(?: money)? (?:and|but|who|that)(?: also| still)* have (?:an? |any )?(?:open )?(?:problems?|issues?|faults?|complaints?|cases?)$/i.test(clean)
+    || /^who (?:has|have) (?:an? |any )?(?:open )?(?:problems?|issues?|faults?) and(?: also| still)* owes?(?: us| me)?(?: money)?$/i.test(clean)) return { job: 'FAULTS_AND_DEBTS' };
+  const best = /^(?:who(?:'s| is)|which (?:one )?is) (?:the |our |my )?(?:best|worst|laziest|fastest|most reliable) (technician|installer|worker|salesperson|employee|team member|person)$/i.exec(clean);
+  if (best) return { job: 'BEST', who: best[1].toLowerCase() };
   const things = '(?:work areas?|tools?|apps?|areas|connections)(?: and (?:work areas?|tools?|apps?))?';
   if (new RegExp('^(?:(?:tell|show) me )?(?:what|which) ' + things + ' (?:do (?:we|i) have(?: (?:on|turned on|enabled|connected|set up))?|are (?:on|turned on|enabled|connected|set up|working)|have we (?:connected|turned on|enabled))(?: here| now)?$', 'i').test(clean)
     || /^(?:how is|what is|what's) (?:our|my|the|this) (?:business|workspace) set up(?: here)?$/i.test(clean) || new RegExp('^(?:list|show(?: me)?) (?:all )?(?:the |our |my )?' + things + '$', 'i').test(clean)) return { job: 'SET_UP' };
@@ -276,7 +283,9 @@ export async function wholeReply(db: SupabaseClient, tenant: Caller, request: Wh
         'Ask me what is happening with any customer and I’ll follow them through all of these.'].filter(Boolean).join('\n\n'));
     }
     if (request.job === 'APPROVE') return only('I can’t approve anything.', 'An approval is decided by a person, and not by the one who asked for it. Open Settings, then Approvals, to see what is waiting.');
-    if (request.job === 'AREA') return areaReply(db, tenant, request.area, now, person => customerStory(db, tenant, person, now));
+    if (request.job === 'AREA') return await areaReply(db, tenant, request.area, now, person => customerStory(db, tenant, person, now));
+    if (request.job === 'FAULTS_AND_DEBTS') return await faultsAndDebts(db, tenant, now);
+    if (request.job === 'BEST') return only('I can’t say. Nobody’s work is scored here, and I won’t guess about a person.', 'I can show you which visits are late, failed or still waiting for a report. Ask me what is happening with service and repair jobs.');
     const customer = await subject(db, tenant, request.about);
     // A full name nobody has saved is said plainly. Other words are not a customer, and get her usual answer.
     if (!customer) return may(tenant, 'customer.read') && (['DONE', 'COVER'].includes(request.job) || /^\p{Lu}[\p{L}'-]+(?: \p{Lu}[\p{L}'-]+)+$/u.test(request.about)) ? only('I didn’t find “' + request.about + '”.', 'Check the spelling, or give me an invoice, site or serial number.') : null;
@@ -290,6 +299,42 @@ export async function wholeReply(db: SupabaseClient, tenant: Caller, request: Wh
       story.notChecked.length ? 'I couldn’t check ' + story.notChecked.join(', ') + ' just now, so there may be more.' : ''].filter(Boolean).join('\n\n')),
       openTools: [...story.next.slice(0, 3).map(({ label, to }) => ({ label, to })), { label: 'Open the customer', to: '/workspace/customers/' + customer.id }] };
   } catch { return only('I couldn’t check the records just now.', 'Nothing has changed. Ask me again in a moment.'); }
+}
+
+/** The customers who are waiting on us while they also owe us. */
+async function faultsAndDebts(db: SupabaseClient, tenant: Caller, now: Date): Promise<FormReply> {
+  const org = tenant.organizationId, on = (key: string, ...needed: string[]) => tenant.operatingContext.capabilities.includes(key) && needed.every(permission => may(tenant, permission));
+  if (!may(tenant, 'customer.read') || !on('SALES', 'sales.read') && !on('COLLECTIONS', 'payments.manage')) return only('I can’t compare the two for you.', 'Your role needs both customers and payments for that.');
+  const SCAN = 1000, CHUNK = 1000;
+  // A list drawn from part of the records is never given as if it were all of them.
+  const whole = <T>(found: T[]) => { if (found.length >= SCAN) throw new Error('ELLIE_ANSWER_TOO_LARGE'); return found; };
+  type Problem = { title: string; status: string; customer_id?: string | null; site_id: string | null; asset_id: string | null };
+  const sources = ([['CUSTOMER_SUPPORT', 'customer.read', 'customer_support_cases', true], ['WARRANTY', 'customer.read', 'warranty_claims', true], ['MONITORING', 'situation.read', 'monitoring_alerts', false]] as const).filter(([key, permission]) => on(key, permission));
+  if (!sources.length) return only('There are no problems to compare here yet.', 'Customer support, Warranty and Monitoring are off, or your role doesn’t include them.');
+  const [debts, ...found] = await Promise.all([
+    rows<{ customer_id: string | null; amount_due: number; amount_allocated: number; currency: string; due_at: string }>(db.from('collection_obligations').select('customer_id,amount_due,amount_allocated,currency,due_at').eq('organization_id', org).in('status', ['OPEN', 'PARTIALLY_PAID', 'DISPUTED']).limit(SCAN)).then(whole),
+    ...sources.map(([, , table, named]) => rows<Problem>(db.from(table).select('title,status,site_id,asset_id' + (named ? ',customer_id' : '')).eq('organization_id', org).not('status', 'in', '(' + [...DONE].join(',') + ')').limit(SCAN)).then(whole)),
+  ]);
+  const problems = found.flat().filter(row => !finished(row));
+  const unnamed = problems.filter(row => !row.customer_id);
+  const assets = new Map((await readIn<{ id: string; customer_id: string | null; site_id: string | null }>(unnamed.flatMap(row => row.asset_id ? [row.asset_id] : []), part => db.from('assets').select('id,customer_id,site_id').eq('organization_id', org).in('id', part).limit(CHUNK))).map(row => [row.id, row]));
+  const siteOf = (row: Problem) => row.site_id ?? assets.get(row.asset_id ?? '')?.site_id ?? '';
+  const sites = new Map((await readIn<{ id: string; customer_id: string | null }>(unnamed.map(siteOf).filter(Boolean), part => db.from('sites').select('id,customer_id').eq('organization_id', org).in('id', part).limit(CHUNK))).map(row => [row.id, row.customer_id]));
+  const wrong = new Map<string, string[]>();
+  for (const row of problems) { const owner = row.customer_id ?? assets.get(row.asset_id ?? '')?.customer_id ?? sites.get(siteOf(row)); if (owner) wrong.set(owner, [...(wrong.get(owner) ?? []), row.title]); }
+  const owing = new Map<string, { sums: Map<string, number>; late: boolean }>();
+  for (const row of debts) {
+    const left = Number(row.amount_due) - Number(row.amount_allocated);
+    if (!row.customer_id || left <= 0 || !wrong.has(row.customer_id)) continue;
+    const entry = owing.get(row.customer_id) ?? { sums: new Map<string, number>(), late: false };
+    entry.sums.set(row.currency, (entry.sums.get(row.currency) ?? 0) + left); entry.late ||= Date.parse(row.due_at) < now.getTime(); owing.set(row.customer_id, entry);
+  }
+  const looked = 'I looked at ' + sources.map(([key]) => ({ CUSTOMER_SUPPORT: 'support cases', WARRANTY: 'warranty claims', MONITORING: 'equipment alerts' })[key]).join(', ') + '.';
+  if (!owing.size) return only('No customer has both an open problem and money owed.', looked);
+  const people = await readIn<{ id: string; name: string }>([...owing.keys()], part => db.from('customers').select('id,name').eq('organization_id', org).in('id', part).limit(CHUNK));
+  const both = people.map(row => ({ ...row, ...owing.get(row.id)!, wrong: wrong.get(row.id)! })).sort((a, b) => Number(b.late) - Number(a.late) || b.wrong.length - a.wrong.length || a.name.localeCompare(b.name));
+  return { inference: say(both.length + (both.length === 1 ? ' customer has' : ' customers have') + ' an open problem and also ' + (both.length === 1 ? 'owes' : 'owe') + ' you money.', both.slice(0, 6).map((row, index) => (index + 1) + '. ' + row.name + ': owes ' + [...row.sums].map(([currency, value]) => amount(Math.round(value * 100) / 100, currency)).join(' and ') + (row.late ? ', overdue' : '') + '. Waiting on “' + row.wrong[0] + '”' + (row.wrong.length > 1 ? ' and ' + (row.wrong.length - 1) + ' more' : '') + '.').join('\n')
+    + (both.length > 6 ? '\n\nThere are ' + (both.length - 6) + ' more.' : '') + '\n\nSpeak to them about both together. ' + looked), openTools: both.slice(0, 3).map(row => ({ label: 'Open ' + row.name, to: '/workspace/customers/' + row.id })) };
 }
 
 const may = (tenant: Caller, permission: string) => tenant.permissions.includes(permission);

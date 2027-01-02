@@ -28,7 +28,7 @@ const at = '2026-12-29T08:00:00Z', mine = extra => ({ id: id(), organization_id:
 function business() {
   const inverter = mine({ name: '5 kW inverter', sku: 'INV5', unit: 'unit', status: 'ACTIVE', reorder_level: 2, tracks_serials: true }), cable = mine({ name: '6 mm cable', sku: 'CBL', unit: 'm', status: 'ACTIVE', reorder_level: 40, tracks_serials: false }),
     panel = mine({ name: '550 W panel', sku: 'PAN', unit: 'unit', status: 'ACTIVE', reorder_level: 0, tracks_serials: false });
-  const owed = mine({ status: 'OPEN', amount_due: 9000, amount_allocated: 500, due_at: '2026-12-20T00:00:00Z' }), chanda = mine({ name: 'Chanda Mulenga' });
+  const owed = mine({ status: 'OPEN', currency: 'ZMW', amount_due: 9000, amount_allocated: 500, due_at: '2026-12-20T00:00:00Z' }), chanda = mine({ name: 'Chanda Mulenga' });
   const invoice = mine({ invoice_number: 'INV-0001', status: 'ISSUED', quote_id: null, customer_id: chanda.id, due_date: '2026-12-20', issue_date: '2026-12-30', currency: 'ZMW', total: 9000, collection_obligation_id: owed.id });
   const line = { organization_id: org, document_kind: 'INVOICE', document_id: invoice.id, product_id: inverter.id, description: '5 kW inverter', quantity: 1, quantity_delivered: 0, quantity_credited: 0 };
   const late = mine({ po_number: 'PO-0001', status: 'ORDERED', expected_on: '2026-12-28' }), draft = mine({ po_number: 'PO-0002', status: 'DRAFT', expected_on: null });
@@ -91,6 +91,23 @@ test('plain business questions are recognised and anything narrower is left alon
   for (const other of ['Why are invoices unpaid?', 'Draft a message to Chanda about her payment', 'Who owes us money in Kabwe?', 'Which stock should I sell to a clinic?', 'How many panels do I need for a 5 kW system?', 'What did we sell to Chanda?', 'What needs my attention today?'])
     assert.equal(businessQuestion(other), null, other);
   assert.deepEqual(businessQuestion('How many 550 W panels are left?'), { topic: 'STOCK', product: '550 w panels' });
+});
+
+test('who owes us money covers every payment owed, not only the ones with an invoice', async () => {
+  const b = business(), ask = (question, who = person()) => businessAnswer(database(b.tables), who, businessQuestion(question), NOW);
+  const customer = b.tables.customers[0].id, instalment = mine({ status: 'PARTIALLY_PAID', customer_id: customer, description: 'December instalment', currency: 'ZMW', amount_due: 500, amount_allocated: 300, due_at: '2026-12-25T00:00:00Z' });
+  const settled = mine({ status: 'OPEN', customer_id: customer, currency: 'ZMW', amount_due: 50, amount_allocated: 50, due_at: '2026-12-25T00:00:00Z' });
+  b.tables.collection_obligations.push(instalment, settled, { ...instalment, id: id(), organization_id: id(), amount_due: 99999 });
+  const all = await ask('Who owes us money?');
+  assert.equal(all.summary, '2 payments are unpaid, ZMW 8,700 in all. 2 are overdue.');
+  assert.equal(all.rationale, '1. INV-0001, Chanda Mulenga: ZMW 8,500, overdue since 20 Dec\n2. Chanda Mulenga, December instalment: ZMW 200, overdue since 25 Dec');
+  assert.equal(all.evidenceUsed[1], 'attention:LATE_PAYMENT:' + instalment.id);
+  const invoices = await ask('Which invoices are unpaid?');
+  assert.equal(invoices.summary, '1 invoice is unpaid, ZMW 8,500 in all. 1 is overdue.');
+  assert.match(invoices.rationale, /1 other payment with no invoice, ZMW 200, is also owed/);
+  // Someone who only follows up payments still gets an answer, and is told what it leaves out.
+  const collector = await ask('Who owes us money?', person(['payments.manage', 'customer.read'], ['COLLECTIONS']));
+  assert.equal(collector.summary, '2 payments are unpaid, ZMW 8,700 in all. 2 are overdue.'); assert.doesNotMatch(collector.rationale, /INV-/); assert.match(collector.rationale, /you can’t see them here/);
 });
 
 test('answers come straight from the records, with links, and respect the person’s role', async () => {

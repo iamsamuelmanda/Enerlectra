@@ -68,7 +68,7 @@ export function stepOf(area: StepArea, row: StepRow, now: Date): { move: Move; t
 const NAMES: ReadonlyArray<readonly [string, string]> = [
   ['CUSTOMER_MANAGEMENT', 'customers?|customer (?:management|follow-?ups)|leads'], ['SITE_MANAGEMENT', 'sites?|sites? and equipment|site management|(?:site )?inspections?'], ['INSTALLATION', 'installations?|installs'],
   ['COMMISSIONING', 'commissioning|safety checks?'], ['WARRANTY', 'warrant(?:y|ies)|warranty claims?|claims'], ['MAINTENANCE', 'maintenance|servicing|services?'],
-  ['FIELD_SERVICE', 'field service|service (?:&|and) repair(?: jobs)?|repairs?|(?:site |field |technician )?visits|technicians|dispatch'], ['PAYMENT_RECONCILIATION', 'payment (?:reconciliation|checks?|matching)|reconciliation'],
+  ['FIELD_SERVICE', 'field service|service (?:&|and) repair(?: jobs)?|repairs?|(?:(?:site|field|technician|service|repair|customer) )?visits?|(?:service|repair) jobs?|call-?outs?|technicians?|dispatch'], ['PAYMENT_RECONCILIATION', 'payment (?:reconciliation|checks?|matching)|reconciliation'],
   ['COLLECTIONS', 'collections?|payment follow-?ups?|late payments'], ['CUSTOMER_SUPPORT', '(?:customer )?support|(?:support )?cases'], ['REMOTE_SERVICE', 'remote (?:service|support|sessions?)'], ['MONITORING', 'monitoring|(?:equipment )?alerts|(?:equipment )?faults'],
   ['CONTRACT_MANAGEMENT', 'contracts?|contract management|agreements'], ['PORTFOLIO_REPORTING', '(?:portfolio )?report(?:s|ing)'], ['STOCK', 'stock|inventory|purchasing|suppliers|purchase orders'], ['PAYGO', 'pay-?go|pay[- ]as[- ]you[- ]go(?: accounts)?|paygo accounts'], ['SALES', 'sales|quotes?(?: and invoices)?|quotes|invoices|invoicing'],
 ];

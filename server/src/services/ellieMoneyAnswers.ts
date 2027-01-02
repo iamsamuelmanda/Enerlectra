@@ -10,7 +10,7 @@ import { customersLike, whichCustomer, type FormReply } from './ellieFormRequest
 type Caller = { organizationId: string; actorId: string; permissions: readonly string[]; operatingContext: { capabilities: readonly string[] } };
 type Method = 'MOBILE_MONEY' | 'CASH' | 'BANK_TRANSFER' | 'CARD';
 export type MoneyRequest =
-  | { job: 'OWES'; about: string; paid?: true }
+  | { job: 'OWES'; about: string; paid?: true; payer?: string }
   | { job: 'REFERENCE'; reference: string }
   | { job: 'DUPLICATES' }
   | { job: 'RECORD'; about: string; amount: number | null; method: Method | null; provider: string; reference: string };
@@ -34,6 +34,10 @@ export function moneyRequest(message: string): MoneyRequest | null {
   const asked = first(/^(?:is|was|has|have we(?: already)?|did we(?: already)?)(?: recorded| received| used| entered| record| receive| use| enter)?(?: the| a)?(?: payment)?(?: with)?(?: the)? (?:reference|ref)(?: number)? ([a-z0-9][a-z0-9 ._/-]{1,60}?)(?: (?:already|been|recorded|received|used|entered|saved|twice|more than once|before|there|on any invoice|on an invoice|anywhere|in the system|yet))*$/i,
     /^(?:find|look up|check|search for)(?: the)?(?: payment)?(?: with)? (?:reference|ref)(?: number)? ([a-z0-9][a-z0-9 ._/-]{1,60})$/i);
   if (asked && /\d/.test(asked[1])) return { job: 'REFERENCE', reference: asked[1].trim() };
+
+  // "Has Mary paid INV-0005?" is about one invoice. Who it belongs to is checked, not assumed.
+  const settled = first(/^(?:has|have|did) (.{2,80}?) (?:paid|pay|settled?|cleared?)(?: us)?(?: for| off)? (?:(?:the|her|his|their|our|invoice|bill|number) )*(inv-\d{1,10})(?: yet| in full| off)?$/i);
+  if (settled) { const payer = named(settled[1]); return { job: 'OWES', about: settled[2], paid: true, ...(payer ? { payer } : {}) }; }
 
   const paidUp = first(/^(?:has|have) .{2,80}? (?:paid|paid us|paid me|been paid|paid up|paid everything|paid in full|finished paying)(?: yet| us yet)?$/i, /^is .{2,80}? (?:paid|fully paid|paid up|paid in full)(?: yet)?$/i);
   const owes = first(/^does (.{2,80}?) (?:still |currently )?owe (?:us|me)(?: anything| any money| money)?(?: now| today| at the moment)?$/i, /^(?:how much|what) does (.{2,80}?) (?:still |currently )?owe(?: us| me)?(?: now| today)?$/i,
@@ -164,6 +168,11 @@ export async function moneyReply(db: SupabaseClient, tenant: Caller, request: Mo
       const [invoice] = await rows<{ id: string; customer_id: string; status: string }>(db.from('invoices').select('id,customer_id,status').eq('organization_id', tenant.organizationId).eq('invoice_number', number).limit(1));
       if (!invoice) return only('I didn’t find invoice ' + number + '.');
       if (invoice.status !== 'ISSUED') return only(number + ' is no longer open.', 'It was cancelled, so nothing is due on it.', [invoiceRef(invoice.id)]);
+      if (request.job === 'OWES' && request.payer && may('customer.read')) {
+        const [owner] = await rows<{ name: string }>(db.from('customers').select('name').eq('organization_id', tenant.organizationId).eq('id', invoice.customer_id).limit(1));
+        const words = request.payer.toLowerCase().split(/\s+/);
+        if (owner && !words.every(word => owner.name.toLowerCase().includes(word))) return only(number + ' belongs to ' + owner.name + ', not ' + request.payer + '.', 'Ask me about ' + request.payer + ' by name, or give me the right invoice number.', [invoiceRef(invoice.id)]);
+      }
       invoiceId = invoice.id; customer = { id: invoice.customer_id, name: number };
     } else {
       if (!may('customer.read')) return only('Your role doesn’t include customer records.', 'Ask me about an invoice by its number instead.');

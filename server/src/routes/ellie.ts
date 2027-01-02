@@ -468,11 +468,20 @@ async function loadOperationalDigest(
  * Conversation can reference an authorised record, but it does not create
  * operational proposals or learning. Model output cannot grant write intent.
  */
+const INTERNAL_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bcustomerMoney(?: status)?\b/g, 'payment record'], [/\bcustomerRecord\b/g, 'customer’s record'], [/\bwaitingNow\b/g, 'list of work on Home'], [/\b(?:businessPulse|business pulse)\b/gi, 'last 30 days of records'],
+  [/\bworkspaceTools\b/g, 'connected tools'], [/\bwholeBusiness\b/g, 'business records'], [/\bworkAreas\b/g, 'work areas'], [/\bellieProposals\b/g, 'suggested work'], [/\b(?:NOT_CHECKED|notChecked)\b/g, 'not checked'],
+];
+/** The names our own code gives to what Ellie reads mean nothing to the person reading her answer. */
+export const withoutInternalNames = (text: string) => INTERNAL_NAMES.reduce((words, [name, plain]) => words.replace(name, plain), text);
+
 export function normalizeInferenceForConversation(
   inference: Awaited<ReturnType<typeof askEllieStructured>>,
 ) {
   return {
     ...inference,
+    summary: withoutInternalNames(inference.summary),
+    rationale: withoutInternalNames(inference.rationale),
     proposedWorkType: undefined,
     learningSignal: undefined,
   };
